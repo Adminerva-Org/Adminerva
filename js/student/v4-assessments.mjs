@@ -483,6 +483,18 @@ if(panel&&list&&status&&schoolHost){
     return {uid:auth.currentUser.uid,schoolId:scope.lease().schoolId,
       taskId:task.taskId,source:task.submissionSource};
   }
+  // A delayed save from a closed editor must never acquire a new school's
+  // or a replacement login's scope. Reuse the editor's original lease.
+  async function scopedDraft(session,action,details={}){
+    const scope=picker?.scope;
+    if(!scope||auth.currentUser?.uid!==session.context.uid||scope.current?.schoolId!==session.context.schoolId)
+      throw Error("The school or login changed. Your device copy has been retained.");
+    scope.assertLease(session.lease);
+    const result=(await generalSubmissionsApi({schoolId:session.context.schoolId,action,taskId:session.context.taskId,...details})).data;
+    scope.assertLease(session.lease);
+    if(auth.currentUser?.uid!==session.context.uid)throw Error("The login changed. Refresh before continuing.");
+    return result;
+  }
   function setDraftInputsEnabled(enabled){
     responseFields.forEach(field=>{field.disabled=!enabled;});
     choiceFields.querySelectorAll("input,button").forEach(field=>{field.disabled=!enabled;});
@@ -505,7 +517,7 @@ if(panel&&list&&status&&schoolHost){
     const submittedSnapshot=local;
     const work=(async()=>{
       try{
-        const receipt=await scoped(picker.scope,generalSubmissionsApi,"save_draft",{
+        const receipt=await scopedDraft(session,"save_draft",{
           taskId:session.context.taskId,...submittedSnapshot.payload,
           expectedRevision:session.revision,submissionVersion:session.submissionVersion
         });
@@ -636,7 +648,7 @@ if(panel&&list&&status&&schoolHost){
     const local=readDeviceAssessmentDraft(deviceDraftStorage,session.context)||session.memoryDraft;
     let cloud;
     try{
-      cloud=await scoped(picker.scope,generalSubmissionsApi,"get_draft",{taskId:session.context.taskId});
+      cloud=await scopedDraft(session,"get_draft");
       if(!cloud||cloud.taskId!==session.context.taskId||
          !Number.isSafeInteger(Number(cloud.revision))||
          !Number.isSafeInteger(Number(cloud.submissionVersion)))
@@ -760,7 +772,7 @@ if(panel&&list&&status&&schoolHost){
       generalStatus.textContent="Choose a verified school before editing this response.";
       return;
     }
-    const session={context,loading:true,remoteVerified:false,revision:0,
+    const session={context,lease:picker.scope.lease(),loading:true,remoteVerified:false,revision:0,
       submissionVersion:Number(current?.version||0),timer:null,inFlight:null,
       conflict:false,submitted:false,memoryDraft:null};
     generalDraft=session;
@@ -816,7 +828,7 @@ if(panel&&list&&status&&schoolHost){
         if(generalDraft!==session||session.conflict||!session.remoteVerified)
           throw Error("A newer cloud draft exists or the verified school changed. Reopen the editor before submitting.");
       }
-      const receipt=await scoped(picker.scope,generalSubmissionsApi,"submit",{taskId,...details,expectedSubmissionVersion:session.submissionVersion,
+      const receipt=await scopedDraft(session,"submit",{taskId,...details,expectedSubmissionVersion:session.submissionVersion,
         ...(isObjectiveSource(source)?{expectedDraftRevision:session.revision}:{})});
       generalStatus.textContent=receipt.alreadyExisted?
         "This exact response was already submitted. No duplicate version was created.":
@@ -827,10 +839,11 @@ if(panel&&list&&status&&schoolHost){
       }
       detachGeneralDraft();
       generalDialog.close();generalTask=null;generalTaskStatus=null;
-      await render(picker.scope);
+      // A failed list refresh after the receipt is not a failed submission.
+      try{await render(picker.scope);}catch(error){console.warn("Submission confirmed; assignment refresh failed",error);}
     }catch(error){
       if(isObjectiveSource(source)&&generalDraft&&/newer cloud draft/i.test(String(error?.message||"")))generalDraft.conflict=true;
-      generalStatus.textContent=error?.message||"Assessment response was not submitted.";
+      generalStatus.textContent=(error?.message||"Submission could not be confirmed.")+" Your draft is retained. Retry the same response or refresh assignments to verify its official status.";
     }finally{
       generalBusy=false;editable.forEach(control=>control.disabled=false);
       submit.disabled=Boolean(generalDraft?.conflict||generalDraft?.submitted||generalDraft?.loading||generalDraft&&!generalDraft.remoteVerified);
