@@ -9,7 +9,8 @@ const deny=(code,message)=>{throw new TenantAccessError(code,message);};
 const id=v=>typeof v==="string"&&/^[A-Za-z0-9_-]{1,128}$/.test(v)&&!/^__.*__$/.test(v);
 const positive=v=>Number.isSafeInteger(v)&&v>0;
 const date=v=>typeof v==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v+"T00:00:00Z"))&&new Date(v+"T00:00:00Z").toISOString().slice(0,10)===v;
-const hash=v=>createHash("sha256").update(JSON.stringify(v)).digest("hex");
+const canonical=v=>Array.isArray(v)?v.map(canonical):v&&typeof v==="object"?Object.fromEntries(Object.keys(v).sort().map(k=>[k,canonical(v[k])])):v;
+const hash=v=>createHash("sha256").update(JSON.stringify(canonical(v))).digest("hex");
 function fullPeriodPlacement({scope,personId,registrationId,registration,records,audit,term,year,timezone}){
  const r=registration,p=r?.effectiveDateReview;
  if(!id(personId)||!id(registrationId)||!r||!p||!id(p.reviewId)||!positive(r.revision)||r.status!=="active"||r.personId!==personId||Object.keys(scope).some(k=>r[k]!==scope[k])||!Array.isArray(records)||records.length!==1||records[0].id!==registrationId||!date(term?.startDate)||!date(term?.endDate)||!date(year?.startDate)||!date(year?.endDate)||term.startDate<year.startDate||term.endDate>year.endDate||term.startDate>term.endDate||typeof timezone!=="string"||!timezone)return null;
@@ -21,8 +22,9 @@ function fullPeriodPlacement({scope,personId,registrationId,registration,records
 }
 async function readFullPeriodPlacement({db,tx,prefix,scope,personId,registrationId,registration,term,year,timezone}){
  const review=registration?.effectiveDateReview;if(!id(review?.reviewId))return null;
- const [records,audit]=await Promise.all([tx.get(db.collection(prefix+"student_registrations").where("personId","==",personId).where("yearId","==",scope.yearId).where("termId","==",scope.termId).limit(2)),tx.get(db.doc(prefix+"directory_audit/"+review.reviewId))]);
- return fullPeriodPlacement({scope,personId,registrationId,registration,records:records.docs,audit:audit.data(),term,year,timezone});
+ const [records,audit]=await Promise.all([tx.get(db.collection(prefix+"student_registrations").where("personId","==",personId).where("yearId","==",scope.yearId).limit(41)),tx.get(db.doc(prefix+"directory_audit/"+review.reviewId))]);
+ if(records.size>40)return null;
+ return fullPeriodPlacement({scope,personId,registrationId,registration,records:records.docs.filter(d=>d.data().termId===scope.termId),audit:audit.data(),term,year,timezone});
 }
 function attendanceEvidence({scope,personId,registrationId,policy,placement,attendance,periodEndDate}){
  const metrics=[...new Set(policy.rubric.criteria.filter(c=>c.kind==="verified_count").map(c=>c.metric))].sort();
@@ -31,7 +33,7 @@ function attendanceEvidence({scope,personId,registrationId,policy,placement,atte
  if(!placement||placement.registrationId!==registrationId||placement.endDate!==periodEndDate)deny("failed-precondition","Verified full-period placement is required for conduct counts.");
  const readiness=conductAttendanceReadiness(attendance,personId,periodEndDate);
  const counts=Object.fromEntries(metrics.map(m=>[m,readiness[m]]));
- if(!readiness.coverageReady||metrics.some(m=>!counts[m]?.complete||!Number.isSafeInteger(counts[m].value)||counts[m].value<0))deny("failed-precondition","Complete and classify the attendance evidence before conduct scoring.");
+ if(!readiness.coverageReady||!positive(attendance.scheduleRevision)||readiness.legacyExcused!==0||attendance.unverifiedClosures!==0||metrics.some(m=>!counts[m]?.complete||!Number.isSafeInteger(counts[m].value)||counts[m].value<0))deny("failed-precondition","Complete and classify the attendance evidence before conduct scoring.");
  const source={schoolId:scope.schoolId,yearId:scope.yearId,programId:scope.programId,termId:scope.termId,sectionId:scope.sectionId,personId,registrationId,policyRevision:policy.revision,placement,through:attendance.through,scheduleRevision:attendance.scheduleRevision,bindings:attendance.bindings,counts};
  return {...source,digest:hash(source)};
 }
