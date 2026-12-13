@@ -411,7 +411,7 @@ try{
       const headerBox=await header.boundingBox();
       assert.ok(headerBox.height<(viewport.width<=560?360:240),'Compact role header: '+role+' '+viewport.name+' '+JSON.stringify(headerBox));
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+3),'No horizontal overflow: '+role);
-      if(role==='student'||role==='teacher'){
+      if(role==='student'||role==='teacher'||role==='admin'){
         // Execute the real dock construction with synthetic verified presentation
         // flags only. No authentication, school records or backend calls.
         const source=await readFile(resolve(root,"js/core/adminerva-nav.js"),"utf8");
@@ -419,7 +419,7 @@ try{
         await page.evaluate(code=>{
           const nav=document.createElement("div");nav.id="adminerva-nav";
           nav.dataset.verifiedRole="student";nav.dataset.verifiedAccountUid="fixture";
-          nav.innerHTML='<details class="av-module-switcher"><summary>Workspaces</summary><p>Existing menu</p></details><button id="av-alert-toggle">Alerts</button><details class="av-account-menu"><summary>Account</summary><p>Existing account</p></details>';
+          nav.innerHTML='<details class="av-module-switcher"><summary>Workspaces</summary><div class="av-workspace-menu"><p>Existing menu</p></div></details><button id="av-alert-toggle">Alerts</button><details class="av-account-menu"><summary>Account</summary><p>Existing account</p></details>';
           document.body.prepend(nav);
           new Function("root","homeRoute","activeWorkspaceId",code)(nav,"student-home.html","home");
         },source.slice(start,end));
@@ -434,6 +434,12 @@ try{
           }
           await dock.getByRole("button",{name:"Workspaces"}).click();
           assert.equal(await page.locator(".av-module-switcher").getAttribute("open"),"");
+          const sheet=page.locator(".av-workspace-menu"),sheetBox=await sheet.boundingBox();
+          assert.ok(sheetBox&&sheetBox.x>=-1&&sheetBox.x+sheetBox.width<=viewport.width+1);
+          assert.ok(sheetBox.y>=-1&&Math.abs(sheetBox.y+sheetBox.height-viewport.height)<=3,"Sheet anchored to bottom");
+          await sheet.getByRole("button",{name:"Close workspace selector"}).click();
+          assert.equal(await page.locator(".av-module-switcher").getAttribute("open"),null);
+          assert.equal(await dock.getByRole("button",{name:"Workspaces"}).evaluate(n=>document.activeElement===n),true);
           await page.evaluate(()=>{const dialog=document.createElement("dialog");dialog.id="dock-test-modal";document.body.append(dialog);dialog.showModal();});
           assert.equal(await dock.isVisible(),false);
           await page.evaluate(()=>document.getElementById("dock-test-modal").remove());

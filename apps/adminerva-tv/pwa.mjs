@@ -1,13 +1,22 @@
 // The gateway asserts that this is the dedicated display origin. Never take
 // over a personal Adminerva origin or an unrelated site's service worker.
-export async function verifyDisplayOrigin({location, fetch}) {
-  if (location.protocol !== "https:" || location.pathname !== "/" || location.search) return false;
+// A temporary outage must not permanently strand a legitimate TV at startup.
+// A definitive denial or missing/mismatched proof never permits pairing.
+export async function checkDisplayOrigin({location, fetch}) {
+  if (location.protocol !== "https:" || location.pathname !== "/" || location.search) return "rejected";
   try {
-    const response = await fetch("/", {method: "HEAD", credentials: "omit", redirect: "error", cache: "no-store"});
-    return response.ok && response.headers.get("X-Adminerva-TV-Origin") === location.origin;
+    const response = await fetch("/", {method: "HEAD", credentials: "omit", redirect: "error",
+      cache: "no-store", signal: AbortSignal.timeout(5000)});
+    if (response.status === 429 || response.status >= 500) return "retry";
+    return response.ok && response.headers.get("X-Adminerva-TV-Origin") === location.origin ?
+      "verified" : "rejected";
   } catch {
-    return false;
+    return "retry";
   }
+}
+
+export async function verifyDisplayOrigin(options) {
+  return (await checkDisplayOrigin(options)) === "verified";
 }
 
 export async function configureDisplayPwa({location, navigator, document, fetch}) {

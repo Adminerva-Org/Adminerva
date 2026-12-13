@@ -41,3 +41,16 @@ test("school-only native sign-in shell stages local accessible visual assets on 
   }
  }finally{rmSync(temp,{recursive:true,force:true});}
 });
+
+test("phone workspace sheet and School Administration reuse verified controls",()=>{
+ const nav=read("js/core/adminerva-nav.js"),css=read("css/home-layout.css"),admin=read("school-admin.html");
+ assert.match(nav,/data-home-experience="admin"/);
+ assert.match(nav,/#adminWorkflowHeading/);
+ assert.match(nav,/panel\.prepend\(close\)/);
+ assert.match(nav,/switcher\.open=false/);
+ assert.match(nav,/aria-expanded/);
+ assert.match(css,/inset:auto 0 0!important/);
+ assert.match(css,/prefers-reduced-motion:reduce/);
+ assert.match(admin,/home-layout\.css\?v=20261213-phone-home2/);
+ assert.match(admin,/adminerva-nav\.js\?v=20261213-phone-home2/);
+});

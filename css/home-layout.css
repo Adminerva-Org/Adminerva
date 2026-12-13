@@ -125,3 +125,37 @@ main[data-home-stable][data-home-experience="admin"]>section{margin-block-start:
   body:has(dialog[open]) #adminerva-nav .av-phone-dock,body:has(#research-invitation:not([hidden])) #adminerva-nav .av-phone-dock{display:none}
   @media(max-height:440px){#adminerva-nav .av-phone-dock{display:none}}
 }
+
+/* Phone Home only: one existing workspace disclosure presented as a bottom sheet.
+   Explicit close, existing outside-click/Escape handlers and native accordion
+   semantics remain; this is not a modal or a separate workspace catalog. */
+.av-phone-workspace-close{display:none}
+@media(max-width:767px) and (min-height:441px){
+  main[data-home-stable][data-home-experience="admin"]{padding:.7rem .8rem calc(7rem + env(safe-area-inset-bottom,0px));}
+  main[data-home-experience="admin"][data-home-stable] .avx-operations-header{border-radius:20px;padding:1rem;background:linear-gradient(145deg,#14243b,#2755c8);color:#fff;border:0}
+  main[data-home-experience="admin"][data-home-stable] .avx-operations-header :is(h1,p){color:#fff}
+  main[data-home-experience="admin"][data-home-stable] #adminRefresh{background:#fff;color:#14243b;min-height:44px}
+  main[data-home-experience="admin"][data-home-stable] .avx-operations-summary{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.5rem}
+  main[data-home-experience="admin"][data-home-stable] .avx-operations-summary>article{min-width:0;border-radius:15px;padding:.75rem}
+  main[data-home-experience="admin"][data-home-stable] .avx-operations-summary strong{font-size:clamp(1.3rem,6vw,1.8rem);overflow-wrap:anywhere}
+  #adminerva-nav:has(.av-phone-dock) nav:has(.av-module-switcher[open]){backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
+  #adminerva-nav:has(.av-phone-dock) .av-module-switcher[open] .av-workspace-menu{
+    position:fixed!important;inset:auto 0 0!important;width:100%!important;max-width:none!important;
+    max-height:min(78vh,36rem);max-height:min(78dvh,36rem);margin:0!important;
+    padding:.7rem max(.75rem,env(safe-area-inset-right)) max(.85rem,env(safe-area-inset-bottom)) max(.75rem,env(safe-area-inset-left));
+    border-radius:22px 22px 0 0;overscroll-behavior:contain;overflow:auto;z-index:115;
+    box-shadow:0 -12px 36px #0005;scroll-padding-top:3.5rem;
+  }
+  #adminerva-nav:has(.av-phone-dock) .av-phone-workspace-close{
+    display:block;position:sticky;top:0;margin:0 0 .35rem auto;min-height:44px;min-width:64px;
+    border:1px solid #64748b;border-radius:12px;padding:.4rem .75rem;background:#17283c;color:#fff;font-weight:700;z-index:2;
+  }
+  #adminerva-nav:has(.av-phone-dock) .av-workspace-menu-head{display:grid;grid-template-columns:minmax(0,1fr);gap:.4rem}
+  #adminerva-nav:has(.av-phone-dock) .av-workspace-filter{min-height:48px;font-size:16px}
+  #adminerva-nav:has(.av-phone-dock) .av-workspace-menu :is(button,summary,a,input):focus-visible{outline:2px solid #67e8f9;outline-offset:2px}
+  #adminerva-nav:has(.av-module-switcher[open]) .av-phone-dock{visibility:hidden;pointer-events:none}
+  #adminerva-nav .av-phone-dock button{transition:background-color .12s ease,color .12s ease}
+  #adminerva-nav .av-phone-dock button:active{background-color:#eaf2ff}
+  #adminerva-nav .av-phone-dock button.av-phone-dock-center:active{background:#244db3}
+}
+@media(prefers-reduced-motion:reduce){#adminerva-nav .av-phone-dock button{transition:none}}

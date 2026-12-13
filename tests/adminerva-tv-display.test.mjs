@@ -2,11 +2,11 @@ import {issueDeviceCookie,readDeviceCookie} from "../apps/adminerva-tv/gateway/d
 import {createServer,request as httpRequest} from "node:http";
 import {createGateway,gatewayConfig,getIdToken} from "../apps/adminerva-tv/gateway/server.mjs";
 import vm from "node:vm";
-import {verifyDisplayOrigin,configureDisplayPwa,checkDisplayRelease,shouldApplyDisplayUpdate,displayReloadGuard} from "../apps/adminerva-tv/pwa.mjs";
+import {verifyDisplayOrigin,checkDisplayOrigin,configureDisplayPwa,checkDisplayRelease,shouldApplyDisplayUpdate,displayReloadGuard} from "../apps/adminerva-tv/pwa.mjs";
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
-import {pairingInput, accessCodeInput, receivedFeed, scheduleMarkers, scheduleCountdown} from "../apps/adminerva-tv/protocol.mjs";
+import {pairingInput, accessCodeInput, receivedFeed, scheduleMarkers, scheduleCountdown, classroomTimetable, classroomScheduleStatus} from "../apps/adminerva-tv/protocol.mjs";
 
 const start = Date.UTC(2026, 11, 10, 1);
 const feed = {label: "Anselm", date: "2026-12-10", timeZone: "Asia/Manila",
@@ -81,9 +81,34 @@ test("only the dedicated origin can start the display or claim a service worker"
   assert.equal(registered,true);
 });
 
+test("secure TV startup retries only temporary failures and still requires exact origin proof", async () => {
+  const location = new URL("https://display.example.invalid/");
+  const check = (fetch, target = location) => checkDisplayOrigin({location:target,fetch});
+  for (const status of [429,500,502,503,504]) {
+    assert.equal(await check(async () => new Response(null,{status})), "retry");
+  }
+  assert.equal(await check(async () => {throw new Error("network down");}), "retry");
+  for (const status of [400,401,403,404]) {
+    assert.equal(await check(async () => new Response(null,{status})), "rejected");
+  }
+  assert.equal(await check(async () => new Response(null)), "rejected");
+  assert.equal(await check(async () => new Response(null,{headers:{"X-Adminerva-TV-Origin":"https://wrong.example"}})), "rejected");
+  assert.equal(await check(async () => assert.fail("invalid location must not fetch"), new URL("https://display.example.invalid/?other=1")), "rejected");
+  assert.equal(await check(async (path,opts) => {
+    assert.equal(path,"/");
+    assert.equal(opts.method,"HEAD");
+    assert.equal(opts.credentials,"omit");
+    assert.equal(opts.redirect,"error");
+    assert.equal(opts.cache,"no-store");
+    assert.ok(opts.signal instanceof AbortSignal);
+    return new Response(null,{headers:{"X-Adminerva-TV-Origin":location.origin}});
+  }), "verified");
+});
+
 test("the TV worker caches only the neutral shell and never intercepts the display API", async () => {
   const script=await readFile(new URL("../apps/adminerva-tv/tv-sw.js",import.meta.url),"utf8");
   const events={}, stored=[], removed=[];
+  let navigationStatus = null;
   const origin="https://display.example.invalid";
   const offline=new Response("<h1>Offline</h1>",{headers:{"Content-Type":"text/html"}});
   const context={
@@ -91,10 +116,11 @@ test("the TV worker caches only the neutral shell and never intercepts the displ
     fetch:async (path,request)=>{
       if(path==="/"&&request.method==="HEAD")return new Response(null,{headers:{"X-Adminerva-TV-Origin":origin}});
       if(path==="/tv-offline.html")return offline;
+      if(navigationStatus!==null)return new Response("Live response",{status:navigationStatus});
       throw Error("Connection down");
     },
     caches:{open:async()=>({put:async(key)=>stored.push(key),match:async()=>offline}),
-      keys:async()=>["adminerva-tv-offline-v0","adminerva-tv-offline-v1","personal-app"],delete:async key=>removed.push(key)},
+      keys:async()=>["adminerva-tv-offline-v0","adminerva-tv-offline-v1","adminerva-tv-offline-v2","personal-app"],delete:async key=>removed.push(key)},
     URL, Response
   };
   vm.runInNewContext(script,context);
@@ -102,13 +128,23 @@ test("the TV worker caches only the neutral shell and never intercepts the displ
   events.install({waitUntil:promise=>{task=promise;}});await task;
   assert.deepEqual(stored,["/tv-offline.html"]);
   events.activate({waitUntil:promise=>{task=promise;}});await task;
-  assert.deepEqual(removed,["adminerva-tv-offline-v0"]);
+  assert.deepEqual(removed,["adminerva-tv-offline-v0","adminerva-tv-offline-v1"]);
   for(const [path,method,mode] of [["/api/class-tv/feed","POST","cors"],["/api/class-tv/pair","GET","navigate"],
     ["/private.html","GET","navigate"],["/?secret=never","GET","navigate"]]){
     events.fetch({request:{url:origin+path,method,mode},respondWith:()=>assert.fail("unexpected fetch interception")});
   }
   events.fetch({request:{url:origin+"/", method:"GET",mode:"navigate"},respondWith:promise=>{response=promise;}});
   assert.equal(await (await response).text(),"<h1>Offline</h1>");
+  for(const status of [503,502,403,429,200]) {
+    navigationStatus=status;
+    events.fetch({request:{url:origin+"/",method:"GET",mode:"navigate"},respondWith:promise=>{response=promise;}});
+    const result=await response;
+    assert.equal(result.status,status>=500?200:status);
+    assert.equal(status>=500?result:await result.text(),status>=500?offline:"Live response");
+  }
+  const offlineHtml=await readFile(new URL("../apps/adminerva-tv/tv-offline.html",import.meta.url),"utf8");
+  assert.match(offlineHtml,/http-equiv="refresh" content="30;url=\/"/);
+  assert.doesNotMatch(offlineHtml,/<script|<iframe|<form/i);
 });
 
 test("the independent manifest points at correctly sized classroom icon files", async () => {
@@ -543,4 +579,43 @@ test("classroom school notices project only public safe fields and malformed opt
    const projected=receivedFeed({...feed,schoolNoticeState:"ready",schoolNotices:[bad]},0);
    assert.deepEqual(projected.schoolNotices,[]);assert.equal(projected.schoolNoticeState,"unavailable");
  }
+});
+
+
+test("classroom timetable distinguishes closure, gaps, overlap and unknown data",()=>{
+  const rows=[{startTime:"10:00",endTime:"11:00",subject:"Second"},{startTime:"09:00",endTime:"09:50",subject:"First"}];
+  const at=(h,m=0)=>Date.UTC(2026,11,10,h,m);
+  const zone="Asia/Manila";
+  const table=(attendance="not_recorded",scheduleState="ready",schedule=rows)=>classroomTimetable({attendance:{state:attendance},scheduleState,schedule});
+  const status=(model,h,m)=>classroomScheduleStatus(model,at(h,m),zone);
+  assert.deepEqual(table().rows.map(r=>r.subject),["First","Second"]);
+  assert.equal(status(table(),0,50).kind,"before");
+  assert.equal(status(table(),1,0).kind,"instruction");
+  assert.equal(status(table(),1,50).kind,"gap");
+  assert.equal(status(table(),1,50).countdown.remainingSeconds,600);
+  assert.equal(status(table(),3,0).kind,"finished");
+  assert.equal(status(table("not_scheduled"),1,0).kind,"instruction");
+  assert.equal(status(table("not_recorded","unavailable"),1,0).kind,"unavailable");
+  assert.equal(status(table("not_recorded","ready",[]),1,0).kind,"empty");
+  assert.deepEqual(table("closed"),{state:"closed",rows:[]});
+  assert.equal(status(table("closed"),1,0).countdown,null);
+  assert.equal(status(table("closed"),1,0).kind,"closed");
+  const overlap=table("official","ready",[...rows,{startTime:"09:10",endTime:"09:30",subject:"Conflict"}]);
+  assert.equal(status(overlap,1,15).kind,"overlap");
+  assert.equal(status(overlap,1,15).countdown,null);
+  assert.equal(classroomScheduleStatus(table(),at(1), "Invalid/Zone").kind,"unavailable");
+});
+
+
+test("classroom theme is an allowlisted display preset",()=>{
+ const base={label:"Class",date:"2026-12-13",timeZone:"Asia/Manila",serverNow:1000,validUntil:30000,scheduleState:"ready",itemState:"ready",schedule:[],items:[]};
+ assert.equal(receivedFeed({...base,classroomTheme:"forest"},0).classroomTheme,"forest");
+ assert.equal(receivedFeed({...base,classroomTheme:"url(https://evil.invalid)"},0).classroomTheme,"midnight");
+ assert.equal(receivedFeed(base,0).classroomTheme,"midnight");
+ assert.equal(receivedFeed(base,0).classroomLayout,"standard");
+ assert.equal(receivedFeed(base,0).classroomEffects,false);
+ assert.equal(receivedFeed({...base,classroomLayout:"timetable",classroomEffects:true},0).classroomLayout,"timetable");
+ assert.equal(receivedFeed({...base,classroomLayout:"timetable",classroomEffects:true},0).classroomEffects,true);
+ assert.equal(receivedFeed({...base,classroomLayout:"arbitrary",classroomEffects:"true"},0).classroomLayout,"standard");
+ assert.equal(receivedFeed({...base,classroomEffects:"true"},0).classroomEffects,false);
 });
