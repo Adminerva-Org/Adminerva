@@ -15,7 +15,7 @@ const root=path.resolve(requested);
 if(root===repo||root.startsWith(repo+path.sep))throw Error("Build the disposable pilot outside the repository");
 const base=JSON.parse(readFileSync(path.join(here,"../package.json"),"utf8"));
 mkdirSync(path.join(root,"www"),{recursive:true});
-const pkg={name:production?"adminerva-mobile-production":school?"adminerva-mobile-school-pilot":"adminerva-mobile-engineering-pilot",version:production?"0.2.2":channel==="school-android"?"0.2.1":"0.2.0",private:true,type:"module",dependencies:{...base.dependencies,"@capacitor/app":"8.1.0"},devDependencies:base.devDependencies,engines:base.engines};
+const pkg={name:production?"adminerva-mobile-production":school?"adminerva-mobile-school-pilot":"adminerva-mobile-engineering-pilot",version:production||channel==="school-android"?"0.2.2":"0.2.0",private:true,type:"module",dependencies:{...base.dependencies,"@capacitor/app":"8.1.0"},devDependencies:base.devDependencies,engines:base.engines};
 writeFileSync(path.join(root,"package.json"),JSON.stringify(pkg,null,2)+"\n");
 writeFileSync(path.join(root,"adminerva-pilot-build.json"),JSON.stringify({channel},null,2)+"\n");
 writeFileSync(path.join(root,"capacitor.config.json"),JSON.stringify({appId:production?"io.adminerva.mobile":school?"io.adminerva.mobile.schoolpilot":"io.adminerva.mobilepilot",appName:production||channel==="school-android"?"Adminerva":school?"Adminerva School Pilot":"Adminerva Mobile Engineering Pilot",webDir:"www"},null,2)+"\n");

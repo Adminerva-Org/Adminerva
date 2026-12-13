@@ -1,10 +1,7 @@
 name: Signed Adminerva production Android candidate (approval required)
 on:
-  # An explicit change to this release workflow queues the signed build on main.
+  # Production is promoted explicitly after pilot device acceptance.
   # The existing protected signing environment remains authoritative.
-  push:
-    branches: [main]
-    paths: [".github/workflows/native-android-production.yml"]
   workflow_dispatch:
 permissions:
   contents: read
