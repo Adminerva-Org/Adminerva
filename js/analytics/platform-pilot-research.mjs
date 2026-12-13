@@ -202,3 +202,13 @@ onAuthStateChanged(auth,()=>{
   if(legacy)legacy.textContent="Legacy source counts have not been loaded.";
   if(auth.currentUser)void refresh();
 });
+
+/* Preserve existing deep links after moving the research panel behind disclosure. */
+function revealResearchAnchor(){
+ const panel=document.getElementById("pilot-research");
+ if(panel?.tagName==="DETAILS"&&location.hash==="#pilot-research"){
+  panel.open=true;
+ }
+}
+window.addEventListener("hashchange",revealResearchAnchor);
+revealResearchAnchor();
