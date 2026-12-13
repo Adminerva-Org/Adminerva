@@ -1643,7 +1643,8 @@ function syncFinalGradeReleaseControls(preview){
         ". Release revision "+existing.revision+" only after reviewing the current finalized result."
       :"No Final Grade has been released to students.";
     releaseFinalButton.textContent=releasedRevision?"Release revision "+existing.revision:"Release Final Grade";
-    releaseFinalButton.disabled=!current;
+    releaseFinalButton.disabled=!current||existing.academicRecordReviewPending===true;
+    if(existing.academicRecordReviewPending)finalReleaseState.textContent="Corrected grades require Registrar academic record reconciliation before release. Previously released grades remain unchanged.";
   }
   if(releasedRevision){
     withdrawFinalButton.textContent=existing.officiallyRecorded?"Official grade locked":"Withdraw revision "+releasedRevision;
@@ -1716,12 +1717,15 @@ function mountGradeCorrectionRequest(preview){
           const reason=field(form,"Explanation",document.createElement("textarea"));reason.required=true;reason.minLength=8;reason.maxLength=1000;reason.value=row?.reason||"";
           const evidence=field(form,"Supporting score column",document.createElement("select"));evidence.required=true;evidence.add(new Option("Choose canonical evidence",""));for(const c of data.columns||[])evidence.add(new Option(c.label,c.columnId));evidence.value=row?.evidence?.columnId||"";
           const evidenceNote=field(form,"Supporting evidence details",document.createElement("textarea"));evidenceNote.required=true;evidenceNote.minLength=8;evidenceNote.maxLength=1000;evidenceNote.value=row?.evidenceNote||"";
-          const proposed=field(form,"Proposed final grade (not yet verified)",document.createElement("input"));proposed.type="number";proposed.min="0";proposed.max="100";proposed.step="1";proposed.required=true;proposed.value=row?.proposedFinalGrade??"";
+          const manual=field(form,"Corrected manual score (required for manual evidence)",document.createElement("input"));manual.type="number";manual.min="0";manual.step="any";manual.value=row?.applicationProposal?.proposedManualScore??"";
+          const manualState=()=>{const col=(data.columns||[]).find(c=>c.columnId===evidence.value),active=col?.kind==="manual";manual.parentElement.hidden=!active;manual.required=active;manual.disabled=!active;if(active)manual.max=String(col.maxPoints);};
+          evidence.addEventListener("change",manualState);manualState();
+          const proposed=field(form,"Proposed final grade (manual correction is recomputed by the server)",document.createElement("input"));proposed.type="number";proposed.min="0";proposed.max="100";proposed.step="1";proposed.required=true;proposed.value=row?.proposedFinalGrade??"";
           const confirmField=field(form,"I reviewed this student's official grade and proposed correction.",document.createElement("input"));confirmField.type="checkbox";confirmField.required=true;confirmField.className="w-auto";
           const submit=make("button","cr-btn cr-btn-primary",row?"Resubmit correction":"Submit correction");submit.type="submit";form.append(submit);detail.append(form);
           form.addEventListener("submit",async event=>{event.preventDefault();if(!current()||turn!==run||submit.disabled)return;
             submit.disabled=true;select.disabled=true;status.textContent="Submitting correction request…";
-            try{await call("submit_grade_correction",{personId,expectedRevision:row?.revision||0,reasonCategory:category.value,reason:reason.value,evidenceNote:evidenceNote.value,columnId:evidence.value,proposedFinalGrade:Number(proposed.value),confirmReviewed:confirmField.checked});
+            try{await call("submit_grade_correction",{personId,expectedRevision:row?.revision||0,reasonCategory:category.value,reason:reason.value,evidenceNote:evidenceNote.value,columnId:evidence.value,proposedFinalGrade:Number(proposed.value),...(!manual.disabled?{proposedManualScore:Number(manual.value)}:{}),confirmReviewed:confirmField.checked});
               if(current()&&turn===run)await load();
             }catch(e){if(current()&&turn===run)status.textContent=e?.message||"Correction request unavailable.";}
             finally{if(current()){select.disabled=false;if(turn===run)submit.disabled=false;}}

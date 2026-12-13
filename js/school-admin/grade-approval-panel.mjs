@@ -2,7 +2,7 @@ import {app,auth} from "../core/firebase-core.js?v=1.3.0";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 const api=httpsCallable(getFunctions(app,"asia-southeast1"),"schoolClassRecord");
 const academics=httpsCallable(getFunctions(app,"asia-southeast1"),"schoolAcademics");
-const labels={sac:"Subject Area Coordinator",shs_coordinator:"SHS Coordinator",principal:"Principal",registrar:"Registrar",recording:"Registrar recording readiness"};
+const labels={sac:"Subject Area Coordinator",shs_coordinator:"SHS Coordinator",principal:"Principal",registrar:"Registrar",recording:"Registrar recording readiness",application:"Registrar correction application"};
 const date=value=>Number.isFinite(value)&&value>0?new Date(value).toLocaleString():"Unavailable";
 const controlClass="block w-full border rounded-lg p-2 mt-1 text-sm";
 const buttonClass="rounded-lg border px-3 py-2 font-bold text-sm bg-white text-slate-900";
@@ -100,20 +100,22 @@ export function createGradeApprovalPanel(host,{allowPolicy=false}={}){
         node("p",data.reasonCategory.replaceAll("_"," ")+": "+data.reason,"text-sm break-words"),
         node("p","Supporting evidence: "+data.evidence.label+" · "+data.evidence.score+"/"+data.evidence.maxPoints+" · Source revision "+data.evidence.sourceRevision,"text-sm break-words"),
         node("p",data.evidenceNote,"text-sm break-words"));
-      if(result.stale)detail.append(node("p","Supporting score changed. Return for renewed evidence review.","text-sm font-bold"));
+      if(data.applicationProposal)detail.append(node("p","Corrected manual score: "+data.applicationProposal.proposedManualScore+" / "+data.evidence.maxPoints+" · Recomputed final grade: "+data.proposedFinalGrade,"text-sm font-bold"));
+      if(result.stale)detail.append(node("p","Source evidence changed. Application or approval is blocked.","text-sm font-bold"));
+      if(data.currentStage==="application"&&!result.applicationEnabled){detail.append(node("p","Application is disabled or this proposal requires further source reconciliation. Official grades remain unchanged.","text-sm"));return;}
       const reason=field(detail,"Review rationale (required for return/rejection)",node("textarea"));reason.maxLength=500;
       const confirm=field(detail,"I reviewed this exact correction and evidence.",node("input"));confirm.type="checkbox";confirm.className="w-auto";
       const actions=node("div","","flex flex-wrap gap-2 mt-3");
-      for(const [decision,label] of [["approve","Approve"],["return","Return for correction"],["reject","Reject"]]){
+      for(const [decision,label] of data.currentStage==="application"?[["apply","Apply approved correction"]]:[["approve","Approve"],["return","Return for correction"],["reject","Reject"]]){
         const control=button(label,async()=>{
           if(busy||!current(c,g)||turn!==reviewRun)return;
           if(!confirm.checked){status.textContent="Confirm review first.";return;}
           busy=true;const buttons=[...actions.querySelectorAll("button")];buttons.forEach(x=>x.disabled=true);
           try{
-            const response=await call("decide_grade_correction",{...scope,expectedRevision:data.revision,expectedStage:data.currentStage,decision,reason:reason.value,confirmReviewed:true},c,g);
+            const response=await call(decision==="apply"?"apply_grade_correction":"decide_grade_correction",{...scope,expectedRevision:data.revision,expectedStage:data.currentStage,decision,reason:reason.value,expectedApplicationDigest:data.applicationProposal?.sourceDigest||null,confirmReviewed:true},c,g);
             if(!current(c,g)||turn!==reviewRun)return;
             detail.hidden=true;detail.replaceChildren();queue.replaceChildren();cursor=null;more.hidden=true;
-            status.textContent=response.case.state==="approved_pending_application"?"All stages approved; pending formal application. Official grade unchanged.":"Decision recorded: "+response.case.state.replaceAll("_"," ")+". Refresh correction queue.";
+            status.textContent=response.case.state==="applied"?"Correction applied to a new official revision. Student release and academic record reconciliation remain pending.":response.case.state==="approved_pending_application"?"All stages approved; pending formal application. Official grade unchanged.":"Decision recorded: "+response.case.state.replaceAll("_"," ")+". Refresh correction queue.";
           }catch(e){if(current(c,g)&&turn===reviewRun){status.textContent=e?.message||"Decision unavailable.";buttons.forEach(x=>x.disabled=false);if(result.stale)actions.firstElementChild.disabled=true;}}
           finally{if(current(c,g))busy=false;}
         });control.disabled=decision==="approve"&&result.stale;actions.append(control);

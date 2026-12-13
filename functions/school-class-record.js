@@ -1482,6 +1482,7 @@ function createSchoolClassRecordService({db,resolveUsers=null}){
         finalizedByUid:finalizationDoc.data().finalizedByUid||null,
         offeringSnapshot:finalizationDoc.data().offeringSnapshot||null,
         officiallyRecorded:officialRecordingMatches(finalizationDoc.data(),ctx.schoolId,offeringId),
+        academicRecordReviewPending:finalizationDoc.data().academicRecordReview?.state==="pending_review",
         releasedRevision:Number(finalizationDoc.data().releasedRevision)||0,
         releasedAt:millis(finalizationDoc.data().releasedAt),
         releasedByUid:finalizationDoc.data().releasedByUid||null,
@@ -2205,6 +2206,7 @@ function createSchoolClassRecordService({db,resolveUsers=null}){
            String(current.data().sourceDigest||"")!==data.snapshot.sourceDigest)
           deny("failed-precondition","The finalized period changed. Reload before releasing Final Grade.");
         const head=current.data();
+        if(Object.prototype.hasOwnProperty.call(head,"academicRecordReview"))deny("failed-precondition","Corrected academic records require Registrar reconciliation before release.");
         if(Object.prototype.hasOwnProperty.call(head,"officialRecording")){
           if(ctx.platformOverride||!officialRecordingMatches(head,ctx.schoolId,offeringId))deny("permission-denied","Official recording authority or evidence is unavailable.");
           const o=head.officialRecording,receipt=(await tx.get(db.doc(prefix+"academic_grade_submissions/"+o.submissionId))).data();
