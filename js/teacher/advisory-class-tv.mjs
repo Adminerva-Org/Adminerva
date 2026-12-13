@@ -150,11 +150,36 @@ export function createAdvisoryClassTv({host, launch, dialog, status, body, pinOu
       mutate("display_disable",{expectedRevision:settings.revision},"Displays turned off.",
         "Turn off every display for this section? A new access code will be needed to restart.")));
     displays.append(buttons,codeStatus);
+    if(current){
+      const appearance=node("div","","flex flex-wrap items-end gap-2");
+      const label=node("label","Classroom theme","text-sm font-semibold");
+      label.htmlFor="class-tv-theme";
+      const theme=node("select","","av-input min-h-[44px]");
+      theme.id="class-tv-theme";
+      for(const [value,name] of [["midnight","Midnight"],["ocean","Ocean"],["forest","Forest"],["burgundy","Burgundy"]])theme.add(new Option(name,value));
+      theme.value=["midnight","ocean","forest","burgundy"].includes(settings.classroomTheme)?settings.classroomTheme:"midnight";
+      const layoutLabel=node("label","Default layout","text-sm font-semibold");layoutLabel.htmlFor="class-tv-layout";
+      const layout=node("select","","av-input min-h-[44px]");layout.id="class-tv-layout";
+      layout.add(new Option("Standard","standard"));layout.add(new Option("Timetable focus","timetable"));
+      layout.value=settings.classroomLayout==="timetable"?"timetable":"standard";
+      const effectsLabel=node("label","Default effects","text-sm font-semibold");effectsLabel.htmlFor="class-tv-effects";
+      const effects=node("select","","av-input min-h-[44px]");effects.id="class-tv-effects";
+      effects.add(new Option("Off","off"));effects.add(new Option("On (respects reduced motion)","on"));
+      effects.value=settings.classroomEffects===true?"on":"off";
+      appearance.append(label,theme,layoutLabel,layout,effectsLabel,effects,
+        action("Save appearance",()=>mutate("display_classroom_theme",{expectedRevision:settings.revision,theme:theme.value,layout:layout.value,effects:effects.value==="on"},"Classroom appearance saved. Existing access code and devices are unchanged.")));
+      displays.append(appearance);
+    }
     const deviceList = node("ul", "", "divide-y");
     for (const [index, device] of devices.devices.entries()) {
       const row = node("li", "", "flex flex-wrap items-center justify-between gap-2 py-2 text-sm");
       const expiry = new Date(device.expiresAtMs).toLocaleString("en-PH", {timeZone: "Asia/Manila"});
-      row.append(node("span", "Device " + (index + 1) + " · " + device.deviceId.slice(-5) + " · Expires " + expiry + " PHT"));
+      const seen=Number.isSafeInteger(device.lastVerifiedFeedAtMs)?new Date(device.lastVerifiedFeedAtMs).toLocaleString("en-PH",{timeZone:"Asia/Manila"})+" PHT":"Not yet recorded";
+      const detail=node("div","","space-y-1");
+      detail.append(node("p","Device "+(index+1)+" · "+device.deviceId.slice(-5)+" · Authorized","font-semibold"),
+        node("p","Last verified feed: "+seen,"text-xs text-slate-600"),
+        node("p","Lease expires "+expiry+" PHT","text-xs text-slate-600"));
+      row.append(detail);
       if (devices.canRevoke) row.append(action("Revoke device " + (index + 1), () =>
         mutate("display_device_revoke", {expectedRevision: devices.revision, deviceId: device.deviceId},
           "Device revoked. Other displays are unchanged.", "Revoke this device? Someone with the current access code can pair it again.")));

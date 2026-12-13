@@ -21,7 +21,7 @@ const token = Buffer.alloc(32, 4).toString("base64url");
 const literalNotice = "<strong>Bring paper</strong>";
 const json = (value, status = 200) => Response.json(value, {status});
 let server, browser, gateway;
-let active = false, failNextFeed = false, shortFeed = false, dedicated = true;
+let active = false, failNextFeed = false, shortFeed = false, dedicated = true, closedDay = false;
 let leaseExpiry = 0, activeChannel="classroom";
 const lobbyScope={schoolId:scope.schoolId,channelId:"a".repeat(32),channelType:"lobby",displayMode:"information_tv"};
 const lobbyCode="R8T3W6N5";
@@ -83,9 +83,9 @@ try {
     if(activeChannel==="lobby")return json({channelType:"lobby",displayMode:"information_tv",label:"Fixture lobby",schoolName:"Fixture institution",schoolShortName:"FI",schoolLogo:{mime:"image/jpeg",base64:"/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAoHBwgHBgoICAgLCgoLDhgQDg0NDh0VFhEYIx8lJCIfIiEmKzcvJik0KSEiMEExNDk7Pj4+JS5ESUM8SDc9Pjv/2wBDAQoLCw4NDhwQEBw7KCIoOzs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozv/wAARCAAgACADASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAb/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAAAAX/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCJAUk0AAAAAB//2Q=="},date:"2026-12-10",timeZone:"Asia/Manila",serverNow,validUntil,leaseExpiresAtMs:leaseExpiry,itemState:"ready",serviceInfo:{hours:"Weekdays, 8 AM–4 PM",instructions:"Ask at the reception desk.",status:"open",statusUntil:validUntil},items:[{title:"Visitor notice",body:"Welcome to our school.",visibleUntil:validUntil,event:{startsAt:serverNow+3600000,endsAt:serverNow+7200000}}]});
     return json({label:"Fixture classroom",date:"2026-12-10",timeZone:"Asia/Manila",
       serverNow,validUntil,leaseExpiresAtMs:leaseExpiry,scheduleState:"ready",itemState:"ready",
-      attendance:{state:"provisional",total:3,present:2,late:0,absent:1,excused:0,unmarked:0},
+      attendance:closedDay?{state:"closed"}:{state:"provisional",total:3,present:2,late:0,absent:1,excused:0,unmarked:0},
       prayers:{opening:{title:"Fixture opening prayer",text:"Read together.\nAmen."}},
-       schoolNoticeState:"ready",schoolNotices:[{title:"School event fixture",body:"Public event",visibleUntil:validUntil,event:{startsAt:serverNow+60000,endsAt:serverNow+120000}}],
+       classroomTheme:"forest",schoolNoticeState:"ready",schoolNotices:[{title:"School event fixture",body:"Public event",visibleUntil:validUntil,event:{startsAt:serverNow+60000,endsAt:serverNow+120000}}],
       schedule:[{startTime:"08:00",endTime:"09:00",subject:"Fixture programming"},
         {startTime:"09:10",endTime:"10:00",subject:"Fixture illustration"}],
       items:[{kind:"reminder",title:"Fixture supplies",body:literalNotice,visibleUntil:validUntil},
@@ -128,6 +128,46 @@ try {
     await page.waitForFunction(first=>document.getElementById("announcement-track").getAnimations()[0]?.currentTime>first+80,firstPosition);
     await page.getByText("Officer submission", {exact:false}).waitFor();
     assert.equal(await page.locator("#count-present").textContent(),"2");
+    const size=page.getByRole("button",{name:"Large text",exact:true});
+    const originalSize=await page.locator("#schedule li").first().evaluate(el=>parseFloat(getComputedStyle(el).fontSize));
+    await size.click();
+    assert.equal(await size.getAttribute("aria-pressed"),"true");
+    assert.equal(await board.getAttribute("data-reading"),"large");
+    assert.ok(await page.locator("#schedule li").first().evaluate(el=>parseFloat(getComputedStyle(el).fontSize))>originalSize);
+    await fits();
+    if(width>=1060)assert.ok(await page.evaluate(()=>document.documentElement.scrollHeight<=innerHeight+1),"Large text must retain landscape fit");
+    await size.click();
+    assert.equal(await size.getAttribute("aria-pressed"),"false");
+    const effects=page.getByRole("button",{name:"Theme effects",exact:true});
+    const layout=page.getByRole("button",{name:"Timetable focus",exact:true});
+    assert.equal(await effects.getAttribute("aria-pressed"),"false");
+    assert.equal(await page.locator("body").getAttribute("data-classroom-theme"),"forest");
+    await effects.click();
+    assert.equal(await board.getAttribute("data-effects"),"on");
+    assert.match(await page.locator(".feature-panel").evaluate(el=>getComputedStyle(el,"::after").backgroundImage),/data:image/);
+    await layout.click();
+    assert.equal(await board.getAttribute("data-layout"),"timetable");
+    for(const selector of [".schedule-panel",".feature-panel",".deadline-panel",".attendance-panel"])assert.ok(await page.locator(selector).isVisible());
+    await fits();
+    if(width>=1060){
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollHeight<=innerHeight+1),"Focused layout must fit landscape");
+      const bounds=await page.locator(".schedule-panel").boundingBox();
+      await page.mouse.move(bounds.x+20,bounds.y+20);
+      await page.waitForFunction(()=>document.querySelectorAll(".tv-pointer-trail").length>0);
+      assert.ok(await page.locator(".tv-pointer-trail").count()<=6);
+    }
+    await page.emulateMedia({reducedMotion:"reduce"});
+    await page.waitForFunction(()=>document.getElementById("display-effects").disabled);
+    assert.equal(await board.getAttribute("data-effects"),null);
+    assert.equal(await page.locator(".tv-pointer-trail").count(),0);
+    await page.emulateMedia({reducedMotion:"no-preference"});
+    await page.waitForFunction(()=>!document.getElementById("display-effects").disabled);
+    await layout.click();
+    assert.equal(await board.getAttribute("data-layout"),null);
+    await page.getByRole("button",{name:"School events",exact:true}).click();
+    await page.getByRole("dialog").getByRole("heading",{name:"School events & announcements"}).waitFor();
+    assert.match(await page.locator("#action-text").textContent(),/School event fixture[\s\S]+Public event/);
+    await page.getByRole("button",{name:"Close classroom action"}).click();
     await page.getByRole("button",{name:"Opening prayer"}).click();
     await page.getByRole("dialog").getByRole("heading",{name:"Fixture opening prayer"}).waitFor();
     await page.getByRole("button",{name:"Close classroom action"}).click();
@@ -161,13 +201,26 @@ try {
 
     await page.reload();
     await page.getByRole("heading",{name:"Fixture classroom"}).waitFor();
+    assert.match(await page.locator("#connection-detail").textContent(),/Last verified feed: \d+s ago/);
+    if(width===320){
+      closedDay=true;
+      await page.reload();
+      await page.locator("#current-event").getByText("No instruction today",{exact:true}).waitFor();
+      assert.equal(await page.locator("#schedule li").count(),0);
+      assert.equal(await page.locator("#schedule-countdown").textContent(),"");
+      closedDay=false;
+      await page.reload();
+      await page.locator('[data-schedule="now"]').getByText("Fixture programming",{exact:false}).waitFor();
+    }
     const feedsBeforeOffline = feedCalls;
-    await page.getByRole("button",{name:"Opening prayer"}).click();
+    await page.getByRole("button",{name:"Large text",exact:true}).click();
+    await page.getByRole("button",{name:width===320?"School events":"Opening prayer",exact:true}).click();
     await context.setOffline(true);
     await page.getByText("Offline. Display content is hidden.",{exact:true}).waitFor();
     assert.equal(await board.isHidden(),true);
     assert.equal(await page.locator("#class-action").isVisible(),false);
     assert.equal(await page.locator("#action-text").textContent(),"");
+    assert.equal(await board.getAttribute("data-reading"),null,"Offline state resets the local reading preference");
     assert.equal(await page.locator("#attendance-counts").isHidden(),true);
     assert.equal(await board.getByText(literalNotice,{exact:true}).count(),0,"Offline notices must leave the DOM");
     assert.equal(await board.locator(".schedule-marker").count(),0,"Offline schedule markers must leave the DOM");
@@ -188,6 +241,14 @@ try {
     assert.equal(await page.locator("#announcement-text").textContent(),"");
     assert.equal(await page.locator("#announcement-copy").textContent(),"");
     assert.equal(await page.locator("#school-feature-text").textContent(),"");
+    if(width===320){
+      await page.getByText("Reconnecting. Display content is hidden.",{exact:true}).waitFor({timeout:12000});
+      assert.match(await page.locator("#connection-detail").textContent(),/Retry in \d+s/);
+      shortFeed = failNextFeed = false;
+      await page.getByRole("heading",{name:"Fixture classroom"}).waitFor({timeout:15000});
+      assert.equal(await page.locator("#pair").isHidden(),true);
+      assert.doesNotMatch(await page.locator("#connection-detail").textContent(),/Retry in/);
+    }
     shortFeed = failNextFeed = false;
 
     await page.reload();
@@ -266,9 +327,38 @@ try {
       await page.getByRole("heading",{name:"Adminerva TV is offline"}).waitFor();
     } finally { originOffline = false; }
     assert.equal(await page.getByText(literalNotice).count(),0);
+    if(width===320){
+      await page.getByLabel("Display access code").waitFor({timeout:45000});
+      assert.equal(await board.isHidden(),true,"Offline launch must recover without reviving old content");
+    }
     await context.close();
     console.log("Adminerva TV fixture passed:",width,height);
   }
+
+  // An initial 503 must not require a page reload or expose the pairing UI
+  // before the dedicated origin is verified.
+  const recovering = await browser.newPage();
+  let startupUnavailable = true, startupChecks = 0, startupApiCalls = 0;
+  await recovering.route(origin + "/**", async route => {
+    const request = route.request();
+    if (new URL(request.url()).pathname.startsWith("/api/class-tv/")) startupApiCalls++;
+    if (request.url() === origin + "/" && request.method() === "HEAD") {
+      startupChecks++;
+      if (startupUnavailable) return route.fulfill({status:503,body:"Unavailable"});
+    }
+    return route.continue();
+  });
+  await recovering.goto(origin + "/");
+  await recovering.getByText("Display site unavailable. Retrying secure connection…",{exact:true}).waitFor();
+  assert.equal(await recovering.locator("#pair").isHidden(),true);
+  assert.equal(await recovering.locator("#board").isHidden(),true);
+  assert.equal(startupApiCalls,0);
+  assert.equal(await recovering.evaluate(async () => (await navigator.serviceWorker.getRegistrations()).length),0);
+  startupUnavailable = false;
+  await recovering.getByLabel("Display access code").waitFor({timeout:20000});
+  assert.ok(startupChecks >= 2,"Retry must obtain fresh origin proof");
+  assert.equal(startupApiCalls,1,"Resume only once after origin proof");
+  await recovering.close();
 
   dedicated = false;
   const ordinary = await browser.newPage();

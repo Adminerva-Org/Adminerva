@@ -176,6 +176,9 @@ export function receivedFeed(reply, elapsedMs) {
   }
   return {channelType:"classroom",displayMode:"operational_tv",label: reply.label, timeZone: reply.timeZone, date: reply.date, ttlMs,
     displayTimeMs: reply.serverNow,
+    classroomTheme:["midnight","ocean","forest","burgundy"].includes(reply.classroomTheme)?reply.classroomTheme:"midnight",
+    classroomLayout:reply.classroomLayout==="timetable"?"timetable":"standard",
+    classroomEffects:reply.classroomEffects===true,
     scheduleState: reply.scheduleState, itemState: reply.itemState,
     attendance: attendanceProjection(reply.attendance), prayers:prayerProjection(reply.prayers),
     ...classroomSchoolNotices(reply),
@@ -220,4 +223,26 @@ export function scheduleCountdown(rows, timeMs, timeZone) {
   const seconds = value => Number(value.slice(0,2))*3600 + Number(value.slice(3))*60;
   const remainingSeconds = seconds(target) - seconds(clock.minute) - clock.second;
   return remainingSeconds > 0 ? {kind: active.length ? "ends" : "starts", remainingSeconds} : null;
+}
+
+// Portable display-only timetable model. Attendance "closed" is an explicit
+// confirmed non-instruction day, not an inference from missing attendance.
+export function classroomTimetable(feed) {
+  if (feed.attendance?.state === "closed") return {state:"closed",rows:[]};
+  if (feed.scheduleState !== "ready") return {state:"unavailable",rows:[]};
+  return {state:"ready",rows:[...feed.schedule].sort((a,b)=>
+    a.startTime.localeCompare(b.startTime)||a.endTime.localeCompare(b.endTime)||a.subject.localeCompare(b.subject))};
+}
+
+export function classroomScheduleStatus({state,rows},timeMs,timeZone) {
+  const none = kind => ({kind,markers:rows.map(()=>null),current:[],next:[],countdown:null});
+  if (state === "closed") return none("closed");
+  if (state !== "ready" || !schoolClock(timeMs,timeZone)) return none("unavailable");
+  if (!rows.length) return none("empty");
+  const markers = scheduleMarkers(rows,timeMs,timeZone);
+  const current = rows.filter((_,i)=>markers[i]==="Now");
+  const next = rows.filter((_,i)=>markers[i]==="Next");
+  const kind = current.length > 1 ? "overlap" : current.length === 1 ? "instruction" :
+    next.length ? (rows.some(row=>row.endTime <= schoolClock(timeMs,timeZone).minute) ? "gap" : "before") : "finished";
+  return {kind,markers,current,next,countdown:scheduleCountdown(rows,timeMs,timeZone)};
 }

@@ -451,7 +451,7 @@ test("the adviser can revoke just one device, with an audit event and no stored 
   const list = {action: "display_device_list"};
   const before = await current.access("teacher", list);
   assert.deepEqual(before, {revision: 1, canRevoke: true, devices: [first, second, third].map(
-    ({deviceId, expiresAtMs}) => ({deviceId, expiresAtMs})
+    ({deviceId, expiresAtMs}) => ({deviceId, expiresAtMs, pairedAtMs:Date.UTC(2026,11,10),lastVerifiedFeedAtMs:null})
   )});
   assert.equal((await current.access("admin", list)).canRevoke, false);
   await assert.rejects(current.access("officer", list), denied);
@@ -531,7 +531,7 @@ test("TV feed returns today's official timetable and only approved same-scope pu
   });
   current.advanceBy(7000);
   assert.deepEqual((await current.feed(device)).items, []);
-  assert.equal(current.writes.length, before);
+  assert.equal(current.writes.length, before+1);
   assert.equal(current.reads().rosterReads, 0);
 });
 
@@ -584,6 +584,10 @@ test("the display validity ends at school midnight or device expiry, whichever i
   const row = current.rows[prefix + "class_tv_devices/" + device.deviceId];
   delete row.leaseVersion; delete row.renewedAtMs;
   row.expiresAtMs = row.createdAtMs + 8 * 60 * 60 * 1000;
+  // A real legacy lease has matching device and pool expiries. Changing only
+  // the device record would simulate a corrupt pool rather than a legacy lease.
+  const pool=current.rows[prefix+"class_tv_device_pools/"+row.scopeId];
+  pool.leases=pool.leases.map(lease=>lease.deviceId===device.deviceId?{...lease,expiresAtMs:row.expiresAtMs}:lease);
   current.advanceBy(8 * 60 * 60 * 1000 - 5000);
   const beforeExpiry = await current.feed(device);
   assert.equal(beforeExpiry.validUntil, row.expiresAtMs);
@@ -633,7 +637,7 @@ test("admin oversight is scoped and does not inherit adviser draft, officer or P
   assert.deepEqual(await current.access("admin", {...sections, schoolId: "other"}), {sections: []});
   for (const uid of ["officer","teacher-other","platform-admin"]) await assert.rejects(current.access(uid, view), denied);
   const settings = await current.access("teacher", view);
-  assert.deepEqual(settings, {enabled:true, revision:1, canRotate:false, canDisable:true, leaseCount:1});
+  assert.deepEqual(settings, {enabled:true, revision:1, canRotate:false, canDisable:true, leaseCount:1,devices:[{deviceId:device.deviceId,expiresAtMs:device.expiresAtMs,pairedAtMs:Date.UTC(2026,11,10),lastVerifiedFeedAtMs:null}]});
   await current.access("officer", contentDraft);
   assert.equal((await current.access("teacher", {action:"content_list"})).items.length, 1);
   assert.deepEqual(await current.access("teacher",{action:"admin_notices"}), {items: []});
@@ -1369,4 +1373,59 @@ test("classroom school notices require explicit public classroom target and neve
  assert.equal(feed.schoolNoticeState,"ready");assert.equal(feed.validUntil,now+3000);
  assert.deepEqual(feed.schoolNotices,[{title:"approved",body:"Public event.",visibleUntil:now+3000,event:{startsAt:now+1000,endsAt:now+4000}}]);
  current.advanceBy(3000);assert.deepEqual((await current.feed(device)).schoolNotices,[]);
+});
+
+
+test("classroom device feed health is scoped, bounded and not a lease extension",async()=>{
+  const current=setup({overrides:canonicalFeedRows()});
+  const {pin}=await rotate(current);
+  const device=await current.pair(pin);
+  const now=Date.UTC(2026,11,10);
+  const path=prefix+"class_tv_devices/"+device.deviceId;
+  const list=()=>current.access("teacher",{action:"display_device_list"});
+  assert.equal((await list()).devices[0].lastVerifiedFeedAtMs,null);
+  const before=current.writes.length;
+  assert.ok(await current.feed(device));
+  assert.equal(current.writes.length,before+1);
+  assert.equal((await list()).devices[0].lastVerifiedFeedAtMs,now);
+  current.advanceBy(299999);
+  assert.ok(await current.feed(device));
+  assert.equal(current.writes.length,before+1);
+  current.advanceBy(1);
+  assert.ok(await current.feed(device));
+  assert.equal(current.writes.length,before+2);
+  assert.equal(current.rows[path].expiresAtMs,device.expiresAtMs);
+  const view=await current.access("admin",{action:"admin_display_view"});
+  assert.equal(view.devices[0].lastVerifiedFeedAtMs,now+300000);
+  assert.deepEqual(Object.keys(view.devices[0]).sort(),["deviceId","expiresAtMs","lastVerifiedFeedAtMs","pairedAtMs"]);
+  await assert.rejects(current.access("officer",{action:"display_device_list"}),denied);
+  await current.access("teacher",{action:"display_device_revoke",expectedRevision:1,deviceId:device.deviceId});
+  const after=current.writes.length;
+  assert.equal(await current.feed(device),null);
+  assert.equal(current.writes.length,after);
+});
+
+
+test("configuring adviser can change classroom appearance without rotating devices or code",async()=>{
+  const current=setup({overrides:canonicalFeedRows()});
+  const {pin}=await rotate(current);
+  const device=await current.pair(pin);
+  const action={action:"display_classroom_theme",expectedRevision:1,theme:"forest",layout:"timetable",effects:true};
+  for(const uid of ["admin","officer","teacher-other"])await assert.rejects(current.access(uid,action),denied);
+  await assert.rejects(current.access("teacher",{...action,theme:"<script>"}),{code:"invalid-argument"});
+  await assert.rejects(current.access("teacher",{...action,layout:"arbitrary"}),{code:"invalid-argument"});
+  await assert.rejects(current.access("teacher",{...action,effects:"true"}),{code:"invalid-argument"});
+  await assert.rejects(current.access("teacher",{...action,expectedRevision:0}),{code:"failed-precondition"});
+  const result=await current.access("teacher",action);
+  assert.equal(result.classroomTheme,"forest");assert.equal(result.revision,2);
+  assert.equal(result.classroomLayout,"timetable");assert.equal(result.classroomEffects,true);
+  const feed=await current.feed(device);
+  assert.equal(feed.classroomTheme,"forest");assert.equal(feed.leaseExpiresAtMs,device.expiresAtMs);
+  assert.equal(feed.classroomLayout,"timetable");assert.equal(feed.classroomEffects,true);
+  assert.equal((await current.pair(pin)).paired,true);
+  assert.equal((await current.access("admin",{action:"admin_display_view"})).classroomTheme,"forest");
+  assert.equal((await rotate(current,2)).revision,3);
+  assert.equal(await current.feed(device),null);
+  const retained=await current.access("teacher",{action:"display_settings"});
+  assert.equal(retained.classroomTheme,"forest");assert.equal(retained.classroomLayout,"timetable");assert.equal(retained.classroomEffects,true);
 });

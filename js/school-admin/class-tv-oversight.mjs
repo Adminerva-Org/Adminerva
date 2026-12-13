@@ -5,8 +5,28 @@ export function createClassTvOversight({host, launch, dialog, sectionSelect, not
   let sections = [], selected = null, generation = 0, busy = false, reviewed = null;
   const notices = createClassTvNoticeManager({host: noticeHost, call: scope => call(scope, "admin_notices")});
   const isBusy = () => busy || notices.isBusy();
+  const directory = document.createElement("ul");
+  directory.className="divide-y text-sm";
+  directory.setAttribute("aria-label","Authorized classroom devices");
+  directory.hidden=true;
+  status.after(directory);
+  function clearDirectory(){directory.replaceChildren();directory.hidden=true;}
+  function renderDirectory(result){
+    clearDirectory();
+    if (!Array.isArray(result.devices)) return; // Compatible with older backend during rollout.
+    if (result.devices.length!==result.leaseCount || result.devices.length>3) throw new Error();
+    for(const device of result.devices){
+      if (typeof device?.deviceId!=="string" || !/^[A-Za-z0-9_-]{22}$/.test(device.deviceId) || !Number.isSafeInteger(device.expiresAtMs)) throw new Error();
+      const row=document.createElement("li");row.className="py-2";
+      const label=document.createElement("p");label.className="font-semibold";label.textContent="Device "+device.deviceId.slice(-5)+" · Authorized";
+      const seen=document.createElement("p");seen.className="text-xs";seen.textContent="Last verified feed: "+(Number.isSafeInteger(device.lastVerifiedFeedAtMs)?new Date(device.lastVerifiedFeedAtMs).toLocaleString("en-PH",{timeZone:"Asia/Manila"})+" PHT":"Not yet recorded");
+      row.append(label,seen);directory.append(row);
+    }
+    directory.hidden=!result.devices.length;
+  }
   function clear() {
     generation++;
+    clearDirectory();
     busy = false;
     sections = [];
     selected = null;
@@ -37,6 +57,7 @@ export function createClassTvOversight({host, launch, dialog, sectionSelect, not
   async function loadDisplay(turn, message = "") {
     const scope = selected;
     reviewed = null;
+    clearDirectory();
     disable.hidden = true;
     if (!scope || !dialog.open) return;
     status.textContent = "Checking classroom displays…";
@@ -45,12 +66,13 @@ export function createClassTvOversight({host, launch, dialog, sectionSelect, not
       if (turn !== generation || !dialog.open) return;
       if (typeof result?.enabled !== "boolean" || !Number.isSafeInteger(result.revision) ||
           !Number.isSafeInteger(result.leaseCount) || result.leaseCount < 0) throw new Error();
+      renderDirectory(result);
       reviewed = result;
       status.textContent = [message, result.enabled ? "Display is enabled. " + result.leaseCount +
         " active device lease(s)." : "Display is off."].filter(Boolean).join(" ");
       disable.hidden = !result.enabled || result.canDisable !== true;
     } catch {
-      if (turn === generation && dialog.open) status.textContent = "Display status could not be verified. Refresh and try again.";
+      if (turn === generation && dialog.open) {clearDirectory();status.textContent = "Display status could not be verified. Refresh and try again.";}
     }
   }
   function selectSection() {
@@ -95,6 +117,7 @@ export function createClassTvOversight({host, launch, dialog, sectionSelect, not
   dialog.addEventListener("cancel", event => {if (isBusy()) event.preventDefault();});
   dialog.addEventListener("close", () => {
     generation++;
+    clearDirectory();
     selected = null;
     reviewed = null;
     notices.setScope(null);
