@@ -125,3 +125,14 @@ test("login keeps unverified identity on recovery screen without granting school
  const resume=source.slice(source.indexOf("async function continueWorkspace"),source.indexOf("// UI STATE MANAGERS"));
  assert.ok(resume.indexOf("if(!user.emailVerified")<resume.indexOf("resolveAccountAccess(user)"));
 });
+
+test("linked student password management keeps UID and school scope, supports recovery and reauthentication",()=>{
+ const html=read("school-student-settings.html"),source=read("js/student/school-student-settings.mjs");
+ for(const id of ["studentPasswordManagement","studentResetLinkedPassword","studentRefreshAccount","studentCurrentPassword"])assert.match(html,new RegExp('id="'+id+'"'));
+ assert.match(source,/await sendPasswordResetEmail\(auth,email\);check\(\)/);
+ assert.match(source,/await updatePassword\(user,password\);check\(\)/);
+ assert.match(source,/proof\.user\.uid!==uid/);
+ assert.match(source,/fresh\.personId!==personId\|\|fresh\.schoolId!==lease\.schoolId/);
+ assert.match(source,/reauthenticateWithCredential/);
+ assert.doesNotMatch(source,/unlink\(|deleteUser\(|createUserWithEmailAndPassword\(/);
+});

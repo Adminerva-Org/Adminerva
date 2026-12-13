@@ -3,7 +3,7 @@ import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.
 import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs?v=4.0.0";
 import {authorizeGithubSession,firebaseGithubLinked,getGithubSession} from "./github-session.mjs?v=09e4d652bd7d";
 
-import {GoogleAuthProvider,GithubAuthProvider,EmailAuthProvider,reauthenticateWithPopup,linkWithCredential,reload,getIdToken,sendEmailVerification} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
+import {GoogleAuthProvider,GithubAuthProvider,EmailAuthProvider,reauthenticateWithPopup,linkWithCredential,reload,getIdToken,sendEmailVerification,sendPasswordResetEmail,updatePassword,reauthenticateWithCredential} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
 const api=httpsCallable(getFunctions(app,"asia-southeast1"),"schoolStudentProfile");
 const el=id=>document.getElementById(id);
 let busy=false,epoch=0,profile=null,profileUid=null;
@@ -39,6 +39,12 @@ function renderPasswordAvailability(){
   const user=auth.currentUser,ids=(user?.providerData||[]).map(item=>item.providerId),verified=Boolean(profile?.personId&&profileUid===user?.uid&&profile.schoolId===picker?.scope.current?.schoolId&&user?.emailVerified&&user.email);
   const form=el("studentPasswordSetup");form.hidden=!(verified&&!ids.includes("password")&&ids.some(id=>id==="google.com"||id==="github.com"));
   for(const control of form.querySelectorAll("input,button"))control.disabled=busy||form.hidden;
+  const linked=verified&&ids.includes("password"),management=el("studentPasswordManagement");
+  management.hidden=!linked;
+  el("studentCurrentPasswordRow").hidden=ids.some(id=>id==="google.com"||id==="github.com");
+  el("studentCurrentPassword").required=!el("studentCurrentPasswordRow").hidden&&linked;
+  for(const control of management.querySelectorAll("input,button"))control.disabled=busy||!linked;
+  el("studentRefreshAccount").disabled=busy||!profile?.personId||profileUid!==user?.uid;
   const verification=el("studentEmailVerification");
   verification.hidden=!(profile?.personId&&profileUid===user?.uid&&profile.schoolId===picker?.scope.current?.schoolId&&user?.email&&user.emailVerified===false);
   for(const control of verification.querySelectorAll("button"))control.disabled=busy||verification.hidden;
@@ -192,6 +198,58 @@ async function verifyAccountEmail(action){
 }
 el("studentSendVerification").addEventListener("click",()=>void verifyAccountEmail("send"));
 el("studentCheckVerification").addEventListener("click",()=>void verifyAccountEmail("check"));
+// All credential operations affect only the currently verified Firebase UID.
+function credentialContext(){
+  const user=auth.currentUser,uid=user?.uid,email=user?.email,personId=profile?.personId;
+  if(!uid||!email||profileUid!==uid||!personId)throw Error("Account unavailable");
+  const lease=picker.scope.lease();
+  const check=()=>{
+    picker.scope.assertLease(lease);
+    if(auth.currentUser?.uid!==uid||auth.currentUser?.email!==email||profileUid!==uid||profile?.personId!==personId)throw Error("Account changed");
+  };
+  return {user,uid,email,personId,lease,check};
+}
+async function manageLinkedPassword(action,event){
+  event?.preventDefault();
+  if(busy||el("studentPasswordManagement").hidden)return;
+  const status=el("studentPasswordStatus"),password=el("studentChangePassword").value,confirmation=el("studentChangeConfirm").value,current=el("studentCurrentPassword").value;
+  el("studentChangePassword").value="";el("studentChangeConfirm").value="";el("studentCurrentPassword").value="";
+  if(action==="change"&&(password!==confirmation||password.length<12||password.length>128)){status.textContent="Use matching passwords of 12–128 characters.";return;}
+  let ctx;try{ctx=credentialContext();}catch{return;}
+  const {user,uid,email,personId,lease,check}=ctx;
+  if(!user.emailVerified||!user.providerData.some(row=>row.providerId==="password"))return;
+  setBusy(true);
+  try{
+    check();
+    if(action==="reset"){
+      await sendPasswordResetEmail(auth,email);check();
+      status.textContent="Password reset requested for your signed-in email. Check your inbox and spam folder. Your account and school records are unchanged.";
+      return;
+    }
+    status.textContent="Confirm your existing account to change the password…";
+    const ids=user.providerData.map(row=>row.providerId);
+    const provider=ids.includes("google.com")?new GoogleAuthProvider():ids.includes("github.com")?new GithubAuthProvider():null;
+    const proof=provider?await reauthenticateWithPopup(user,provider):await reauthenticateWithCredential(user,EmailAuthProvider.credential(email,current));
+    check();
+    if(proof.user.uid!==uid||!user.emailVerified)throw Error("Account changed");
+    const fresh=await call("my_profile");check();
+    if(fresh.personId!==personId||fresh.schoolId!==lease.schoolId)throw Error("School identity changed");
+    await updatePassword(user,password);check();
+    await reload(user);await getIdToken(user,true);check();
+    status.textContent=user.emailVerified?"Password changed. Existing sign-in methods and school records are preserved.":"Password update returned, but email verification is pending. Verify your email before signing in.";
+  }catch(error){
+    if(auth.currentUser?.uid===uid&&profileUid===uid)status.textContent=error.code==="auth/too-many-requests"?"Too many requests. Try again later.":action==="reset"?"Password recovery could not finish. Try again later.":"Password change could not be confirmed. Use password reset if needed; do not repeatedly retry.";
+  }finally{renderAccount();setBusy(false);}
+}
+el("studentPasswordManagement").addEventListener("submit",event=>void manageLinkedPassword("change",event));
+el("studentResetLinkedPassword").addEventListener("click",()=>void manageLinkedPassword("reset"));
+el("studentRefreshAccount").addEventListener("click",async()=>{
+  if(busy)return;let ctx;try{ctx=credentialContext();}catch{return;}
+  setBusy(true);
+  try{await reload(ctx.user);ctx.check();await getIdToken(ctx.user,true);ctx.check();el("studentPasswordStatus").textContent="Sign-in methods refreshed.";}
+  catch{if(auth.currentUser?.uid===ctx.uid)el("studentPasswordStatus").textContent="Account status could not be refreshed.";}
+  finally{renderAccount();setBusy(false);}
+});
 el("studentPasswordSetup").addEventListener("submit",async event=>{
   event.preventDefault();if(busy||el("studentPasswordSetup").hidden)return;
   const user=auth.currentUser,uid=user?.uid,email=user?.email,providers=(user?.providerData||[]).map(item=>item.providerId);
