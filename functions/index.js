@@ -292,7 +292,9 @@ exports.platformAccountDiagnostics=onCall(callOptions,safeCallable(platformAccou
 const {createPlatformOperationsService}=require("./platform-operations.js");
 const {createCloudMetricsReader}=require("./platform-cloud-metrics.js");
 const cloudMetrics=createCloudMetricsReader({enabled:process.env.ADMINERVA_CLOUD_METRICS_ENABLED==="true",projectId:process.env.GCLOUD_PROJECT||process.env.GOOGLE_CLOUD_PROJECT||"",getToken:async()=>(await getApp().options.credential.getAccessToken()).access_token});
-exports.platformOperations=onCall(callOptions,safeCallable(createPlatformOperationsService({db,auth:getAuth(),diagnostics:platformAccountDiagnostics,FieldValue,cloudMetrics})));
+const {createBillingReader}=require("./platform-billing-metrics.js");
+const billingMetrics=createBillingReader({enabled:process.env.ADMINERVA_BILLING_METRICS_ENABLED==="true",projectId:process.env.GCLOUD_PROJECT||process.env.GOOGLE_CLOUD_PROJECT||"",view:process.env.ADMINERVA_BILLING_VIEW||"",location:process.env.ADMINERVA_BILLING_LOCATION||"",getToken:async()=>(await getApp().options.credential.getAccessToken()).access_token});
+exports.platformOperations=onCall(callOptions,safeCallable(createPlatformOperationsService({db,auth:getAuth(),diagnostics:platformAccountDiagnostics,FieldValue,cloudMetrics,billingMetrics})));
 const {createPlatformAgency}=require("./platform-agency.js");
 exports.platformAgency=onCall(callOptions,safeCallable(createPlatformAgency({db,FieldValue})));
 const {createRuntimeLab}=require("./platform-runtime-lab.js");
