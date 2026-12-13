@@ -50,4 +50,5 @@ async function load(){
  finally{if(turn===epoch){busy=false;buttons();}}
 }
 $("pg-form").onsubmit=e=>{e.preventDefault();void load();};for(const id of ["pg-search","pg-filter"])$(id).addEventListener(id==="pg-search"?"input":"change",()=>{page=0;render();});$("pg-prev").onclick=()=>{page--;render();};$("pg-next").onclick=()=>{page++;render();};
+for(const id of ["pg-target","pg-school"])$(id).addEventListener("input",()=>{if(inspect&&!busy&&loaded){clear();buttons();status("Account or school changed. Load a fresh review.");}});
 onAuthStateChanged(auth,user=>{epoch++;owner=user?.emailVerified?user.uid:"";busy=false;clear();$("pg-reason").value="";$("pg-target").value="";$("pg-school").value="";$("pg-tools").hidden=!owner;buttons();status(owner?"Select Load records to request an audited platform review.":"Sign in with a verified Platform Administrator account.");});
