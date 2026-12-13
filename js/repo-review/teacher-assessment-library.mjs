@@ -16,14 +16,14 @@ const requestedFilter=new URL(location.href).searchParams.get("view");
 let requestedDeployment=new URL(location.href).searchParams.get("task")||"";
 let items=[],archivedItems=[],archivedNextCursor=null,archivedLoading=false,archivedEpoch=0,deployments=[],legacyDeploymentHistory=[],legacyDeploymentWarning="",filter=["mine","shared","school","deployed","archived"].includes(requestedFilter)?requestedFilter:"mine",editing=null,sharing=null,deploying=null,
   lifecycleTask=null,lifecycleAction=null,blueprintLifecycle=null,deploymentSettingsTask=null,pendingWrite=false,personalizing=null,personalizationState=null,shareEpoch=0,deployEpoch=0,deployReady=false,recipientsReady=false,finalSaveRefreshTimer=null;
-let choiceContentReady=false,choiceLearningSupportReady=false,identificationDraftReady=false,aiEditorEpoch=0;
+let choiceContentReady=false,choiceLearningSupportReady=false,identificationDraftReady=false,aiEditorEpoch=0,editorCreateKey=null;
 const say=message=>status.textContent=message;
 function editorStatus(message=""){const target=el("tl-editor-status");target.textContent=message;target.hidden=!message;}
 
 const picker=createTenantSchoolPicker({
   host:el("tl-school-switcher"),status,
   onBeforeChange:async()=>{
-    if(pendingWrite)throw new Error("Finish saving this assessment before switching schools.");
+    if(pendingWrite||editorDialog?.open)throw new Error("Save or close the assessment editor before switching schools.");
     clearAuthoringAI();choiceContentReady=false;choiceLearningSupportReady=false;identificationDraftReady=false;form.elements.defaultSubmissionSource.querySelector('option[value="identification"]').disabled=true;++shareEpoch;++deployEpoch;deployReady=false;recipientsReady=false;items=[];archivedItems=[];archivedNextCursor=null;archivedEpoch++;archivedLoading=false;deployments=[];legacyDeploymentHistory=[];legacyDeploymentWarning="";editing=null;sharing=null;deploying=null;
     if(finalSaveRefreshTimer){clearTimeout(finalSaveRefreshTimer);finalSaveRefreshTimer=null;}
     deployOfferings=[];deploymentOfferingNames.clear();deploySelectedOfferings.clear();deploySucceededOfferings.clear();deployRequestKeys.clear();
@@ -1428,7 +1428,7 @@ function edit(item){
   form.elements.title.focus();
 }
 function resetEditor({close=true}={}){
-  clearAuthoringAI();editing=null;editorStatus();form.reset();loadChoiceQuestions();loadIdentificationQuestions();
+  clearAuthoringAI();editorCreateKey=null;editing=null;editorStatus();form.reset();loadChoiceQuestions();loadIdentificationQuestions();
   if(form.elements.studioProjectProfile)form.elements.studioProjectProfile.value="auto";
   toggleStudioProjectProfile();togglePersonalizationFields();
   form.querySelector("h2").textContent="New private blueprint";
@@ -1572,13 +1572,13 @@ form.addEventListener("submit",event=>{
   };
   const action=editing?"update":"create",details=editing?{
     resourceId:editing.id,expectedRevision:editing.contentRevision,blueprint
-  }:{blueprint};
+  }:{blueprint,requestKey:editorCreateKey??=crypto.randomUUID()};
   editorStatus("Saving your assessment…");
   const controls=[...form.querySelectorAll("button,input,textarea,select")].filter(control=>!control.disabled);
   controls.forEach(control=>control.disabled=true);
   void write(action,details,action==="create"?"Private assessment created.":"Assessment draft updated.")
     .then(()=>{controls.forEach(control=>control.disabled=false);resetEditor();})
-    .catch(error=>{controls.forEach(control=>control.disabled=false);editorStatus(error?.message||"Assessment not saved. Retry.");});
+    .catch(error=>{controls.forEach(control=>control.disabled=false);editorStatus((error?.message||"Assessment save could not be confirmed.")+(action==="create"?" Retry the same draft to recover the save without creating a duplicate. If the content changed, refresh your library first.":" Reload and compare the saved revision if the outcome is uncertain."));});
 });
 async function share(item){
   const turn=++shareEpoch;sharing=item;recipientsReady=false;el("tl-share-title").textContent=item.title;
