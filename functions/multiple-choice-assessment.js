@@ -364,7 +364,8 @@ function previewIdentificationAcceptance(questions,key,rubric,responses,selectio
   const index=summary.items.findIndex(item=>item.questionId===selection.questionId);
   const group=index<0?null:summary.items[index].unmatched.find(item=>item.value===selection.value);
   const identity=JSON.stringify([selection.questionId,selection.value]);
-  if(!group||seen.has(identity))fail("An unmatched answer selection changed or is duplicated.");
+  if(seen.has(identity))fail("An unmatched answer selection is duplicated.");
+  if(!group)throw new TenantAccessError("failed-precondition","An unmatched answer selection changed. Refresh the response review.");
   seen.add(identity);
   nextKey[index].acceptedAnswers.push(group.variants[0].text);
  }
