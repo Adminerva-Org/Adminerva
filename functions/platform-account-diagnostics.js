@@ -537,6 +537,12 @@ function createPlatformAccountDiagnostics({db,FieldValue,Timestamp,now=Date.now}
     const durations=[],bucketDurations=bins.map(()=>[]),releases=new Map();
     const activity={controlClicks:0,navigation:0,userActions:0,sessionEvents:0,networkOffline:0,networkOnline:0};
     const moduleActivity=new Map(),recentBrowserAccounts=new Set();
+    const windows=[.25,1,24,168,720].filter(hours=>hours<=windowHours).map(hours=>({hours,accounts:new Set()}));
+    const bucketAccounts=bins.map(()=>new Set());
+    const distributions={devices:new Map(),browsers:new Map(),os:new Map()};
+    const authentication={sessionObserved:0,sessionStarted:0,signedIn:0,signedOut:0,sessionEnded:0,authWarnings:0,authFailures:0};
+    const count=(map,key)=>map.set(key,(map.get(key)||0)+1);
+    const category=(value,allow)=>allow.includes(value)?value:"unknown";
     let latestClientAt=0,latestServerAt=0,unknownReleaseEvents=0;
     const summary={normal:0,warning:0,failure:0,
       serverConfirmed:0,clientObserved:0};
@@ -552,6 +558,14 @@ function createPlatformAccountDiagnostics({db,FieldValue,Timestamp,now=Date.now}
       summary[level]++;summary[provenance]++;
       if(provenance==="clientObserved"){
         if(at>=sampledAt-15*60000&&at<=sampledAt)recentBrowserAccounts.add(row.ownerUid);
+        if(at<=sampledAt){
+          for(const w of windows)if(at>=sampledAt-w.hours*3600000)w.accounts.add(row.ownerUid);
+        }
+        count(distributions.devices,category(row.deviceClass,DEVICE_CLASSES));
+        count(distributions.browsers,category(row.browserFamily,BROWSERS));
+        count(distributions.os,category(row.osFamily,OPERATING_SYSTEMS));
+        const sessionKey={auth_session_observed:"sessionObserved",session_started:"sessionStarted",signed_in:"signedIn",signed_out:"signedOut",session_ended:"sessionEnded"}[row.action];
+        if(sessionKey)authentication[sessionKey]++;
         if(row.action==="control_clicked")activity.controlClicks++;
         if(row.kind==="navigation")activity.navigation++;
         if(row.kind==="action")activity.userActions++;
@@ -562,6 +576,9 @@ function createPlatformAccountDiagnostics({db,FieldValue,Timestamp,now=Date.now}
       }
       const index=Math.max(0,Math.min(binCount-1,Math.floor((at-periodStart)/bucketMs)));
       bins[index][level]++;bins[index][provenance]++;
+      if(provenance==="clientObserved"&&at<=sampledAt)bucketAccounts[index].add(row.ownerUid);
+      if(row.module==="auth"&&level==="warning")authentication.authWarnings++;
+      if(row.module==="auth"&&level==="failure")authentication.authFailures++;
       if(provenance==="serverConfirmed"&&Number.isInteger(row.durationMs)&&
         row.durationMs>=0){durations.push(row.durationMs);bucketDurations[index].push(row.durationMs);}
       if(provenance==="serverConfirmed"){
@@ -602,7 +619,7 @@ function createPlatformAccountDiagnostics({db,FieldValue,Timestamp,now=Date.now}
       environment.events++;environment.accounts.add(row.ownerUid);
     }
     for(const [index,values] of bucketDurations.entries()){
-      values.sort((a,b)=>a-b);bins[index].backendDurationSample=values.length;
+      values.sort((a,b)=>a-b);bins[index].backendDurationSample=values.length;bins[index].observedBrowserAccounts=bucketAccounts[index].size;
       bins[index].backendDurationP95Ms=values.length?values[Math.ceil(values.length*.95)-1]:null;
     }
     durations.sort((a,b)=>a-b);
@@ -625,7 +642,7 @@ function createPlatformAccountDiagnostics({db,FieldValue,Timestamp,now=Date.now}
       sampleCap:TREND_SAMPLE_LIMIT,truncated,eventsSampled:events.length,
       observedAccounts:affected.size,oldestSampleAt:oldestAt,newestSampleAt:newestAt,
       windowStartAt:periodStart,windowEndAt:sampledAt,
-      summary,series:bins,activity:{...activity,recentBrowserAccounts15m:recentBrowserAccounts.size,recentBrowserWindowCapped:truncated&&oldestAt>sampledAt-15*60000,modules:[...moduleActivity].map(([module,events])=>({module,events})).sort((a,b)=>b.events-a.events||a.module.localeCompare(b.module))},quotaCoverage,latestClientAt,latestServerAt,unknownReleaseEvents,
+      summary,series:bins,activity:{...activity,authentication,distributions:Object.fromEntries(Object.entries(distributions).map(([key,map])=>[key,[...map].map(([label,events])=>({label,events})).sort((a,b)=>b.events-a.events||a.label.localeCompare(b.label))])),observedAccountWindows:windows.map(w=>({hours:w.hours,accounts:w.accounts.size,capped:truncated&&oldestAt>sampledAt-w.hours*3600000})),recentBrowserAccounts15m:recentBrowserAccounts.size,recentBrowserWindowCapped:truncated&&oldestAt>sampledAt-15*60000,modules:[...moduleActivity].map(([module,events])=>({module,events})).sort((a,b)=>b.events-a.events||a.module.localeCompare(b.module))},quotaCoverage,latestClientAt,latestServerAt,unknownReleaseEvents,
       releasesObserved:releases.size,clientReleases:[...releases.values()].sort((a,b)=>b.events-a.events).slice(0,8).map(({accounts,...row})=>({...row,observedAccounts:accounts.size})),
       backendDurationP50Ms:pct(.5),backendDurationP95Ms:pct(.95),
       backendDurationSample:durations.length,
