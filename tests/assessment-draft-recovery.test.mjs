@@ -112,3 +112,21 @@ test("identification recovery preserves typed answers without exposing answer ke
  assert.match(student,/expectedDraftRevision:session\.revision/);
  assert.match(student,/data-identification-answer/);
 });
+
+test("delayed response saves cannot acquire another school or login scope",async()=>{
+ const source=readFileSync("js/student/v4-assessments.mjs","utf8");
+ const start=source.indexOf("  async function scopedDraft("),end=source.indexOf("  function setDraftInputsEnabled",start);
+ assert.ok(start>=0&&end>start);
+ const auth={currentUser:{uid:"student"}},lease={schoolId:"school-a"},scope={current:{schoolId:"school-a"},assertLease(value){if(value!==lease)throw Error("Stale lease");}};
+ const calls=[],api=async input=>{calls.push(input);return {data:{revision:1}};};
+ const scoped=new Function("picker","auth","generalSubmissionsApi",source.slice(start,end)+";return scopedDraft;")({scope},auth,api);
+ const session={context:{uid:"student",schoolId:"school-a",taskId:"task-a"},lease};
+ assert.deepEqual(await scoped(session,"save_draft",{schoolId:"other",taskId:"other",answers:[]}),{revision:1});
+ assert.equal(calls[0].schoolId,"school-a");assert.equal(calls[0].taskId,"task-a");
+ scope.current.schoolId="school-b";await assert.rejects(scoped(session,"save_draft"),/school or login changed/);
+ scope.current.schoolId="school-a";auth.currentUser.uid="other";await assert.rejects(scoped(session,"submit"),/school or login changed/);
+ auth.currentUser.uid="student";await assert.rejects(scoped({...session,lease:{}},"save_draft"),/Stale lease/);
+ assert.equal(calls.length,1);
+ assert.equal((source.match(/session\.memoryDraft\|\|readDeviceAssessmentDraft\(deviceDraftStorage,session\.context\)/g)||[]).length,3);
+ assert.match(source,/Submission confirmed; assignment refresh failed/);
+});
