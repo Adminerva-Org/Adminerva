@@ -91,3 +91,37 @@ main[data-home-stable][data-home-experience="admin"]>section{margin-block-start:
 #student-regular-home [aria-label="More actions"] a{display:inline-flex;align-items:center;min-height:44px;margin-top:.15rem}
 #student-regular-home .av-action-card[aria-labelledby="gettingStartedHeading"]{margin-top:.75rem;padding:.75rem}
 #student-regular-home .av-action-card[aria-labelledby="gettingStartedHeading"]>div:last-child{margin-top:.2rem;gap:.75rem}
+
+/* Shared phone Home: compact cards and elevated workspace dock. Desktop and
+   high-stakes editor/exam screens retain their existing navigation. */
+.av-phone-dock{display:none}
+@media(max-width:767px){
+  main[data-home-stable]:is([data-home-experience="student"],[data-home-experience="teacher"]){padding:.7rem .8rem calc(7rem + env(safe-area-inset-bottom,0px));}
+  main[data-home-stable]:is([data-home-experience="student"],[data-home-experience="teacher"]) .av-home-hero{border:0;border-radius:20px;background:linear-gradient(145deg,var(--av-navy,#14243b),#2755c8);color:#fff;padding:1rem;box-shadow:0 8px 20px #14243b1c;}
+  main[data-home-stable]:is([data-home-experience="student"],[data-home-experience="teacher"]) .av-home-hero :is(h1,p,.av-eyebrow){color:#fff!important}
+  main[data-home-stable]:is([data-home-experience="student"],[data-home-experience="teacher"]) .av-home-hero h1{font-size:1.45rem!important;line-height:1.15}
+  main[data-home-stable]:is([data-home-experience="student"],[data-home-experience="teacher"]) .av-home-hero :is(.av-secondary-link,.av-experience-launch){background:#fff;color:#14243b;border:1px solid #dbe4ef}
+  main[data-home-stable] .av-home-hero .av-button-row{gap:.35rem}
+  main[data-home-stable] .av-home-hero .av-button-row kbd{display:none}
+  #student-regular-home .avx-world-destination-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:.5rem}
+  #student-regular-home .avx-world-destination-grid>a.av-home-task{display:flex;flex-direction:column;align-items:flex-start;justify-content:flex-start;gap:.3rem;padding:.7rem;min-height:118px;border-radius:15px;background:var(--av-surface,#fff);border:1px solid var(--av-border,#dce4f0)}
+  #student-regular-home .av-home-tool-art{width:36px;height:36px;align-self:flex-start;flex:none;border-radius:10px;background:#eaf2ff;padding:4px}
+  #student-regular-home .avx-world-destination-grid h3{font-size:.9rem;line-height:1.2;overflow-wrap:anywhere}
+  #student-regular-home .avx-world-destination-grid p{font-size:.74rem;line-height:1.3}
+  #student-regular-home .avx-world-destination-grid>a>span:last-child{font-size:.72rem;margin-top:auto}
+  main[data-home-experience="teacher"][data-home-stable] .avx-teaching-workflow .av-setup-steps{grid-template-columns:repeat(2,minmax(0,1fr));gap:.5rem}
+  main[data-home-stable]:is([data-home-experience="student"],[data-home-experience="teacher"]) .av-home-pulse:not([hidden]){border-radius:18px;background:linear-gradient(150deg,#14243b,#223d73);border:0;color:#fff;padding:.8rem;}
+  main[data-home-stable] .av-home-pulse :is(h2,.av-pulse-head p,.av-pulse-status){color:#fff}
+  main[data-home-stable] .av-home-pulse .av-pulse-head button{background:#fff;color:#14243b;min-height:44px}
+  main[data-home-stable] .av-home-pulse .av-pulse-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.45rem}
+  main[data-home-stable] .av-home-pulse .av-pulse-metric{min-width:0;background:#fff;color:#14243b;border-radius:12px;padding:.65rem}
+  main[data-home-stable] .av-home-pulse .av-pulse-metric strong{color:#2755c8;font-size:clamp(1.25rem,5vw,1.8rem);overflow-wrap:anywhere}
+  #adminerva-nav .av-phone-dock{box-sizing:border-box;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));align-items:end;gap:0;position:fixed;z-index:100;bottom:calc(.6rem + env(safe-area-inset-bottom,0px));left:50%;transform:translateX(-50%);width:min(calc(100vw - 1rem),430px);padding:.32rem .18rem;border:1px solid #dce4f0;border-radius:28px;background:#fff;box-shadow:0 8px 30px #14243b36;color:#14243b;}
+  #adminerva-nav .av-phone-dock button{display:flex;align-items:center;justify-content:center;flex-direction:column;gap:.15rem;min-width:0;min-height:48px;border:0;background:none;color:#14243b;padding:.15rem;font-size:clamp(.57rem,2.5vw,.72rem);font-weight:700;line-height:1.1;}
+  #adminerva-nav .av-phone-dock button svg{width:22px;height:22px;flex:none;}
+  #adminerva-nav .av-phone-dock button[aria-current="page"]{color:#2755c8;}
+  #adminerva-nav .av-phone-dock button.av-phone-dock-center{margin-top:-1.1rem;min-height:65px;background:linear-gradient(145deg,#2755c8,#16758a);color:#fff;border:3px solid #fff;border-radius:23px;box-shadow:0 3px 10px #14243b30;}
+  #adminerva-nav .av-phone-dock button:focus-visible{outline:3px solid #16758a;outline-offset:2px}
+  body:has(dialog[open]) #adminerva-nav .av-phone-dock,body:has(#research-invitation:not([hidden])) #adminerva-nav .av-phone-dock{display:none}
+  @media(max-height:440px){#adminerva-nav .av-phone-dock{display:none}}
+}
