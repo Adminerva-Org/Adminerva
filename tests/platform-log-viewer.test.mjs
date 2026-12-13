@@ -242,3 +242,40 @@ test("legacy monitoring matches current server preferences to sampled event owne
  assert.match(admin,/record\.id===record\.data\(\)\.ownerUid/);
  assert.doesNotMatch(admin,/collection\(db, "activity_preferences"\), limit\(500\)/);
 });
+
+test("platform administration uses the shared workspace navigation and task-first operations",()=>{
+  for(const file of ["owner-schools.html","system-users.html","platform-logs.html","admin-analytics.html","platform-operations.html"]){
+    const html=read(file);
+    assert.match(html,/id="adminerva-nav"/);
+    assert.doesNotMatch(html,/src="js\/core\/platform-admin-workflow\.mjs/);
+  }
+  const ops=read("platform-operations.html");
+  assert.ok(ops.indexOf('id="opc-incidents"')<ops.indexOf('id="opc-patterns"'));
+  assert.match(ops,/<details class="opc-panel opc-disclosure"><summary>Service health/);
+  assert.match(ops,/id="opc-health-summary"/);
+  const maintenance=read("admin-analytics.html");
+  assert.ok(maintenance.indexOf('id="operations"')<maintenance.indexOf('id="pilot-research"'));
+  assert.match(maintenance,/<details id="pilot-research"/);
+  assert.match(read("js/analytics/platform-pilot-research.mjs"),/panel\.open=true/);
+  const users=read("js/core/platform-users.mjs");
+  assert.match(users,/pu-account-row/);
+  assert.match(users,/pu-detail-meta/);
+});
+
+test("operations attention distinguishes actual signals from missing or bounded coverage",async()=>{
+ const {operationsAttention}=await import("../js/core/platform-operations-attention.mjs");
+ const sources=Object.fromEntries(["incidents","health","impact","jobs"].map(key=>[key,"available"]));
+ const base={sources,incidents:[],incidentsTruncated:false,impact:{eventsSampled:20,severityCounts:{failure:0,warning:0}},health:{services:[{state:"healthy"}]},jobs:[{status:"success"}]};
+ assert.equal(operationsAttention(base).headline,"No flagged issues in loaded evidence");
+ const unknown=operationsAttention({});
+ assert.equal(unknown.headline,"Status incomplete");
+ assert.equal(unknown.rows[0].kind,"unknown");
+ const partial=operationsAttention({...base,incidentsTruncated:true,impact:{...base.impact,truncated:true}});
+ assert.equal(partial.headline,"Status incomplete");
+ assert.match(partial.gaps.join(" "),/incident list capped/);
+ const active=operationsAttention({...base,incidents:[{status:"open",severity:"critical"},{status:"resolved",severity:"high"}],health:{services:[{state:"degraded"}]},impact:{eventsSampled:30,severityCounts:{failure:7}},jobs:[{status:"failed"}]});
+ assert.equal(active.headline,"Recorded issues need attention");
+ assert.deepEqual(active.rows.map(row=>row.target),["opc-incidents","opc-health","opc-patterns","opc-jobs"]);
+ assert.match(active.rows[2].detail,/not an outage verdict/);
+ assert.ok(operationsAttention({...base,health:null,jobs:[{status:"not_observed"}]}).gaps.length>=2);
+});
