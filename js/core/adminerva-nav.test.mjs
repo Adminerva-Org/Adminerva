@@ -31,12 +31,13 @@ class Element {
   querySelectorAll(query) {
     const matches = item => query === 'details' ? item.tagName === 'details'
       : query === 'details[open]' ? item.tagName === 'details' && item.open
-      : query === 'a' ? item.tagName === 'a' : false;
+      : query === 'a' ? item.tagName === 'a' : query === '#signOutBtn' ? item.id === 'signOutBtn' : false;
     return this.children.flatMap(child => [...(matches(child) ? [child] : []), ...child.querySelectorAll(query)]);
   }
   querySelector(query) { return query === 'summary' ? this.children.find(child => child.tagName === 'summary') : this.querySelectorAll(query)[0]; }
   closest(query) {
     if (query === '#signOutBtn' && this.id === 'signOutBtn') return this;
+    if (query === 'a[data-native-account-switch]' && this.tagName === 'a' && this.dataset.nativeAccountSwitch !== undefined) return this;
     if (query === 'details[open]' && this.tagName === 'details' && this.open) return this;
     return this.parentNode?.closest(query) || null;
   }
@@ -63,16 +64,25 @@ function mount(module = 'educator', page = 'dashboard', role = 'teacher', storag
   const routeByPage={xml:'student-xml-lab.html',practice:'student-practice.html',ide:'student-playground.html',
     'studio-submissions':'studio-submissions.html',home:role==='student'?'student-home.html':'teacher-home.html',dashboard:module==='student'?'student-home.html':'teacher-home.html'};
   const pathname='/'+(routeByPage[page]||page+'.html');
-  const window = { location: { href: 'https://adminerva.example'+pathname, pathname, search:integrations.search||'', hash:integrations.hash||'' }, addEventListener(){} };
+  const window = {
+    location: { href: 'https://adminerva.example'+pathname, pathname, search:integrations.search||'', hash:integrations.hash||'' },
+    addEventListener(){},
+    dispatchEvent: event => !event.defaultPrevented
+  };
+  class CustomEvent {
+    constructor(type,options={}){this.type=type;this.cancelable=Boolean(options.cancelable);this.defaultPrevented=false;}
+    preventDefault(){if(this.cancelable)this.defaultPrevented=true;}
+  }
   const localStorage = { getItem: () => { if (storageThrows) throw new Error('Unavailable'); return role; } };
   const fixtureImport=()=>Promise.resolve({
     mountInformationMenu(){},mountNotificationCenter(){},mountAccountContextSwitcher(){},
     mountSiteUpdates(){},startPushSync(){},clearConnectionPreferences(){},
-    departPushAccount:async()=>{},getAuth:()=>({}),signOut:async()=>{}
+    departPushAccount:async()=>{},getAuth:()=>({}),signOut:async()=>{},
+    switchDesktopAccount:integrations.switchDesktopAccount||(()=>{throw Error("Unexpected direct switch");})
   });
   vm.runInNewContext(forFixture(integrations.source || source), {
     document,window,location:window.location,localStorage,fixtureImport,
-    URLSearchParams,console:{warn(){}},...integrations
+    URLSearchParams,CustomEvent,console:{warn(){}},...integrations
   });
   documentEvents.DOMContentLoaded[0]();
   const clickOutside = () => { for (const callback of documentEvents.click) callback({ target: new Element(), preventDefault() {} }); };
@@ -418,7 +428,7 @@ test('navigation sign-out clears cached connection credentials before Firebase s
     connectionModule: { clearConnectionPreferences: () => calls.push('clear') }
   });
   const button = new Element('button'); button.id = 'signOutBtn'; view.root.append(button);
-  await Promise.all(view.root.dispatch('click', { target: button, preventDefault() {} }));
+  await Promise.all(view.root.dispatch('click', { target: button, preventDefault() {}, stopPropagation() {} }));
   assert.deepEqual(calls, ['clear', 'signout']);
   assert.equal(view.window.location.href, 'login.html');
 });
@@ -448,4 +458,41 @@ test('workspace search shares the heading row and stacks on narrow screens',()=>
   assert.equal((root.innerHTML.match(/id="av-workspace-filter"/g)||[]).length,1);
   assert.match(source,/\.av-workspace-menu-head\{display:grid;grid-template-columns:minmax\(0,1fr\) minmax\(0,22rem\);align-items:center/);
   assert.match(source,/@media\(max-width:639px\)\{\s*#adminerva-nav \.av-workspace-menu-head\{grid-template-columns:minmax\(0,1fr\)/);
+});
+
+
+test('native account switch honors the Studio save guard and closes the current host before switching',async()=>{
+  for(const kind of ['desktop','android','ios']){
+    const calls=[];
+    const view=mount('student','ide','student',false);
+    const button=new Element('button');button.id='signOutBtn';view.root.append(button);
+    const link=new Element('a');link.dataset.nativeAccountSwitch='';view.root.append(link);
+    view.window.adminervaClient={kind,protocol:1,reportSignedOut:async()=>{calls.push('host-closed');return true;}};
+    view.window.location.replace=url=>calls.push(url);
+    view.window.dispatchEvent=event=>{assert.equal(event.type,'adminerva:before-signout');return false;};
+    let prevented=0;
+    const click=()=>Promise.all(view.root.dispatch('click',{target:link,preventDefault(){prevented++;},stopPropagation(){}}));
+    await click();assert.equal(prevented,1);assert.deepEqual(calls,[]);assert.match(button.textContent,/Cloud save pending/);
+    view.window.dispatchEvent=()=>true;
+    await click();assert.equal(prevented,2);assert.equal(calls[0],'host-closed');
+    if(kind==='desktop')assert.equal(calls[1],'guest-home.html');
+    else assert.equal(calls.length,1);
+  }
+  const browser=mount('student','ide','student');const link=new Element('a');link.dataset.nativeAccountSwitch='';
+  browser.root.append(link);let prevented=false;
+  await Promise.all(browser.root.dispatch('click',{target:link,preventDefault(){prevented=true;},stopPropagation(){}}));
+  assert.equal(prevented,false,'browser account switching keeps the canonical route');
+});
+
+
+test('current desktop uses one direct switch after save guard without guest navigation',async()=>{
+ const calls=[];
+ const view=mount('student','ide','student',false,{switchDesktopAccount:async(_auth,signOut)=>{assert.equal(typeof signOut,'function');calls.push('direct-switch');}});
+ const button=new Element('button');button.id='signOutBtn';view.root.append(button);
+ const link=new Element('a');link.dataset.nativeAccountSwitch='';view.root.append(link);
+ view.window.adminervaClient={kind:'desktop',protocol:1,getSessionAccount:async()=>'uid',reportSignedOut:async()=>{calls.push('duplicate-close');return true;}};
+ view.window.location.replace=url=>calls.push(url);
+ view.window.dispatchEvent=()=>true;
+ await Promise.all(view.root.dispatch('click',{target:link,preventDefault(){},stopPropagation(){}}));
+ assert.deepEqual(calls,['direct-switch']);
 });

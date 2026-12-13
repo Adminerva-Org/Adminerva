@@ -1,4 +1,5 @@
 "use strict";
+const {informationTarget,sameInformationScope}=require("./school-display-channel-types.js");
 
 // Canonical mode validates exact identifiers; the service must still verify
 // the school, year, section, active adviser and per-device or user authority.
@@ -33,11 +34,24 @@ function sameScope(record, scope) {
 }
 
 const CANONICAL_SCOPE_MODE = "canonical-advisories";
+// Shared fail-closed runtime gate. New code issuance is independent of existing leases.
+function queueRuntimeEnabled(env=process.env){return departmentRuntimeEnabled(env)&&env.ADMINERVA_TV_QUEUE_ENABLED==="true";}
+function departmentRuntimeEnabled(env = process.env) {
+  return env.ADMINERVA_CLASS_TV_ENABLED === "true" && env.ADMINERVA_TV_DEPARTMENT_INFORMATION_ENABLED === "true";
+}
+function lobbyRuntimeEnabled(env = process.env) {
+  return env.ADMINERVA_CLASS_TV_ENABLED === "true" && env.ADMINERVA_TV_LOBBY_ENABLED === "true";
+}
 const CLASSROOM_CHANNEL = Object.freeze({channelType:"classroom",displayMode:"operational_tv"});
 // Untyped legacy entries exist only in the current classroom code namespace.
 function isClassroomChannel(row) {
   return Boolean(row && ((!Object.hasOwn(row,"channelType") && !Object.hasOwn(row,"displayMode")) ||
     (row.channelType===CLASSROOM_CHANNEL.channelType && row.displayMode===CLASSROOM_CHANNEL.displayMode)));
+}
+
+function sameDisplayScope(record,scope){
+  if(informationTarget(scope))return sameInformationScope(record,scope);
+  return isClassroomChannel(record)&&isClassroomChannel(scope)&&sameScope(record,scope);
 }
 
 function requestedTvScope(input, mode) {
@@ -80,4 +94,4 @@ function displayProjection({scope, pilot, section, schedule = [], publications =
   return {label, validUntil, schedule: slots, items};
 }
 
-module.exports = {pilotScope, pilotScopes, sameScope, displayProjection, CANONICAL_SCOPE_MODE, requestedTvScope, CLASSROOM_CHANNEL, isClassroomChannel};
+module.exports = {pilotScope, pilotScopes, sameScope, displayProjection, CANONICAL_SCOPE_MODE, requestedTvScope, CLASSROOM_CHANNEL, isClassroomChannel, sameDisplayScope, lobbyRuntimeEnabled, departmentRuntimeEnabled, queueRuntimeEnabled};

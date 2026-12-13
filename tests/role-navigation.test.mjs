@@ -46,7 +46,7 @@ test("students get their own task and progress workspaces without staff tools",(
 test("administrative roles remain distinct from teaching",()=>{
  assert.ok(!nav("school-admin.html","","",{isSchoolAdmin:true}).workspaces.some(w=>w.id==="classroom"));
  assert.ok(nav("school-admin.html","","",{isSchoolAdmin:true,hasSchoolTeacher:true}).workspaces.some(w=>w.id==="classroom"));
- assert.deepEqual(nav("school-enrollment.html","","",{isRegistrar:true}).workspaces.map(w=>w.id),["home","registrar"]);
+ assert.deepEqual(nav("school-enrollment.html","","",{isRegistrar:true}).workspaces.map(w=>w.id),["home","registrar","communications"]);
  assert.equal(nav("owner-schools.html","","",{isPlatformOwner:true}).currentArea,"Platform Administration");
 });
 const load=(path,requireFn)=>{const module={exports:{}};new Function("require","module","exports",readFileSync(path,"utf8"))(requireFn,module,module.exports);return module.exports;};
@@ -365,7 +365,7 @@ test("workspace categories distinguish commerce, personnel and institutional ser
  for(const ctx of [teacher,student,{isRegistrar:true}]){
   assert.ok(!nav("teacher-home.html","","",ctx).workspaces.some(w=>["finance","hr","health-services","operations"].includes(w.id)));
  }
- for(const id of ["finance","hr","health-services","operations","communications","documents-compliance"]){
+ for(const id of ["finance","hr","health-services","operations","documents-compliance"]){
   assert.ok(admin.workspaces.find(w=>w.id===id).groups.every(g=>g.items.every(i=>i[3].future)));
  }
 });
@@ -417,4 +417,17 @@ test("normal verified navigation includes planned destinations without a preview
  assert.doesNotMatch(shell,/Preview planned navigation|Exit navigation preview|Adminerva_navigation_preview/);
  const guard=readFileSync("js/core/auth-guard-v4-pilot.js","utf8");
  assert.match(guard,/const isReservedNavigationPage=currentPath\.endsWith\("\/future-workspace\.html"\)/);
+});
+
+
+test("school announcements use the same workspace for verified school roles",()=>{
+ for(const role of [student,teacher,{isRegistrar:true},{isSchoolAdmin:true}]){
+  const ia=nav("school-announcements.html","","",role);assert.equal(ia.currentPage,"School Announcements");assert.equal(ia.workspaces.filter(w=>w.id==="communications").length,1);
+ }
+ assert.ok(!nav("student-home.html","","",{isStudent:true}).workspaces.some(w=>w.id==="communications"));
+ assert.ok(!nav("owner-schools.html","","",{isPlatformOwner:true}).workspaces.some(w=>w.id==="communications"));
+});
+test("platform announcements remain distinct from school publishing",()=>{
+ const system=nav("platform-announcements.html","","",{isPlatformOwner:true});assert.equal(system.currentPage,"Platform Announcements");assert.ok(system.workspaces.some(w=>w.id==="platform-communications"));assert.ok(!system.workspaces.some(w=>w.id==="communications"));
+ const staff=nav("platform-announcements.html","","",teacher);assert.equal(staff.currentPage,"Platform Announcements");assert.ok(!staff.workspaces.some(w=>w.id==="platform-communications"));
 });

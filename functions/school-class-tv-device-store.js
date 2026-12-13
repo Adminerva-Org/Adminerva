@@ -1,6 +1,6 @@
 "use strict";
 
-const {sameScope} = require("./school-class-tv-policy.js");
+const {sameDisplayScope} = require("./school-class-tv-policy.js");
 
 const DEVICE_ID = /^[A-Za-z0-9_-]{22}$/;
 const MAX_ACTIVE_DEVICES = 3;
@@ -21,7 +21,7 @@ function deviceRef(db, scope, deviceId) {
 
 function activeLeases(pool, scope, scopeId, pinEpoch, now) {
   if (!pool) return [];
-  if (!sameScope(pool, scope) || pool.scopeId !== scopeId || !Number.isSafeInteger(pool.pinEpoch) ||
+  if (!sameDisplayScope(pool, scope) || pool.scopeId !== scopeId || !Number.isSafeInteger(pool.pinEpoch) ||
       pool.pinEpoch < 1 || pool.pinEpoch > pinEpoch || !Array.isArray(pool.leases) ||
       pool.leases.length > MAX_ACTIVE_DEVICES || pool.leases.some(row =>
         !row || !validDeviceId(row.deviceId) || !Number.isSafeInteger(row.expiresAtMs) ||

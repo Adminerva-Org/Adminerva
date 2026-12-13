@@ -10,7 +10,7 @@ const assessmentsApi=httpsCallable(functions,"schoolAssessments");
 const el=id=>document.getElementById(id);
 const classTvApi=httpsCallable(functions,"schoolClassTv");
 const fallback={subjectId:"computer-programming",subject:"Computer Programming",classes:[],offeringIds:[],legacy:true};
-let picker=null,subjects=[fallback],selected=fallback,busy=false,epoch=0;
+let picker=null,subjects=[],busy=false,epoch=0;
 
 async function callTv(schoolId,action,details={}){
   const uid=auth.currentUser?.uid;
@@ -40,43 +40,15 @@ function node(tag,className,text){
   const item=document.createElement(tag);if(className)item.className=className;
   if(text!==undefined)item.textContent=String(text);return item;
 }
-function subjectKey(value){return String(value||"").trim().toLowerCase();}
-function programmingSubject(item){
-  const name=subjectKey(item?.subject);
-  return name.includes("computer programming")||name==="programming"||name.includes("programming");
-}
 function subjectPageFor(item){
   const params=new URLSearchParams();
   if(item?.subjectId)params.set("subjectId",item.subjectId);
   if(item?.subject)params.set("subject",item.subject);
   if(item?.offeringIds?.length===1)params.set("offeringId",item.offeringIds[0]);
   if(item?.legacy)params.set("legacy","1");
+  else if(picker?.scope.current?.schoolId)params.set("schoolId",picker.scope.current.schoolId);
   params.set("v","20261115-stream3");
   return "student-subject.html?"+params.toString();
-}
-function queryFor(item){
-  const params=new URLSearchParams();
-  if(item?.subjectId)params.set("subjectId",item.subjectId);
-  if(item?.subject)params.set("subject",item.subject);
-  if(item?.offeringIds?.length===1)params.set("offeringId",item.offeringIds[0]);
-  const text=params.toString();return text?"?"+text:"";
-}
-function remember(item){
-  try{sessionStorage.setItem("Adminerva_classroom_subject",JSON.stringify({subjectId:item.subjectId,subject:item.subject}));}catch{}
-}
-function preferredSubject(){
-  const params=new URLSearchParams(location.search);
-  const requested=params.get("subjectId")||"";
-  if(requested){
-    const match=subjects.find(item=>item.subjectId===requested);
-    if(match)return match;
-  }
-  try{
-    const stored=JSON.parse(sessionStorage.getItem("Adminerva_classroom_subject")||"null");
-    const match=stored&&subjects.find(item=>item.subjectId===stored.subjectId);
-    if(match)return match;
-  }catch{}
-  return subjects.find(programmingSubject)||subjects[0]||fallback;
 }
 function renderSubjects(){
   const host=el("classroomSubjects");host.replaceChildren();
@@ -86,12 +58,11 @@ function renderSubjects(){
     card.href=subjectPageFor(item);card.dataset.subjectId=item.subjectId;
     const top=node("div","flex justify-between items-start gap-3");
     top.append(node("strong","text-base",item.subject));
-    const selectedBadge=node("span","rounded-full bg-cyan-800 text-white text-[10px] font-extrabold px-2 py-1",
-      programmingSubject(item)?"DEFAULT":"SUBJECT");
-    top.append(selectedBadge);card.append(top);
-    const sections=[...new Set((item.classes||[]).map(row=>row.section).filter(Boolean))];
-    card.append(node("span","block text-xs text-slate-500 mt-2",
-      sections.length?sections.join(" · "):item.legacy?"Default programming classroom":"Active school enrollment"));
+    if(item.legacy)top.append(node("span","rounded-md border px-2 py-1 text-xs text-slate-600","Historical"));
+    card.append(top);
+    const row=item.classes?.[0];
+    const context=[row?.section,row?.term,row?.year].filter(Boolean).join(" · ");
+    card.append(node("span","block text-xs text-slate-500 mt-2",context||(item.legacy?"Historical classroom access":"Active school enrollment")));
     const count=item.assignmentCount;
     if(Number.isFinite(count))card.append(node("span","block text-xs font-bold text-indigo-700 mt-3",
       count+" current assignment"+(count===1?"":"s")));
@@ -99,23 +70,20 @@ function renderSubjects(){
     host.append(card);
   }
 }
+// One card per official offering, not per subject name. Two sections or
+// terms of the same subject retain distinct classroom streams and links.
 function groupSubjects(profile,tasks){
-  const map=new Map(),byOffering=new Map();
-  const countsAvailable=Array.isArray(tasks);
+  const byOffering=new Map(),countsAvailable=Array.isArray(tasks);
   for(const row of profile?.classes||[]){
-    const id=String(row.subjectId||subjectKey(row.subject)||"subject");
-    if(!map.has(id))map.set(id,{subjectId:id,subject:row.subject||"Subject",classes:[],offeringIds:[],legacy:false,assignmentCount:countsAvailable?0:null});
-    const item=map.get(id);item.classes.push(row);if(row.offeringId&&!item.offeringIds.includes(row.offeringId)){item.offeringIds.push(row.offeringId);byOffering.set(row.offeringId,item);}
+    if(!row?.offeringId||!row.subjectId||byOffering.has(row.offeringId))continue;
+    byOffering.set(row.offeringId,{subjectId:row.subjectId,subject:row.subject||"Subject",classes:[row],offeringIds:[row.offeringId],legacy:false,assignmentCount:countsAvailable?0:null});
   }
+  const seen=new Set();
   for(const task of tasks||[]){
     const item=byOffering.get(task.offeringId);
-    if(item)item.assignmentCount++;
+    if(item&&task.taskId&&!seen.has(task.taskId)){seen.add(task.taskId);item.assignmentCount++;}
   }
-  const rows=[...map.values()].sort((a,b)=>{
-    const ap=programmingSubject(a)?0:1,bp=programmingSubject(b)?0:1;
-    return ap-bp||a.subject.localeCompare(b.subject);
-  });
-  return rows;
+  return [...byOffering.values()].sort((a,b)=>a.subject.localeCompare(b.subject)||String(a.classes[0].section||"").localeCompare(String(b.classes[0].section||""))||String(a.classes[0].term||"").localeCompare(String(b.classes[0].term||""))||a.offeringIds[0].localeCompare(b.offeringIds[0]));
 }
 function say(message,error=false){
   el("classroomStatus").textContent=message;
@@ -123,7 +91,7 @@ function say(message,error=false){
 }
 async function scoped(api,action){
   const lease=picker.scope.lease();
-  const result=(await api({schoolId:lease.schoolId,action})).data;
+  const result=(await api({schoolId:lease.schoolId,action,...(action==="list_student"?{includeChoiceQuestions:false}:{})})).data;
   picker.scope.assertLease(lease);return result;
 }
 async function refresh(){
@@ -138,7 +106,7 @@ async function refresh(){
     if(sequence!==epoch)return;
     subjects=groupSubjects(profile,tasks?.assignments??null);
     renderSubjects();
-    const message=subjects.length===0?"No active school subjects found. Ask your adviser to check enrollment.":subjects.length===1?subjects[0].subject+" is your active classroom subject.":subjects.length+" active subjects are available. Computer Programming stays the default when it is enrolled.";
+    const message=subjects.length===0?"No active school subjects found. Ask your adviser to check enrollment.":subjects.length===1?subjects[0].subject+" is your active classroom.":subjects.length+" active classrooms are available.";
     say(message+(tasks?"":" Assignment counts are temporarily unavailable."),!tasks||!subjects.length);
   }catch(error){
     if(sequence!==epoch)return;
@@ -161,10 +129,15 @@ el("classroomRefresh").addEventListener("click",()=>void refresh());
 try{
   const state=await picker.load();
   if(!auth.currentUser)say("Sign in with your student account to load school subjects.",true);
-  else if(state?.state==="no_school")
-    say("Computer Programming is ready from your existing Adminerva class. School-scoped announcements will join automatically after verified school access is linked.");
-  else if(state?.state==="choose_school")
-    say("Choose your active school to load its subjects. Computer Programming remains available from your existing Adminerva class.");
+  else if(state?.state==="no_school"){
+    // Keep the confirmed no-school compatibility entry, never fabricate an
+    // official offering or show it after a failed school lookup.
+    const explicitSchool=new URLSearchParams(location.search).get("schoolId");
+    const nav=el("adminerva-nav");
+    const allow=!explicitSchool&&state.legacyCompatibilityAllowed!==false&&nav?.dataset.v4OnlyStudent!=="true"&&nav?.dataset.schoolStudent!=="true";
+    subjects=allow?[fallback]:[];renderSubjects();
+    say(allow?"Historical classroom access is available separately from verified school classrooms.":"No verified school enrollment. Ask your school administrator to check access.",!allow);
+  }else if(state?.state==="choose_school")say("Choose your active school to load its classrooms.");
 }catch(error){
-  say("Computer Programming is ready from your existing Adminerva class. Verified school subjects are temporarily unavailable.");
+  subjects=[];renderSubjects();say("Verified school classrooms are temporarily unavailable. Reload to retry.",true);
 }

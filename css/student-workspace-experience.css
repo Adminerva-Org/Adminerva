@@ -154,3 +154,37 @@ body[data-student-workspace="practice"] .games-hero-art img{width:min(144px,100%
  body[data-student-workspace="practice"] .games-hero-copy{padding:0}
  body[data-student-workspace="practice"] .games-hero :is(h1,.games-hero-sub,.games-hero-progress){max-width:none}
 }
+
+/* Compact subject identity; the switcher lives next to the heading, not in a
+   second large form. Native dialog top layer avoids clipping by the hero. */
+body[data-student-workspace="subject"] .av-workspace-header-row{align-items:center;gap:.65rem 1rem}
+body[data-student-workspace="subject"] .av-workspace-header-row .av-workspace-heading{flex:1 1 360px;padding-inline-end:0}
+html[data-adminerva-experience="full"] body[data-student-workspace="subject"] .av-student-workspace-header .av-workspace-heading{flex:1 1 360px;padding-inline-end:0}
+html[data-adminerva-experience="full"] body[data-student-workspace="subject"] .av-student-workspace-header .av-workspace-heading::after{display:none}
+body[data-student-workspace="subject"] .av-subject-title-row{display:flex;align-items:center;gap:.55rem;max-width:100%;margin-top:.2rem}
+body[data-student-workspace="subject"] .av-subject-title-row h1{margin:0;min-width:0;overflow-wrap:anywhere;font-size:clamp(1.35rem,2.3vw,1.85rem)}
+body[data-student-workspace="subject"] #subjectOfferingWrap{flex:none}
+body[data-student-workspace="subject"] #subjectOfferingWrap[hidden]{display:none!important}
+body[data-student-workspace="subject"] .av-subject-icon{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;flex:none;border:1px solid currentColor;border-radius:.65rem}
+body[data-student-workspace="subject"] .av-subject-icon:hover{background:rgba(148,163,184,.16)}
+body[data-student-workspace="subject"] .av-subject-icon:focus-visible,body[data-student-workspace="subject"] .av-subject-choice:focus-visible{outline:3px solid #0d9488;outline-offset:2px}
+body[data-student-workspace="subject"] .av-subject-icon:disabled{opacity:.45;cursor:not-allowed}
+body[data-student-workspace="subject"] .av-subject-header-actions{flex:0 1 auto}
+body[data-student-workspace="subject"] #subjectRefresh{min-height:44px}
+body[data-student-workspace="subject"] #subjectClassroomMeta{max-width:none}
+body[data-student-workspace="subject"] .av-subject-dialog{position:fixed;inset:0;margin:auto;width:min(420px,calc(100% - 24px));max-height:calc(100dvh - 32px);overflow:auto;border:1px solid #cbd5e1;border-radius:1rem;padding:1rem;color:#0f172a;background:#fff;box-shadow:0 18px 60px #0f172a45}
+body[data-student-workspace="subject"] .av-subject-dialog:not([open]){display:none}
+body[data-student-workspace="subject"] .av-subject-dialog::backdrop{background:#0f172a99}
+body[data-student-workspace="subject"] .av-subject-dialog-heading{display:flex;align-items:center;justify-content:space-between;gap:.75rem;margin-bottom:.65rem}
+body[data-student-workspace="subject"] .av-subject-dialog-heading h2{font-size:1.125rem;font-weight:800}
+body[data-student-workspace="subject"] .av-subject-choices{display:grid;gap:.35rem}
+body[data-student-workspace="subject"] .av-subject-choice{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.35rem .75rem;text-align:left;padding:.6rem .75rem;min-height:44px;border:1px solid #cbd5e1;border-radius:.65rem;font-size:.9rem;font-weight:650;overflow-wrap:anywhere}
+body[data-student-workspace="subject"] .av-subject-choice:hover{background:#f1f5f9}
+body[data-student-workspace="subject"] .av-subject-choice[aria-current="true"]{border-color:#0f766e;background:#f0fdfa}
+body[data-student-workspace="subject"] .av-subject-current{font-size:.7rem;color:#115e59;font-weight:700}
+@media(max-width:639px){
+ body[data-student-workspace="subject"] .av-workspace-header-row .av-workspace-heading,
+ html[data-adminerva-experience="full"] body[data-student-workspace="subject"] .av-student-workspace-header .av-workspace-heading{flex-basis:auto;width:100%}
+ body[data-student-workspace="subject"] .av-student-workspace-header nav{display:flex;flex-wrap:wrap}
+ body[data-student-workspace="subject"] .av-student-workspace-header nav :is(a,button){min-height:44px;padding-inline:.65rem}
+}

@@ -5,6 +5,7 @@ const {createHash}=require("node:crypto");
 const {rosterEmailHash}=require("./school-roster-identity.js");
 const {validLegacyStudentId}=require("./legacy-student-identity.js");
 const {readAccountReadiness}=require("./student-account-readiness.js");
+const {readStaffAppointment,changeStaffAppointment,refFor:staffAppointmentRef}=require("./staff-appointments.js");
 function invalid(message){throw new TenantAccessError("invalid-argument",message)}
 function field(value,max,label) {
   if(typeof value!=="string"||!value.trim()||value.trim().length>max)invalid(label+" is required and must be shorter.");
@@ -615,6 +616,9 @@ function createPeopleDirectoryService({db}) {
       }
       return {schoolId:ctx.schoolId,generatedAt:Date.now(),rows};
     }
+    if(["save_staff_appointment","end_staff_appointment"].includes(input.action)){
+      return changeStaffAppointment({db,ctx,personId:id(input.personId),input});
+    }
     if(input.action==="get_person"){
       const personId=id(input.personId),personRef=base.doc(personId);
       const person=await personRef.get();
@@ -642,6 +646,7 @@ function createPeopleDirectoryService({db}) {
           if(school.exists){const readiness=await readAccountReadiness({db,schoolId:ctx.schoolId,school:school.data(),personIds:[personId],registrations:regs.size===101?null:regs.docs.map(doc=>doc.data()),canonical:ctx.enrollmentMode==="canonical"});accountReadiness=readiness.get(personId)||"unavailable";}
         }catch{/* Optional account review cannot block person details. */}
       }
+      const staffAppointment=data.kind==="staff"?await readStaffAppointment({db,schoolId:ctx.schoolId,personId}):null;
       const recentAudit=audits.docs.filter(doc=>doc.data().schoolId===ctx.schoolId)
         .sort((a,b)=>(b.data().createdAt?.toMillis?.()||0)-(a.data().createdAt?.toMillis?.()||0))
         .slice(0,20).map(doc=>({
@@ -649,7 +654,7 @@ function createPeopleDirectoryService({db}) {
           createdAt:doc.data().createdAt?.toMillis?.()||null,actorUid:doc.data().actorUid||""
         }));
       return {
-        schoolId:ctx.schoolId,person:{
+        schoolId:ctx.schoolId,staffAppointment,person:{
           personId,accountReadiness,displayName:data.displayName,kind:data.kind,status:data.status,
           studentNumber:data.studentNumber||"",birthDate:data.birthDate||"",
           primaryGuardianName:data.primaryGuardianName||"",
@@ -1318,6 +1323,10 @@ function createPeopleDirectoryService({db}) {
         if(!restoring&&data.status!=="active")
           throw new TenantAccessError("failed-precondition","Only an active person record can be archived.");
         if(!restoring){
+          if(data.kind==="staff"){
+            const appointment=(await tx.get(staffAppointmentRef(db,ctx.schoolId,personId))).data();
+            if(appointment&&appointment.status==="active")throw new TenantAccessError("failed-precondition","End this person’s active staff appointment before archiving the directory record.");
+          }
           if(data.authUid){
             const membership=await tx.get(db.doc("schools/"+ctx.schoolId+"/memberships/"+id(data.authUid)));
             if(membership.exists&&membership.data().schoolId===ctx.schoolId&&membership.data().status==="active")

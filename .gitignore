@@ -15,3 +15,12 @@ apps/desktop/out/
 apps/mobile/android/
 apps/mobile/ios/
 apps/mobile/ios-preview-dist/
+
+# Generated native launcher assets
+/apps/desktop/build/icon.png
+/apps/desktop/build/icon.ico
+/apps/desktop/build/icon.icns
+
+/apps/desktop/build/appx/
+/apps/desktop/store-staging-builder.json
+/apps/desktop/dist-store-staging/

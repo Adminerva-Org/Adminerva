@@ -22,7 +22,9 @@ const literalNotice = "<strong>Bring paper</strong>";
 const json = (value, status = 200) => Response.json(value, {status});
 let server, browser, gateway;
 let active = false, failNextFeed = false, shortFeed = false, dedicated = true;
-let leaseExpiry = 0;
+let leaseExpiry = 0, activeChannel="classroom";
+const lobbyScope={schoolId:scope.schoolId,channelId:"a".repeat(32),channelType:"lobby",displayMode:"information_tv"};
+const lobbyCode="R8T3W6N5";
 let releaseCalls = 0, originOffline = false, failRelease = false, feedCalls = 0;
 try {
   execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes",
@@ -59,12 +61,14 @@ try {
     const input = JSON.parse(init.body);
     const action = new URL(url).pathname.split("/").at(-1);
     if (action === "pair") {
-      if (JSON.stringify(input) !== JSON.stringify({code:pin})) return json({paired:false});
+      if (![JSON.stringify({code:pin}),JSON.stringify({code:lobbyCode})].includes(JSON.stringify(input))) return json({paired:false});
+      activeChannel=input.code===lobbyCode?"lobby":"classroom";
       active = true;
       leaseExpiry = Date.now()+30*86400000;
-      return json({paired:true, ...scope, deviceId:Buffer.alloc(16, 5).toString("base64url"), token, expiresAtMs:Date.now()+120_000});
+      return json({paired:true, ...(activeChannel==="lobby"?lobbyScope:scope), deviceId:Buffer.alloc(16, 5).toString("base64url"), token, expiresAtMs:Date.now()+120_000});
     }
     if (!active || input.token !== token) return json({},403);
+    if(activeChannel==="lobby"&&!Object.entries(lobbyScope).every(([key,value])=>input[key]===value))return json({},403);
     if (action === "release") {
       if (failRelease) return json({},503);
       releaseCalls++;
@@ -76,10 +80,12 @@ try {
     if (failNextFeed) return json({},503);
     const serverNow = Date.UTC(2026,11,10,0,30);
     const validUntil = serverNow + (shortFeed ? 1800 : 30000);
+    if(activeChannel==="lobby")return json({channelType:"lobby",displayMode:"information_tv",label:"Fixture lobby",schoolName:"Fixture institution",schoolShortName:"FI",schoolLogo:{mime:"image/jpeg",base64:"/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAoHBwgHBgoICAgLCgoLDhgQDg0NDh0VFhEYIx8lJCIfIiEmKzcvJik0KSEiMEExNDk7Pj4+JS5ESUM8SDc9Pjv/2wBDAQoLCw4NDhwQEBw7KCIoOzs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozv/wAARCAAgACADASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAb/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAAAAX/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCJAUk0AAAAAB//2Q=="},date:"2026-12-10",timeZone:"Asia/Manila",serverNow,validUntil,leaseExpiresAtMs:leaseExpiry,itemState:"ready",serviceInfo:{hours:"Weekdays, 8 AM–4 PM",instructions:"Ask at the reception desk.",status:"open",statusUntil:validUntil},items:[{title:"Visitor notice",body:"Welcome to our school.",visibleUntil:validUntil,event:{startsAt:serverNow+3600000,endsAt:serverNow+7200000}}]});
     return json({label:"Fixture classroom",date:"2026-12-10",timeZone:"Asia/Manila",
       serverNow,validUntil,leaseExpiresAtMs:leaseExpiry,scheduleState:"ready",itemState:"ready",
       attendance:{state:"provisional",total:3,present:2,late:0,absent:1,excused:0,unmarked:0},
       prayers:{opening:{title:"Fixture opening prayer",text:"Read together.\nAmen."}},
+       schoolNoticeState:"ready",schoolNotices:[{title:"School event fixture",body:"Public event",visibleUntil:validUntil,event:{startsAt:serverNow+60000,endsAt:serverNow+120000}}],
       schedule:[{startTime:"08:00",endTime:"09:00",subject:"Fixture programming"},
         {startTime:"09:10",endTime:"10:00",subject:"Fixture illustration"}],
       items:[{kind:"reminder",title:"Fixture supplies",body:literalNotice,visibleUntil:validUntil},
@@ -95,25 +101,31 @@ try {
     page.setDefaultTimeout(10_000);
     const board = page.locator("#board");
     const pressStart = async value => {
-      await page.getByLabel("Classroom access code").fill(value);
+      await page.getByLabel("Display access code").fill(value);
       await page.getByRole("button",{name:"Start display"}).click();
     };
     const fits = async () => assert.ok(await page.evaluate(() =>
       document.documentElement.scrollWidth <= innerWidth + 1), "Horizontal overflow at " + width);
     await page.goto(origin + "/");
-    await page.getByLabel("Classroom access code").waitFor();
+    await page.getByLabel("Display access code").waitFor();
     assert.equal(await page.locator("#locator").count(),0);
     await fits();
     await pressStart("000000000000");
     await page.getByText("Could not pair this display.",{exact:false}).waitFor();
-    assert.equal(await page.getByLabel("Classroom access code").inputValue(),"");
+    assert.equal(await page.getByLabel("Display access code").inputValue(),"");
     await pressStart("k7m4-x9p2");
     await page.getByRole("heading",{name:"Fixture classroom"}).waitFor();
     await page.locator('[data-schedule="now"]').getByText("Fixture programming",{exact:false}).waitFor();
     await page.locator('[data-schedule="next"]').getByText("Fixture illustration",{exact:false}).waitFor();
     await page.getByText(literalNotice,{exact:true}).waitFor();
     assert.equal(await board.locator("#items strong, #announcement-text em").count(),0,"Classroom notices render as literal text");
-    await page.locator("#announcement-text").getByText("First announcement — <em>First notice</em>",{exact:true}).waitFor();
+    await page.locator("#announcement-text").waitFor();
+    assert.equal(await page.locator("#announcement-text").textContent(),"First announcement — <em>First notice</em>  •  Second announcement — Second notice");
+    await page.locator("#school-feature-text").getByText("School event fixture — Public event",{exact:true}).waitFor();
+    assert.equal(await page.locator("#announcement-copy").getAttribute("aria-hidden"),"true");
+    assert.equal(await page.locator("#announcement-track").evaluate(el=>el.getAnimations().length),1);
+    const firstPosition=await page.locator("#announcement-track").evaluate(el=>el.getAnimations()[0].currentTime);
+    await page.waitForFunction(first=>document.getElementById("announcement-track").getAnimations()[0]?.currentTime>first+80,firstPosition);
     await page.getByText("Officer submission", {exact:false}).waitFor();
     assert.equal(await page.locator("#count-present").textContent(),"2");
     await page.getByRole("button",{name:"Opening prayer"}).click();
@@ -132,6 +144,11 @@ try {
     await pause.click();
     assert.equal(await pause.getAttribute("aria-pressed"),"false");
     await fits();
+    if(width>=1060){
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollHeight<=innerHeight+1),"Classroom canvas must fit landscape height");
+      assert.ok(await page.locator("#announcement-strip").evaluate(el=>el.getBoundingClientRect().height<=56.5),"Ticker must remain single-line");
+    }
+    assert.equal(await page.locator("#announcement-track").evaluate(el=>el.getAnimations()[0].playState),"running");
 
     const lease = (await context.cookies(origin)).find(cookie => cookie.name === cookieName);
     assert.ok(lease?.httpOnly && lease.secure && lease.sameSite === "Strict");
@@ -147,7 +164,7 @@ try {
     const feedsBeforeOffline = feedCalls;
     await page.getByRole("button",{name:"Opening prayer"}).click();
     await context.setOffline(true);
-    await page.getByText("Offline. Classroom content is hidden.",{exact:true}).waitFor();
+    await page.getByText("Offline. Display content is hidden.",{exact:true}).waitFor();
     assert.equal(await board.isHidden(),true);
     assert.equal(await page.locator("#class-action").isVisible(),false);
     assert.equal(await page.locator("#action-text").textContent(),"");
@@ -155,6 +172,8 @@ try {
     assert.equal(await board.getByText(literalNotice,{exact:true}).count(),0,"Offline notices must leave the DOM");
     assert.equal(await board.locator(".schedule-marker").count(),0,"Offline schedule markers must leave the DOM");
     assert.equal(await page.locator("#announcement-text").textContent(),"");
+    assert.equal(await page.locator("#announcement-copy").textContent(),"");
+    assert.equal(await page.locator("#school-feature-text").textContent(),"");
     await context.setOffline(false);
     await page.getByRole("heading",{name:"Fixture classroom"}).waitFor();
     assert.ok(feedCalls > feedsBeforeOffline,"Reconnection must request a fresh authorized feed");
@@ -167,13 +186,15 @@ try {
     assert.equal(await board.getByText(literalNotice,{exact:true}).count(),0,"Expired content is removed, not just hidden");
     assert.equal(await board.locator(".schedule-marker").count(),0,"Expired markers are removed with their timetable");
     assert.equal(await page.locator("#announcement-text").textContent(),"");
+    assert.equal(await page.locator("#announcement-copy").textContent(),"");
+    assert.equal(await page.locator("#school-feature-text").textContent(),"");
     shortFeed = failNextFeed = false;
 
     await page.reload();
     await page.getByRole("heading",{name:"Fixture classroom"}).waitFor();
     active = false; // Test-only stand-in for an upstream adviser/admin revocation.
     await page.reload();
-    await page.getByLabel("Classroom access code").waitFor();
+    await page.getByLabel("Display access code").waitFor();
     assert.equal(await board.isHidden(),true);
     assert.equal((await context.cookies(origin)).some(cookie => cookie.name === cookieName),false);
 
@@ -193,12 +214,51 @@ try {
     assert.deepEqual(await page.evaluate(() => Object.entries(localStorage)),[["adminerva-tv:disconnect-pending","1"]]);
     failRelease = false;
     await page.getByRole("button",{name:"Retry disconnect"}).click();
-    await page.getByText("Disconnected from this classroom.",{exact:true}).waitFor();
+    await page.getByText("Disconnected from this channel.",{exact:true}).waitFor();
     assert.equal(releaseCalls,before+1);
     assert.equal(await page.evaluate(() => localStorage.length),0);
     assert.equal(await board.isHidden(),true);
     assert.equal((await context.cookies(origin)).some(cookie => cookie.name === cookieName),false);
 
+    await pressStart("r8t3-w6n5");
+    await page.getByRole("heading",{name:"Fixture lobby"}).waitFor();
+    await page.getByText("Fixture institution",{exact:true}).waitFor();
+    await page.getByText("Visitor notice",{exact:true}).waitFor();
+    await page.getByText("Welcome to our school.",{exact:true}).waitFor();
+    await page.locator("#lobby-service-status").getByText("Reported open",{exact:true}).waitFor();
+    assert.match(await page.locator("#lobby-items").textContent(),/Event ·/);
+    assert.equal(await page.locator("#lobby-service-hours").textContent(),"Hours: Weekdays, 8 AM–4 PM");
+    await page.locator("#lobby-school-short-name").waitFor({state:"visible"});
+    await page.waitForFunction(()=>document.querySelector("#lobby-school-logo").naturalWidth===32);
+    assert.equal(await page.locator("#lobby-school-short-name").textContent(),"FI");
+    assert.equal(await board.isHidden(),true);
+    assert.equal(await page.locator("#class-actions").isHidden(),true);
+    assert.equal(await page.locator("#lobby-board").isVisible(),true);
+    await fits();
+    await page.reload();
+    await page.getByText("Fixture institution",{exact:true}).waitFor();
+    await context.setOffline(true);
+    await page.getByText("Offline. Display content is hidden.",{exact:true}).waitFor();
+    assert.equal(await page.locator("#lobby-board").isHidden(),true);
+    assert.equal(await page.locator("#lobby-school-name").textContent(),"");
+    assert.equal(await page.locator("#lobby-school-short-name").textContent(),"");
+    assert.equal(await page.locator("#lobby-items").textContent(),"");
+    assert.equal(await page.locator("#lobby-school-logo").getAttribute("src"),null);
+    assert.equal(await page.locator("#lobby-service-status").textContent(),"");
+    assert.equal(await page.locator("#lobby-service").isHidden(),true);
+    await context.setOffline(false);
+    await page.getByText("Fixture institution",{exact:true}).waitFor();
+    await page.getByRole("button",{name:"Switch channel"}).click();
+    await page.getByText("Disconnected from this channel.",{exact:true}).waitFor();
+    assert.equal(await page.locator("#lobby-board").isHidden(),true);
+    assert.equal(await page.locator("#lobby-school-name").textContent(),"");
+    assert.equal(await page.locator("#lobby-items").textContent(),"");
+    await pressStart("k7m4-x9p2");
+    await page.getByRole("heading",{name:"Fixture classroom"}).waitFor();
+    assert.equal(await page.locator("#lobby-board").isHidden(),true);
+    assert.equal(await page.locator("#class-actions").isVisible(),true);
+    await page.getByRole("button",{name:"Switch channel"}).click();
+    await page.getByText("Disconnected from this channel.",{exact:true}).waitFor();
     await page.waitForFunction(() => navigator.serviceWorker.controller !== null);
     originOffline = true;
     try {

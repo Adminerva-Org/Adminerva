@@ -2,6 +2,7 @@
 
 const {FieldValue}=require("firebase-admin/firestore");
 const {getSchoolContext,TenantAccessError}=require("./tenant-access.js");
+const {schoolLogo,brandingProjection}=require("./school-branding.js");
 
 function deny(code,message){throw new TenantAccessError(code,message)}
 function requiredText(value,label,max=160){
@@ -134,6 +135,24 @@ function createSchoolProfileService({db}){
          !member.exists||member.data().schoolId!==ctx.schoolId||member.data().status!=="active"||
          !Array.isArray(member.data().roles)||!member.data().roles.includes("school_admin"))
         deny("permission-denied","School administration access changed. Refresh before saving.");
+    }
+
+    if(input.action==="get_branding"||input.action==="save_branding"){
+      if(ctx.platformOverride)deny("permission-denied","An actual School Administrator must manage public school branding.");
+      const ref=db.doc(root+"configuration/branding");
+      return db.runTransaction(async tx=>{
+        await requireCurrentAdmin(tx);
+        const current=(await tx.get(ref)).data(),branding=brandingProjection(current,ctx.schoolId);
+        if(!branding)deny("failed-precondition","School branding requires institutional review.");
+        if(input.action==="get_branding")return {schoolId:ctx.schoolId,...branding};
+        if(!Number.isSafeInteger(input.expectedRevision)||input.expectedRevision!==branding.revision||branding.revision===Number.MAX_SAFE_INTEGER)deny("failed-precondition","School branding changed. Refresh before saving.");
+        const logo=input.logo===null?null:schoolLogo(input.logo);
+        if(input.logo!==null&&!logo)deny("invalid-argument","Choose a valid compressed JPEG logo (256 × 256 maximum, 16 KiB).");
+        const next=branding.revision+1,now=FieldValue.serverTimestamp();
+        tx.set(ref,{schoolId:ctx.schoolId,revision:next,logo,updatedByUid:ctx.uid,updatedAt:now});
+        tx.create(db.collection(root+"directory_audit").doc(),{schoolId:ctx.schoolId,actorUid:ctx.uid,action:logo?"school_logo_published":"school_logo_removed",revision:next,createdAt:now});
+        return {schoolId:ctx.schoolId,revision:next,logo};
+      });
     }
 
     if(input.action==="get"){

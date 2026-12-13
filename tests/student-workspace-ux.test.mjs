@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import vm from "node:vm";
+import {schoolAssignmentState,schoolAssignmentToneClass} from "../js/student/school-assignment-state.mjs";
 import {assessmentStatus,assessmentTargetDetails,asDate} from "../js/student/assessment-state.mjs";
 
 test("Playground installs the global ZIP constructor before the editor's AMD loader",()=>{
@@ -113,7 +114,7 @@ test("student assignment views prioritize actionable work and retain historical 
   const source=readFileSync(new URL("../js/student/v4-assessments.mjs",import.meta.url),"utf8");
   const start=source.indexOf("  function assignmentState("),end=source.indexOf("  function appendDetails(",start);
   assert.ok(start>=0&&end>start);
-  const context=vm.createContext({Date});
+  const context=vm.createContext({Date,schoolAssignmentState,schoolAssignmentToneClass});
   vm.runInContext(source.slice(start,end),context);
   const now=1700000000000;
   const group=(task,submission={},grade=null)=>{Object.assign(context,{task,submission,grade,now});return vm.runInContext("filterGroups(task,submission,grade,now)",context);};
@@ -161,24 +162,49 @@ test("compact student workspaces retain official links and controls",()=>{
   assert.doesNotMatch(html("student-support.html"),/OLD Repository Settings/);
   assert.match(html("student-playground.html"),/id="studioSubmitAssessment"/);
 });
-test("classroom action summary respects locked exams and confirmed saved work",()=>{
+test("classroom and assignment cards share the same task state and preserve uncertain status",()=>{
   const source=readFileSync(new URL("../js/student/classroom-subject.mjs",import.meta.url),"utf8");
-  const start=source.indexOf("function stateFor("),end=source.indexOf("function badge(",start);
+  const start=source.indexOf("function legacyStateFor("),end=source.indexOf("function badge(",start);
   assert.ok(start>=0&&end>start);
-  const context=vm.createContext({Date});
+  const context=vm.createContext({Date,schoolAssignmentState});
   vm.runInContext(source.slice(start,end),context);
-  const state=(task,submission,grade)=>{context.task=task;context.submission=submission;context.grade=grade;return vm.runInContext("stateFor(task,submission,grade)",context);};
-  assert.equal(state({windowStatus:"waiting_for_teacher"},null,null).action,false);
-  assert.equal(state({manualOpenRequired:true,manualAccessState:"closed"},null,null).label,"Closed by teacher");
-  assert.equal(state({manualOpenRequired:true,manualAccessState:"closed"},{canSubmitClosedExam:true,closedExamCheckpoint:{projectRevision:2}},null).action,true);
-  assert.equal(state({submissionDeadlinePassed:true},null,null).action,false);
-  assert.equal(state({windowStatus:"upcoming"},null,null).action,false);
-  assert.equal(state({}, {error:"offline"},null).action,false);
-  assert.equal(state({},null,{awarded:0}).label,"Graded");
-  assert.equal(state({windowStatus:"open"},null,null).action,true);
+  const now=1700000000000;
+  const cases=[
+    [{windowStatus:"waiting_for_teacher"},{},null],
+    [{manualOpenRequired:true,manualAccessState:"closed",submissionDeadlinePassed:false},{},null],
+    [{manualOpenRequired:true,manualAccessState:"closed",submissionDeadlinePassed:true},{},null],
+    [{manualOpenRequired:true,manualAccessState:"closed"},{canSubmitClosedExam:true,closedExamCheckpoint:{projectRevision:2}},null],
+    [{submissionDeadlinePassed:true},{},null],
+    [{windowStatus:"upcoming"},{},null],
+    [{windowStatus:"open",late:true},{},null],
+    [{windowStatus:"open"},{},null],
+    [{windowStatus:"open"},null,null],
+    [{},{error:"offline"},null],
+    [{},{},{awarded:0}],
+    [{},{status:"reopened",revisionDueAt:now+60000,submitted:true},{awarded:0}],
+    [{},{status:"reopened",revisionDueAt:now-1,submitted:true},null],
+    [{},{status:"reopened",submitted:true},null],
+    [{submissionSource:"studio"},{submitted:true,canResubmit:true},null]
+  ];
+  for(const [task,submission,grade] of cases){
+    Object.assign(context,{task,submission,grade,now});
+    const classroom=vm.runInContext("stateFor(task,submission,grade,now)",context),expected=schoolAssignmentState(task,submission,grade,now);
+    assert.equal(classroom.label,expected.label);assert.equal(classroom.groups,expected.groups);assert.equal(classroom.action,expected.action);assert.equal(classroom.unknown,expected.unknown);
+  }
+  assert.equal(schoolAssignmentState({windowStatus:"open"},null,null,now).action,false);
+  assert.equal(schoolAssignmentState({windowStatus:"open"},null,null,now).unknown,true);
+  assert.equal(schoolAssignmentState({},{},{awarded:0},now).label,"Graded");
+  assert.equal(schoolAssignmentState({},{status:"reopened",revisionDueAt:now+60000},{awarded:0},now).label,"Revision requested");
+  assert.equal(schoolAssignmentState({windowStatus:"open",late:true},{},null,now).groups,"action overdue");
   assert.ok(source.includes('el("subjectStreamFilter").value="material"'));
   assert.ok(source.includes('Boolean(item.offeringId)'));
   assert.ok(source.includes('profile=null;current=null;streamData=null'));
+  assert.ok(source.includes('queue=tasks; // A released grade'));
+  assert.ok(source.includes('revision?submission?.revisionDueAt:task.dueAt'));
+  const html=readFileSync(new URL("../student-subject.html",import.meta.url),"utf8");
+  assert.ok(html.includes('id="subjectStreamLink"'));
+  assert.ok(html.includes('order-1 lg:order-2'));
+  assert.ok(html.includes("Optional learning tools"));
 });
 test("student classroom discussion fails closed outside the exact verified context",()=>{
   const source=readFileSync(new URL("../js/student/classroom-subject.mjs",import.meta.url),"utf8");
@@ -211,4 +237,141 @@ test("classroom publishing uses canonical callable and never automatically retri
   fail=true;context.commentDrafts.set("post-A","Retained draft");
   await vm.runInContext('publishDiscussion("create_comment","Retained draft","post-A")',context);
   assert.equal(writes.length,2);assert.equal(refreshes,2);assert.equal(context.commentDrafts.get("post-A"),"Retained draft");assert.match(el("subjectDiscussionStatus").textContent,/could not be confirmed/);
+});
+test("classroom ownership controls require exact scope, author and server capability",()=>{
+  const source=readFileSync(new URL("../js/student/classroom-subject.mjs",import.meta.url),"utf8");
+  const start=source.indexOf("function ownedDiscussionItem("),end=source.indexOf("function discussionControls(",start);
+  assert.ok(start>=0&&end>start);
+  const own={postId:"p",authorUid:"student",authorRole:"student",revision:2,canEdit:true,canModerate:true,comments:[{commentId:"c",authorUid:"student",canDelete:true},{commentId:"other",authorUid:"other",canDelete:true}]};
+  const context=vm.createContext({legacyMode:false,busy:false,discussionBusy:false,current:{offeringId:"class"},picker:{scope:{current:{schoolId:"school"}}},auth:{currentUser:{uid:"student"}},discussion:{offeringId:"class",schoolId:"school",uid:"student",canPost:true,canComment:true},streamData:{posts:[own,{...own,postId:"other",authorUid:"other"}],availability:{posts:true}}});
+  vm.runInContext(source.slice(start,end),context);
+  const can=(action,post="p",comment="")=>vm.runInContext("ownedDiscussionAllowed("+[action,post,comment].map(JSON.stringify).join(",")+")",context);
+  assert.equal(can("update"),true);assert.equal(can("archive"),true);assert.equal(can("archive_comment","p","c"),true);
+  assert.equal(can("archive","other"),false);assert.equal(can("archive_comment","p","other"),false);
+  context.discussion.canPost=false;assert.equal(can("update"),false);assert.equal(can("archive"),true);
+  own.canModerate=false;assert.equal(can("archive"),false);own.canModerate=true;
+  own.comments[0].canDelete=false;assert.equal(can("archive_comment","p","c"),false);own.comments[0].canDelete=true;
+  context.picker.scope.current.schoolId="other";assert.equal(can("archive"),false);
+  context.picker.scope.current.schoolId="school";context.current.offeringId="other";assert.equal(can("archive"),false);
+  context.current.offeringId="class";context.auth.currentUser.uid="other";assert.equal(can("archive"),false);
+  context.auth.currentUser.uid="student";context.discussionBusy=true;assert.equal(can("archive"),false);
+  context.discussionBusy=false;context.streamData.availability.posts=false;assert.equal(can("archive"),false);
+});
+test("student post edit checks revision, archive uses explicit confirmation, and failures retain draft",async()=>{
+  const source=readFileSync(new URL("../js/student/classroom-subject.mjs",import.meta.url),"utf8");
+  const start=source.indexOf("async function changeOwnedDiscussion("),end=source.indexOf("function ownershipControl(",start);
+  const item={revision:2,title:"Original title",postId:"p"};
+  const fields=new Map(),el=id=>{if(!fields.has(id))fields.set(id,{textContent:"",disabled:false});return fields.get(id);};
+  let writes=[],refreshes=0,confirm=false,fail=false;
+  const drafts=new Map([["p",{revision:2,body:"Updated"}]]);
+  const context=vm.createContext({el,ownedDiscussionAllowed:()=>true,ownedDiscussionItem:()=>item,discussion:{offeringId:"class",schoolId:"school",uid:"student"},epoch:1,discussionBusy:false,auth:{currentUser:{uid:"student"}},picker:{scope:{current:{schoolId:"school"}}},discussionControls(){},streamApi:{},window:{confirm:()=>confirm},postEditDrafts:drafts,commentDrafts:new Map(),openDiscussions:new Set(),refresh:async()=>{refreshes++;},clearDiscussion(){},scoped:async(api,action,payload)=>{writes.push({action,payload});if(fail)throw Error("offline");return {postId:"p",status:action==="archive"?"archived":"active",revision:3};}});
+  vm.runInContext(source.slice(start,end),context);
+  const run=expr=>vm.runInContext(expr,context);
+  await run('changeOwnedDiscussion("update","p","",{revision:1,body:"Stale"})');assert.equal(writes.length,0);
+  await run('changeOwnedDiscussion("archive","p")');assert.equal(writes.length,0);
+  fail=true;await run('changeOwnedDiscussion("update","p","",{revision:2,body:"Updated"})');
+  assert.equal(writes.length,1);assert.equal(refreshes,1);assert.equal(drafts.has("p"),true);assert.equal(writes[0].payload.expectedRevision,2);assert.equal(writes[0].payload.title,"Original title");
+  fail=false;await run('changeOwnedDiscussion("update","p","",{revision:2,body:"Updated"})');assert.equal(drafts.has("p"),false);
+  confirm=true;await run('changeOwnedDiscussion("archive","p")');assert.equal(writes.length,3);assert.equal(writes[2].action,"archive");
+});
+
+test("student classroom lists each enrolled offering without subject-name priority or merged counts",()=>{
+  const source=readFileSync(new URL("../js/student/classroom.mjs",import.meta.url),"utf8");
+  const start=source.indexOf("function groupSubjects("),end=source.indexOf("function say(",start);
+  assert.ok(start>=0&&end>start);
+  const context=vm.createContext({
+    profile:{classes:[
+      {offeringId:"programming-a",subjectId:"programming",subject:"Computer Programming 4",section:"A",term:"2"},
+      {offeringId:"immersion-a",subjectId:"immersion",subject:"Work Immersion",section:"A",term:"2"},
+      {offeringId:"immersion-b",subjectId:"immersion",subject:"Work Immersion",section:"B",term:"2"},
+      {offeringId:"math-a",subjectId:"math",subject:"Applied Mathematics",section:"A",term:"2"},
+      {subjectId:"missing",subject:"No offering"},
+      {offeringId:"immersion-a",subjectId:"immersion",subject:"Work Immersion"}
+    ]},
+    tasks:[{taskId:"p1",offeringId:"programming-a"},{taskId:"w1",offeringId:"immersion-a"},{taskId:"w2",offeringId:"immersion-a"},{taskId:"w3",offeringId:"immersion-b"},{taskId:"w3",offeringId:"immersion-b"},{taskId:"x",offeringId:"not-enrolled"}]
+  });
+  vm.runInContext(source.slice(start,end),context);
+  const rows=vm.runInContext("groupSubjects(profile,tasks)",context);
+  assert.deepEqual(Array.from(rows,x=>x.offeringIds[0]),["math-a","programming-a","immersion-a","immersion-b"]);
+  assert.deepEqual(Array.from(rows,x=>x.assignmentCount),[0,1,2,1]);
+  assert.deepEqual(Array.from(vm.runInContext("groupSubjects(profile,null)",context),x=>x.assignmentCount),[null,null,null,null]);
+  assert.match(source,/params\.set\("schoolId",picker\.scope\.current\.schoolId\)/);
+  assert.doesNotMatch(source,/Computer Programming stays the default|programmingSubject\(/);
+});
+test("subject stream resolves exact enrolled offering and rejects foreign or conflicting offering IDs",()=>{
+  const source=readFileSync(new URL("../js/student/classroom-subject.mjs",import.meta.url),"utf8");
+  const start=source.indexOf("function resolveClass("),end=source.indexOf("function courseLabel(",start);
+  assert.ok(start>=0&&end>start);
+  const context=vm.createContext({legacyMode:false,requestedOfferingId:"immersion-a",requestedSubjectId:"immersion",requestedSubjectName:"Old title",classes:[
+    {offeringId:"programming-a",subjectId:"programming",subject:"Computer Programming 4"},
+    {offeringId:"immersion-a",subjectId:"immersion",subject:"Work Immersion"},
+    {offeringId:"math-a",subjectId:"math",subject:"Applied Mathematics"}
+  ]});
+  vm.runInContext(source.slice(start,end),context);
+  const resolve=()=>vm.runInContext("resolveClass(classes)",context);
+  assert.equal(resolve().offeringId,"immersion-a");
+  context.requestedOfferingId="foreign";assert.equal(resolve(),null);
+  context.requestedOfferingId="programming-a";assert.equal(resolve(),null);
+  context.requestedOfferingId="";context.requestedSubjectId="";context.requestedSubjectName="";assert.equal(resolve().offeringId,"math-a");
+  context.requestedSubjectName="Work Immersion";assert.equal(resolve().offeringId,"immersion-a");
+  assert.match(source,/\.filter\(task=>task\.offeringId===current\.offeringId\)/);
+  assert.match(source,/scoped\(streamApi,"list",\{offeringId:current\.offeringId,pageVersion:1\}\)/);
+});
+test("exact school offering assignment views exclude historical flat programming records",()=>{
+  const source=readFileSync(new URL("../js/student/assessments.js",import.meta.url),"utf8");
+  const start=source.indexOf("const selectedSubjectName="),end=source.indexOf("const subjectLabel=",start);
+  const enabled=query=>vm.runInNewContext(source.slice(start,end)+"\nlegacySubjectEnabled;",{assignmentParams:new URLSearchParams(query)});
+  assert.equal(enabled("?offeringId=immersion-a&subject=Work+Immersion"),false);
+  assert.equal(enabled("?offeringId=programming-a&subject=Computer+Programming"),false);
+  assert.equal(enabled("?subject=Work+Immersion"),false);
+  assert.equal(enabled("?subjectId=computer-programming&legacy=1"),true);
+  assert.equal(enabled(""),true);
+});
+
+
+import {appendClassroomPosts,prependClassroomComments,classroomPageCursor,classroomReadRevoked} from "../js/core/classroom-pagination.mjs";
+test("classroom pages retain loaded records, deduplicate and reject nonadvancing or unrelated cursors",()=>{
+  const a={postId:"a",body:"First observed"},b={postId:"b"},c={postId:"c"};
+  assert.deepEqual(appendClassroomPosts([a,b],[{...a,body:"Later duplicate"},c,c]),[a,b,c]);
+  assert.deepEqual(prependClassroomComments([{commentId:"new"}],[{commentId:"old"},{commentId:"new"},{commentId:"old"}]),[{commentId:"old"},{commentId:"new"}]);
+  const next={version:1,schoolId:"school-a",offeringId:"class-a",postId:"",id:"a",seconds:10,nanoseconds:1};
+  assert.equal(classroomPageCursor({pageVersion:1,offeringId:"class-a",nextPostCursor:next},"class-a"),next);
+  assert.equal(classroomPageCursor({offeringId:"class-a"},"class-a"),null);
+  assert.throws(()=>classroomPageCursor({offeringId:"class-b",pageVersion:1},"class-a"),/context changed/);
+  assert.throws(()=>classroomPageCursor({offeringId:"class-a",pageVersion:1,nextPostCursor:next},"class-a",next),/did not advance/);
+  assert.throws(()=>classroomPageCursor({offeringId:"class-a",postId:"p2"},"class-a",null,"p1"),/context changed/);
+  assert.equal(classroomReadRevoked({code:"functions/permission-denied"}),true);
+  assert.equal(classroomReadRevoked({code:"functions/unavailable"}),false);
+});
+test("student and teacher classroom expose explicit older post and comment loading",()=>{
+  for(const [controller,page,id] of [["../js/student/classroom-subject.mjs","../student-subject.html","subjectStreamOlder"],["../js/assessment/classroom-stream.mjs","../teacher-classroom.html","teacherClassroomOlder"]]){
+    const source=readFileSync(new URL(controller,import.meta.url),"utf8"),html=readFileSync(new URL(page,import.meta.url),"utf8");
+    assert.ok(html.includes('id="'+id+'"'));
+    assert.ok(source.includes("pageVersion:1"));
+    assert.ok(source.includes('postId?"list_comments":"list"'));
+    assert.ok(source.includes("prependClassroomComments("));
+    assert.ok(source.includes("appendClassroomPosts("));
+    assert.ok(source.includes("classroomReadRevoked(error)"));
+  }
+});
+
+test("subject title switcher uses compact names without losing verified offering identity",()=>{
+  const source=readFileSync(new URL("../js/student/classroom-subject.mjs",import.meta.url),"utf8");
+  const start=source.indexOf("function classroomChoiceLabels("),end=source.indexOf("function closeSubjectSwitch(",start);
+  const rows=[{subject:"Work Immersion",offeringId:"a"},{subject:"Computer Programming 4",offeringId:"b"},
+    {subject:"English",offeringId:"c",section:"A"},{subject:"English",offeringId:"d",section:"B"}];
+  const ctx=vm.createContext({rows,courseLabel:row=>row.section||""});
+  vm.runInContext(source.slice(start,end),ctx);
+  const choices=vm.runInContext("classroomChoiceLabels(rows)",ctx);
+  assert.deepEqual(Array.from(choices,x=>x.label),["Work Immersion","Computer Programming 4","English — A","English — B"]);
+  assert.deepEqual(Array.from(choices,x=>x.row.offeringId),["a","b","c","d"]);
+  const html=readFileSync(new URL("../student-subject.html",import.meta.url),"utf8");
+  assert.ok(html.includes('id="subjectSwitchButton"'));
+  assert.ok(html.includes('aria-label="Switch subject"'));
+  assert.ok(html.includes('<dialog id="subjectSwitchDialog"'));
+  assert.doesNotMatch(html,/id="subjectOfferingSelect"/);
+  assert.ok(source.includes('dialog.showModal()'));
+  assert.ok(source.includes('q.set("schoolId",picker.scope.current.schoolId)'));
+  assert.ok(source.includes('if(busy||discussionBusy||!auth.currentUser)return;'));
+  assert.ok(source.includes('button.setAttribute("aria-current","true")'));
 });

@@ -4,7 +4,9 @@ const {currentClassTvPublications} = require("./school-class-tv-content.js");
 const {prepareClassTvRenewal} = require("./school-class-tv-display.js");
 const {canonicalKey} = require("./school-class-tv.js");
 const {dayId, calendarRecord, weeklySchedule, dayExpectation} = require("./school-attendance.js");
-const {displayProjection, requestedTvScope, sameScope, CLASSROOM_CHANNEL} = require("./school-class-tv-policy.js");
+const {informationTarget,informationRuntimeAllowed}=require("./school-display-channel-types.js");
+const {lobbyFeed,publicDisplayNotices}=require("./school-class-tv-lobby.js");
+const {displayProjection, requestedTvScope, sameScope, CLASSROOM_CHANNEL, CANONICAL_SCOPE_MODE} = require("./school-class-tv-policy.js");
 
 const ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -142,9 +144,11 @@ function publishedPrayers(row,schoolId,day) {
 
 function createClassTvFeedService({
   db, configuredPilot = () => process.env.ADMINERVA_CLASS_TV_PILOT_SCOPES,
-  pairingSecret = () => process.env.ADMINERVA_CLASS_TV_PIN_PEPPER, now = Date.now
+  pairingSecret = () => process.env.ADMINERVA_CLASS_TV_PIN_PEPPER, lobbyEnabled=()=>false, departmentEnabled=()=>false, queueEnabled=()=>false, now = Date.now
 }) {
   return async input => {
+    if(informationTarget(input))return informationRuntimeAllowed(input,lobbyEnabled(),departmentEnabled())&&configuredPilot()===CANONICAL_SCOPE_MODE?
+      db.runTransaction(tx=>lobbyFeed({db,tx,input,secret:pairingSecret(),now:now(),queueEnabled:queueEnabled()===true&&departmentEnabled()===true})):null;
     const scope = requestedTvScope(input, configuredPilot());
     const allowedPilot = scope ? [scope] : [];
     if (!scope) return null;
@@ -166,10 +170,11 @@ function createClassTvFeedService({
       const timeZone = profile.data()?.timezone || "Asia/Manila";
       const local = localCalendar(serverNow, timeZone);
       if (!local) return null;
-      const [schedule, attendance, prayerDoc] = await Promise.all([
+      const [schedule, attendance, prayerDoc, schoolResult] = await Promise.all([
         officialSlots({db, tx, prefix, scope, day: local.day, date: local.date}),
         todayAttendance({db,tx,prefix,scope,date:local.date}),
-        tx.get(db.doc(prefix+"configuration/classroom_prayers"))
+        tx.get(db.doc(prefix+"configuration/classroom_prayers")),
+        publicDisplayNotices({db,tx,scope:{schoolId:scope.schoolId,channelType:"classroom"},now:serverNow}).then(items=>({state:"ready",items})).catch(()=>({state:"unavailable",items:[]}))
       ]);
       const itemState = publications.size > LIMIT ? "unavailable" : "ready";
       const projected = displayProjection({scope, pilot: allowedPilot, now: serverNow,
@@ -180,8 +185,9 @@ function createClassTvFeedService({
       if (!projected) return null;
       lease.apply();
       // Private gateway metadata; never expose it in the browser feed.
-      return {...projected, ...CLASSROOM_CHANNEL, leaseExpiresAtMs: lease.expiresAtMs, validUntil: Math.min(projected.validUntil, lease.expiresAtMs, local.dayEndsAtMs),
+      return {...projected, ...CLASSROOM_CHANNEL, leaseExpiresAtMs: lease.expiresAtMs, validUntil: Math.min(projected.validUntil, lease.expiresAtMs, local.dayEndsAtMs,...schoolResult.items.map(item=>item.visibleUntil)),
         serverNow, timeZone, date: local.date, scheduleState: schedule.state, itemState, attendance,
+        schoolNoticeState:schoolResult.state,schoolNotices:schoolResult.items,
         prayers:publishedPrayers(prayerDoc.data(),scope.schoolId,local.day)};
     });
   };

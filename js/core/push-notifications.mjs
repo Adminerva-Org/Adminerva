@@ -39,6 +39,8 @@ export async function loadPushConfig(){
   return configPromise;
 }
 export async function pushSupported(){
+  // Native hosts must use native token ownership, never WebView service-worker registration.
+  if(["desktop","android","ios"].includes(window.adminervaClient?.kind))return false;
   return Boolean(window.isSecureContext&&"Notification" in window&&"serviceWorker" in navigator&&await isSupported().catch(()=>false));
 }
 async function messaging(){
@@ -214,6 +216,7 @@ export async function sendTestPush(){
 export async function syncDevicePush(){
   const user=auth.currentUser;
   if(!user)return {enabled:false,reason:"signed-out"};
+  if(["desktop","android","ios"].includes(window.adminervaClient?.kind))return {enabled:false,reason:"native-push-not-configured"};
   const uid=user.uid;
   if(typeof Notification==="undefined"||Notification.permission!=="granted")return {enabled:false,reason:"permission-not-granted"};
   if(deviceOptedOut(uid))return {enabled:false,reason:"device-opted-out"};

@@ -1285,8 +1285,46 @@ function renderPersonInvitations(items){
   }
 }
 const accountReadinessLabel=value=>({school_access_active:"Active school membership (login not verified)",school_access_inactive:"Inactive school access",person_inactive:"Inactive person record",identity_review:"Identity / membership review required",compatibility_identity_review:"Compatibility account review required",registration_required:"Official registration required",guardian_managed:"Guardian-managed; student login not required",registration_review:"Registration account policy needs review",activation_not_enabled:"Roster activation not enabled",email_review_required:"Roster email review required",verified_email_activation_pending:"Verified email activation pending",unavailable:"Account readiness unavailable"})[value]||"Account readiness unavailable";
+let currentStaffAppointment=null;
+function renderStaffAppointment(person,appointment,membership){
+  const card=get("pa-staff-appointment-card"),form=get("pa-staff-appointment-form"),status=get("pa-staff-appointment-status");
+  card.hidden=person.kind!=="staff"||person.status!=="active"||picker.scope.current?.platformOverride===true;
+  currentStaffAppointment=card.hidden?null:{personId:person.personId,revision:appointment?.revision||0,status:appointment?.status||"unclassified",membership};
+  if(card.hidden)return;
+  form.reset();form.elements.classification.value=appointment?.classification||"";
+  form.elements.managementLevel.value=appointment?.managementLevel||"none";
+  form.elements.positionTitle.value=appointment?.positionTitle||"";
+  form.elements.positionTitle.required=form.elements.managementLevel.value!=="none";
+  get("pa-staff-appointment-end").hidden=appointment?.status!=="active";
+  status.textContent=appointment?.status==="active"?"Active appointment · revision "+appointment.revision:
+    appointment?.status==="ended"?"Appointment ended. Save only to establish a new official appointment.":"No verified staff appointment recorded.";
+  if(membership?.status!=="active")status.textContent+=" No active linked school membership; internal announcements cannot reach this person yet.";
+  form.querySelector('button[type="submit"]').textContent=appointment?.status==="ended"?"Establish appointment":"Save appointment";
+}
+async function saveStaffAppointment(ending=false){
+  const form=get("pa-staff-appointment-form"),status=get("pa-staff-appointment-status"),record=currentStaffAppointment;
+  if(pendingWrite||!record||currentDetailPerson?.personId!==record.personId||!get("pa-person-detail-dialog").open)return;
+  if(!ending&&!form.reportValidity())return;
+  if(ending&&(record.status!=="active"||!confirm("End this official staff appointment? Personnel audience membership will end; account access remains separately managed.")))return;
+  const run=detailRun,person=currentDetailPerson,lease=picker.scope.lease();
+  const data=new FormData(form),payload={personId:record.personId,expectedRevision:record.revision};
+  if(!ending)for(const key of ["classification","managementLevel","positionTitle"])payload[key]=String(data.get(key)||"");
+  pendingWrite=true;for(const field of form.elements)field.disabled=true;status.textContent="Saving staff appointment…";
+  try{
+    const result=await perform(ending?"end_staff_appointment":"save_staff_appointment",payload);
+    picker.scope.assertLease(lease);
+    if(run!==detailRun||currentDetailPerson?.personId!==record.personId||!get("pa-person-detail-dialog").open)return;
+    renderStaffAppointment(person,result.appointment,record.membership);
+    status.textContent=ending?"Appointment ended. Historical revisions preserved.":"Staff appointment saved. Access roles unchanged.";
+  }catch(error){if(run===detailRun)status.textContent=error?.message||"Appointment save could not be confirmed.";}
+  finally{pendingWrite=false;for(const field of form.elements)field.disabled=false;}
+}
+get("pa-staff-appointment-form").addEventListener("submit",event=>{event.preventDefault();void saveStaffAppointment();});
+get("pa-staff-appointment-form").elements.managementLevel.addEventListener("change",event=>{get("pa-staff-appointment-form").elements.positionTitle.required=event.target.value!=="none";});
+get("pa-staff-appointment-end").addEventListener("click",()=>void saveStaffAppointment(true));
 async function openPersonDetail(person){
   const run=++detailRun,dialog=get("pa-person-detail-dialog"),lease=picker.scope.lease();
+  currentStaffAppointment=null;get("pa-staff-appointment-card").hidden=true;
   currentDetailPerson=null;legacyPlacementReview=null;legacyIdentityCandidate=null;recoveryPreview=null;recoveryCanonicalPersonId=null;++recoverySearchRun;
   for(const id of ["pa-account-recovery-card","pa-legacy-identity-card","pa-detail-placement-card"])get(id).hidden=true;
   get("pa-person-detail-account-readiness").textContent="Checking account readiness…";
@@ -1302,6 +1340,7 @@ async function openPersonDetail(person){
     if(!dialog.open||run!==detailRun||!schoolReady)return;
     picker.scope.assertLease(lease);
     const p=result.person;if(result.schoolId!==lease.schoolId||p?.personId!==person.personId)throw Error("Person scope could not be verified.");currentDetailPerson=p;
+    renderStaffAppointment(p,result.staffAppointment,result.membership);
     get("pa-person-detail-account-readiness").textContent=p.kind==="student"?accountReadinessLabel(p.accountReadiness)+". School membership does not verify Firebase password or sign-in availability.":"Account setup and recovery depend on the staff membership and verified sign-in.";
     const personQuery=new URLSearchParams({schoolId:lease.schoolId,personId:p.personId});
     get("pa-person-detail-title").textContent=p.displayName;

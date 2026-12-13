@@ -22,6 +22,8 @@ jobs:
         run: npm ci --prefix functions --no-audit --no-fund
       - name: Check Agency task authorization and revision lifecycle
         run: node --test functions/tests/platform-agency.test.js tests/agency-worker.test.mjs tests/agency-chatgpt.test.mjs
+      - name: Test school announcement authorization and lifecycle
+        run: node --test tests/school-announcements.test.mjs tests/staff-appointments.test.mjs tests/announcement-notification-feed.test.mjs
       - name: Audit sitewide interactive controls
         continue-on-error: true
         run: node scripts/audit-interactive-controls.mjs
@@ -29,6 +31,10 @@ jobs:
         run: node --test js/core/public-content.test.mjs tests/editorial-cinematic.test.mjs tests/experience-mode-responsive.test.mjs
       - name: Validate native-client preview security and shared compatibility
         run: node --test tests/cross-platform-client.test.mjs tests/native-app-updates.test.mjs
+      - name: Validate disabled native sign-in, credential replay and device quotas
+        run: node --test tests/native-client-handoff.test.mjs tests/native-handoff-rate-limit.test.mjs tests/native-desktop-ipc.test.mjs tests/native-session-admission.test.mjs tests/native-session-partition.test.mjs tests/native-pilot-packaging.test.mjs tests/native-release-index.test.mjs tests/native-mobile-pairing.test.mjs tests/native-mobile-signin.test.mjs tests/native-mobile-host.test.mjs tests/native-mobile-session-admission.test.mjs tests/native-mobile-bridge-runtime.test.mjs tests/native-release-assets.test.mjs tests/native-windows-pilot-update.test.mjs tests/native-macos-pilot-update.test.mjs tests/native-notification-badge.test.mjs tests/download-page.test.mjs
+      - name: Validate inactive Exam Integrity and cross-platform readiness contracts
+        run: node --test tests/exam-monitoring-model.test.mjs tests/exam-activity-monitor.test.mjs tests/exam-client-readiness.test.mjs tests/school-exam-integrity.test.mjs tests/exam-policy-draft.test.mjs tests/exam-policy-draft-editor.test.mjs tests/exam-notice-view.test.mjs
 
       - name: Test grading evidence and feedback regressions
         run: |
@@ -197,7 +203,7 @@ jobs:
       - name: Install Firebase emulator and test SDK
         run: npm install --no-audit --no-fund --no-save @firebase/rules-unit-testing@4 firebase@11 firebase-tools@14 firebase-admin@13
       - name: Test Firestore permissions in an isolated emulator
-        run: npx firebase emulators:exec --project demo-adminerva-security --only firestore 'node --test --test-concurrency=1 tests/firestore-rules.test.mjs tests/monitoring-maintenance.emulator.mjs tests/staff-workspaces.emulator.mjs tests/studio-submissions.emulator.mjs tests/school-assessment-drafts.emulator.mjs tests/admissions.emulator.mjs tests/practice-rankings.emulator.mjs tests/practice-authority.emulator.mjs tests/platform-agency.emulator.mjs tests/advisory-assignment.emulator.mjs'
+        run: npx firebase emulators:exec --project demo-adminerva-security --only firestore 'node --test --test-concurrency=1 tests/firestore-rules.test.mjs tests/monitoring-maintenance.emulator.mjs tests/staff-workspaces.emulator.mjs tests/studio-submissions.emulator.mjs tests/school-assessment-drafts.emulator.mjs tests/admissions.emulator.mjs tests/practice-rankings.emulator.mjs tests/practice-authority.emulator.mjs tests/platform-agency.emulator.mjs tests/advisory-assignment.emulator.mjs tests/classroom-stream-pagination.emulator.mjs'
   pages-release:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     needs: [javascript-regressions, firestore-security]

@@ -15,6 +15,7 @@ const {blueprintFingerprint,personalizationContent,PERSONALIZATION_MODE}=require
 const {planPersonalizationForOfferings}=require("./assessment-personalization-planning.js");
 const {SOURCE:CHOICE_SOURCE,IDENTIFICATION_SOURCE,isObjectiveSource,projectIdentificationQuestions,freezeQuestions,normalizeChoiceSettings,choicePresentation,hintsAllowed,projectChoiceHints}=require("./multiple-choice-assessment.js");
 const {deriveSubmissionPolicy}=require("./assessment-submission-policy.js");
+const {createExamIntegrityStatusService,createExamPolicyDraftService}=require("./school-exam-integrity.js");
 function deny(code,message){throw new TenantAccessError(code,message)}
 function timestamp(value,label){
  if(typeof value!=="string"||!/^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(value)||
@@ -60,8 +61,12 @@ async function activeOfferingPeople(db,prefix,offeringId){
 }
 
 function createSchoolAssessmentService({db}){
+ const examIntegrityStatus=createExamIntegrityStatusService({db});
+ const examPolicyDraft=createExamPolicyDraftService({db});
  return async request=>{
   const input=request.data||{},ctx=await getSchoolContext({db,request,schoolId:input.schoolId});
+  if(["exam_integrity_status","exam_integrity_prepare_notice","exam_companion_connect","exam_companion_connection_check","exam_companion_disconnect","exam_companion_stop_session"].includes(input.action))return examIntegrityStatus({ctx,input,request});
+  if(["exam_policy_draft_get","exam_policy_draft_save","exam_policy_notice_approve","exam_policy_notice_withdraw"].includes(input.action))return examPolicyDraft({ctx,input});
   const prefix="schools/"+ctx.schoolId+"/";
   const schoolRef=db.doc("platform_schools/"+ctx.schoolId);
   const membershipRef=db.doc(prefix+"memberships/"+ctx.uid);
