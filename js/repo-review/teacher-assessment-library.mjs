@@ -558,7 +558,10 @@ function appendIdentificationQuestion(question={}){
   if(new Set(acceptedAnswers.map(canonical)).size!==acceptedAnswers.length)throw Error("Remove duplicate accepted answers under the selected matching rules.");
   const draft=supportSnapshot(),support=Object.fromEntries(Object.keys(SUPPORT_FIELDS).filter(k=>draft[k].trim()).map(k=>[k,draft[k].trim()]));
   if(support.hint&&draft.hintEnabled)support.hintEnabled=true;
-  if(!choiceLearningSupportReady&&JSON.stringify(support)!==JSON.stringify(question.learningSupport||{}))throw Error("Hint and feedback service is not available yet.");
+  if(!choiceLearningSupportReady){
+   const prior=question.learningSupport||{};
+   if(Object.keys(SUPPORT_FIELDS).some(k=>(support[k]||"")!==(prior[k]||""))||Boolean(support.hintEnabled)!==Boolean(prior.hintEnabled))throw Error("Hint and feedback service is not available yet.");
+  }
   return {id:row.dataset.questionId,prompt:prompt.value.trim(),points:count,matching,acceptedAnswers,...promptEditor.read(),...(Object.keys(support).length?{learningSupport:support}:{})};
  };
  row.showIdentificationError=message=>{error.hidden=!message;error.textContent=message;row.classList.toggle("tl-invalid",Boolean(message));};
@@ -1418,7 +1421,7 @@ async function refresh(){
   choiceLearningSupportReady=result.choiceLearningSupportVersion===1&&deployed.choiceLearningSupportVersion===1;
   identificationDraftReady=result.identificationDraftVersion===1;
   form.elements.defaultSubmissionSource.querySelector('option[value="identification"]').disabled=!identificationDraftReady;
-  for(const row of el("tl-choice-questions").children)row.syncHintPolicy?.();
+  for(const id of ["tl-choice-questions","tl-identification-questions"])for(const row of el(id).children)row.syncHintPolicy?.();
   items=result.items||[];
   if(archiveFetchEpoch===archivedEpoch){
     archivedItems=archived?.items||[];
