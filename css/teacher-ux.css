@@ -149,3 +149,38 @@
   }
   .av-teacher-refresh dialog{margin:.5rem auto}
 }
+
+/* Mobile academic productivity: use canonical Gradebook and Class Record
+   controls, with no changes to grading, permissions, locks or evidence. */
+@media screen and (max-width:1023px){
+ .av-teacher-refresh .cr-shell :is(.cr-commandbar,.cr-toolbar,.cr-sheet-state){min-width:0}
+ .av-teacher-refresh .cr-shell .cr-commandbar .cr-button,
+ .av-teacher-refresh .cr-shell .cr-view-options>summary{min-height:44px;white-space:normal;overflow-wrap:anywhere}
+ .av-teacher-refresh .cr-shell :is(.cr-input,.cr-select){font-size:16px}
+ .av-teacher-refresh .cr-shell .cr-kpis{overscroll-behavior-inline:contain;scroll-padding-inline:.5rem}
+ .av-teacher-refresh .cr-shell .cr-table-wrap{min-height:min(320px,45dvh);max-height:65dvh;overscroll-behavior:contain;scrollbar-gutter:stable}
+ .av-teacher-refresh .cr-shell .cr-table .cr-score{min-height:44px;font-size:16px}
+ .av-teacher-refresh .cr-shell .cr-table .cr-cell-menu{min-height:32px;min-width:32px}
+ .av-teacher-refresh .cr-shell :is(.cr-muted,.cr-help){overflow-wrap:anywhere}
+ .av-teacher-refresh .cr-dialog[open]{max-height:calc(100dvh - 1rem - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px));overflow:auto;overscroll-behavior:contain}
+ .av-teacher-refresh .cr-dialog :is(.cr-input,.cr-select){font-size:16px;min-width:0}
+ .av-teacher-refresh .cr-dialog .cr-button{min-height:44px;white-space:normal}
+ .av-teacher-refresh :is(#gbV4Panel,#gbV4ReviewDialog,#gbV4BulkReviewDialog) :is(input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]),select,textarea){font-size:16px;max-width:100%;min-width:0}
+ .av-teacher-refresh :is(#gbV4Refresh,#gbV4QueueSearch,#gbV4QueueFilter,#gbV4Task,#gbV4ReviewDialog header button,#gbV4ReviewDialog footer button,#gbV4BulkReviewDialog header button,#gbV4BulkReviewDialog footer button){min-height:44px}
+ .av-teacher-refresh :is(#gbV4ReviewDialog,#gbV4BulkReviewDialog) footer button{white-space:normal;overflow-wrap:anywhere}
+ .av-teacher-refresh :is(#gbV4Status,#gbV4RecoveryStatus,#gbV4BulkStatus,#gbV4ReviewStatus,#gbV4BulkReviewStatus,#gbV4GradeHistoryStatus){overflow-wrap:anywhere;line-height:1.5}
+ .av-teacher-refresh :is(#gbV4ReviewDialog,#gbV4BulkReviewDialog) :is(button,summary,input,select,textarea):focus-visible,
+ .av-teacher-refresh :is(.cr-shell,.cr-dialog) :is(button,summary,input,select,textarea):focus-visible{outline:2px solid #2563eb;outline-offset:2px}
+}
+@media screen and (min-width:768px) and (max-width:1023px) and (min-height:600px){
+ /* Tablet review retains both original columns, with one scrollable region.
+    Desktop's separate scroll regions remain unchanged. */
+ .av-teacher-refresh #gbV4ReviewDialog #gbV4ReviewBody{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);align-items:start;gap:.85rem;overflow-y:auto;overscroll-behavior:contain}
+ .av-teacher-refresh #gbV4ReviewDialog :is(#gbV4EvidenceColumn,#gbV4GradeColumn){min-width:0;overflow:visible;overflow-wrap:anywhere}
+}
+@media screen and (max-width:767px){
+ .av-teacher-refresh #gbV4ReviewDialog[open]{width:100%;max-width:100%;max-height:100dvh;border-radius:0;margin:auto}
+ .av-teacher-refresh #gbV4ReviewDialog[open]>div{max-height:100dvh}
+ .av-teacher-refresh #gbV4ReviewDialog footer{padding-bottom:max(.65rem,env(safe-area-inset-bottom,0px))}
+ .av-teacher-refresh #gbV4ReviewDialog footer>div{flex-wrap:wrap}
+}

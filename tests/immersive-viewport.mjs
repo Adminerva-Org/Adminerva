@@ -73,15 +73,24 @@ for(const role of ['student','guest']){
   assert.ok(main&&inline,'Actual Studio main and inline layout required');
   studioPages.set(role,`<!doctype html><html><head><base href="/"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/css/adminerva-ui.css"><link rel="stylesheet" href="/css/playground-workspace.css">${inline}<style>*{box-sizing:border-box}body{margin:0;height:100dvh;display:flex;flex-direction:column;overflow:hidden}.flex{display:flex}.flex-col{flex-direction:column}.flex-1{flex:1 1 0%}.min-h-0{min-height:0}.hidden,[hidden]{display:none!important}</style></head><body data-playground-access="${role}" data-workspace-experience-role="${role}">${main}<script type="module" src="/js/core/workspace-experience-preference.mjs"></script></body></html>`);
 }
+const gradebookSource=await readFile(resolve(root,'school-gradebook.html'),'utf8');
+const gradebookDialog=gradebookSource.match(/<dialog id="gbV4ReviewDialog"[\s\S]*?<\/dialog>/)?.[0];
+const gradebookStyle=gradebookSource.match(/<style>[\s\S]*?<\/style>/)?.[0];
+assert.ok(gradebookDialog&&gradebookStyle,'Use actual Gradebook review markup');
 const recordSource=await readFile(resolve(root,'class-record.html'),'utf8');
 const recordMain=recordSource.match(/<main\b[\s\S]*?<\/main>/)?.[0];
 const recordStyle=recordSource.match(/<style>[\s\S]*?<\/style>/)?.[0];
 assert.ok(recordMain&&recordStyle,'Use actual Class Record markup and styles');
 const server=createServer(async(req,res)=>{
   const pathname=decodeURIComponent(new URL(req.url,'http://127.0.0.1').pathname);
+  if(pathname==='/__gradebook-mobile.html'){
+    res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});
+    res.end(`<!doctype html><html><head><base href="/"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/css/adminerva-ui.css"><link rel="stylesheet" href="/css/teacher-ux.css">${gradebookStyle}<style>*{box-sizing:border-box}body{margin:0}.hidden,[hidden]{display:none!important}.flex{display:flex}.flex-col{flex-direction:column}.flex-wrap{flex-wrap:wrap}.grid{display:grid}.min-w-0{min-width:0}</style></head><body class="av-teacher-refresh">${gradebookDialog}</body></html>`);
+    return;
+  }
   if(pathname==='/__record.html'){
     res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});
-    res.end(`<!doctype html><html><head><base href="/"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/css/adminerva-ui.css">${recordStyle}<style>body{margin:0}*{box-sizing:border-box}.hidden,[hidden]{display:none!important}</style></head><body class="av-teacher-refresh">${recordMain}</body></html>`);
+    res.end(`<!doctype html><html><head><base href="/"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/css/adminerva-ui.css"><link rel="stylesheet" href="/css/teacher-ux.css">${recordStyle}<style>body{margin:0}*{box-sizing:border-box}.hidden,[hidden]{display:none!important}</style></head><body class="av-teacher-refresh">${recordMain}</body></html>`);
     return;
   }
   if(pathname.startsWith('/__workflow/')){
@@ -204,8 +213,32 @@ try{
     assert.ok((await page.locator('.cr-table thead .cr-student').boundingBox()).width<=152);
     assert.ok((await page.locator('#cr-save-scores').boundingBox()).height>=44);
     assert.ok(await page.locator('#cr-save-scores').isDisabled(),'Presentation cannot enable unready score actions');
+    assert.ok((await page.locator('.cr-score').boundingBox()).height>=44,'Mobile score control touch height');
+    assert.equal(await page.locator('.cr-score').evaluate(n=>getComputedStyle(n).fontSize),'16px');
     assert.ok(Number(await page.locator('.cr-cell-menu').evaluate(n=>getComputedStyle(n).opacity))>=.8);
   }finally{await recordContext.close();}
+  // Gradebook presentation uses existing markup; no actual grade write or data.
+  for(const width of [320,820]){
+    const context=await browser.newContext({viewport:{width,height:800},reducedMotion:'reduce'});
+    try{
+      const page=await context.newPage();
+      await page.goto(origin+'/__gradebook-mobile.html');
+      const dialog=page.locator('#gbV4ReviewDialog');
+      await dialog.evaluate(n=>n.showModal());
+      const box=await dialog.boundingBox();
+      assert.ok(box&&box.x>=-1&&box.x+box.width<=width+1,'Grade review fits viewport');
+      const body=page.locator('#gbV4ReviewBody');
+      if(width===820){
+        const columns=await body.evaluate(n=>getComputedStyle(n).gridTemplateColumns.split(' '));
+        assert.equal(columns.length,2,'Tablet evidence and grading columns');
+      }
+      for(const id of ['#gbV4SaveDraft','#gbV4Publish']){
+        const button=page.locator(id);
+        assert.ok((await button.boundingBox()).height>=44,'Review actions retain touch height');
+      }
+      await dialog.evaluate(n=>n.close());
+    }finally{await context.close();}
+  }
   // The one shared status node survives document readiness and concurrent jobs.
   const loaderContext=await browser.newContext({viewport:{width:320,height:740},reducedMotion:'reduce'});
   try{
@@ -497,7 +530,9 @@ try{
           const alertPanel=page.locator("#av-alert-panel"),alertBox=await alertPanel.boundingBox();
           assert.ok(alertBox&&alertBox.x>=-1&&alertBox.x+alertBox.width<=viewport.width+1,"Alert sheet stays inside phone viewport");
           assert.ok(alertBox.y>=-1&&Math.abs(alertBox.y+alertBox.height-viewport.height)<=3,"Alert sheet bottom anchored");
+          assert.equal(await page.locator("#av-alert-toggle").getAttribute("aria-expanded"),"true");
           assert.equal(await dock.isVisible(),false);
+          assert.equal(await dock.evaluate(n=>getComputedStyle(n).display),"none");
           assert.ok((await alertPanel.getByRole("button",{name:"Mark read"}).boundingBox()).height>=44);
           await page.locator("#av-alert-toggle").click();
           assert.equal(await alertPanel.isVisible(),false);

@@ -189,7 +189,9 @@ main[data-home-stable][data-home-experience="admin"]>section{margin-block-start:
  #adminerva-nav:has(.av-phone-dock) #av-alert-panel :is(.av-alert-header-actions button,.av-alert-header-actions a,[data-av-notification-filter],#av-alert-search){min-height:44px}
  #adminerva-nav:has(.av-phone-dock) #av-alert-panel .av-alert-header-actions a{display:inline-flex;align-items:center}
  #adminerva-nav:has(.av-phone-dock) #av-alert-panel .av-notification-list{max-height:min(48dvh,25rem)}
- #adminerva-nav:has(#av-alert-toggle[aria-expanded="true"]) .av-phone-dock{visibility:hidden;pointer-events:none}
+ /* Match the displayed panel, not a potentially transient ARIA toggle.
+    Remove the dock from layout and keyboard navigation until it closes. */
+ #adminerva-nav:has(#av-alert-panel:not(.hidden)) .av-phone-dock{display:none!important}
 }
 @media(max-width:767px) and (prefers-color-scheme:dark){
  /* Match the local native sign-in palette without inverting school records,

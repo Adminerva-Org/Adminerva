@@ -247,7 +247,17 @@ test("Android update is native, school-pilot-only and guarded by an OS installer
  assert.match(wire,/if\(spki\)/);
  assert.match(wire,/android:exported="false"/);
  assert.match(wire,/REQUEST_INSTALL_PACKAGES/);
- assert.match(entry,/root.inert=blocked\|\|running/);
+ // The combined gate must remain locked for either updater state or password work.
+ assert.match(entry,/root.inert=passwordBusy\|\|updateBusy\|\|updateBlocked/);
+ assert.match(entry,/updateBlocked=blocked;updateBusy=running;syncShell\(\)/);
+ const sync=entry.match(/const syncShell=\(\)=>\{([^}]+)\}/)?.[1];
+ assert.ok(sync);
+ const root={inert:false};
+ const apply=new Function("root","passwordBusy","updateBusy","updateBlocked",sync);
+ for(const passwordBusy of [false,true])for(const updateBusy of [false,true])for(const updateBlocked of [false,true]){
+  apply(root,passwordBusy,updateBusy,updateBlocked);
+  assert.equal(root.inert,passwordBusy||updateBusy||updateBlocked);
+ }
  assert.doesNotMatch(source,/clearApplicationUserData|deleteData|ACTION_DELETE|pm install/);
 });
 

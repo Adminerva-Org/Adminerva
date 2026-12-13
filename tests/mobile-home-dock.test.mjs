@@ -14,7 +14,7 @@ test("phone Home dock reuses admitted navigation and has no parallel data routes
  assert.match(dock,/root.scrollIntoView/);assert.doesNotMatch(dock,/fetch\(|httpsCallable\(|collection\(/);
  assert.match(css,/\.av-phone-dock\{display:none\}/);assert.match(css,/max-width:767px/);
  assert.match(css,/safe-area-inset-bottom/);assert.match(css,/body:has\(dialog\[open\]\)/);
- for(const page of ["student-home.html","teacher-home.html"])assert.match(read(page),/home-layout\.css\?v=20261214-phone-home5/);
+ for(const page of ["student-home.html","teacher-home.html"])assert.match(read(page),/home-layout\.css\?v=20261214-phone-home6/);
 });
 
 test("school-only native sign-in shell stages local accessible visual assets on both platforms",()=>{
@@ -62,8 +62,8 @@ test("phone workspace sheet and School Administration reuse verified controls",(
  assert.match(nav,/aria-expanded/);
  assert.match(css,/inset:auto 0 0!important/);
  assert.match(css,/prefers-reduced-motion:reduce/);
- assert.match(admin,/home-layout\.css\?v=20261214-phone-home5/);
- assert.match(admin,/adminerva-nav\.js\?v=20261214-phone-home5/);
+ assert.match(admin,/home-layout\.css\?v=20261214-phone-home6/);
+ assert.match(admin,/adminerva-nav\.js\?v=20261214-phone-home6/);
 });
 
 test("native launch branding and credential form keep existing security controls",()=>{
@@ -107,4 +107,12 @@ test("phone alerts and dark dock are scoped presentation over existing controls"
  assert.match(css,/#av-alert-toggle\[aria-expanded="true"\]/);
  assert.match(css,/prefers-color-scheme:dark/);
  assert.match(css,/\.av-phone-dock\{background:#17283c/);
+});
+
+test("academic mobile CSS preserves the canonical Class Record and Gradebook controls",()=>{
+ const css=read("css/teacher-ux.css");
+ assert.match(css,/\.cr-table \.cr-score\{min-height:44px;font-size:16px\}/);
+ assert.match(css,/#gbV4ReviewDialog #gbV4ReviewBody\{display:grid;grid-template-columns:minmax\(0,1.15fr\) minmax\(0,1fr\)/);
+ assert.match(css,/#gbV4ReviewDialog\[open\]/);
+ assert.match(css,/overscroll-behavior:contain/);
 });
