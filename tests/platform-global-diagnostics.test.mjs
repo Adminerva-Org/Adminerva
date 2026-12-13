@@ -322,6 +322,15 @@ test("audited diagnostic trends separate backend evidence from client observatio
   assert.equal(result.summary.clientObserved,3);
   assert.equal(result.activity.modules.reduce((sum,row)=>sum+row.events,0),3);
   assert.equal(result.activity.controlClicks,0);
+  assert.equal(result.activity.recentBrowserAccounts15m,2);
+  assert.deepEqual(result.activity.observedAccountWindows.map(w=>[w.hours,w.accounts]),[[.25,2],[1,2],[24,2]]);
+  assert.equal(result.activity.distributions.devices.reduce((sum,row)=>sum+row.events,0),3);
+  assert.equal(result.activity.distributions.devices.find(row=>row.label==="desktop").events>=1,true);
+  assert.equal(result.activity.distributions.browsers.find(row=>row.label==="safari").events,1);
+  assert.equal(result.activity.distributions.os.find(row=>row.label==="ios").events,1);
+  assert.equal(result.activity.authentication.signedIn,0);
+  assert.equal(result.series.at(-1).observedBrowserAccounts,2);
+  assert.equal(JSON.stringify(result.activity).includes(ACCOUNT_A),false);
   assert.equal(result.activity.modules.find(row=>row.module==="studio").events,3);
   assert.equal(result.series.length,24);
   assert.equal(result.series.reduce((sum,bin)=>sum+bin.failure,0),3);
