@@ -43,7 +43,7 @@ for(const [kind,file] of [['classroom','student-classroom.html'],['subject','stu
   const main=source.match(/<main\b[\s\S]*?<\/main>/)?.[0];
   assert.ok(main,'Use actual internal main markup: '+kind);
   const markup=kind==='practice'?'<main id="practiceApp"><header class="games-hero"><div class="games-hero-copy"><h1>Programming missions</h1><button id="labHeroContinue" class="games-primary">Continue</button></div><div class="games-hero-art"><img src="/assets/immersive/guide.webp" width="192" height="192" alt=""></div></header></main>':main;
-  internalPages.set(kind,`<!doctype html><html><head><base href="/"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/css/adminerva-ui.css"><link rel="stylesheet" href="/css/practice-game-hub.css"><link rel="stylesheet" href="/css/student-workspace-experience.css"><style>.hidden,[hidden]{display:none!important}body{margin:0}main{padding:12px;max-width:100%}*{box-sizing:border-box}</style></head><body data-student-workspace="${kind}" class="${kind==='practice'?'lab-page':''}">${markup}<script type="module" src="/js/core/student-workspace-experience.mjs"></script></body></html>`);
+  internalPages.set(kind,`<!doctype html><html><head><base href="/"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/css/adminerva-ui.css"><link rel="stylesheet" href="/css/practice-game-hub.css"><link rel="stylesheet" href="/css/student-workspace-experience.css">${kind==='assignments'?'<link rel="stylesheet" href="/css/student-assessment-ux.css">':''}<style>.hidden,[hidden]{display:none!important}body{margin:0}main{padding:12px;max-width:100%}*{box-sizing:border-box}</style></head><body data-student-workspace="${kind}" class="${kind==='practice'?'lab-page':kind==='assignments'?'av-student-assessments':''}">${markup}<script type="module" src="/js/core/student-workspace-experience.mjs"></script></body></html>`);
 }
 const teacherInternalPages=new Map();
 for(const [kind,file,artKey=kind] of [['classroom','teacher-classroom.html'],['lesson-planner','lesson-planner.html'],['assessment-studio','assessment-studio.html'],['submissions','submissions.html'],['evidence-review','repofetch.html'],['schedule','schedule.html'],['admin-profile','school-profile.html','school-profile'],['admin-configuration','school-academic-configuration.html','academic-configuration'],['admin-classes','school-classes.html','schedule'],['admin-attendance','school-attendance.html','attendance'],['admin-grading','school-grading-schemes.html','class-record'],['admin-structure','school-academic-structure.html','academic-configuration'],['admin-records','school-class-records.html','class-record']]){
@@ -278,6 +278,26 @@ try{
           assert.equal(await primary.isVisible(),true,kind+' must retain its action');
           assert.ok((await primary.boundingBox()).height>=44,kind+' action target');
           assert.equal(await page.locator('.avx-view-trigger').count(),0,'No duplicate preference dialog');
+          if(width===320&&kind==='subject'){
+            const sheet=page.locator("#subjectSwitchDialog");
+            await sheet.evaluate(n=>n.showModal());
+            const box=await sheet.boundingBox();
+            assert.ok(box&&box.x>=-1&&box.x+box.width<=width+1,"Subject sheet stays in phone viewport");
+            assert.ok(Math.abs(box.y+box.height-800)<=3,"Subject sheet bottom anchored");
+            await sheet.evaluate(n=>n.close());
+          }
+          if(width===320&&kind==='assignments'){
+            await page.evaluate(()=>{
+              document.getElementById("v4AssignmentsPanel").classList.remove("hidden");
+              document.getElementById("v4AssignmentFilters").hidden=false;
+            });
+            const buttons=page.locator("#v4AssignmentViews button");
+            assert.equal(await buttons.count(),6);
+            for(const button of await buttons.all()){
+              const box=await button.boundingBox();
+              assert.ok(box&&box.height>=44&&box.width>=44&&box.x>=0&&box.x+box.width<=width+1,"Assignment view touch target");
+            }
+          }
           if(kind==='practice'){
             if(mode==='quick')assert.equal(await page.locator('.games-hero-art').isVisible(),false);
             assert.equal(await page.locator('.games-orb').isVisible(),false);
