@@ -24,4 +24,31 @@ function lookupAcademicTable(policy,numerator,denominator) {
   if(!band)throw new RangeError("Academic transmutation table does not cover the initial grade.");
   return {initialTicks,precision:table.precision,tableGrade:band.grade,finalGrade:table.gradeFloor===null?band.grade:Math.max(table.gradeFloor,band.grade)};
 }
-module.exports={normalizeAcademicTable,lookupAcademicTable};
+function scoreTicks(value){
+  // Convert the stored decimal representation, not a floating-point sum.
+  if(typeof value!=="number"||!Number.isFinite(value)||value<0||value>10000)throw new RangeError("Unsupported score value.");
+  const match=/^(\d+)(?:\.(\d{1,6}))?$/.exec(String(value));
+  if(!match)throw new RangeError("Scores require at most six decimal places for exact calculation.");
+  return BigInt(match[1])*1000000n+BigInt((match[2]||"").padEnd(6,"0"));
+}
+function exactWeightedPercentage(categories){
+  const gcd=(a,b)=>{while(b!==0n){const t=a%b;a=b;b=t;}return a;};
+  if(!Array.isArray(categories)||!categories.length||categories.length>20)throw new RangeError("Invalid weighted categories.");
+  let numerator=0n,denominator=1n,total=0;
+  for(const c of categories){
+    if(!Number.isSafeInteger(c.weightTicks)||c.weightTicks<0||c.weightTicks>100000||!Array.isArray(c.scores)||!c.scores.length||c.scores.length>80)throw new RangeError("Invalid category evidence.");
+    let earned=0n,max=0n;
+    for(const row of c.scores){
+      const e=scoreTicks(row.score),m=scoreTicks(row.max);
+      if(m===0n||e>m)throw new RangeError("Invalid score maximum.");
+      earned+=e;max+=m;
+    }
+    total+=c.weightTicks;
+    const n=earned*BigInt(c.weightTicks),d=max*1000n;
+    numerator=numerator*d+n*denominator;denominator*=d;
+    const g=gcd(numerator,denominator);numerator/=g;denominator/=g;
+  }
+  if(total!==100000)throw new RangeError("Weights must total exactly 100 percent.");
+  return {numerator,denominator};
+}
+module.exports={normalizeAcademicTable,lookupAcademicTable,exactWeightedPercentage};
