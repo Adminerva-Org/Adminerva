@@ -1433,7 +1433,7 @@ test("configuring adviser can change classroom appearance without rotating devic
 
 test("school prayer variants use only the verified grade and published school",()=>{
  const p=(title)=>({title,text:"Fixture text"});
- const row={schoolId:"fixture",status:"published",openingByWeekday:{mon:p("Monday"),fri:p("Friday")},closing:p("Legacy"),closingByGradeLevel:{"2":p("Young"),"12":p("Senior")},lastPeriodByGradeLevel:{"2":p("End young"),"12":p("Senior")},angelus:p("Angelus")};
+ const row={schoolId:"fixture",status:"published",revision:1,policy:{schoolId:"fixture",domain:"classroom_prayers",applicability:"school",state:"active",version:1,sourceReference:"Fixture reference",reviewerUid:"reviewer",reason:"Approved fixture",approvedAtMs:1,effectiveFromMs:2,effectiveUntilMs:null},openingByWeekday:{mon:p("Monday"),fri:p("Friday")},closing:p("Legacy"),closingByGradeLevel:{"2":p("Young"),"12":p("Senior")},lastPeriodByGradeLevel:{"2":p("End young"),"12":p("Senior")},angelus:p("Angelus")};
  assert.equal(publishedPrayers(row,"fixture","mon","12").closing.title,"Senior");
  assert.equal(publishedPrayers(row,"fixture","fri","2").lastPeriod.title,"End young");
  assert.equal(publishedPrayers(row,"fixture","mon","unknown").closing,undefined);
@@ -1442,5 +1442,7 @@ test("school prayer variants use only the verified grade and published school",(
  assert.equal(publishedPrayers(row,"fixture","mon","2").angelus.title,"Angelus");
  assert.deepEqual(publishedPrayers(row,"other","mon","12"),{});
  assert.deepEqual(publishedPrayers({...row,status:"draft"},"fixture","mon","12"),{});
+ for(const policy of [undefined,{...row.policy,state:"draft"},{...row.policy,schoolId:"other"},{...row.policy,version:2},{...row.policy,effectiveFromMs:100},{...row.policy,effectiveUntilMs:20},{...row.policy,reviewerUid:""}])assert.deepEqual(publishedPrayers({...row,policy},"fixture","mon","12",50),{});
+ assert.equal(publishedPrayers({...row,policy:{...row.policy,effectiveFromMs:50}},"fixture","mon","12",50).closing.title,"Senior");
  assert.equal(publishedPrayers({schoolId:"fixture",status:"published",closing:p("Legacy")},"fixture","mon").closing.title,"Legacy");
 });

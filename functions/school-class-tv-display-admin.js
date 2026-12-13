@@ -51,8 +51,12 @@ async function manageDisplayDevices({db, tx, scope, scopeId, uid, input, now, co
   const leases = activeLeases(pool, scope, scopeId, config.pinEpoch, now);
   if (!leases) deny("failed-precondition", "The TV device list requires review.");
   if (!revoke) {
-    const devices = await Promise.all(leases.map(async ({deviceId,expiresAtMs}) => {
-      const row = (await tx.get(deviceRef(db,scope,deviceId))).data();
+    const refs=leases.map(({deviceId})=>deviceRef(db,scope,deviceId));
+    const snapshots=[];
+    if(refs.length&&typeof tx.getAll==="function")snapshots.push(...await tx.getAll(...refs));
+    else for(const ref of refs)snapshots.push(await tx.get(ref));
+    const devices = leases.map(({deviceId,expiresAtMs},i) => {
+      const row = snapshots[i].data();
       if (!isClassroomChannel(row) || !sameScope(row,scope) || row.scopeId!==scopeId ||
           row.deviceId!==deviceId || row.pinEpoch!==config.pinEpoch || row.state!=="active" ||
           row.expiresAtMs!==expiresAtMs || !Number.isSafeInteger(row.createdAtMs) ||
@@ -60,7 +64,7 @@ async function manageDisplayDevices({db, tx, scope, scopeId, uid, input, now, co
       const seen=row.lastVerifiedFeedAtMs;
       return {deviceId,expiresAtMs,pairedAtMs:row.createdAtMs,
         lastVerifiedFeedAtMs:Number.isSafeInteger(seen)&&seen>=row.createdAtMs&&seen<=now?seen:null};
-    }));
+    });
     return {revision:config.revision,canRevoke:currentAdviser,devices};
   }
 

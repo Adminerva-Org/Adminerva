@@ -2,7 +2,7 @@
 
 const {currentClassTvPublications} = require("./school-class-tv-content.js");
 const {prepareClassTvRenewal} = require("./school-class-tv-display.js");
-const {canonicalKey} = require("./school-class-tv.js");
+const {canonicalKey,readClassTvDocuments} = require("./school-class-tv.js");
 const {classroomAppearance} = require("./school-class-tv-display-admin.js");
 const {dayId, calendarRecord, weeklySchedule, dayExpectation} = require("./school-attendance.js");
 const {informationTarget,informationRuntimeAllowed}=require("./school-display-channel-types.js");
@@ -48,7 +48,11 @@ function termOnDate(row, scope, date) {
 
 async function officialSlots({db, tx, prefix, scope, day, date}) {
   if (day === "sun") return {state: "ready", rows: []};
-  const get = async (group, id) => (await tx.get(db.doc(prefix + group + "/" + id))).data();
+  const rowsFor=async (group,ids)=>{
+    const unique=[...new Set(ids)];
+    const rows=unique.length?await readClassTvDocuments(tx,unique.map(id=>db.doc(prefix+group+"/"+id))):[];
+    return new Map(unique.map((id,i)=>[id,rows[i]]));
+  };
   const schedules = await tx.get(db.collection(prefix + "class_schedules")
     .where("yearId", "==", scope.yearId).where("sectionId", "==", scope.sectionId)
     .where("status", "==", "active").limit(LIMIT + 1));
@@ -60,20 +64,17 @@ async function officialSlots({db, tx, prefix, scope, day, date}) {
       Array.isArray(row.meetings) && row.meetings.length <= 18 && row.meetings.some(slot => slot?.day === day) ?
       [row] : [];
   });
-  const unique = async (group, key) => new Map(await Promise.all(
-    [...new Set(candidates.map(row => row[key]))].map(async id => [id, await get(group, id)])
-  ));
-  const terms = await unique("terms", "termId");
+  const terms = await rowsFor("terms",candidates.map(row=>row.termId));
   const termStates = new Map([...terms].map(([termId,term]) => [termId,termOnDate(term,scope,date)]));
   // A malformed or mismatched term is not evidence that today has no classes.
   // Keep approved notices visible and distinguish unverified from truly empty.
   if ([...termStates.values()].includes(null)) return {state: "unavailable", rows: []};
   const current = candidates.filter(row => termStates.get(row.termId) === true);
 
-  const subjects = new Map(await Promise.all([...new Set(current.map(row => row.subjectId))]
-    .map(async id => [id, await get("subjects", id)])));
-  const rows = (await Promise.all(current.map(async schedule => {
-    const offering = await get("course_offerings", schedule.offeringId);
+  const subjects = await rowsFor("subjects",current.map(row=>row.subjectId));
+  const offerings = await rowsFor("course_offerings",current.map(row=>row.offeringId));
+  const rows = current.flatMap(schedule => {
+    const offering = offerings.get(schedule.offeringId);
     const subject = subjects.get(schedule.subjectId);
     if (!sameScope(offering, scope) || offering.status !== "active" ||
         !["programId", "termId", "subjectId"].every(key => offering[key] === schedule[key]) ||
@@ -82,7 +83,7 @@ async function officialSlots({db, tx, prefix, scope, day, date}) {
     return schedule.meetings.filter(slot => slot?.day === day).map(slot => ({
       ...scope, status: "published", startTime: slot.startTime, endTime: slot.endTime, subjectName: subject.name
     }));
-  }))).flat();
+  });
   return rows.length > LIMIT ? {state: "unavailable", rows: []} : {state: "ready", rows};
 }
 
@@ -112,12 +113,12 @@ function attendanceSummary({scope,date,official,draft,expectation}) {
 
 async function todayAttendance({db,tx,prefix,scope,date}) {
   const id=dayId(scope.yearId,scope.sectionId,date);
-  const [official,draft,calendar,weekly]=await Promise.all([
-    tx.get(db.doc(prefix+"attendance_days/"+id)),
-    tx.get(db.doc(prefix+"attendance_drafts/"+id)),
-    tx.get(db.doc(prefix+"attendance_calendar/"+date)),
-    tx.get(db.doc(prefix+"configuration/attendance_weekly_schedule"))
-  ]);
+  // Snapshot semantics are needed by the canonical calendar helpers.
+  const refs=["attendance_days/"+id,"attendance_drafts/"+id,"attendance_calendar/"+date,"configuration/attendance_weekly_schedule"].map(p=>db.doc(prefix+p));
+  const snapshots=[];
+  if(typeof tx.getAll==="function")snapshots.push(...await tx.getAll(...refs));
+  else for(const ref of refs)snapshots.push(await tx.get(ref));
+  const [official,draft,calendar,weekly]=snapshots;
   let expectation;
   try {
     expectation=dayExpectation(date,weeklySchedule(weekly,scope.schoolId),calendarRecord(calendar,scope.schoolId,date));
@@ -130,8 +131,24 @@ async function todayAttendance({db,tx,prefix,scope,date}) {
 
 // Optional school-owned published liturgical content. No TV-side editing or
 // default religious policy; department authoring is a separate authenticated workflow.
-function publishedPrayers(row,schoolId,day,gradeLevel) {
-  if (row?.schoolId!==schoolId || row.status!=="published") return {};
+// A legacy published four-slot record remains compatible. Newly introduced
+// policy fields or grade/timing variants require a reviewed active revision.
+const advancedPrayerKeys=["closingByGradeLevel","lastPeriodByGradeLevel","lastPeriod","lordsPrayer","hailMary","angelus","divineMercy"];
+function prayerPolicyWindow(row,schoolId,now){
+  if(row?.schoolId!==schoolId||row.status!=="published")return null;
+  if(row.policy===undefined&&!advancedPrayerKeys.some(k=>Object.hasOwn(row,k)))return {endsAtMs:Infinity};
+  const p=row.policy;
+  const nonempty=(v,max)=>typeof v==="string"&&v.trim().length>0&&v.length<=max;
+  if(!p||p.state!=="active"||p.schoolId!==schoolId||p.domain!=="classroom_prayers"||
+     p.applicability!=="school"||!Number.isSafeInteger(p.version)||p.version<1||p.version!==row.revision||
+     !nonempty(p.sourceReference,300)||!nonempty(p.reviewerUid,128)||!nonempty(p.reason,500)||
+     !Number.isSafeInteger(p.approvedAtMs)||!Number.isSafeInteger(p.effectiveFromMs)||
+     p.approvedAtMs>now||p.effectiveFromMs<p.approvedAtMs||now<p.effectiveFromMs||
+     (p.effectiveUntilMs!==null&&(!Number.isSafeInteger(p.effectiveUntilMs)||p.effectiveUntilMs<=now||p.effectiveUntilMs<=p.effectiveFromMs)))return null;
+  return {endsAtMs:p.effectiveUntilMs??Infinity};
+}
+function publishedPrayers(row,schoolId,day,gradeLevel,now=Date.now()) {
+  if (!prayerPolicyWindow(row,schoolId,now)) return {};
   const safe = value => {
     if (typeof value?.title!=="string" || !value.title.trim() || value.title.length>100 ||
         typeof value.text!=="string" || !value.text.trim() || value.text.length>5000) return null;
@@ -167,24 +184,19 @@ function createClassTvFeedService({
       const serverNow = now();
       const lease = await prepareClassTvRenewal({db, tx, scope, allowedPilot, input, secret: pairingSecret(), now: serverNow});
       if (!lease) return null;
-      const [section, profile, publications] = await Promise.all([
-        tx.get(db.doc(prefix + "sections/" + scope.sectionId)),
-        tx.get(db.doc(prefix + "configuration/profile")),
-        tx.get(currentClassTvPublications(db.collection(prefix + "class_tv_publications")
-          .where("scopeId", "==", scopeId),serverNow).limit(LIMIT + 1))
-      ]);
-      const sectionRow = section.data();
+      const [sectionRow,profile]=await readClassTvDocuments(tx,[db.doc(prefix+"sections/"+scope.sectionId),db.doc(prefix+"configuration/profile")]);
+      const publications=await tx.get(currentClassTvPublications(db.collection(prefix+"class_tv_publications")
+        .where("scopeId","==",scopeId),serverNow).limit(LIMIT+1));
       if (sectionRow?.schoolId !== scope.schoolId || sectionRow.status !== "active" ||
           (sectionRow.yearId && sectionRow.yearId !== scope.yearId)) return null;
-      const timeZone = profile.data()?.timezone || "Asia/Manila";
+      const timeZone = profile?.timezone || "Asia/Manila";
       const local = localCalendar(serverNow, timeZone);
       if (!local) return null;
-      const [schedule, attendance, prayerDoc, schoolResult] = await Promise.all([
-        officialSlots({db, tx, prefix, scope, day: local.day, date: local.date}),
-        todayAttendance({db,tx,prefix,scope,date:local.date}),
-        tx.get(db.doc(prefix+"configuration/classroom_prayers")),
-        publicDisplayNotices({db,tx,scope:{schoolId:scope.schoolId,channelType:"classroom"},now:serverNow}).then(items=>({state:"ready",items})).catch(()=>({state:"unavailable",items:[]}))
-      ]);
+      const schedule=await officialSlots({db,tx,prefix,scope,day:local.day,date:local.date});
+      const attendance=await todayAttendance({db,tx,prefix,scope,date:local.date});
+      const prayerRow=(await tx.get(db.doc(prefix+"configuration/classroom_prayers"))).data();
+      const schoolResult=await publicDisplayNotices({db,tx,scope:{schoolId:scope.schoolId,channelType:"classroom"},now:serverNow}).then(items=>({state:"ready",items})).catch(()=>({state:"unavailable",items:[]}));
+      const prayerWindow=prayerPolicyWindow(prayerRow,scope.schoolId,serverNow);
       const itemState = publications.size > LIMIT ? "unavailable" : "ready";
       const projected = displayProjection({scope, pilot: allowedPilot, now: serverNow,
         section: {...scope, status: "active", displayName: sectionRow.name},
@@ -194,10 +206,10 @@ function createClassTvFeedService({
       if (!projected) return null;
       lease.apply();
       // Private gateway metadata; never expose it in the browser feed.
-      return {...projected, ...CLASSROOM_CHANNEL, ...classroomAppearance(lease), leaseExpiresAtMs: lease.expiresAtMs, validUntil: Math.min(projected.validUntil, lease.expiresAtMs, local.dayEndsAtMs,...schoolResult.items.map(item=>item.visibleUntil)),
+      return {...projected, ...CLASSROOM_CHANNEL, ...classroomAppearance(lease), leaseExpiresAtMs: lease.expiresAtMs, validUntil: Math.min(projected.validUntil, lease.expiresAtMs, local.dayEndsAtMs,prayerWindow?.endsAtMs??Infinity,...schoolResult.items.map(item=>item.visibleUntil)),
         serverNow, timeZone, date: local.date, scheduleState: schedule.state, itemState, attendance,
         schoolNoticeState:schoolResult.state,schoolNotices:schoolResult.items,
-        prayers:publishedPrayers(prayerDoc.data(),scope.schoolId,local.day,sectionRow.gradeLevel)};
+        prayers:publishedPrayers(prayerRow,scope.schoolId,local.day,sectionRow.gradeLevel,serverNow)};
     });
   };
 }
