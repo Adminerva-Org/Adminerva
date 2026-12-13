@@ -371,11 +371,11 @@ export function buildNavigationIA(ctx){
         planned("school-comparison","Institution Comparison","Planned platform-only capability; no operational action is available yet.")
       ]),
       group("Feature Management & Configuration",[
-        planned("feature-flags","Feature Flags","Planned platform-only capability; no operational action is available yet."),
-        planned("school-rollouts","School Rollouts","Planned platform-only capability; no operational action is available yet."),
+        needs("feature-flags","Feature Controls","platform-governance.html?view=controls","Review existing operational monitoring configuration; broader flags remain planned."),
+        needs("school-rollouts","School Rollouts","platform-governance.html?view=rollout","Inspect the selected institution registry configuration; no rollout mutation."),
         planned("pilot-groups","Pilot Groups","Planned platform-only capability; no operational action is available yet."),
         planned("feature-dependencies","Feature Dependencies","Planned platform-only capability; no operational action is available yet."),
-        planned("kill-switch","Emergency Kill Switch","Planned platform-only capability; no operational action is available yet."),
+        needs("kill-switch","Emergency Monitoring Pause","platform-governance.html?view=pause","Revision-checked disable-only scheduled monitoring control; not a platform shutdown."),
         planned("config-history","Configuration History","Planned platform-only capability; no operational action is available yet."),
         planned("config-rollback","Configuration Rollback","Planned platform-only capability; no operational action is available yet."),
         planned("usage-limits","Usage Limits","Planned platform-only capability; no operational action is available yet."),
@@ -469,7 +469,7 @@ export function buildNavigationIA(ctx){
         planned("integration-health","Integration Health","Planned platform-only capability; no operational action is available yet.")
       ]),
       group("Data Integrity & Recovery",[
-        planned("integrity-scanner","Data Integrity Scanner","Planned platform-only capability; no operational action is available yet."),
+        needs("integrity-scanner","Data Integrity Review","platform-governance.html?view=integrity","Bounded school setup relationship review; no repair or academic evidence changes."),
         planned("orphan-inspector","Orphan Record Inspector","Planned platform-only capability; no operational action is available yet."),
         planned("duplicate-identities","Duplicate Identity Detection","Planned platform-only capability; no operational action is available yet."),
         planned("enrollment-integrity","Enrollment Integrity","Planned platform-only capability; no operational action is available yet."),
