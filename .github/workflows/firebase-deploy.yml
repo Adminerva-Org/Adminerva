@@ -77,7 +77,19 @@ jobs:
             native_auth_only() {
               local old new content
               [[ -n "$changes" ]] &&
-                [[ -z "$(printf '%s\n' "$changes" | grep -Ev '^functions/(index|native-client-handoff|native-handoff-rate-limit|native-pilot-configuration)\.js            if native_auth_only; then
+                [[ -z "$(printf '%s\n' "$changes" | grep -Ev '^functions/(index|native-client-handoff|native-handoff-rate-limit|native-pilot-configuration)\.js$' || true)" ]] || return 1
+              if ! grep -qxF "functions/index.js" <<< "$changes"; then return 0; fi
+              old="$(git show "$BEFORE:functions/index.js")" || return 1
+              new="$(git show "$GITHUB_SHA:functions/index.js")" || return 1
+              for content in "$old" "$new"; do
+                [[ "$(grep -c '^// Native sign-in stays fail-closed' <<< "$content")" == 1 ]] &&
+                  [[ "$(grep -c '^// Teacher Open/Close writes' <<< "$content")" == 1 ]] || return 1
+              done
+              old="$(sed '/^\/\/ Native sign-in stays fail-closed/,/^\/\/ Teacher Open\/Close writes/{ /^\/\/ Teacher Open\/Close writes/!d; }' <<< "$old")"
+              new="$(sed '/^\/\/ Native sign-in stays fail-closed/,/^\/\/ Teacher Open\/Close writes/{ /^\/\/ Teacher Open\/Close writes/!d; }' <<< "$new")"
+              [[ "$old" == "$new" ]]
+            }
+            if native_auth_only; then
               scope=native_handoff
             elif [[ "$changes" == "functions/.env.reporeview-e7ca4" ]] &&
                tv_env_only "$BEFORE" && tv_env_only "$GITHUB_SHA"; then
