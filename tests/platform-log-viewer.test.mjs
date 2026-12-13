@@ -293,3 +293,20 @@ test("audit form preserves selected account, error pattern and diagnostic view",
  assert.match(viewer,/state\.readConfirmed=false/);
  assert.match(viewer,/state\.readConfirmed\|\|rows\.length\?summary\[key\]:"—"/);
 });
+
+test("visual metrics preserve unavailable sources, partial buckets and zero observations",async()=>{
+ const {visualMetrics}=await import("../js/core/platform-operations-visuals.mjs");
+ const unknown=visualMetrics({});
+ assert.equal(unknown.events,null);assert.equal(unknown.actions[0].value,null);
+ const trends={eventsSampled:8,observedAccounts:2,bucketHours:1,truncated:true,oldestSampleAt:5400000,summary:{clientObserved:5,serverConfirmed:3},activity:{userActions:3,controlClicks:2,modules:[{module:"studio",events:5}]},series:[{at:0,normal:0,warning:0,failure:0},{at:3600000,normal:2,warning:0,failure:0,backendDurationP95Ms:null},{at:7200000,normal:5,warning:1,failure:0,backendDurationP95Ms:20}]};
+ const m=visualMetrics({sources:{trends:"available"},trends});
+ assert.deepEqual(m.series.map(x=>x.coverage),["uncovered","partial","sampled"]);
+ assert.equal(m.actions.find(x=>x.label==="Control clicks").value,2);
+ assert.equal(m.series[1].latency,null);assert.equal(m.series[2].failure,0);
+ assert.equal(visualMetrics({sources:{trends:"unavailable"},trends}).events,null);
+ assert.equal(visualMetrics({sources:{trends:"available"},trends:{...trends,activity:undefined}}).actions[1].value,null);
+ const ops=read("platform-operations.html"),client=read("js/core/platform-operations.mjs");
+ assert.match(ops,/id="opc-visuals"/);assert.match(ops,/id="opc-detail-content" hidden/);
+ assert.match(client,/Concurrent signed-in users/);assert.match(client,/Not connected/);
+ assert.match(client,/view:"details",windowHours/);
+});
