@@ -1003,7 +1003,7 @@ function deploymentClassRow(task){
       "school-gradebook.html?view=review&task="+encodeURIComponent(task.taskId),true));
     if(["multiple_choice","identification","matching"].includes(task.submissionSource))quick.append(deployedActionLink("Results","school-gradebook.html?view=results&task="+encodeURIComponent(task.taskId),true));
   }
-  if(["active","closed"].includes(lifecycle)){
+  if(["active","closed"].includes(lifecycle)&&(task.submissionSource!=="matching"||task.published||matchingDeploymentReady)){
     quick.append(actionButton(task.published?"Unpublish":"Publish",
       ()=>void setPublication(task,!task.published),!task.published));
   }
@@ -1756,6 +1756,7 @@ el("tl-share-form").addEventListener("submit",event=>{
 });
 async function setPublication(task,publish){
   if(pendingWrite)return;
+  if(publish&&task.submissionSource==="matching"&&!matchingDeploymentReady){say("Matching publication is not enabled for this school.");return;}
   const action=publish?"publish":"unpublish";
   if(!confirm(publish?
     "Publish this prepared assessment to enrolled students? Assignment notifications will be sent now.":
