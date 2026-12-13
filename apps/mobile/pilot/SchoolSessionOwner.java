@@ -161,8 +161,9 @@ final class SchoolSessionOwner {
         });
     }
     private String[] authenticatePassword(String email, String password) throws Exception {
-        com.google.firebase.FirebaseApp app;
+        // Serialize the transient SDK session even across Activity recreation.
         synchronized (SchoolSessionOwner.class) {
+        com.google.firebase.FirebaseApp app;
             final android.content.Context context = activity.getApplicationContext();
             com.google.firebase.FirebaseOptions options = new com.google.firebase.FirebaseOptions.Builder()
                 .setApplicationId(SchoolPilotBuild.FIREBASE_APP_ID)
@@ -173,7 +174,6 @@ final class SchoolSessionOwner {
             try { app = com.google.firebase.FirebaseApp.getInstance(); }
             catch (IllegalStateException missing) { app = com.google.firebase.FirebaseApp.initializeApp(context, options); }
             if (!options.equals(app.getOptions())) throw new PasswordFailure("firebase-configuration");
-        }
         com.google.firebase.auth.FirebaseAuth auth = com.google.firebase.auth.FirebaseAuth.getInstance(app);
         auth.signOut();
         try {
@@ -195,6 +195,7 @@ final class SchoolSessionOwner {
             if (cause instanceof com.google.firebase.FirebaseTooManyRequestsException) throw new PasswordFailure("rate-limited");
             throw new PasswordFailure("unavailable");
         } finally { auth.signOut(); }
+        }
     }
     private static final class PasswordFailure extends Exception {
         final String state; PasswordFailure(String state) { this.state = state; }
