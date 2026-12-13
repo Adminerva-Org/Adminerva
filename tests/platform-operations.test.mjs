@@ -186,9 +186,12 @@ test("cloud metrics reader is opt-in, project constrained, bounded and never fil
   assert.equal(u.hostname,"monitoring.googleapis.com");
   assert.equal(u.pathname,"/v3/projects/test-project/timeSeries");
   assert.match(u.searchParams.get("filter"),/resource.labels.project_id = "test-project"/);
-  assert.equal(u.searchParams.get("aggregation.crossSeriesReducer"),"REDUCE_SUM");
+  const utilization=/container\/(cpu|memory)\/utilizations/.test(u.searchParams.get("filter"));
+  const storage=u.searchParams.get("filter").includes("storage/v2/total_bytes");
+  assert.equal(u.searchParams.get("aggregation.crossSeriesReducer"),utilization?"REDUCE_MAX":"REDUCE_SUM");
+  assert.equal(u.searchParams.get("aggregation.perSeriesAligner"),utilization?"ALIGN_PERCENTILE_95":storage?"ALIGN_MEAN":"ALIGN_SUM");
   assert.equal(options.headers.Authorization,"Bearer test-token");
-  return {ok:true,json:async()=>({timeSeries:[{points:[{interval:{endTime:u.searchParams.get("interval.endTime")},value:{int64Value:"0"}}]}]})};
+  return {ok:true,json:async()=>({timeSeries:[{points:[{interval:{endTime:u.searchParams.get("interval.endTime")},value:utilization?{doubleValue:.75}:storage?{doubleValue:1048576}:{int64Value:"0"}}]}]})};
  };
  const opts={projectId:"test-project",getToken:async()=>"test-token",fetcher,now:()=>clock};
  assert.equal((await createCloudMetricsReader(opts)(24)).state,"not_configured");assert.equal(calls,0);
@@ -196,9 +199,45 @@ test("cloud metrics reader is opt-in, project constrained, bounded and never fil
  const result=await read(24);assert.equal(calls,CATALOG.length);
  assert.equal(result.metrics[0].state,"partial");assert.equal(result.metrics[0].total,0);
  assert.equal(result.metrics[0].points[0].value,null);assert.equal(result.metrics[0].points.at(-1).value,0);
+ const cpu=result.metrics.find(m=>m.id==="cpu"),storage=result.metrics.find(m=>m.id==="storage");
+ assert.equal(cpu.summaryValue,75);assert.equal(cpu.total,null);assert.equal(cpu.statistic,"peak_p95");
+ assert.equal(storage.summaryValue,1048576);assert.equal(storage.total,null);assert.equal(storage.statistic,"latest_mean");
  assert.equal((await read(24)).generatedAt,result.generatedAt);assert.equal(calls,CATALOG.length);
  const denied=await createCloudMetricsReader({...opts,enabled:true,fetcher:async()=>({ok:false,status:403})})(24);
  assert.ok(denied.metrics.every(row=>row.state==="permission_denied"&&row.total===null));
  const clipped=await createCloudMetricsReader({...opts,enabled:true,fetcher:async()=>({ok:true,json:async()=>({nextPageToken:"more"})})})(24);
  assert.ok(clipped.metrics.every(row=>row.state==="incomplete"&&row.total===null));
+});
+
+test("directory summaries are bounded, independently available and never disclose identities",async()=>{
+ const {readDirectoryMetrics}=require("../functions/platform-directory-metrics.js");
+ const db={collection(name){
+  assert.equal(name,"platform_schools");
+  return {limit(n){assert.equal(n,1001);return {get:async()=>({docs:[{id:"secret-school",data:()=>({state:"active",displayName:"private school name"})},{data:()=>({state:"unknown-new-state"})}]})};}};
+ }};
+ const auth={listUsers:async(n,token)=>{assert.equal(n,1000);return token?{users:[{uid:"private-c",disabled:true}]}:{users:[{uid:"private-a",emailVerified:true,email:"private@example.test"},{uid:"private-b",emailVerified:false}],pageToken:"next"};}};
+ const result=await readDirectoryMetrics({db,auth,now:()=>100});
+ assert.equal(result.schools.total,2);assert.equal(result.accounts.total,3);
+ assert.deepEqual(result.accounts.groups.map(r=>r.value),[1,1,1]);
+ assert.equal(result.schools.groups.find(r=>r.label==="unknown").value,1);
+ assert.doesNotMatch(JSON.stringify(result),/private|secret-school/);
+ const partial=await readDirectoryMetrics({db,auth:{listUsers:async()=>{throw Error("denied");}}});
+ assert.equal(partial.schools.state,"available");assert.equal(partial.accounts.state,"unavailable");assert.equal(partial.accounts.total,null);
+ const capped=await readDirectoryMetrics({db,auth:{listUsers:async(n,token)=>{const page=Number(token||0);return {users:Array.from({length:n},(_,i)=>({uid:"account-"+page+"-"+i,emailVerified:true})),pageToken:String(page+1)};}}});
+ assert.equal(capped.accounts.state,"partial");assert.equal(capped.accounts.total,10000);
+});
+test("directory metrics action requires platform authority and records audit",async()=>{
+ const {api,docs}=fixture();
+ await assert.rejects(api(request("directory_metrics",{},"teacher")),/System Administrator/);
+ const result=await api(request("directory_metrics"));
+ assert.equal(result.accounts.state,"available");assert.equal(result.accounts.total,0);
+ assert.ok([...docs.values()].some(row=>row.action==="directory_metrics_viewed"&&row.actorUid==="owner"));
+});
+test("scheduled job charts distinguish latest state, completed receipt history and missing coverage",async()=>{
+ const {scheduledJobMetrics}=await import("../js/core/platform-operations-visuals.mjs");
+ assert.equal(scheduledJobMetrics({sources:{jobs:"unavailable"},jobs:[]}).available,false);
+ const m=scheduledJobMetrics({sources:{jobs:"available"},jobs:[{name:"a",status:"failed",stale:true,history:[{status:"failed",finishedAt:2},{status:"returned",finishedAt:1}]},{name:"b",status:"skipped",history:[{status:"skipped",finishedAt:3}]},{name:"c",status:"not_observed"}]});
+ assert.equal(m.stale,1);assert.equal(m.states.find(r=>r.label==="not_observed").value,1);
+ assert.equal(m.outcomes.find(r=>r.label==="returned").value,1);assert.equal(m.outcomes.find(r=>r.label==="skipped").value,1);
+ assert.deepEqual(m.jobs[0].history.map(r=>r.finishedAt),[1,2]);
 });
