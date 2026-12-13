@@ -92,7 +92,7 @@ async function correctionOperation({db,ctx,input,prefix,officialRecordingMatches
       const appointment=ap.data(),authority=au.data();
       const assignments=Array.isArray(authority?.assignments)?authority.assignments.filter(a=>activeAssignment({schoolId:ctx.schoolId,uid:ctx.uid,member,person,appointment,authority,kind:a.kind,scopeId:a.scopeId})):[];
       if(mode==="mine"&&!member.roles?.includes("teacher")||mode==="review"&&!registrar&&!assignments.length)return {schoolId:ctx.schoolId,eligible:false,rows:[],nextCursor:null};
-      if(input.cursor!=null&&!/^[a-f0-9]{64}$/.test(input.cursor))deny("invalid-argument","Invalid correction cursor.");
+      if(input.cursor!=null&&(typeof input.cursor!=="string"||!/^[a-f0-9]{64}$/.test(input.cursor)))deny("invalid-argument","Invalid correction cursor.");
       let query=db.collection(prefix+"academic_grade_corrections").where(mode==="mine"?"requesterPersonId":"state", "==",mode==="mine"?member.personId:"submitted_for_review").orderBy(FieldPath.documentId()).limit(26);
       if(input.cursor)query=query.startAfter(input.cursor);
       const snap=await tx.get(query),page=snap.docs.slice(0,25),rows=[];
@@ -171,7 +171,8 @@ async function correctionOperation({db,ctx,input,prefix,officialRecordingMatches
     let authority=null;
     if(stage==="registrar"){if(!member.roles?.includes("registrar"))deny("permission-denied","Registrar authority required.");}
     else {authority=await requireAcademicAuthority({db,tx,ctx,kind:stage,scopeId:stage==="sac"?offering.subjectId:stage==="shs_coordinator"?offering.programId:null});if(authority.personId!==member.personId)deny("permission-denied","Reviewer identity changed.");}
-    const evidence=await currentEvidence({db,tx,prefix,ctx,offeringId,personId,header,columnId:row.evidence?.columnId});
+    let evidence=null;
+    try{evidence=await currentEvidence({db,tx,prefix,ctx,offeringId,personId,header,columnId:row.evidence?.columnId});}catch(error){if(error.code!=="failed-precondition")throw error;}
     const stale=!sameEvidence(row.evidence,evidence);
     if(input.action==="review_grade_correction")return {schoolId:ctx.schoolId,studentName:String(grade.studentNameSnapshot||"Student"),case:publicCase(row,stages),currentStage:stage,stale};
     if(input.action!=="decide_grade_correction"||input.expectedRevision!==row.revision||input.expectedStage!==stage||input.confirmReviewed!==true)deny("failed-precondition","Review the exact current correction before deciding.");

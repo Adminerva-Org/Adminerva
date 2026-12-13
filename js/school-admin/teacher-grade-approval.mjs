@@ -1,2 +1,2 @@
-import {mountTeacherApprovalPanel} from "./grade-approval-panel.mjs?v=20261213-3";
+import {mountTeacherApprovalPanel} from "./grade-approval-panel.mjs?v=20261213-correction1";
 mountTeacherApprovalPanel(document.getElementById("teacher-grade-approval"));
