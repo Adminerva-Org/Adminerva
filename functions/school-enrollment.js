@@ -6,6 +6,7 @@
  * intentionally registrar-ready. Online applicants and onsite/manual entries
  * converge here before official student/person/class records are created.
  */
+const {assertOfferingGradeWritable}=require("./school-grade-governance.js");
 const {FieldValue,FieldPath}=require("firebase-admin/firestore");
 const {createHash}=require("node:crypto");
 const {getSchoolContext,TenantAccessError}=require("./tenant-access.js");
@@ -793,7 +794,7 @@ function createSchoolEnrollmentService({db}){
           grade=grades[index],releasedRevision=finalization.exists&&finalization.data().schoolId===ctx.schoolId?
             Number(finalization.data().releasedRevision)||0:0,
           gradeData=grade.exists&&grade.data().schoolId===ctx.schoolId?grade.data():null,
-          ready=Number.isSafeInteger(releasedRevision)&&releasedRevision>0&&gradeData&&gradeData.status==="finalized"&&
+          ready=Number.isSafeInteger(releasedRevision)&&releasedRevision>0&&(!finalization.data().officialRecording||(finalization.data().revision===releasedRevision&&!finalization.data().academicRecordReview))&&gradeData&&gradeData.status==="finalized"&&
             gradeData.personId===personId&&gradeData.offeringId===enrollment.data().offeringId&&
             Number(gradeData.finalizationRevision)===releasedRevision&&typeof gradeData.finalGrade==="number"&&Number.isFinite(gradeData.finalGrade)&&
             gradeData.yearId===source.yearId&&gradeData.termId===source.termId&&gradeData.sectionId===source.sectionId&&
@@ -1891,6 +1892,7 @@ function createSchoolEnrollmentService({db}){
             tx.get(db.doc(root+"course_offerings/"+checkId(doc.data().offeringId,"Course offering ID",330)))));
           if(offerings.some(doc=>!doc.exists||doc.data().schoolId!==ctx.schoolId||doc.data().status!=="active"))
             deny("failed-precondition","One or more course offerings are no longer active. Create a new placement instead of restoring this registration.");
+          await Promise.all([...new Set(restorable.map(doc=>doc.data().offeringId))].map(offeringId=>assertOfferingGradeWritable({db,tx,schoolId:ctx.schoolId,offeringId})));
           const now=FieldValue.serverTimestamp();
           for(const doc of restorable){
             tx.update(doc.ref,{status:"active",restoredByUid:ctx.uid,restoredAt:now,
@@ -1916,6 +1918,7 @@ function createSchoolEnrollmentService({db}){
             return registrationOwnsEnrollment(registrationId,row,
               offering?.exists&&offering.data().schoolId===ctx.schoolId?offering.data():null);
           });
+          await Promise.all([...new Set(active.map(doc=>doc.data().offeringId))].map(offeringId=>assertOfferingGradeWritable({db,tx,schoolId:ctx.schoolId,offeringId})));
           const now=FieldValue.serverTimestamp();
           for(const doc of active){
             tx.update(doc.ref,{status:"ended",endedByUid:ctx.uid,endedAt:now,endReason:reason,
@@ -2050,6 +2053,7 @@ function createSchoolEnrollmentService({db}){
             deny("failed-precondition","A destination enrollment has incompatible ownership or history. Review before moving.");
         }
 
+        await Promise.all([...new Set([...oldEnrollments.filter(doc=>doc.exists&&doc.data().status==="active").map(doc=>doc.data().offeringId),...targetOfferings.map(doc=>doc.id)])].map(offeringId=>assertOfferingGradeWritable({db,tx,schoolId:ctx.schoolId,offeringId})));
         const now=FieldValue.serverTimestamp();
         let endedCourses=0,createdCourses=0,adoptedCourses=0;
         for(const doc of oldEnrollments){
@@ -2163,6 +2167,7 @@ function createSchoolEnrollmentService({db}){
         const sourceSlotRef=db.doc(root+"student_registration_slots/"+key(personId,source.yearId,source.termId)),
           sourceSlot=await tx.get(sourceSlotRef),now=FieldValue.serverTimestamp(),
           targetRegistrationId=review.target?.registrationId||null;
+        await Promise.all([...new Set((review.targetOfferings||[]).map(doc=>doc.id))].map(offeringId=>assertOfferingGradeWritable({db,tx,schoolId:ctx.schoolId,offeringId})));
         for(const enrollment of review.sourceEnrollments)
           tx.update(enrollment.ref,{status:"ended",endedByUid:ctx.uid,endedAt:now,
             endReason:reason,endReasonType:"progression",progressionType,
@@ -2406,6 +2411,7 @@ function createSchoolEnrollmentService({db}){
         const liveIds=liveOfferings.docs.filter(doc=>{const row=doc.data();return row.schoolId===ctx.schoolId&&row.status==="active"&&row.yearId===yearId&&row.programId===programId&&row.termId===termId&&row.sectionId===sectionId&&row.rosterMode!=="selective";}).map(doc=>doc.id).sort();
         if(JSON.stringify(liveIds)!==JSON.stringify(offerings.map(doc=>doc.id).sort())||offerings.some(doc=>liveOfferings.docs.find(item=>item.id===doc.id)?.data().subjectId!==doc.data().subjectId))
           deny("failed-precondition","The automatic class roster changed. Refresh before enrolling.");
+        await Promise.all([...new Set(offerings.map(doc=>doc.id))].map(offeringId=>assertOfferingGradeWritable({db,tx,schoolId:ctx.schoolId,offeringId})));
         const placementHistory=await tx.get(db.collection(root+"student_registrations").where("personId","==",personId).limit(101));
         if(placementHistory.size===101)deny("resource-exhausted","Review the full registration history before enrolling.");
         const schoolHistory=placementHistory.docs.filter(doc=>doc.data().schoolId===ctx.schoolId).map(doc=>doc.data());
