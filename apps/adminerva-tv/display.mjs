@@ -44,6 +44,18 @@ const DISCONNECT_PENDING = "adminerva-tv:disconnect-pending";
 let releasePending = false;
 let attendance = {state:"unavailable"}, prayers = {}, actionMode = null, picked = null, pickedNumbers = new Set();
 const actionDialog=byId("class-action");
+const readingSize=byId("display-size");
+function setLargeText(enabled) {
+  if (enabled) board.dataset.reading="large";
+  else delete board.dataset.reading;
+  readingSize.setAttribute("aria-pressed",String(enabled));
+}
+readingSize.addEventListener("click",()=>{
+  if (board.hidden || !connected) return;
+  setLargeText(board.dataset.reading!=="large");
+  // Recompute the ticker for its new font measurements.
+  renderAnnouncement(true);
+});
 const attendanceKeys=["present","late","absent","excused","unmarked"];
 
 function rememberRelease(pendingRelease) {
@@ -89,7 +101,15 @@ function renderAction() {
   const title=byId("action-title"), text=byId("action-text"), next=byId("action-next");
   next.hidden=true;
   actionDialog.classList.toggle("picker",actionMode==="recitation");
-  if (actionMode==="recitation") {
+  actionDialog.classList.toggle("school-events",actionMode==="schoolEvents");
+  if (actionMode==="schoolEvents") {
+    title.textContent="School events & announcements";
+    const time=schoolTimeAnchor ? schoolTimeAnchor.server+Math.max(0,performance.now()-schoolTimeAnchor.monotonic) : null;
+    const items=time===null?[]:schoolNotices.filter(row=>row.visibleUntil>time);
+    text.textContent=schoolNoticeState!=="ready"?"School notices unavailable.":items.length?items.map(item=>[
+      item.title,item.event?formatSchoolEvent(item.event):"",item.body
+    ].filter(Boolean).join("\n")).join("\n\n"):"No approved school notices.";
+  } else if (actionMode==="recitation") {
     title.textContent="Class recitation picker";
     text.textContent=attendance.total && picked ? "Number "+picked+"\nUse your classroom’s assigned numbering." :
       "A recorded attendance total is needed to draw a classroom number.";
@@ -117,7 +137,7 @@ actionDialog.addEventListener("close",()=>{
   revealDock();
 });
 byId("action-next").addEventListener("click",()=>{if(actionMode==="recitation"&&!board.hidden){pickNumber();renderAction();}});
-for (const [id,mode] of [["recitation","recitation"],["opening-prayer","opening"],["closing-prayer","closing"],["before-meals","beforeMeals"],["after-meals","afterMeals"]]) {
+for (const [id,mode] of [["school-events-action","schoolEvents"],["recitation","recitation"],["opening-prayer","opening"],["closing-prayer","closing"],["before-meals","beforeMeals"],["after-meals","afterMeals"]]) {
   byId(id).addEventListener("click",()=>openAction(mode));
 }
 
@@ -139,7 +159,7 @@ function clearBoard(preserveRotation = false) {
   }
   byId("schedule-countdown").textContent = "";
   if (!preserveRotation) {
-    clearAction(); attendance={state:"unavailable"}; prayers={}; renderAttendance();
+    clearAction(); setLargeText(false); attendance={state:"unavailable"}; prayers={}; renderAttendance();
   }
   board.hidden = true;
   lobbyBoard.hidden=true;
@@ -513,6 +533,10 @@ byId("announcement-pause").addEventListener("click",()=>{
   renderAnnouncement(!tickerAnimation);
 });
 window.addEventListener("resize",()=>{if(!board.hidden)renderAnnouncement(true);});
+function formatSchoolEvent(event){
+  const format=value=>new Intl.DateTimeFormat("en-PH",{timeZone,month:"short",day:"numeric",hour:"numeric",minute:"2-digit"}).format(value);
+  return format(event.startsAt)+" – "+format(event.endsAt);
+}
 function renderSchoolFeature(time){
   const items=schoolNotices.filter(row=>row.visibleUntil>time);
   const index=items.length?Math.floor(time/15000)%items.length:-1;
@@ -520,8 +544,7 @@ function renderSchoolFeature(time){
   schoolNoticeIndex=index;
   const item=items[index];
   byId("school-feature-text").textContent=item?item.title+" — "+item.body:schoolNoticeState==="ready"?"No approved school notices.":"School notices unavailable.";
-  const format=value=>new Intl.DateTimeFormat("en-PH",{timeZone,month:"short",day:"numeric",hour:"numeric",minute:"2-digit"}).format(value);
-  byId("school-feature-dates").textContent=item?.event?format(item.event.startsAt)+" – "+format(item.event.endsAt):"";
+  byId("school-feature-dates").textContent=item?.event?formatSchoolEvent(item.event):"";
 }
 async function checkForUpdate() {
   if (!ready || updateCheck || navigator.onLine === false || reloading) return;
