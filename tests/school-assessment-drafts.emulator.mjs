@@ -165,14 +165,28 @@ test("objective lifecycle freezes keys, rejects out-of-scope or stale answers, c
   for(const source of ["identification","text"]){
     await assert.rejects(assign(req(teacher,"deploy",{blueprintId:prepared.id,offeringId,requestKey:"id-draft-"+source,submissionSource:source,opensAt:new Date(Date.now()-60000).toISOString(),dueAt:new Date(Date.now()+600000).toISOString()})),{code:source==="identification"?"invalid-argument":"failed-precondition"});
   }
-  // Emulator-only issued identification fixture: the real deploy callable
-  // remains gated until acceptance and grade recalculation are implemented.
-  const idTask="identification-fixture",idTaskRef=db.doc(p+"assessments/"+idTask);
-  const {multipleChoiceQuestions,choiceSettings,...template}=frozenTask;
-  await idTaskRef.set({...template,blueprintId:prepared.id,blueprintRevision:1,title:idDraft.title,submissionSource:"identification",defaultSubmissionSource:"identification",assessmentType:"Quiz",published:true,lifecycle:"active",revision:1,
-   identificationQuestions:idDraft.identificationQuestions.map(({id,prompt,points})=>({id,prompt,points})),rubric:record.rubric,rubricMax:3,requestKey:"identification-fixture"});
-  await db.doc(p+"assessment_private/"+idTask).set({schoolId,taskId:idTask,blueprintId:prepared.id,blueprintRevision:1,ownerUid:teacher,reviewerUid:teacher,
-   identificationKey:idDraft.identificationQuestions.map(({id,acceptedAnswers})=>({questionId:id,matching:{version:1,ignoreCase:true,normalizeWhitespace:true},acceptedAnswers}))});
+  // Exercise real deployment, not a hand-written task fixture. Only this local
+  // emulator service instance has the server-side gate enabled.
+  const assignIdentification=assessments.createSchoolAssessmentService({db,identificationDeploymentEnabled:true});
+  const idSettings={blueprintId:prepared.id,offeringId,requestKey:"id-real-deployment",submissionSource:"identification",opensAt:new Date(Date.now()-60000).toISOString(),dueAt:new Date(Date.now()+600000).toISOString()};
+  await assert.rejects(assign(req(teacher,"deploy",{...idSettings,identificationDeploymentEnabled:true})),{code:"invalid-argument"});
+  await assert.rejects(assignIdentification(req(student,"deploy",idSettings)),{code:"permission-denied"});
+  await assert.rejects(assignIdentification(req(teacher,"deploy",{...idSettings,submissionSource:"text"})),{code:"failed-precondition"});
+  await assert.rejects(assignIdentification(req(teacher,"deploy",{...idSettings,blueprintId:resource.id})),{code:"failed-precondition"});
+  const idDeployment=await assignIdentification(req(teacher,"deploy",idSettings));
+  const idTask=idDeployment.taskId,idTaskRef=db.doc(p+"assessments/"+idTask);
+  const idDeploymentRetry=await assignIdentification(req(teacher,"deploy",idSettings));
+  assert.equal(idDeploymentRetry.taskId,idTask);assert.equal(idDeploymentRetry.alreadyExisted,true);
+  const idFrozen=(await idTaskRef.get()).data();
+  assert.equal(idFrozen.published,false);assert.equal(idFrozen.rubricMax,3);
+  assert.deepEqual(idFrozen.rubric,record.rubric);
+  assert.equal(JSON.stringify(idFrozen).includes("acceptedAnswers"),false);
+  assert.equal(JSON.stringify(idFrozen).includes("HyperText Markup Language"),false);
+  const initialIdKey=(await db.doc(p+"assessment_private/"+idTask).get()).data();
+  assert.deepEqual(initialIdKey.identificationKey[0].acceptedAnswers,["HyperText Markup Language"]);
+  assert.equal(initialIdKey.blueprintRevision,1);
+  assert.equal((await assign(req(student,"student_task",{taskId:idTask}))).assignment,null);
+  const idPublished=await assign(req(teacher,"publish",{taskId:idTask,expectedRevision:1}));
   const idVisible=(await assign(req(student,"student_task",{taskId:idTask}))).assignment;
   assert.equal(idVisible.identificationQuestions.length,2);
   assert.equal(JSON.stringify(idVisible).includes("acceptedAnswers"),false);
@@ -198,7 +212,7 @@ test("objective lifecycle freezes keys, rejects out-of-scope or stale answers, c
   const selections=[{questionId:"id1",value:grouped.items[0].unmatched[0].value}];
   assert.equal(impact.approvalAllowed,false);
   await assert.rejects(grade(req(teacher,"identification_accept",{taskId:idTask,selections,previewToken:impact.previewToken})),{code:"failed-precondition"});
-  await assign(req(teacher,"close",{taskId:idTask,expectedRevision:1,reason:"End identification review window"}));
+  await assign(req(teacher,"close",{taskId:idTask,expectedRevision:idPublished.revision,reason:"End identification review window"}));
   await assert.rejects(grade(req(teacher,"identification_accept",{taskId:idTask,selections,previewToken:impact.previewToken})),{code:"failed-precondition"});
   const ready=await grade(req(teacher,"identification_preview",{taskId:idTask,selections}));
   assert.equal(ready.approvalAllowed,true);assert.equal(ready.eligibleDrafts,1);assert.equal(ready.eligiblePointsAdded,2);

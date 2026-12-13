@@ -13,7 +13,7 @@ const {studentAccountUids,studentRecordUidAllowed}=require("./student-account-hi
 const {writeSchoolNotification}=require("./school-notifications.js");
 const {blueprintFingerprint,personalizationContent,PERSONALIZATION_MODE}=require("./teacher-blueprints.js");
 const {planPersonalizationForOfferings}=require("./assessment-personalization-planning.js");
-const {SOURCE:CHOICE_SOURCE,IDENTIFICATION_SOURCE,isObjectiveSource,projectIdentificationQuestions,freezeQuestions,normalizeChoiceSettings,choicePresentation,hintsAllowed,projectChoiceHints}=require("./multiple-choice-assessment.js");
+const {SOURCE:CHOICE_SOURCE,IDENTIFICATION_SOURCE,isObjectiveSource,projectIdentificationQuestions,freezeQuestions,freezeIdentificationQuestions,normalizeChoiceSettings,choicePresentation,hintsAllowed,projectChoiceHints}=require("./multiple-choice-assessment.js");
 const {deriveSubmissionPolicy}=require("./assessment-submission-policy.js");
 const {createExamIntegrityStatusService,createExamPolicyDraftService}=require("./school-exam-integrity.js");
 function deny(code,message){throw new TenantAccessError(code,message)}
@@ -60,7 +60,7 @@ async function activeOfferingPeople(db,prefix,offeringId){
  return people;
 }
 
-function createSchoolAssessmentService({db}){
+function createSchoolAssessmentService({db,identificationDeploymentEnabled=false}){
  const examIntegrityStatus=createExamIntegrityStatusService({db});
  const examPolicyDraft=createExamPolicyDraftService({db});
  return async request=>{
@@ -77,7 +77,8 @@ function createSchoolAssessmentService({db}){
    const offeringId=checkId(input.offeringId,"Course offering ID",330);
    const key=checkId(input.requestKey,"Request key",100);
    const source=input.submissionSource;
-   if(!["studio","github","text","link",CHOICE_SOURCE].includes(source))
+   if(!["studio","github","text","link",CHOICE_SOURCE].includes(source)&&
+      !(source===IDENTIFICATION_SOURCE&&identificationDeploymentEnabled===true))
     deny("invalid-argument","Choose a supported assessment submission method.");
    const manualOpenRequired=input.manualOpenRequired===true;
    if(manualOpenRequired&&source!=="studio")
@@ -130,13 +131,17 @@ function createSchoolAssessmentService({db}){
     }
     // Only non-confidential blueprint fields; copy by value, never reference mutable
     // private answer keys or share grants in a student-visible deployment.
-    // Identification authoring can be prepared before the coordinated student/gradebook release.
-    // No alternate response method may bypass that release gate.
-    if(original.defaultSubmissionSource==="identification")
+    // Gate is server-owned, never taken from callable input. The production
+    // service keeps its default false until coordinated frontend/backend release.
+    if(original.defaultSubmissionSource===IDENTIFICATION_SOURCE&&identificationDeploymentEnabled!==true)
       deny("failed-precondition","Identification is available for private preparation only until its submission and grading workflow is released.");
+    if((source===IDENTIFICATION_SOURCE)!==(original.defaultSubmissionSource===IDENTIFICATION_SOURCE))
+      deny("failed-precondition","Identification deployment requires an identification blueprint and response method.");
     if((source===CHOICE_SOURCE)!==(original.defaultSubmissionSource===CHOICE_SOURCE))
       deny("failed-precondition","Multiple-choice deployment requires a multiple-choice blueprint and response method.");
     const choice=source===CHOICE_SOURCE?freezeQuestions(original.multipleChoiceQuestions):null;
+    const identification=source===IDENTIFICATION_SOURCE?freezeIdentificationQuestions(original.identificationQuestions):null;
+    const objective=choice||identification;
     const personalization=personalizationContent(original.personalization);
     if(personalization.enabled&&source!=="studio")
       deny("failed-precondition","Personalized assessments currently require Adminerva Studio submission.");
@@ -175,10 +180,11 @@ function createSchoolAssessmentService({db}){
      submissionPolicy:deriveSubmissionPolicy(original.assessmentType),
      defaultSubmissionSource:original.defaultSubmissionSource||source,
      studioProjectProfile:String(original.studioProjectProfile||"auto"),
-     rubric:choice?choice.rubric:Array.isArray(original.rubric)?original.rubric:[],
-     rubricMax:choice?choice.rubric.reduce((sum,row)=>sum+row.points,0):Array.isArray(original.rubric)?
+     rubric:objective?objective.rubric:Array.isArray(original.rubric)?original.rubric:[],
+     rubricMax:objective?objective.rubric.reduce((sum,row)=>sum+row.points,0):Array.isArray(original.rubric)?
        original.rubric.reduce((sum,row)=>sum+Number(row.points||0),0):0,
-     ...(choice?{multipleChoiceQuestions:choice.questions,choiceSettings:normalizeChoiceSettings(original.choiceSettings)}:{})
+     ...(choice?{multipleChoiceQuestions:choice.questions,choiceSettings:normalizeChoiceSettings(original.choiceSettings)}:{}),
+     ...(identification?{identificationQuestions:identification.questions}:{})
     };
     if(!frozen.title||!frozen.rubric.length||frozen.rubricMax<=0||frozen.rubricMax>2000)
       deny("failed-precondition","The blueprint must have a valid title and rubric.");
@@ -197,6 +203,7 @@ function createSchoolAssessmentService({db}){
      schoolId:ctx.schoolId,taskId,blueprintId,ownerUid:ctx.uid,reviewerUid:ctx.uid,
      checkingInstructions:String(original.checkingInstructions||"").slice(0,8000),
      ...(choice?{multipleChoiceKey:choice.key}:{}),
+     ...(identification?{identificationKey:identification.key}:{}),
      blueprintRevision:original.contentRevision,createdAt:now,updatedAt:now
     });
     tx.create(auditRef,{schoolId:ctx.schoolId,taskId,actorUid:ctx.uid,
