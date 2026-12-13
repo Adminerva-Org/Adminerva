@@ -1,6 +1,6 @@
 const ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/;
-export function scopedTvSections(result, schoolId) {
-  if (!Array.isArray(result?.sections) || result.sections.length > 2) return [];
+export function scopedTvSections(result, schoolId, {schoolAdmin=false}={}) {
+  if (!Array.isArray(result?.sections) || result.sections.length > (schoolAdmin?200:2)) return [];
   const unique = new Map();
   for (const row of result.sections) {
     if (row?.schoolId !== schoolId || !ID.test(row.schoolId) ||

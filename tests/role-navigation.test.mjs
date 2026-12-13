@@ -1,4 +1,5 @@
 import {officerSections} from "../js/student/class-tv-officer.mjs";
+import {scopedTvSections} from "../js/class-tv/scope.mjs";
 import {noticeActions,publicationWindow} from "../js/class-tv/notice-manager.mjs";
 import {appointmentOptions} from "../js/teacher/advisory-class-tv.mjs";
 import test from "node:test";
@@ -221,6 +222,14 @@ test("the student Class TV entry accepts only verified section metadata from the
  const read=path=>readFileSync(new URL("../"+path,import.meta.url),"utf8");
  assert.match(read("student-classroom.html"),/id="classTvOfficer" hidden/);
  assert.match(read("js/student/classroom.mjs"),/callTv\(schoolId,"officer_sections"\)/);
+});
+
+test("school admin TV discovery accepts the canonical bounded list while officer discovery retains its limit",()=>{
+ const rows=Array.from({length:200},(_,i)=>({schoolId:"mcs",sectionId:"s"+i,yearId:"y",name:"Section "+i}));
+ assert.equal(scopedTvSections({sections:rows},"mcs",{schoolAdmin:true}).length,200);
+ assert.deepEqual(scopedTvSections({sections:[...rows,rows[0]]},"mcs",{schoolAdmin:true}),[]);
+ assert.deepEqual(officerSections({sections:rows.slice(0,3)},"mcs"),[]);
+ assert.equal(scopedTvSections({sections:[...rows.slice(0,3),{...rows[3],schoolId:"foreign"}]},"mcs",{schoolAdmin:true}).length,3);
 });
 
 test("school admins use a hidden Class TV panel with separate read-only notice and emergency-shutdown actions",()=>{
