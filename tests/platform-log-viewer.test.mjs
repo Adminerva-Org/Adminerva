@@ -101,7 +101,7 @@ test("wide-screen compact workspace retains canonical log controls and responsiv
   assert.match(css,/\.pl-live-line\{grid-template-columns:77px 48px minmax\(0,1fr\)/);
   assert.match(css,/\.pl-analysis-drawer>summary/);
   assert.match(css,/\.pl-filter-bar\{display:flex;flex-direction:column/);
-  assert.match(page,/css\/platform-logs\.css\?v=20261126-trace-6/);
+  assert.match(page,/css\/platform-logs\.css\?v=20261213-investigation2/);
   assert.match(page,/js\/core\/platform-logs\.mjs\?v=20261205-related-logs/);
   assert.doesNotMatch(viewer,/setDoc|updateDoc|deleteDoc/);
 });
@@ -224,7 +224,7 @@ test("related error investigations retain signature and window on initial load",
   assert.match(viewer,/if\(initialPattern&&\["24","168","720","1440"\]\.includes\(requestedWindow\)\)\$\("pl-window"\)\.value=requestedWindow/);
   assert.match(viewer,/function chooseGlobal\(\)\{[\s\S]*?if\(state\.view!=="global"\)state\.fingerprint="";[\s\S]*?syncGlobalLocation\(\);/);
   assert.match(viewer,/row\.module\+" \/ "\+row\.action/);
-  assert.match(viewer,/\$\("pl-load-recent"\)\.addEventListener\("click",chooseGlobal\)/);
+  assert.match(viewer,/\$\("pl-load-recent"\)\.addEventListener\("click",loadSelectedView\)/);
 });
 
 
@@ -278,4 +278,18 @@ test("operations attention distinguishes actual signals from missing or bounded 
  assert.deepEqual(active.rows.map(row=>row.target),["opc-incidents","opc-health","opc-patterns","opc-jobs"]);
  assert.match(active.rows[2].detail,/not an outage verdict/);
  assert.ok(operationsAttention({...base,health:null,jobs:[{status:"not_observed"}]}).gaps.length>=2);
+});
+
+test("audit form preserves selected account, error pattern and diagnostic view",()=>{
+ assert.match(page,/id="pl-investigation-target"/);
+ const dispatcher=viewer.match(/function loadSelectedView\(\)\{[\s\S]*?\n\}/)?.[0];
+ assert.ok(dispatcher);
+ assert.match(dispatcher,/if\(!requiredReason\(\)\)return/);
+ assert.match(dispatcher,/state\.view==="user"\)void loadAccount\(\)/);
+ assert.match(dispatcher,/state\.view==="recent"\)void loadRecent\(\)/);
+ assert.match(dispatcher,/state\.view==="live"/);
+ assert.match(dispatcher,/else void loadGlobal\(\)/);
+ assert.doesNotMatch(dispatcher,/chooseGlobal|fingerprint=""/);
+ assert.match(viewer,/state\.readConfirmed=false/);
+ assert.match(viewer,/state\.readConfirmed\|\|rows\.length\?summary\[key\]:"—"/);
 });
