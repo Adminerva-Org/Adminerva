@@ -131,7 +131,7 @@ function uiFixture(){
   const uiSource=readFileSync(new URL("../js/core/owner-school-registry.mjs",import.meta.url),"utf8")
     .replace(/^import .*;\r?$/gm,"").split("try {\n  await auth.authStateReady();")[0]
     .split("try {\r\n  await auth.authStateReady();")[0];
-  vm.runInContext(uiSource+"\nglobalThis.ui={choose,submit,setSchools:value=>{schools=value},selected:()=>selected};",context);
+  vm.runInContext(uiSource+"\nglobalThis.ui={choose,submit,renderSchoolList,setSchools:value=>{schools=value},selected:()=>selected};",context);
   context.ui.setSchools(["alpha-school","beta-school"].map(schoolId=>({schoolId,displayName:schoolId,state:"draft",revision:1,compatibilityMode:"legacy_allowed"})));
   return {ui:context.ui,nodes,requests,pending};
 }
@@ -182,4 +182,19 @@ test("global governance role creation remains independent of school-scoped form 
   f.ui.choose("alpha-school");
   await f.ui.submit(f.nodes.get("owner-governance-create"),"create_governance_role",{roleId:"data-steward"});
   assert.equal(f.requests.some(request=>request.action==="create_governance_role"),true);
+});
+
+test("filtering the institution directory does not change selected school or form authority",()=>{
+ const f=uiFixture();
+ f.ui.choose("alpha-school");
+ const form=f.nodes.get("owner-grant");
+ f.nodes.get("owner-school-search").value="beta";
+ f.ui.renderSchoolList();
+ assert.equal(f.ui.selected().schoolId,"alpha-school");
+ assert.equal(form.dataset.schoolId,"alpha-school");
+ assert.match(f.nodes.get("owner-school-count").textContent,/1 matching · 2 loaded · Selected institution is outside filter/);
+ f.nodes.get("owner-school-search").value="no match";
+ f.ui.renderSchoolList();
+ assert.match(f.nodes.get("owner-school-count").textContent,/0 matching/);
+ assert.equal(f.ui.selected().schoolId,"alpha-school");
 });

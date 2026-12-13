@@ -177,3 +177,14 @@ test("prior consent import is previewed, attested, bounded and preserves saved p
  assert.match(page,/id="pu-consent-confirm"/);
  assert.match(client,/consentConfirmed:true/);
 });
+
+test("account pagination is presentation-only after full directory authorization",()=>{
+ assert.match(client,/const displayPageSize=30/);
+ assert.match(client,/const rows=items\.filter\(visible\)/);
+ assert.match(client,/rows\.slice\(start,end\)/);
+ assert.match(client,/directoryLoaded\?String\(value\):"—"/);
+ assert.match(client,/if\(!directoryLoaded\|\|!rows\.length\)/);
+ assert.match(client,/displayPage=0;render\(\)/);
+ for(const id of ["pu-stat-total","pu-stat-enabled","pu-stat-disabled","pu-stat-unverified","pu-stat-admins","pu-page-back","pu-page-forward"])
+  assert.match(page,new RegExp('id="'+id+'"'));
+});
