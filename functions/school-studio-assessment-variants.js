@@ -7,6 +7,7 @@
 const {createHash,randomBytes}=require("node:crypto");
 const {Timestamp}=require("firebase-admin/firestore");
 const {getSchoolContext,TenantAccessError}=require("./tenant-access.js");
+const {assertOfferingGradeWritable}=require("./school-grade-governance.js");
 const {rowKey,checkId}=require("./school-academics.js");
 const {PERSONALIZATION_MODE}=require("./teacher-blueprints.js");
 const {studentAccountUids,studentRecordUidAllowed}=require("./student-account-history.js");
@@ -152,7 +153,7 @@ function createSchoolStudioAssessmentVariantService({db}){
             tx.get(submissionRef),tx.get(assignmentRef),tx.get(reservationRef),tx.get(variantRef)
           ]);
         if(!latestTask.exists||latestTask.data().schoolId!==ctx.schoolId||
-           latestTask.data().published!==true||
+           latestTask.data().published!==true||latestTask.data().offeringId!==task.offeringId||
            (latestTask.data().manualOpenRequired===true&&latestTask.data().manualAccessState!=="open")||
            latestTask.data().personalizedTask?.poolFingerprint!==task.personalizedTask.poolFingerprint||
            !variantIds(latestTask.data()).includes(variantId))
@@ -187,6 +188,7 @@ function createSchoolStudioAssessmentVariantService({db}){
            value.blueprintId!==task.blueprintId||value.fingerprint!==task.personalizedTask.poolFingerprint||
            value.variantId!==variantId||typeof value.prompt!=="string"||value.prompt.trim().length<20)
           deny("failed-precondition","A frozen personalized variant is invalid.");
+        await assertOfferingGradeWritable({db,tx,schoolId:ctx.schoolId,offeringId:task.offeringId});
         const createdAt=Timestamp.fromMillis(now);
         assigned={schoolId:ctx.schoolId,taskId,offeringId:task.offeringId,
           studentUid:ctx.uid,personId,attempt,variantId,prompt:value.prompt,
