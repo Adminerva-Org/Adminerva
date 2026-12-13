@@ -73,6 +73,16 @@
           <label class="block text-sm font-semibold">Confirm password<input id="studentConfirmPassword" type="password" autocomplete="new-password" minlength="12" maxlength="128" required class="block mt-1 w-full rounded-lg border border-slate-300 p-3"></label>
           <button type="submit" class="av-primary-button">Confirm and add password</button>
         </form>
+        <form id="studentPasswordManagement" hidden class="av-settings-card mt-4 space-y-3">
+          <h3 class="font-bold">Manage your Adminerva password</h3>
+          <p class="text-sm">Email/password is linked. If you do not know your password, request a reset. Otherwise confirm your existing sign-in method to change it. All linked providers remain available.</p>
+          <label id="studentCurrentPasswordRow" class="block text-sm font-semibold">Current password<input id="studentCurrentPassword" type="password" autocomplete="current-password" class="block mt-1 w-full rounded-lg border border-slate-300 p-3"></label>
+          <label class="block text-sm font-semibold">New password<input id="studentChangePassword" type="password" autocomplete="new-password" minlength="12" maxlength="128" required class="block mt-1 w-full rounded-lg border border-slate-300 p-3"></label>
+          <label class="block text-sm font-semibold">Confirm password<input id="studentChangeConfirm" type="password" autocomplete="new-password" minlength="12" maxlength="128" required class="block mt-1 w-full rounded-lg border border-slate-300 p-3"></label>
+          <div class="flex flex-wrap gap-2"><button type="submit" class="av-primary-button">Confirm and change password</button><button id="studentResetLinkedPassword" type="button" class="av-secondary-button">Send password reset email</button></div>
+        </form>
+        <button id="studentRefreshAccount" type="button" class="av-secondary-button mt-3">Refresh sign-in methods</button>
+        <p class="text-xs mt-2">Linked methods are shown above. Keep at least one working method; provider removal is not available here.</p>
         <div id="studentEmailVerification" hidden class="av-settings-card mt-4 space-y-3">
           <h3 class="font-bold">Verify your email address</h3>
           <p class="text-sm">Your account may have a linked password even if email verification is still pending. Verify your mailbox before using password sign-in. This does not change school records.</p>
@@ -121,7 +131,7 @@
 <script src="js/core/adminerva-loader.js?v=09e4d652bd7d"></script>
 <script src="js/core/adminerva-nav.js?v=09e4d652bd7d"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=09e4d652bd7d"></script>
-<script type="module" src="js/student/school-student-settings.mjs?v=09e4d652bd7d"></script>
+<script type="module" src="js/student/school-student-settings.mjs?v=20261213-password-management1"></script>
 <script type="module" src="js/settings/account-preferences.mjs?v=09e4d652bd7d"></script>
 </body>
 </html>
