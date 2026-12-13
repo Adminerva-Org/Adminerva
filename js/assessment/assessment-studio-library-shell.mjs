@@ -411,6 +411,7 @@ if(host){
                 <option value="text">Written response in Adminerva</option>
                 <option value="multiple_choice">Multiple choice in Adminerva</option>
                 <option value="identification" disabled>Identification in Adminerva</option>
+                 <option value="matching" disabled>Matching Type in Adminerva</option>
                 <option value="link">Submission link</option>
                 <option value="studio">Adminerva Studio project</option>
                 <option value="github">GitHub / repository evidence</option>
@@ -497,5 +498,5 @@ if(host){
 
   `;
 
-  await import("../repo-review/teacher-assessment-library.mjs?v=20261214-matching-response");
+  await import("../repo-review/teacher-assessment-library.mjs?v=20261214-matching-deploy");
 }
