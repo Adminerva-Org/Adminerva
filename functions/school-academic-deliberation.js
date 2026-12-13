@@ -40,10 +40,10 @@ function sessionTransition(row,action,now,reason){
   deny("failed-precondition","The session state or review window does not permit this operation.");
 }
 function writable(row,now){return row?.state==="open"&&now>=row.opensAt&&now<row.closesAt;}
-async function deliberationOperation({db,ctx,prefix,input,officialRecordingMatches,gradeSubmissionEvidenceMatches}){
+async function deliberationOperation({db,ctx,prefix,input,officialRecordingMatches,gradeSubmissionEvidenceMatches,environment=process.env}){
   if(ctx.platformOverride)deny("permission-denied","Actual school authority required.");
   if(!actions.has(input.action))deny("invalid-argument","Unknown deliberation operation.");
-  if(process.env.ADMINERVA_ENABLE_DELIBERATION!=="true")deny("failed-precondition","Deliberation rollout is not enabled.");
+  if(environment.ADMINERVA_ENABLE_DELIBERATION!=="true")deny("failed-precondition","Deliberation rollout is not enabled.");
   if(input.action==="list_deliberations")return db.runTransaction(async tx=>{
     const read=async p=>(await tx.get(db.doc(p))).data();
     const school=await read("platform_schools/"+ctx.schoolId),member=await read(prefix+"memberships/"+ctx.uid);
