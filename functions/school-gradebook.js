@@ -11,7 +11,7 @@ const {rowKey,checkId}=require("./school-academics.js");
 const {digestProject}=require("./school-studio-projects.js");
 const {digestEvidence}=require("./school-github-evidence.js");
 const {digestSubmission}=require("./school-assessment-submissions.js");
-const {SOURCE:CHOICE_SOURCE,IDENTIFICATION_SOURCE,isObjectiveSource,objectiveQuestions,objectiveKey,checkedObjectiveScores,summarizeChoiceResponses,identificationResponseSummary,previewIdentificationAcceptance,assertChoiceRelease,assertChoiceGradeCapacity}=require("./multiple-choice-assessment.js");
+const {SOURCE:CHOICE_SOURCE,IDENTIFICATION_SOURCE,isObjectiveSource,objectiveQuestions,objectiveKey,checkedObjectiveScores,summarizeChoiceResponses,identificationResponseSummary,previewIdentificationAcceptance,choiceReleaseAllowed,assertChoiceRelease,assertChoiceGradeCapacity}=require("./multiple-choice-assessment.js");
 const {writeSchoolNotification}=require("./school-notifications.js");
 const {studentRecordUidAllowed}=require("./student-account-history.js");
 const {planIdentificationGradeUpdates}=require("./identification-review.js");
@@ -150,10 +150,11 @@ function createSchoolGradebookService({db}){
       if(!Number.isSafeInteger(revision)||revision<1||revision>=1000)deny("failed-precondition","Identification key revision is invalid or its limit was reached.");
       const context={schoolId:ctx.schoolId,taskId,offeringId};
       const records=gradeRows.docs.map(doc=>({id:doc.id,data:doc.data()}));
+      if(records.some(row=>row.id!==hash(taskId,row.data.studentUid)))deny("failed-precondition","A grade has a noncanonical record ID. Reconcile it before approval.");
       const plan=planIdentificationGradeUpdates({context,questions,key:accepted,rubric:task.rubric,answers,bindings,records,preview});
       const ready=task.published===true&&["active","closed"].includes(task.lifecycle||"active")&&
        !task.choiceResultsReleasedAt&&!records.some(row=>row.data.status==="published")&&
-       require("./multiple-choice-assessment.js").choiceReleaseAllowed(task);
+       choiceReleaseAllowed(task);
       // Bind the preview to the exact task/window, key, choices, immutable
       // evidence and current grade records. A transaction retry recomputes it.
       const token=hash("identification_accept_v1",ctx.schoolId,ctx.uid,taskId,task.revision,
