@@ -152,11 +152,11 @@ test("objective lifecycle freezes keys, rejects out-of-scope or stale answers, c
   assert.equal(ledger.docs[0].data().offeringId,offeringId);
   await assert.rejects(assign(req(teacher,"reopen",{taskId,expectedRevision:closed.revision,reason:"Try reopening after release"})),{code:"failed-precondition"});
   // Identification is private preparation only until coordinated release.
-  const idDraft={title:"Identification preparation",assessmentType:"Quiz",defaultSubmissionSource:"identification",identificationDraftVersion:1,identificationQuestions:[{id:"id1",prompt:"What does HTML stand for?",points:2,acceptedAnswers:["HyperText Markup Language"]}]};
+  const idDraft={title:"Identification preparation",assessmentType:"Quiz",defaultSubmissionSource:"identification",identificationDraftVersion:1,identificationQuestions:[{id:"id1",prompt:"What does HTML stand for?",points:2,acceptedAnswers:["HyperText Markup Language"]},{id:"id2",prompt:"What does CSS stand for?",points:1,acceptedAnswers:["Cascading Style Sheets"]}]};
   const prepared=await create(req(teacher,"create",{blueprint:idDraft}));
   const record=(await db.doc(p+"assessment_blueprints/"+prepared.id).get()).data();
   assert.equal(record.defaultSubmissionSource,"identification");
-  assert.deepEqual(record.rubric,[{name:"Question 1",points:2}]);
+  assert.deepEqual(record.rubric,[{name:"Question 1",points:2},{name:"Question 2",points:1}]);
   await assert.rejects(create(req(teacher,"update",{resourceId:prepared.id,expectedRevision:1,blueprint:{...idDraft,identificationDraftVersion:0}})),{code:"failed-precondition"});
   await assert.rejects(create(req(teacher,"update",{resourceId:prepared.id,expectedRevision:1,blueprint:{title:"Wrong format",defaultSubmissionSource:"text",rubric:[{name:"Work",points:2}]}})),{code:"failed-precondition"});
   for(const source of ["identification","text"]){
@@ -167,15 +167,15 @@ test("objective lifecycle freezes keys, rejects out-of-scope or stale answers, c
   const idTask="identification-fixture",idTaskRef=db.doc(p+"assessments/"+idTask);
   const {multipleChoiceQuestions,choiceSettings,...template}=frozenTask;
   await idTaskRef.set({...template,blueprintId:prepared.id,blueprintRevision:1,title:idDraft.title,submissionSource:"identification",defaultSubmissionSource:"identification",assessmentType:"Quiz",published:true,lifecycle:"active",revision:1,
-   identificationQuestions:[{id:"id1",prompt:idDraft.identificationQuestions[0].prompt,points:2}],rubric:record.rubric,rubricMax:2,requestKey:"identification-fixture"});
+   identificationQuestions:idDraft.identificationQuestions.map(({id,prompt,points})=>({id,prompt,points})),rubric:record.rubric,rubricMax:3,requestKey:"identification-fixture"});
   await db.doc(p+"assessment_private/"+idTask).set({schoolId,taskId:idTask,blueprintId:prepared.id,blueprintRevision:1,ownerUid:teacher,reviewerUid:teacher,
-   identificationKey:[{questionId:"id1",matching:{version:1,ignoreCase:true,normalizeWhitespace:true},acceptedAnswers:["HyperText Markup Language"]}]});
+   identificationKey:idDraft.identificationQuestions.map(({id,acceptedAnswers})=>({questionId:id,matching:{version:1,ignoreCase:true,normalizeWhitespace:true},acceptedAnswers}))});
   const idVisible=(await assign(req(student,"student_task",{taskId:idTask}))).assignment;
-  assert.equal(idVisible.identificationQuestions.length,1);
+  assert.equal(idVisible.identificationQuestions.length,2);
   assert.equal(JSON.stringify(idVisible).includes("acceptedAnswers"),false);
   assert.deepEqual((await assign(req(student,"list_student",{includeChoiceQuestions:false}))).assignments.find(row=>row.taskId===idTask).identificationQuestions,[]);
   assert.equal((await assign(req(outsider,"student_task",{taskId:idTask}))).assignment,null);
-  const otherAnswer=[{questionId:"id1",text:"  Hyper Text Markup Language  "}];
+  const otherAnswer=[{questionId:"id1",text:"  Hyper Text Markup Language  "},{questionId:"id2",text:"Cascading Stylesheets"}];
   const idSaved=await respond(req(student,"save_draft",{taskId:idTask,answers:otherAnswer,expectedRevision:0,submissionVersion:0}));
   assert.deepEqual((await respond(req(student,"get_draft",{taskId:idTask}))).payload.answers,otherAnswer);
   await assert.rejects(respond(req(student,"submit",{taskId:idTask,answers:otherAnswer,expectedDraftRevision:0})),{code:"failed-precondition"});
@@ -192,6 +192,33 @@ test("objective lifecycle freezes keys, rejects out-of-scope or stale answers, c
   assert.equal(impact.affectedResponses,1);assert.equal(impact.pointsAdded,2);assert.equal(impact.previewOnly,true);
   assert.equal((await grade(req(teacher,"get_draft",{taskId:idTask,studentUid:student}))).grade.awarded,0);
   assert.deepEqual((await db.doc(p+"assessment_private/"+idTask).get()).data().identificationKey[0].acceptedAnswers,["HyperText Markup Language"]);
+  const selections=[{questionId:"id1",value:grouped.items[0].unmatched[0].value}];
+  assert.equal(impact.approvalAllowed,false);
+  await assert.rejects(grade(req(teacher,"identification_accept",{taskId:idTask,selections,previewToken:impact.previewToken})),{code:"failed-precondition"});
+  await assign(req(teacher,"close",{taskId:idTask,expectedRevision:1,reason:"End identification review window"}));
+  await assert.rejects(grade(req(teacher,"identification_accept",{taskId:idTask,selections,previewToken:impact.previewToken})),{code:"failed-precondition"});
+  const ready=await grade(req(teacher,"identification_preview",{taskId:idTask,selections}));
+  assert.equal(ready.approvalAllowed,true);assert.equal(ready.eligibleDrafts,1);assert.equal(ready.eligiblePointsAdded,2);
+  await assert.rejects(grade(req(student,"identification_accept",{taskId:idTask,selections,previewToken:ready.previewToken})),{code:"permission-denied"});
+  const accepted=await grade(req(teacher,"identification_accept",{taskId:idTask,selections,previewToken:ready.previewToken}));
+  assert.equal(accepted.keyRevision,2);assert.equal(accepted.recalculatedDrafts,1);assert.equal(accepted.pointsAdded,2);
+  const privateRef=db.doc(p+"assessment_private/"+idTask);
+  assert.deepEqual((await privateRef.collection("identification_key_revisions").doc("1").get()).data().identificationKey[0].acceptedAnswers,["HyperText Markup Language"]);
+  assert.equal((await privateRef.collection("identification_key_revisions").doc("2").get()).data().identificationKey[0].acceptedAnswers.length,2);
+  const recalculated=(await grade(req(teacher,"get_draft",{taskId:idTask,studentUid:student}))).grade;
+  assert.equal(recalculated.awarded,2);assert.equal(recalculated.revision,2);assert.equal(recalculated.status,"draft");
+  const ledgerRows=await db.collection(p+"student_grades").where("taskId","==",idTask).get();
+  assert.equal(ledgerRows.size,1);
+  assert.equal((await ledgerRows.docs[0].ref.collection("revisions").doc("1").get()).data().awarded,0);
+  assert.equal((await ledgerRows.docs[0].ref.collection("revisions").doc("2").get()).data().action,"identification_grade_recalculated");
+  assert.equal((await grade(req(teacher,"identification_review",{taskId:idTask}))).items[0].unmatched.length,0);
+  await assert.rejects(grade(req(teacher,"identification_accept",{taskId:idTask,selections,previewToken:ready.previewToken})),{code:"failed-precondition"});
+  assert.equal((await grade(req(teacher,"publish_task_drafts",{taskId:idTask}))).published,1);
+  const finalSelection=[{questionId:"id2",value:grouped.items[1].unmatched[0].value}];
+  const releasedPreview=await grade(req(teacher,"identification_preview",{taskId:idTask,selections:finalSelection}));
+  assert.equal(releasedPreview.approvalAllowed,false);
+  await assert.rejects(grade(req(teacher,"identification_accept",{taskId:idTask,selections:finalSelection,previewToken:releasedPreview.previewToken})),{code:"failed-precondition"});
+  assert.equal((await grade(req(teacher,"get_draft",{taskId:idTask,studentUid:student}))).grade.awarded,2);
   const idRetry=await respond(req(student,"submit",{taskId:idTask,answers:otherAnswer,expectedDraftRevision:idSaved.revision}));
   assert.equal(idRetry.alreadyExisted,true);
   assert.equal((await db.collection(p+"assessment_submissions/"+idReceipt.submissionId+"/versions").get()).size,1);
