@@ -126,7 +126,7 @@ jobs:
               scope=legacy_studio_resubmit
             elif [[ "$changes" == "$(printf '%s\n' functions/index.js functions/platform-operations-insights.js functions/platform-operations-monitor.js)" ]]; then
               scope=operations_scheduler_receipts
-            elif [[ "$changes" == "functions/platform-operations.js" ]]; then
+            elif [[ -n "$changes" ]] && [[ -z "$(printf '%s\n' "$changes" | grep -Ev '^functions/platform-(operations|cloud-metrics|billing-metrics|directory-metrics)\.js$' || true)" ]]; then
               scope=platform_operations
             elif [[ "$changes" == "functions/pilot-studio-research.js" ]]; then
               scope=operations_research

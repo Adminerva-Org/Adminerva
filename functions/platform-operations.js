@@ -12,6 +12,7 @@ const INCIDENTS="platform_operations_incidents";
 const ROUTINE_PURPOSE="Routine platform operations review";
 const clean=(v,max=120)=>typeof v==="string"?v.trim().slice(0,max):"";
 function createPlatformOperationsService({db,auth,diagnostics,FieldValue,fetcher=fetch,now=Date.now,cloudMetrics=async()=>({state:"not_configured",metrics:[]}),billingMetrics=async()=>({state:"not_configured",series:[]})}){
+ const configuration=reader=>{try{const value=reader.configuration?.();return ["disabled","incomplete","configured"].includes(value)?value:"unknown";}catch{return "unknown";}};
  const audit=({action,uid,schoolId="",resourceId="",reason=""})=>({action,actorUid:uid,schoolId,resourceId,reason,createdAt:FieldValue.serverTimestamp()});
  const assertRevision=(expected,actual)=>{if(!Number.isInteger(expected)||expected!==actual)fail("failed-precondition","Incident changed; refresh before saving.");};
  async function assertSchool(id){const doc=await db.doc("platform_schools/"+checkedSchoolId(id)).get();if(!doc.exists)fail("not-found","School is not registered.");return doc;}
@@ -28,7 +29,7 @@ function createPlatformOperationsService({db,auth,diagnostics,FieldValue,fetcher
    ]);
    const sources=Object.fromEntries(reads.map((read,i)=>[names[i],read.status==="fulfilled"?"available":"unavailable"]));
    const [impact,trends,incidents,health,jobs,monitoring]=reads.map(read=>read.status==="fulfilled"?read.value:null);
-   return {sources,impact,trends,insights:impact&&trends?deriveInsights(impact,trends,now()):null,jobs,monitoring,incidents:incidents?incidents.docs.slice(0,50).map(incidentSummary):null,incidentsTruncated:incidents?incidents.size>50:null,health:health?.exists?health.data():null,generatedAt:now()};
+   return {sources,integrations:{infrastructure:configuration(cloudMetrics),billing:configuration(billingMetrics),presence:"not_implemented"},impact,trends,insights:impact&&trends?deriveInsights(impact,trends,now()):null,jobs,monitoring,incidents:incidents?incidents.docs.slice(0,50).map(incidentSummary):null,incidentsTruncated:incidents?incidents.size>50:null,health:health?.exists?health.data():null,generatedAt:now()};
  }
   async function createIncident(uid,input,request){
     const title=required(input.title,"Incident title",6,150);
