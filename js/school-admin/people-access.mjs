@@ -91,8 +91,14 @@ document.querySelectorAll("[data-pa-open-tab]").forEach(button=>{
     });
   });
 });
-// Use the URL hash only as an initial deep-link hint. Internal tab changes stay
-// entirely in-page so the Adminerva shell/navigation never remounts.
+// Initial links and same-document workflow links share the existing tab controller.
+// Internal tab buttons still do not remount the Adminerva shell.
+window.addEventListener("hashchange",()=>{
+  if(!schoolReady||workspace.hidden)return;
+  const hash=location.hash.slice(1);
+  const target=tabNames.has(hash)?hash:!hash?"people":null;
+  if(target&&target!==activeTab())setTab(target);
+});
 if(requestedKind){get("pa-person-search").elements.kind.value=requestedKind;get("pa-add-person").elements.kind.value=requestedKind;}
 setTab(rememberedTab(),{remember:false});
 const picker=createTenantSchoolPicker({
