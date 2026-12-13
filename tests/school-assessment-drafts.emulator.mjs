@@ -153,7 +153,10 @@ test("objective lifecycle freezes keys, rejects out-of-scope or stale answers, c
   await assert.rejects(assign(req(teacher,"reopen",{taskId,expectedRevision:closed.revision,reason:"Try reopening after release"})),{code:"failed-precondition"});
   // Identification is private preparation only until coordinated release.
   const idDraft={title:"Identification preparation",assessmentType:"Quiz",defaultSubmissionSource:"identification",identificationDraftVersion:1,identificationQuestions:[{id:"id1",prompt:"What does HTML stand for?",points:2,acceptedAnswers:["HyperText Markup Language"]},{id:"id2",prompt:"What does CSS stand for?",points:1,acceptedAnswers:["Cascading Style Sheets"]}]};
-  const prepared=await create(req(teacher,"create",{blueprint:idDraft}));
+  const prepared=await create(req(teacher,"create",{blueprint:idDraft,requestKey:"id-private-retry"}));
+  const recovered=await create(req(teacher,"create",{blueprint:idDraft,requestKey:"id-private-retry"}));
+  assert.equal(recovered.id,prepared.id);assert.equal(recovered.alreadyExisted,true);
+  await assert.rejects(create(req(teacher,"create",{blueprint:{...idDraft,title:"Changed after lost receipt"},requestKey:"id-private-retry"})),{code:"failed-precondition"});
   const record=(await db.doc(p+"assessment_blueprints/"+prepared.id).get()).data();
   assert.equal(record.defaultSubmissionSource,"identification");
   assert.deepEqual(record.rubric,[{name:"Question 1",points:2},{name:"Question 2",points:1}]);
