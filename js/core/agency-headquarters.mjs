@@ -69,7 +69,7 @@ function workerState(t){const w=t.worker,time=state.observedAt||Date.now();if(!w
 function reviewNeedsStop(w){return w?.kind==="plan_review"&&!!w.reviewStartedAt&&!w.externalStopConfirmedAt&&w.receipt?.outcome!=="completed";}
 function renderDetail(){
  const d=$("ah-detail"),t=task();d.replaceChildren();if(!t){d.append(el("p","Select a task or create one."));return;}
- d.append(el("h3",t.title),el("p",human(t.status)+" · revision "+t.revision+" · "+roleName(t.role)));const brief=el("details",undefined,"ah-task-context");brief.append(el("summary","Task brief & repository scope"),el("p",t.brief));d.append(brief);
+ d.append(el("h3",t.title),el("p",human(t.status)+" · revision "+t.revision+" · "+roleName(t.role)));const brief=el("details",undefined,"ah-task-context");brief.open=["review","blocked"].includes(t.status);brief.append(el("summary","Task brief & repository scope"),el("p",t.brief));d.append(brief);
  if(t.dependencies?.length){d.append(el("h4","Prerequisites"));for(const dep of t.dependencies){const row=state.tasks.find(x=>x.id===dep);d.append(el("p",row?row.title+" · "+human(row.status):"Task "+dep+" · not in loaded queue"));}}
  if(t.objectiveTitle)d.append(el("p","Objective: "+t.objectiveTitle+" · "+human(t.objectiveStep)));
  brief.append(el("h4","Repository reservation"),el("p",t.fileScopes?.length?t.fileScopes.join("\n"):"Exclusive / unspecified scope"));
@@ -92,7 +92,7 @@ function renderDetail(){
  if(t.status==="deferred"){add("Resume","resume");add("Delegate","delegate");}
  if(t.status==="blocked")add("Return to queue","unblock");
  if(!["approved","rejected","cancelled"].includes(t.status)&&!(t.status==="handed_off"&&["paired","claimed"].includes(workerState(t))))add("Cancel task","cancel");
- actions.append(button("Revision history",()=>history(t,d)));d.insertBefore(actions,brief);
+ actions.append(button("Revision history",()=>history(t,d)));d.append(actions);
 }
 async function copyHandoff(t){
  const role=state.roles.find(r=>r.id===t.role);
