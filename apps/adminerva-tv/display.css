@@ -275,6 +275,7 @@ body:has(#board[data-effects="on"]) #display-effects,body:has(#board[data-layout
   #board[data-layout="timetable"] {grid-template-columns:minmax(0,1.8fr) minmax(0,1.2fr) minmax(0,1fr);}
   #board[data-layout="timetable"] .schedule-panel {grid-column:1;grid-row:2/4;}
   #board[data-layout="timetable"] .feature-panel {grid-column:2;grid-row:2/4;}
+  #board[data-layout="timetable"]:not(:has(#announcement-strip[hidden])) .deadline-panel {grid-column:3;grid-row:2;}
   #board[data-layout="timetable"] .deadline-panel {grid-column:3;grid-row:2;}
   #board[data-layout="timetable"] .attendance-panel {grid-column:3;grid-row:3;}
   #board[data-layout="timetable"]:has(#announcement-strip[hidden]) .schedule-panel,
@@ -286,3 +287,5 @@ body:has(#board[data-effects="on"]) #display-effects,body:has(#board[data-layout
   #board[data-layout="timetable"] .schedule-panel {order:-2;}
   #board[data-layout="timetable"] #announcement-strip {order:-3;}
 }
+
+#board[data-motion-paused="true"] section::before,#board[data-motion-paused="true"] section::after {animation-play-state:paused;}

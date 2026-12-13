@@ -102,7 +102,7 @@ board.addEventListener("pointermove",event=>{
   const animation=dot.animate([{transform:at+" scale(1)",opacity:.55},{transform:at+" translateY(9px) scale(.25)",opacity:0}],{duration:420,easing:"ease-out"});
   animation.finished.catch(()=>{}).finally(()=>{trail.delete(dot);dot.remove();});
 },{passive:true});
-document.addEventListener("visibilitychange",()=>{if(document.hidden)clearTrail();});
+document.addEventListener("visibilitychange",()=>{if(document.hidden){board.dataset.motionPaused="true";clearTrail();}else delete board.dataset.motionPaused;});
 window.addEventListener("blur",clearTrail);
 const attendanceKeys=["present","late","absent","excused","unmarked"];
 
