@@ -50,7 +50,12 @@ function nativePilotConfiguration(env=process.env,{db}={}){
    if(ownerPasswordPilot&&(await platformAuthority({db,request})).platformAdmin===true)return true;
    if(!schoolPasswordRollout)return false;
    const schools=await listVerifiedSchools({db,request});
-   return schools.some(s=>s.platformOverride!==true&&["active","pilot"].includes(s.schoolState)&&s.productionAuthorized===true&&s.roles.some(r=>["school_admin","registrar","teacher","student"].includes(r)));
+   // The operator enabled password-only pilot access for existing members.
+   // Pilot schools deliberately have productionAuthorized=false; do not promote
+   // them or impose production-only requirements on their existing web access.
+   return schools.some(s=>s.platformOverride!==true&&
+    (s.schoolState==="pilot"||(s.schoolState==="active"&&s.productionAuthorized===true))&&
+    s.roles.some(r=>["school_admin","registrar","teacher","student"].includes(r)));
   },
   pilotAccountAllowed:uid=>enabled&&typeof uid==="string"&&accounts.has(uid),
   rateSecret:secret
