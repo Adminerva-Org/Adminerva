@@ -31,7 +31,19 @@ async function readSubjectPolicy({db,tx=null,prefix,schoolId,offering,cleanSetti
   return {settings:{...settings,appliedSchemeId:row.schemeId,appliedSchemeRevision:row.schemeRevision,appliedSchemeName:row.schemeName},
     policy:{schemeId:row.schemeId,name:row.schemeName,revision:row.schemeRevision,subjectAssignmentRevision:row.revision,subjectId:row.subjectId,termId:row.termId,applicability:{subjectId:row.subjectId,programId:null,sectionId:null,periodTypes:[]}}};
 }
-async function subjectPolicyOperation({db,ctx,prefix,input,cleanSettings}){
+function policyImpact({offerings,settings,schemeId,schemeRevision,settingsCoreKey}){
+  let finalized=0,blocked=0,changed=0;
+  const rows=offerings.map(({offeringId,current,head})=>{
+    const equivalent=settingsCoreKey(current.settings)===settingsCoreKey(settings)&&current.settings.appliedSchemeId===schemeId&&current.settings.appliedSchemeRevision===schemeRevision;
+    if(!equivalent)changed++;
+    if(head)finalized++;
+    const protectedRevision=Boolean(head),compatible=!head||(equivalent&&head.appliedSchemeId===schemeId&&head.appliedSchemeRevision===schemeRevision&&settingsCoreKey(head)===settingsCoreKey(settings));
+    if(!compatible)blocked++;
+    return {offeringId,equivalent,finalized:protectedRevision,compatible,existingSchemeId:current.settings.appliedSchemeId||null,existingSchemeRevision:current.settings.appliedSchemeRevision||null,finalizationRevision:head?.revision||null};
+  });
+  return {offeringCount:rows.length,finalizedCount:finalized,changedCount:changed,blockedCount:blocked,rows};
+}
+async function subjectPolicyOperation({db,ctx,prefix,input,cleanSettings,resolveSchoolGradingPolicy,settingsCoreKey}){
   if(ctx.platformOverride)deny("permission-denied","Actual school administration authority is required.");
   const {subjectId,termId}=input,ref=subjectPolicyRef(db,prefix,subjectId,termId);
   return db.runTransaction(async tx=>{
@@ -47,16 +59,35 @@ async function subjectPolicyOperation({db,ctx,prefix,input,cleanSettings}){
     const scope={schoolId:ctx.schoolId,subjectId,termId,yearId:period.yearId};
     if(prior.exists&&!subjectPolicyMatches(prior.data(),scope))deny("data-loss","Existing subject assignment requires reconciliation.");
     if(input.action==="get_subject_grading_policy")return {...scope,assignment:prior.exists?prior.data():null};
-    if(input.action!=="assign_subject_grading_policy"||!id(input.schemeId)||!positive(input.expectedSchemeRevision)||input.expectedRevision!==0||input.confirmReviewed!==true)
+    const preview=input.action==="preview_subject_grading_policy";
+    if((!preview&&input.action!=="assign_subject_grading_policy")||!id(input.schemeId)||!positive(input.expectedSchemeRevision)||(!preview&&(input.expectedRevision!==0||input.confirmReviewed!==true)))
       deny("invalid-argument","Review the subject, period and exact grading scheme revision.");
     if(prior.exists)deny("failed-precondition","This subject and period already have a pinned grading policy. A reviewed amendment workflow is required.");
     const reason=typeof input.reason==="string"?input.reason.trim():"";
-    if(reason.length<8||reason.length>500)deny("invalid-argument","Document the reason for the subject policy assignment.");
+    if(!preview&&(reason.length<8||reason.length>500))deny("invalid-argument","Document the reason for the subject policy assignment.");
     const scheme=(await tx.get(db.doc(prefix+"grading_schemes/"+input.schemeId))).data();
     if(scheme?.schoolId!==ctx.schoolId||scheme.status!=="active"||scheme.revision!==input.expectedSchemeRevision||typeof scheme.name!=="string"||!scheme.name.trim())
       deny("failed-precondition","The active grading scheme changed or is unavailable.");
-    const settings=validatePinnedSettings(scheme.settings,cleanSettings),now=FieldValue.serverTimestamp();
-    const row={...scope,revision:1,schemeId:input.schemeId,schemeRevision:scheme.revision,schemeName:scheme.name,settings,reason,assignedByPersonId:member.personId,assignedByUid:ctx.uid,assignedAt:now};
+    const settings=validatePinnedSettings(scheme.settings,cleanSettings);
+    const offerings=await tx.get(db.collection(prefix+"course_offerings").where("termId","==",termId).where("subjectId","==",subjectId).limit(101));
+    if(offerings.size>100)deny("resource-exhausted","Review this subject migration in a bounded administrative workflow.");
+    const affected=[];
+    for(const doc of offerings.docs){
+      const offering=doc.data();
+      if(offering.schoolId!==ctx.schoolId||offering.subjectId!==subjectId||offering.termId!==termId||offering.yearId!==period.yearId||offering.programId!==period.programId||!["active","archived"].includes(offering.status))deny("data-loss","Subject class scope requires reconciliation.");
+      const head=(await tx.get(db.doc(prefix+"class_record_finalizations/"+doc.id))).data();
+      if(head&&(head.schoolId!==ctx.schoolId||head.offeringId!==doc.id||head.subjectId!==subjectId||head.termId!==termId||head.yearId!==period.yearId||!positive(head.revision)))deny("data-loss","Finalized class scope requires reconciliation.");
+      const current=await resolveSchoolGradingPolicy({db,tx,prefix,schoolId:ctx.schoolId,offering,periodType:String(period.periodType||"term").trim().toLowerCase()});
+      affected.push({offeringId:doc.id,current,head});
+    }
+    affected.sort((a,b)=>a.offeringId.localeCompare(b.offeringId));
+    const impact=policyImpact({offerings:affected,settings,schemeId:input.schemeId,schemeRevision:scheme.revision,settingsCoreKey});
+    const impactDigest=require("node:crypto").createHash("sha256").update(JSON.stringify([scope,input.schemeId,scheme.revision,settingsCoreKey(settings),impact,affected.map(x=>[x.offeringId,settingsCoreKey(x.current.settings),x.head?.sourceDigest||null])])).digest("hex");
+    if(preview)return {...scope,impact,impactDigest};
+    if(input.expectedImpactDigest!==impactDigest)deny("failed-precondition","Subject policy impact changed. Review the current migration preview.");
+    if(impact.blockedCount)deny("failed-precondition","This assignment would change a finalized class policy. Preserve historical grades and resolve the affected classes before migration.");
+    const now=FieldValue.serverTimestamp();
+    const row={...scope,revision:1,schemeId:input.schemeId,schemeRevision:scheme.revision,schemeName:scheme.name,settings,reason,migrationImpact:{offeringCount:impact.offeringCount,finalizedCount:impact.finalizedCount,changedCount:impact.changedCount,impactDigest},assignedByPersonId:member.personId,assignedByUid:ctx.uid,assignedAt:now};
     tx.create(ref,row);
     tx.create(db.collection(prefix+"grading_scheme_audit").doc(),{...row,action:"subject_grading_policy_assigned",actorUid:ctx.uid,createdAt:now});
     return {...scope,assignment:{...row,assignedAt:null}};
@@ -83,4 +114,4 @@ async function assertOfferingGradeWritable({db,tx,schoolId,offeringId}){
   if(head&&Object.prototype.hasOwnProperty.call(head,"officialRecording"))deny("failed-precondition","Official grades are locked. Formal correction is required.");
   assertSubmissionWritable(head,schoolId,offeringId);
 }
-module.exports={subjectPolicyRef,subjectPolicyMatches,validatePinnedSettings,readSubjectPolicy,subjectPolicyOperation,submissionFreezeEnabled,freezeMatches,assertSubmissionWritable,assertOfferingGradeWritable};
+module.exports={policyImpact,subjectPolicyRef,subjectPolicyMatches,validatePinnedSettings,readSubjectPolicy,subjectPolicyOperation,submissionFreezeEnabled,freezeMatches,assertSubmissionWritable,assertOfferingGradeWritable};
