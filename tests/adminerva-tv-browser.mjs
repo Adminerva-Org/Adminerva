@@ -270,6 +270,31 @@ try {
     console.log("Adminerva TV fixture passed:",width,height);
   }
 
+  // An initial 503 must not require a page reload or expose the pairing UI
+  // before the dedicated origin is verified.
+  const recovering = await browser.newPage();
+  let startupUnavailable = true, startupChecks = 0, startupApiCalls = 0;
+  await recovering.route(origin + "/**", async route => {
+    const request = route.request();
+    if (new URL(request.url()).pathname.startsWith("/api/class-tv/")) startupApiCalls++;
+    if (request.url() === origin + "/" && request.method() === "HEAD") {
+      startupChecks++;
+      if (startupUnavailable) return route.fulfill({status:503,body:"Unavailable"});
+    }
+    return route.continue();
+  });
+  await recovering.goto(origin + "/");
+  await recovering.getByText("Display site unavailable. Retrying secure connection…",{exact:true}).waitFor();
+  assert.equal(await recovering.locator("#pair").isHidden(),true);
+  assert.equal(await recovering.locator("#board").isHidden(),true);
+  assert.equal(startupApiCalls,0);
+  assert.equal(await recovering.evaluate(async () => (await navigator.serviceWorker.getRegistrations()).length),0);
+  startupUnavailable = false;
+  await recovering.getByLabel("Display access code").waitFor({timeout:20000});
+  assert.ok(startupChecks >= 2,"Retry must obtain fresh origin proof");
+  assert.equal(startupApiCalls,1,"Resume only once after origin proof");
+  await recovering.close();
+
   dedicated = false;
   const ordinary = await browser.newPage();
   await ordinary.goto(origin + "/");
