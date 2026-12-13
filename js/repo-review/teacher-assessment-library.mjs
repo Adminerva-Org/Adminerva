@@ -1,3 +1,4 @@
+import {readDeploymentRecovery,writeDeploymentRecovery,clearDeploymentRecovery} from "../assessment/teacher-deployment-recovery.mjs?v=1";
 import {questionEnhancementPayload,parseQuestionEnhancement,validateQuestionEnhancement,constrainQuestionProposal,DETAILS_FIELDS,detailsEnhancementPayload,parseDetailsProposal,validateDetailsProposal,inspectQuestionDrafts,qualityInspectionPayload,parseQualityInspection,SUPPORT_FIELDS,learningSupportPayload,parseLearningSupportProposal,validateLearningSupportProposal,identificationEnhancementPayload,parseIdentificationProposal,validateIdentificationProposal,validateIdentificationAcceptedAnswers,identificationMatchValue} from "../assessment/question-ai-enhancement.mjs?v=4";
 import {createAssessmentContentEditor,renderAssessmentContent} from "../assessment/question-content.mjs?v=20261212-tool-tabs";
 import {app,auth} from "../core/firebase-core.js?v=1.3.0";
@@ -1911,6 +1912,13 @@ const MAX_BULK_DEPLOYMENTS=20;
 let deployOfferings=[],deploySelectedOfferings=new Set(),deploySucceededOfferings=new Set(),
   deployRequestKeys=new Map(),deployDatePicker=null,deployTimesEdited=false,deployAttempted=false,deployRangePending=false,
   deployVariantReview=null,deployVariantLoading=false,deployRun=null;
+function deploymentRecoveryScope(lease,blueprintId){return {uid:lease.uid,schoolId:lease.schoolId,blueprintId};}
+function deploymentRecoveryRecord(run){return {version:1,uid:run.lease.uid,schoolId:run.lease.schoolId,settings:run.settings,entries:run.ids.map(offeringId=>({offeringId,requestKey:deployRequestKeys.get(offeringId),confirmed:deploySucceededOfferings.has(offeringId)}))};}
+function persistDeploymentRecovery(run){
+ picker.scope.assertLease(run.lease);
+ if(auth.currentUser?.uid!==run.lease.uid)throw Error("The verified account changed.");
+ return writeDeploymentRecovery(localStorage,deploymentRecoveryScope(run.lease,run.settings.blueprintId),deploymentRecoveryRecord(run));
+}
 function deploySelectionKey(){return [...deploySelectedOfferings].sort().join("|");}
 function syncDeploymentPersonalizationReview(){
   if(!deploying||!personalized(deploying)||!personalizationState?.calculated||
@@ -2111,6 +2119,12 @@ async function prepareDeployment(item){
   if(item.defaultSubmissionSource==="identification"&&!identificationDeploymentReady){say("Identification deployment is not enabled for this school. Refresh and retry after activation.");return;}
   if(!choiceContentReady&&item.defaultSubmissionSource==="multiple_choice"&&item.multipleChoiceQuestions?.some(q=>q.contentFormat||q.image||q.options?.some(o=>o.contentFormat||o.image))){say("Formatted assessment deployment is not available yet. Refresh and retry.");return;}
   if(!choiceLearningSupportReady&&[...(item.multipleChoiceQuestions||[]),...(item.identificationQuestions||[])].some(q=>q.learningSupport)){say("Hint and feedback deployment is not available yet. Refresh and retry.");return;}
+  const lease=picker.scope.lease();
+  let recovered;
+  try{
+    if(auth.currentUser?.uid!==lease.uid)throw Error("Your signed-in account changed.");
+    recovered=readDeploymentRecovery(localStorage,deploymentRecoveryScope(lease,item.id));
+  }catch(error){say("Deployment recovery could not be verified. "+error.message);return;}
   const turn=++deployEpoch;deployReady=false;
   // Deployment settings come first; do not force the blueprint's old
   // variant target before knowing which new course offerings are selected.
@@ -2131,6 +2145,7 @@ async function prepareDeployment(item){
   el("tl-deploy-date-range").disabled=false;
   el("tl-deploy-offering-search").value="";
   el("tl-deploy-feedback").textContent="";
+  el("tl-deploy-forget").hidden=true;
   toggleManualOpening();
   // Practical-exam deployments default to teacher-controlled class sessions.
   form.elements.manualOpenRequired.checked=
@@ -2141,6 +2156,26 @@ async function prepareDeployment(item){
   form.elements.dueAt.value=localDateInput(tomorrow);
   ensureDeploymentCalendar();
   if(deployDatePicker)deployDatePicker.clear(false);
+  if(recovered){
+    deployRun={lease,settings:Object.freeze(recovered.settings),ids:Object.freeze(recovered.entries.map(e=>e.offeringId))};
+    deployAttempted=true;
+    for(const entry of recovered.entries){
+      deployRequestKeys.set(entry.offeringId,entry.requestKey);
+      if(entry.confirmed)deploySucceededOfferings.add(entry.offeringId);else deploySelectedOfferings.add(entry.offeringId);
+    }
+    const s=recovered.settings;
+    form.elements.submissionSource.value=s.submissionSource;toggleManualOpening();
+    form.elements.opensAt.value=localDateInput(new Date(s.opensAt));form.elements.dueAt.value=localDateInput(new Date(s.dueAt));
+    form.elements.allowLateSubmissions.checked=s.allowLateSubmissions;form.elements.manualOpenRequired.checked=s.manualOpenRequired;
+    freezeBulkDeploymentSettings();
+    el("tl-deploy-forget").hidden=false;
+    el("tl-deploy-feedback").textContent="Recovered "+deploySucceededOfferings.size+" of "+deployRun.ids.length+" confirmed class deployments. Retry only unconfirmed requests; original settings and revision are retained."+
+      (s.expectedBlueprintRevision!==item.contentRevision?" The private assessment changed; new writes using the old revision will be refused.":"");
+    if(deploySucceededOfferings.size===deployRun.ids.length){
+      try{clearDeploymentRecovery(localStorage,deploymentRecoveryScope(lease,item.id),recovered);}catch(error){say(error.message);return;}
+      await refreshAfterWrite("All class deployments were already confirmed. Reopen the assessment to prepare additional classes.");return;
+    }
+  }
   el("tl-deploy-dialog").showModal();
   renderDeploymentOfferings();
   try{
@@ -2150,7 +2185,7 @@ async function prepareDeployment(item){
       deploymentOfferingLabel(a).localeCompare(deploymentOfferingLabel(b)));
     deployReady=deployOfferings.length>0;
     renderDeploymentOfferings();
-    if(!deployReady)el("tl-deploy-feedback").textContent="No active teaching assignments are available for deployment.";
+    if(!deployReady)el("tl-deploy-feedback").textContent="No active teaching assignments are available for deployment. Existing recovery is retained.";
   }catch(error){
     el("tl-deploy-feedback").textContent=error?.message||"Could not load assigned classes.";
     say("Could not load assigned classes.");
@@ -2241,9 +2276,23 @@ el("tl-lifecycle-form").addEventListener("submit",event=>{
 function canCloseDeployment(){
   if(pendingWrite)return false;
   if(deployAttempted&&deployRun&&deploySucceededOfferings.size<deployRun.ids.length)
-    return window.confirm("Some deployment requests have not been confirmed. Closing discards the in-session retry keys. Refresh the deployed list before starting another operation; do not repeat uncertain class deployments. Close anyway?");
+    return window.confirm("Some deployment requests have not been confirmed. The recovery record is retained on this browser. Reopen Deploy for this assessment to retry. Close anyway?");
   return true;
 }
+el("tl-deploy-forget").addEventListener("click",()=>void (async()=>{
+  if(pendingWrite||!deployRun)return;
+  const run=deployRun;
+  if(!window.confirm("Discard this local retry record? This does not cancel or undo any deployments. Review the refreshed class deployment list before creating another request."))return;
+  pendingWrite=true;
+  try{
+    picker.scope.assertLease(run.lease);if(auth.currentUser?.uid!==run.lease.uid)throw Error("Account changed.");
+    await refresh();
+    picker.scope.assertLease(run.lease);
+    clearDeploymentRecovery(localStorage,deploymentRecoveryScope(run.lease,run.settings.blueprintId),deploymentRecoveryRecord(run));
+    el("tl-deploy-dialog").close();say("Local retry record discarded. Existing deployments were not changed.");
+  }catch(error){el("tl-deploy-feedback").textContent="Recovery retained: "+error.message;}
+  finally{pendingWrite=false;}
+})());
 el("tl-cancel-deploy").addEventListener("click",()=>{if(canCloseDeployment())el("tl-deploy-dialog").close();});
 el("tl-deploy-dialog").addEventListener("cancel",event=>{if(!canCloseDeployment())event.preventDefault();});
 el("tl-deploy-dialog").addEventListener("close",()=>{
@@ -2347,8 +2396,14 @@ el("tl-deploy-form").addEventListener("submit",event=>{
     if(!Number.isInteger(settings.expectedBlueprintRevision)||settings.expectedBlueprintRevision<1){el("tl-deploy-feedback").textContent="Reload to verify the assessment revision before deploying.";return;}
     deployRun={lease,settings:Object.freeze({...settings}),ids:Object.freeze([...ids])};
     for(const offeringId of ids)deployRequestKeys.set(offeringId,crypto.randomUUID());
+    try{persistDeploymentRecovery(deployRun);}
+    catch(error){deployRun=null;deployRequestKeys.clear();el("tl-deploy-feedback").textContent="No deployment started. Recovery storage must be available: "+error.message;return;}
   }
   const run=deployRun;
+  try{
+    const checkpoint=persistDeploymentRecovery(run);
+    for(const entry of checkpoint.entries)if(entry.confirmed){deploySucceededOfferings.add(entry.offeringId);deploySelectedOfferings.delete(entry.offeringId);}
+  }catch(error){el("tl-deploy-feedback").textContent="Retry paused: "+error.message;return;}
   void (async()=>{
     pendingWrite=true;deployAttempted=true;
     const controls=[...form.elements].filter(control=>!control.disabled);
@@ -2371,11 +2426,13 @@ el("tl-deploy-form").addEventListener("submit",event=>{
           deploySucceededOfferings.add(offeringId);
           deploySelectedOfferings.delete(offeringId);
           completed++;
+          try{persistDeploymentRecovery(run);}catch{/* original request identity remains durable; retry is safe */}
         }catch(error){
           failures.push(name+": "+(error?.message||"Request failed"));
         }
       }
       if(!failures.length){
+        try{clearDeploymentRecovery(localStorage,deploymentRecoveryScope(run.lease,run.settings.blueprintId),deploymentRecoveryRecord(run));}catch{/* retained receipt can be reconciled on reopening */}
         el("tl-deploy-dialog").close();
         await refreshAfterWrite("Prepared "+run.ids.length+" independent class deployment"+(run.ids.length===1?"":"s")+
           ". Each remains private until published individually.");
@@ -2388,7 +2445,7 @@ el("tl-deploy-form").addEventListener("submit",event=>{
       }
     }finally{
       pendingWrite=false;controls.forEach(control=>control.disabled=false);
-      if(failures.length)freezeBulkDeploymentSettings();
+      if(failures.length){freezeBulkDeploymentSettings();el("tl-deploy-forget").hidden=false;}
       if(el("tl-deploy-dialog").open)renderDeploymentOfferings();
     }
   })();

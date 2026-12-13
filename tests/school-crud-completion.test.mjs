@@ -55,7 +55,7 @@ test("canonical Assessment Studio separates archived blueprint restore from depl
   assert.match(library,/openBlueprintLifecycle\(item,"archive"\)/);
   assert.match(library,/await perform\(action,\{resourceId:item\.id,expectedRevision:item\.contentRevision,reason\}\)/);
   assert.match(library,/performScoped\(scopedAssessmentApi,action,details\)/);
-  assert.match(shell,/teacher-assessment-library\.mjs\?v=20261213-deployment-retry/);
+  assert.match(shell,/teacher-assessment-library\.mjs\?v=20261213-deployment-recovery/);
 });
 
 test("blueprint archival automatically audits the action and retains original history",()=>{
@@ -310,4 +310,25 @@ test("class deployment retries pin actor, revision, settings and request identit
   assert.match(library,/schoolId:run\.lease\.schoolId,\.\.\.run\.settings,offeringId,requestKey/);
   assert.match(library,/checkbox\.disabled=already\|\|pendingWrite\|\|deployAttempted/);
   assert.match(library,/canCloseDeployment/);
+});
+
+test("deployment recovery retains exact scoped requests and confirmed progress",async()=>{
+ const {readDeploymentRecovery,writeDeploymentRecovery,clearDeploymentRecovery}=await import("../js/assessment/teacher-deployment-recovery.mjs");
+ const data=new Map(),storage={getItem:key=>data.get(key)??null,setItem:(key,value)=>data.set(key,value),removeItem:key=>data.delete(key)};
+ const scope={uid:"teacher",schoolId:"school",blueprintId:"draft"};
+ const run={version:1,uid:scope.uid,schoolId:scope.schoolId,settings:{blueprintId:"draft",expectedBlueprintRevision:3,submissionSource:"identification",opensAt:"2026-12-13T00:00:00Z",dueAt:"2026-12-14T00:00:00Z",allowLateSubmissions:false,manualOpenRequired:false},entries:[{offeringId:"class-a",requestKey:"key-a",confirmed:false},{offeringId:"class-b",requestKey:"key-b",confirmed:false}]};
+ assert.equal(readDeploymentRecovery(storage,scope),null);
+ writeDeploymentRecovery(storage,scope,run);
+ assert.deepEqual(readDeploymentRecovery(storage,scope),run);
+ assert.equal(readDeploymentRecovery(storage,{...scope,uid:"other"}),null);
+ assert.equal(readDeploymentRecovery(storage,{...scope,schoolId:"other-school"}),null);
+ const progress=structuredClone(run);progress.entries[0].confirmed=true;writeDeploymentRecovery(storage,scope,progress);
+ assert.equal(writeDeploymentRecovery(storage,scope,run).entries[0].confirmed,true);
+ const conflicting=structuredClone(run);conflicting.entries[0].requestKey="new-key";
+ assert.throws(()=>writeDeploymentRecovery(storage,scope,conflicting));
+ assert.throws(()=>clearDeploymentRecovery(storage,scope,conflicting));
+ assert.throws(()=>writeDeploymentRecovery(storage,scope,{...run,uid:"other"}));
+ clearDeploymentRecovery(storage,scope,run);assert.equal(readDeploymentRecovery(storage,scope),null);
+ assert.match(library,/persistDeploymentRecovery\(deployRun\)/);
+ assert.match(library,/Recovered .* confirmed class deployments/);
 });

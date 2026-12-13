@@ -432,6 +432,7 @@ if(host){
             </label>
             <p class="text-xs text-slate-500">The current instructions, rubric and private checking guidance are frozen for each deployment. Every class remains private until its deployment is published individually.</p>
             <p id="tl-deploy-feedback" class="text-sm text-slate-700" role="status" aria-live="polite"></p>
+            <button type="button" id="tl-deploy-forget" class="tl-action alt" hidden>Discard local retry record</button>
           </section>
         </div>
         <footer class="tl-dialog-footer"><button type="button" id="tl-cancel-deploy" class="tl-action alt">Cancel</button><button type="submit" class="tl-action" id="tl-deploy-submit">Continue to variant review</button></footer>
@@ -482,5 +483,5 @@ if(host){
 
   `;
 
-  await import("../repo-review/teacher-assessment-library.mjs?v=20261213-deployment-retry");
+  await import("../repo-review/teacher-assessment-library.mjs?v=20261213-deployment-recovery");
 }
