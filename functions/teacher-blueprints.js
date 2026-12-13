@@ -272,18 +272,33 @@ function createTeacherBlueprintService({db}) {
       if(fields.defaultSubmissionSource===IDENTIFICATION_SOURCE&&input.blueprint.identificationDraftVersion!==1)
         deny("failed-precondition","Reload Assessment Studio before creating identification drafts.");
       if(fields.defaultSubmissionSource===CHOICE_SOURCE)assertChoiceAuthoringCapacity(fields.multipleChoiceQuestions);
-      const ref=collection.doc();
+      const requestKey=input.requestKey;
+      if(requestKey!==undefined&&(typeof requestKey!=="string"||!/^[a-zA-Z0-9_-]{1,100}$/.test(requestKey)))
+        deny("invalid-argument","Invalid private assessment save request.");
+      const creationDigest=createHash("sha256").update(JSON.stringify([fields,checkingInstructions])).digest("hex");
+      const ref=requestKey?collection.doc(createHash("sha256").update(JSON.stringify(["blueprint_create_v1",ctx.schoolId,ctx.uid,requestKey])).digest("hex")):collection.doc();
       const now=FieldValue.serverTimestamp();
-      await db.runTransaction(async tx=>{
+      return db.runTransaction(async tx=>{
         assertCurrentTeacher(await tx.get(selfMemberRef));
         assertCurrentSchool(await tx.get(schoolRef));
+        if(requestKey){
+          const existing=await tx.get(ref);
+          if(existing.exists){
+            const prior=existing.data();
+            if(prior.schoolId!==ctx.schoolId||prior.creatorUid!==ctx.uid||prior.ownerUid!==ctx.uid||
+               prior.creationDigest!==creationDigest)
+              deny("failed-precondition","This save request already belongs to another draft or content version. Refresh your library before saving again.");
+            return {id:ref.id,visibility:prior.visibility,contentRevision:prior.contentRevision,alreadyExisted:true};
+          }
+        }
         tx.create(ref,{
           ...fields,checkingInstructions,schoolId:ctx.schoolId,creatorUid:ctx.uid,ownerUid:ctx.uid,
+          ...(requestKey?{creationDigest}:{}),
           visibility:"private",sharedWithUids:[],status:"draft",
           contentRevision:1,aclRevision:1,createdAt:now,updatedAt:now
         });
+        return {id:ref.id,visibility:"private",contentRevision:1,alreadyExisted:false};
       });
-      return {id:ref.id,visibility:"private",contentRevision:1};
     }
     if(action==="list_archived") {
       // Archived resources are owner-private regardless of prior sharing.
