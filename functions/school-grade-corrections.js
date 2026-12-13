@@ -14,11 +14,13 @@ const categories=new Set(["calculation_encoding_error","overlooked_corrected_evi
 const scopeKeys=["yearId","termId","programId","sectionId","subjectId"];
 function normalizeProposal(input){
   const reason=typeof input.reason==="string"?input.reason.trim():"",evidenceNote=typeof input.evidenceNote==="string"?input.evidenceNote.trim():"";
-  if(!categories.has(input.reasonCategory)||reason.length<8||reason.length>1000||evidenceNote.length<8||evidenceNote.length>1000||!id(input.columnId))
-    deny("invalid-argument","Choose a reason category, explain the correction and identify supporting Class Record evidence.");
+  if(!categories.has(input.reasonCategory)||reason.length<8||reason.length>1000||evidenceNote.length<8||evidenceNote.length>1000||(input.columnId!==undefined&&input.columnId!==null&&input.columnId!==""&&!id(input.columnId)))
+    deny("invalid-argument","Choose a reason category and explain the requested final grade correction and supporting evidence.");
   if(!Number.isSafeInteger(input.proposedFinalGrade)||input.proposedFinalGrade<0||input.proposedFinalGrade>100)
     deny("invalid-argument","Enter a proposed integer final grade from 0 to 100.");
-  return {reasonCategory:input.reasonCategory,reason,evidenceNote,columnId:input.columnId,proposedFinalGrade:input.proposedFinalGrade};
+  const columnId=input.columnId||null;
+  if(!columnId&&input.proposedManualScore!==undefined&&input.proposedManualScore!==null)deny("invalid-argument","A changed source score requires an exact score column.");
+  return {reasonCategory:input.reasonCategory,reason,evidenceNote,columnId,proposedFinalGrade:input.proposedFinalGrade};
 }
 function correctionStage(row,personId,stages){
   if(row?.state!=="submitted_for_review"||!id(personId)||!id(row.requesterPersonId)||row.requesterPersonId===personId||
@@ -121,7 +123,10 @@ async function currentEvidence({db,tx,prefix,ctx,offeringId,personId,header,colu
     deny("failed-precondition","The supporting score requires reconciliation.");
   return {columnId,label:String(column.label||"Evidence").slice(0,160),kind:column.kind,taskId:column.kind==="assessment"?column.taskId:null,sourceId:docs[0].id,sourceRevision:record.revision,score,maxPoints:total};
 }
-function sameEvidence(a,b){return !!a&&!!b&&["columnId","kind","taskId","sourceId","sourceRevision","score","maxPoints"].every(k=>a[k]===b[k]);}
+function officialGradeEvidence({grade,officialRevision,sourceDigest}){
+  return {kind:"official_grade",columnId:null,label:"Official final grade revision",sourceRevision:officialRevision,sourceDigest,finalGrade:grade.finalGrade};
+}
+function sameEvidence(a,b){return !!a&&!!b&&["columnId","kind","taskId","sourceId","sourceRevision","score","maxPoints","sourceDigest","finalGrade"].every(k=>a[k]===b[k]);}
 async function correctionOperation({db,ctx,input,prefix,officialRecordingMatches,validApprovalPolicy,gradeApprovalStages,readCanonicalOfficialSources,computePeriodSnapshot,gradeSubmissionEvidenceMatches}){
   if(ctx.platformOverride)deny("permission-denied","Actual school authority is required.");
   return db.runTransaction(async tx=>{
@@ -209,7 +214,8 @@ async function correctionOperation({db,ctx,input,prefix,officialRecordingMatches
       if(row&&(row.requesterPersonId!==member.personId||row.state!=="returned_for_correction"))deny("failed-precondition","An existing case must be resolved before creating another request.");
       const proposal=normalizeProposal(input);
       if(proposal.proposedFinalGrade===grade.finalGrade)deny("invalid-argument","No grade change is proposed.");
-      const evidence=await currentEvidence({db,tx,prefix,ctx,offeringId,personId,header,columnId:proposal.columnId});
+      const evidence=proposal.columnId?await currentEvidence({db,tx,prefix,ctx,offeringId,personId,header,columnId:proposal.columnId}):officialGradeEvidence({grade,officialRevision,sourceDigest:head.sourceDigest});
+      if(evidence.kind!=="manual"&&input.proposedManualScore!==undefined&&input.proposedManualScore!==null)deny("invalid-argument","A manual score proposal requires manual evidence.");
       const revision=(row?.revision||0)+1,now=FieldValue.serverTimestamp(),state="submitted_for_review";
       const applicationProposal=evidence.kind==="manual"?(await manualPlan(evidence,input.proposedManualScore,proposal.proposedFinalGrade)).proposal:null;
       const next={...eventBase,...proposal,evidence,applicationProposal,proposalRevision:revision,originalFinalGrade:grade.finalGrade,requesterPersonId:member.personId,requesterUid:ctx.uid,requiresShsCoordinator:policy.requiresShsCoordinator,revision,state,stageIndex:0,reviewers:[],lastDecisionReason:null,submittedAt:now,updatedAt:now};
@@ -232,14 +238,14 @@ async function correctionOperation({db,ctx,input,prefix,officialRecordingMatches
     if(["registrar","application"].includes(stage)){if(!member.roles?.includes("registrar"))deny("permission-denied","Registrar authority required.");}
     else {authority=await requireAcademicAuthority({db,tx,ctx,kind:stage,scopeId:stage==="sac"?offering.subjectId:stage==="shs_coordinator"?offering.programId:null});if(authority.personId!==member.personId)deny("permission-denied","Reviewer identity changed.");}
     let evidence=null;
-    try{evidence=await currentEvidence({db,tx,prefix,ctx,offeringId,personId,header,columnId:row.evidence?.columnId});}catch(error){if(error.code!=="failed-precondition")throw error;}
+    try{evidence=row.evidence?.kind==="official_grade"?officialGradeEvidence({grade,officialRevision,sourceDigest:head.sourceDigest}):await currentEvidence({db,tx,prefix,ctx,offeringId,personId,header,columnId:row.evidence?.columnId});}catch(error){if(error.code!=="failed-precondition")throw error;}
     let stale=!sameEvidence(row.evidence,evidence),plan=null;
     if(!stale&&row.applicationProposal?.kind==="manual"){
       try{plan=await manualPlan(evidence,row.applicationProposal.proposedManualScore,row.proposedFinalGrade);stale=plan.proposal.sourceDigest!==row.applicationProposal.sourceDigest||plan.proposal.sourceRevision!==row.applicationProposal.sourceRevision;}
       catch(error){if(!["failed-precondition","invalid-argument"].includes(error.code))throw error;stale=true;}
     }
     const applying=stage==="application",enabled=applying&&applicationEnabled(policy,receipt)&&!stale&&!!plan&&!head.academicRecordReview&&Number.isSafeInteger(row.proposalRevision)&&row.proposalRevision>0&&row.revision===row.proposalRevision+stages.length;
-    if(input.action==="review_grade_correction")return {schoolId:ctx.schoolId,studentName:String(grade.studentNameSnapshot||"Student"),case:publicCase(row,stages),currentStage:stage,stale,applicationEnabled:enabled};
+    if(input.action==="review_grade_correction")return {schoolId:ctx.schoolId,studentName:String(grade.studentNameSnapshot||"Student"),case:publicCase(row,stages),currentStage:stage,stale,applicationEnabled:enabled,applicationSupported:!!plan};
     if(applying){
       if(input.action!=="apply_grade_correction"||!enabled||input.expectedRevision!==row.revision||input.expectedStage!==stage||input.expectedApplicationDigest!==plan?.proposal.sourceDigest||input.confirmReviewed!==true)
         deny("failed-precondition","Correction application is disabled, stale, unsupported or not confirmed.");
@@ -279,11 +285,12 @@ async function correctionOperation({db,ctx,input,prefix,officialRecordingMatches
       return {schoolId:ctx.schoolId,case:publicCase({...row,...next},stages)};
     }
     if(input.action!=="decide_grade_correction"||input.expectedRevision!==row.revision||input.expectedStage!==stage||input.confirmReviewed!==true)deny("failed-precondition","Review the exact current correction before deciding.");
-    if(stale&&input.decision==="approve")deny("failed-precondition","Supporting score changed. Return the correction for renewed evidence review.");
+    if(stale&&input.decision==="approve")deny("failed-precondition","Supporting grade evidence changed. Return the correction for renewed evidence review.");
+    if(stage==="registrar"&&input.decision==="approve"&&!plan)deny("failed-precondition","This correction has no supported verified application plan. Return it for reconciliation or reject it; no official grade may be overridden.");
     const reason=typeof input.reason==="string"?input.reason.trim():"",next=nextCorrectionDecision(row,member.personId,stages,input.decision,reason);
     tx.update(ref,{...next,lastDecisionReason:reason||null,updatedAt:FieldValue.serverTimestamp()});
     append(audit("academic_grade_correction_decided",next.revision,next.state,{stage,decision:input.decision,previousState:row.state,reason:reason||null,reasonCategory:row.reasonCategory,actorAuthority:stage,appointmentRevision:authority?.appointmentRevision||null,authorityRevision:authority?.authorityRevision||null,sourceStale:stale,applicationSourceDigest:row.applicationProposal?.sourceDigest||null}));
     return {schoolId:ctx.schoolId,case:publicCase({...row,...next,lastDecisionReason:reason||null},stages)};
   });
 }
-module.exports={correctionOperation,normalizeProposal,correctionStage,nextCorrectionDecision,caseScopeMatches,sameEvidence,planManualCorrection,applicationStage,applicationEnabled,applicationHistoryMatches};
+module.exports={correctionOperation,normalizeProposal,correctionStage,nextCorrectionDecision,caseScopeMatches,sameEvidence,officialGradeEvidence,planManualCorrection,applicationStage,applicationEnabled,applicationHistoryMatches};
