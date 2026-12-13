@@ -6,6 +6,8 @@ const functions=getFunctions(app,"asia-southeast1");
 const api=httpsCallable(functions,"platformUsers");
 const schoolAccessApi=httpsCallable(functions,"peopleDirectory");
 const list=el("pu-list"),status=el("pu-status"),dialog=el("pu-detail"),createDialog=el("pu-create-dialog");
+let displayPage=0,directoryLoaded=false,directoryError=false;
+const displayPageSize=30;
 let items=[],busy=false,listRun=0,detailRun=0,currentAccount=null,currentMemberships=[],currentTestAccount={active:false,status:"none",revision:0},testSchoolTargets=null;
 
 function node(tag,className="",text=""){
@@ -54,13 +56,18 @@ function visible(item){
 function render(){
   list.replaceChildren();
   const rows=items.filter(visible);
-  el("pu-count").textContent=rows.length+" shown · "+items.length+" total";
+  const pages=Math.max(1,Math.ceil(rows.length/displayPageSize));displayPage=Math.max(0,Math.min(displayPage,pages-1));
+  const start=displayPage*displayPageSize,end=Math.min(start+displayPageSize,rows.length);
+  for(const [id,value] of [["total",items.length],["enabled",items.filter(item=>!item.disabled).length],["disabled",items.filter(item=>item.disabled).length],["unverified",items.filter(item=>!item.emailVerified).length],["admins",items.filter(item=>item.platformAdmin).length]])el("pu-stat-"+id).textContent=directoryLoaded?String(value):"—";
+  el("pu-count").textContent=directoryLoaded?rows.length+" matching · "+items.length+" total":"Unavailable";
+  el("pu-page-label").textContent=directoryLoaded&&rows.length?(start+1)+"–"+end+" of "+rows.length:"—";
+  el("pu-page-back").disabled=!directoryLoaded||displayPage===0;el("pu-page-forward").disabled=!directoryLoaded||displayPage>=pages-1;
   if(!rows.length){
-    list.append(node("p","text-sm text-slate-600 py-8 text-center",items.length?
+    list.append(node("p","text-sm text-slate-600 py-8 text-center",!directoryLoaded?(directoryError?"Account directory unavailable. Refresh to retry.":"Waiting for verified account directory."):items.length?
       "No accounts match the current search and filters.":"No Firebase Auth accounts were returned."));
     return;
   }
-  for(const item of rows){
+  for(const item of rows.slice(start,end)){
     const row=node("article","pu-account-row");
     const info=node("div","min-w-0");
     info.append(
@@ -78,16 +85,17 @@ function render(){
   }
 }
 async function loadAll(){
-  const run=++listRun;setBusy(true,"Loading the complete platform account directory…");
+  const run=++listRun;setBusy(true,"Loading the complete platform account directory…");directoryLoaded=false;directoryError=false;items=[];displayPage=0;render();
   try{
     const result=(await api({action:"list_all"})).data;
     if(run!==listRun)return;
-    items=Array.isArray(result.items)?result.items:[];
+    if(!Array.isArray(result.items))throw new Error("Account directory response unavailable.");
+    items=result.items;directoryLoaded=true;
     sortItems();render();
     status.textContent=items.length+" platform account"+(items.length===1?"":"s")+" loaded. Search and filters apply to the complete directory.";
   }catch(error){
     if(run!==listRun)return;
-    items=[];render();status.textContent=error?.message||"The complete user directory could not be loaded.";
+    items=[];directoryLoaded=false;directoryError=true;render();status.textContent=error?.message||"The complete user directory could not be loaded.";
   }finally{if(run===listRun)setBusy(false);}
 }
 function detailTile(label,value){
@@ -328,7 +336,9 @@ async function copyInput(input,statusTarget){
   }
 }
 
-for(const id of ["pu-search","pu-account-filter","pu-role-filter"])el(id).addEventListener(id==="pu-search"?"input":"change",render);
+for(const id of ["pu-search","pu-account-filter","pu-role-filter"])el(id).addEventListener(id==="pu-search"?"input":"change",()=>{displayPage=0;render();});
+el("pu-page-back").addEventListener("click",()=>{displayPage--;render();});
+el("pu-page-forward").addEventListener("click",()=>{displayPage++;render();});
 el("pu-refresh").addEventListener("click",()=>void loadAll());
 const consentDialog=el("pu-consent-dialog"),consentPreview=el("pu-consent-preview"),consentApply=el("pu-consent-apply"),consentInput=el("pu-consent-accounts"),consentConfirm=el("pu-consent-confirm"),consentResult=el("pu-consent-result");
 let eligibleConsent=[],consentRowsSnapshot=[],consentBusy=false,consentVersion=0;
