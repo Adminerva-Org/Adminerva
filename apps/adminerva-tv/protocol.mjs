@@ -176,6 +176,7 @@ export function receivedFeed(reply, elapsedMs) {
   }
   return {channelType:"classroom",displayMode:"operational_tv",label: reply.label, timeZone: reply.timeZone, date: reply.date, ttlMs,
     displayTimeMs: reply.serverNow,
+    classroomTheme:["midnight","ocean","forest","burgundy"].includes(reply.classroomTheme)?reply.classroomTheme:"midnight",
     scheduleState: reply.scheduleState, itemState: reply.itemState,
     attendance: attendanceProjection(reply.attendance), prayers:prayerProjection(reply.prayers),
     ...classroomSchoolNotices(reply),

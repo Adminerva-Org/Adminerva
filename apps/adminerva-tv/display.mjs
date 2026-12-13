@@ -159,7 +159,7 @@ function clearBoard(preserveRotation = false) {
   }
   byId("schedule-countdown").textContent = "";
   if (!preserveRotation) {
-    clearAction(); setLargeText(false); attendance={state:"unavailable"}; prayers={}; renderAttendance();
+    clearAction(); setLargeText(false); delete document.body.dataset.classroomTheme; attendance={state:"unavailable"}; prayers={}; renderAttendance();
   }
   board.hidden = true;
   lobbyBoard.hidden=true;
@@ -284,6 +284,7 @@ function show(feed) {
   if (attendance.total!==feed.attendance.total) {picked=null;pickedNumbers.clear();}
   attendance=feed.attendance; prayers=feed.prayers;
   renderAttendance();
+  document.body.dataset.classroomTheme=feed.classroomTheme;
   timetable = classroomTimetable(feed);
   for (const row of timetable.rows) {
     listRow(schedule,row.startTime + "–" + row.endTime,row.subject,"");

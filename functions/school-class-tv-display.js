@@ -2,7 +2,7 @@
 
 const {activeRoles} = require("./tenant-access.js");
 const {canonicalKey, loadActiveClassTvScope, isCurrentClassTvAdviser, readClassTvDocuments} = require("./school-class-tv.js");
-const {displayConfigRef} = require("./school-class-tv-display-admin.js");
+const {displayConfigRef, classroomTheme} = require("./school-class-tv-display-admin.js");
 const {codeKey,codeRef,accessCodeFormat,FORMATS}=require("./school-class-tv-access-code.js");
 const {resolveAccessCodeTarget}=require("./school-display-channels.js");
 const {informationTarget,informationRuntimeAllowed}=require("./school-display-channel-types.js");
@@ -144,7 +144,8 @@ async function loadAuthorizedDevice({db, tx, scope, allowedPilot, input, secret,
   const {deviceId, token} = input;
   const record = (await tx.get(deviceRef(db, scope, deviceId))).data();
   if (!isClassroomChannel(record) || record?.scopeId !== scopeId || !deviceAccepted({scope, config, record, secret, deviceId, token, now})) return null;
-  return {expiresAtMs: record.expiresAtMs, pinEpoch: config.pinEpoch, record};
+  return {expiresAtMs: record.expiresAtMs, pinEpoch: config.pinEpoch, record,
+    ...(config.classroomTheme!==undefined?{classroomTheme:classroomTheme(config.classroomTheme)}:{})};
 }
 
 async function authorizeClassTvDevice(context) {
@@ -158,19 +159,20 @@ async function prepareClassTvRenewal(context) {
   const lease = await loadAuthorizedDevice(context);
   if (!lease) return null;
   const {db, tx, scope, input, now} = context;
+  const appearance = lease.classroomTheme!==undefined?{classroomTheme:lease.classroomTheme}:{};
   const next = renewedDeviceExpiry(lease.record, now);
   const lastSeen = lease.record.lastVerifiedFeedAtMs;
   const touch = !Number.isSafeInteger(lastSeen) || lastSeen < lease.record.createdAtMs || lastSeen > now || now-lastSeen >= 300000;
-  if (!next && !touch) return {expiresAtMs: lease.expiresAtMs, apply: () => {}};
+  if (!next && !touch) return {...appearance,expiresAtMs: lease.expiresAtMs, apply: () => {}};
   const scopeId = canonicalKey(scope.yearId, scope.sectionId);
   const poolRef = devicePoolRef(db, scope, scopeId);
   const pool = (await tx.get(poolRef)).data();
   const leases = activeLeases(pool, scope, scopeId, lease.pinEpoch, now);
   if (!leases?.some(row => row.deviceId === input.deviceId && row.expiresAtMs === lease.expiresAtMs)) return null;
-  if (!next) return {expiresAtMs: lease.expiresAtMs, apply: () => {
+  if (!next) return {...appearance,expiresAtMs: lease.expiresAtMs, apply: () => {
     tx.set(deviceRef(db, scope, input.deviceId), {...lease.record,lastVerifiedFeedAtMs:now});
   }};
-  return {expiresAtMs: next, apply: () => {
+  return {...appearance,expiresAtMs: next, apply: () => {
     tx.set(deviceRef(db, scope, input.deviceId), {...lease.record, expiresAtMs: next, renewedAtMs: now,lastVerifiedFeedAtMs:now});
     tx.set(poolRef, {...scope, scopeId, pinEpoch: lease.pinEpoch,
       leases: leases.map(row => row.deviceId === input.deviceId ? {...row, expiresAtMs: next} : row)});

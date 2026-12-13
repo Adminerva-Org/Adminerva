@@ -1400,3 +1400,23 @@ test("classroom device feed health is scoped, bounded and not a lease extension"
   assert.equal(await current.feed(device),null);
   assert.equal(current.writes.length,after);
 });
+
+
+test("configuring adviser can change classroom appearance without rotating devices or code",async()=>{
+  const current=setup({overrides:canonicalFeedRows()});
+  const {pin}=await rotate(current);
+  const device=await current.pair(pin);
+  const action={action:"display_classroom_theme",expectedRevision:1,theme:"forest"};
+  for(const uid of ["admin","officer","teacher-other"])await assert.rejects(current.access(uid,action),denied);
+  await assert.rejects(current.access("teacher",{...action,theme:"<script>"}),{code:"invalid-argument"});
+  await assert.rejects(current.access("teacher",{...action,expectedRevision:0}),{code:"failed-precondition"});
+  const result=await current.access("teacher",action);
+  assert.equal(result.classroomTheme,"forest");assert.equal(result.revision,2);
+  const feed=await current.feed(device);
+  assert.equal(feed.classroomTheme,"forest");assert.equal(feed.leaseExpiresAtMs,device.expiresAtMs);
+  assert.equal((await current.pair(pin)).paired,true);
+  assert.equal((await current.access("admin",{action:"admin_display_view"})).classroomTheme,"forest");
+  assert.equal((await rotate(current,2)).revision,3);
+  assert.equal(await current.feed(device),null);
+  assert.equal((await current.access("teacher",{action:"display_settings"})).classroomTheme,"forest");
+});

@@ -605,3 +605,11 @@ test("classroom timetable distinguishes closure, gaps, overlap and unknown data"
   assert.equal(status(overlap,1,15).countdown,null);
   assert.equal(classroomScheduleStatus(table(),at(1), "Invalid/Zone").kind,"unavailable");
 });
+
+
+test("classroom theme is an allowlisted display preset",()=>{
+ const base={label:"Class",date:"2026-12-13",timeZone:"Asia/Manila",serverNow:1000,validUntil:30000,scheduleState:"ready",itemState:"ready",schedule:[],items:[]};
+ assert.equal(receivedFeed({...base,classroomTheme:"forest"},0).classroomTheme,"forest");
+ assert.equal(receivedFeed({...base,classroomTheme:"url(https://evil.invalid)"},0).classroomTheme,"midnight");
+ assert.equal(receivedFeed(base,0).classroomTheme,"midnight");
+});

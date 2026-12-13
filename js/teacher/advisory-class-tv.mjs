@@ -150,6 +150,17 @@ export function createAdvisoryClassTv({host, launch, dialog, status, body, pinOu
       mutate("display_disable",{expectedRevision:settings.revision},"Displays turned off.",
         "Turn off every display for this section? A new access code will be needed to restart.")));
     displays.append(buttons,codeStatus);
+    if(current){
+      const appearance=node("div","","flex flex-wrap items-end gap-2");
+      const label=node("label","Classroom theme","text-sm font-semibold");
+      label.htmlFor="class-tv-theme";
+      const theme=node("select","","av-input min-h-[44px]");
+      theme.id="class-tv-theme";
+      for(const [value,name] of [["midnight","Midnight"],["ocean","Ocean"],["forest","Forest"],["burgundy","Burgundy"]])theme.add(new Option(name,value));
+      theme.value=["midnight","ocean","forest","burgundy"].includes(settings.classroomTheme)?settings.classroomTheme:"midnight";
+      appearance.append(label,theme,action("Save theme",()=>mutate("display_classroom_theme",{expectedRevision:settings.revision,theme:theme.value},"Classroom theme saved. Existing access code and devices are unchanged.")));
+      displays.append(appearance);
+    }
     const deviceList = node("ul", "", "divide-y");
     for (const [index, device] of devices.devices.entries()) {
       const row = node("li", "", "flex flex-wrap items-center justify-between gap-2 py-2 text-sm");

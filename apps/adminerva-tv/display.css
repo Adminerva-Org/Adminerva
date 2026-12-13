@@ -238,3 +238,10 @@ html:fullscreen body[data-dock-idle="true"]:has(#board:not([hidden])) .action-do
 #display-size[aria-pressed="true"] { outline:2px solid var(--accent); outline-offset:2px; }
 #class-action.school-events .action-content { align-items:stretch; justify-content:flex-start; text-align:left; max-width:70rem; }
 #class-action.school-events #action-text { font-size:clamp(1rem,1.75vw,1.9rem); overflow-wrap:anywhere; }
+
+/* Adviser-selected fixed classroom palettes. No arbitrary style or asset input. */
+body[data-classroom-theme="ocean"] {--panel:#15384d;--accent:#a5eaff;--dim:#d6eaf5;--classroom-highlight:#17445c;}
+body[data-classroom-theme="forest"] {--panel:#183f35;--accent:#bef7cf;--dim:#d7f1e2;--classroom-highlight:#225344;}
+body[data-classroom-theme="burgundy"] {--panel:#50273d;--accent:#ffd4b5;--dim:#f5d9e4;--classroom-highlight:#62334c;}
+body[data-classroom-theme]:not([data-classroom-theme="midnight"]) :is(.feature-panel,.clock,.school-feature) {background:var(--panel);}
+body[data-classroom-theme]:not([data-classroom-theme="midnight"]) :is(#announcement-strip,#schedule li[data-schedule="now"]) {background:var(--classroom-highlight);}

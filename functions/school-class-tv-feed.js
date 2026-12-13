@@ -185,7 +185,7 @@ function createClassTvFeedService({
       if (!projected) return null;
       lease.apply();
       // Private gateway metadata; never expose it in the browser feed.
-      return {...projected, ...CLASSROOM_CHANNEL, leaseExpiresAtMs: lease.expiresAtMs, validUntil: Math.min(projected.validUntil, lease.expiresAtMs, local.dayEndsAtMs,...schoolResult.items.map(item=>item.visibleUntil)),
+      return {...projected, ...CLASSROOM_CHANNEL, ...(lease.classroomTheme!==undefined?{classroomTheme:lease.classroomTheme}:{}), leaseExpiresAtMs: lease.expiresAtMs, validUntil: Math.min(projected.validUntil, lease.expiresAtMs, local.dayEndsAtMs,...schoolResult.items.map(item=>item.visibleUntil)),
         serverNow, timeZone, date: local.date, scheduleState: schedule.state, itemState, attendance,
         schoolNoticeState:schoolResult.state,schoolNotices:schoolResult.items,
         prayers:publishedPrayers(prayerDoc.data(),scope.schoolId,local.day)};
