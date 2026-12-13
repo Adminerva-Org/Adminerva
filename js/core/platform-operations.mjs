@@ -28,7 +28,7 @@ const available=name=>sourceStates[name]!=="unavailable";
 const link=key=>{const a=node("a","Related logs");a.href="platform-logs.html?"+new URLSearchParams({fingerprint:key,windowHours:String(windowHours())}).toString();return a;};
 function button(text,fn){const b=node("button",text);b.type="button";b.addEventListener("click",fn);return b;}
 function empty(host,text){host.replaceChildren(node("p",text,"opc-muted"));}
-function clear(){ready=false;sourceStates={};selectedPattern=null;selectedService=null;incidentRows=[];incidentTruncated=false;policyRevision=null;$("opc-content").hidden=true;$("opc-summary").replaceChildren();$("opc-visuals").replaceChildren();$("opc-attention-list").replaceChildren();$("opc-attention-headline").textContent="";for(const id of ["opc-patterns","opc-incidents","opc-backend","opc-health","opc-history","opc-insights","opc-jobs","opc-monitoring"])$(id).replaceChildren();for(const id of ["opc-dialog","opc-history-dialog"])if($(id).open)$(id).close();$("opc-incident-form").reset();}
+function clear(){ready=false;sourceStates={};selectedPattern=null;selectedService=null;incidentRows=[];incidentTruncated=false;policyRevision=null;$("opc-content").hidden=true;$("opc-summary").replaceChildren();$("opc-visuals").replaceChildren();$("opc-cloud-metrics").replaceChildren();$("opc-attention-list").replaceChildren();$("opc-attention-headline").textContent="";for(const id of ["opc-patterns","opc-incidents","opc-backend","opc-health","opc-history","opc-insights","opc-jobs","opc-monitoring"])$(id).replaceChildren();for(const id of ["opc-dialog","opc-history-dialog"])if($(id).open)$(id).close();$("opc-incident-form").reset();}
 function updateButtons(){$("opc-window").disabled=busy||!owner;$("opc-refresh").disabled=busy||!owner;$("opc-new").disabled=busy||!current()||!available("incidents");$("opc-probe").disabled=busy||!current();$("opc-save").disabled=busy||!current()||!available("incidents");$("opc-policy-save").disabled=busy||!current()||policyRevision===null;for(const id of ["opc-checks","opc-auto","opc-digest"])$(id).disabled=busy||!current()||policyRevision===null;}
 async function call(action,fields={}){return (await api({action,reason:routinePurpose,windowHours:windowHours(),...fields})).data;}
 function renderHealth(health){const host=$("opc-health");host.replaceChildren();$("opc-probe-time").textContent=health?"Last probe: "+when(health.at):"No probe recorded.";for(const row of health?.services||[]){const el=node("article","","opc-item");const labels={firestore:"Firestore",firebase_auth:"Firebase Authentication",github_status:"GitHub",google_cloud_status:"Google Cloud",cloudflare_status:"Cloudflare",judge0_execution:"Judge0 Java execution",fcm_delivery:"Push delivery",cloud_billing:"Cloud billing / quota"};const title=node("strong",(labels[row.id]||row.id)+" · "+row.state);title.dataset.severity=row.state;el.append(title,node("p",(row.latencyMs==null?"—":row.latencyMs+" ms")+" · "+row.note));if(["unavailable","degraded"].includes(row.state))el.append(button("Record incident",()=>openIncident(null,row)));host.append(el);}if(!host.childElementCount)empty(host,"Run a manual service check.");}
@@ -125,28 +125,28 @@ function renderVisuals(data){
  const observed=data.sources?.trends==="available"&&Number.isFinite(recent?.recentBrowserAccounts15m)?recent.recentBrowserAccounts15m:null;
  presence.append(node("strong",observed===null?"—":observed.toLocaleString()+(recent.recentBrowserWindowCapped?"+":""),"opc-cloud-value"),node("p","Coverage depends on browser reporting and collection limits. Concurrent signed-in users: not connected.","opc-visual-caption"));
  const infra=metricCard(host,"Infrastructure traffic","Read-only Google Cloud project metrics; load on demand.",detailHref("opc-cloud-metrics"));
- renderCloudLoader(infra);
+ renderCloudLoader(infra,false);
 }
-function renderCloudLoader(host){
+function renderCloudLoader(host,showCharts=true){
  const output=node("div","","opc-cloud-results"),load=button("Load infrastructure metrics",async()=>{
-  if(!current()||load.disabled)return;
+  if(!current()||busy||load.disabled)return;
   const turn=epoch,uid=owner,hours=windowHours();load.disabled=true;output.replaceChildren(node("p","Loading cloud metrics…","opc-muted"));
   try{
    const result=await call("infrastructure_metrics");
-   if(turn!==epoch||uid!==owner||auth.currentUser?.uid!==uid||hours!==windowHours()||!host.isConnected)return;
+   if(turn!==epoch||uid!==owner||auth.currentUser?.uid!==uid||hours!==windowHours()||!current()||!output.isConnected)return;
    output.replaceChildren();
    if(!result?.metrics?.length){output.append(node("p",result?.state==="not_configured"?"Cloud Monitoring access is not enabled.":"Cloud metrics unavailable.","opc-muted"));return;}
    output.append(node("p","Project-scoped totals from reported intervals, ending "+when(result.windowEndAt)+". Missing intervals are not zeros.","opc-visual-caption"));
    for(const metric of result.metrics){
     const panel=node("section","","opc-cloud-metric"),value=metric.total===null?"—":metric.unit==="bytes"?(metric.total/1048576).toLocaleString(undefined,{maximumFractionDigits:2})+" MiB":metric.total.toLocaleString();
     panel.append(node("h3",metric.label),node("strong",value,"opc-cloud-value"),node("p",metric.state.replaceAll("_"," "),"opc-visual-caption"));
-    if(metric.points?.some(p=>p.value!==null)){
+    if(showCharts&&metric.points?.some(p=>p.value!==null)){
      const plot=node("div","","opc-visual-plot"),max=Math.max(1,...metric.points.map(p=>p.value??0));
      for(const point of metric.points){const col=node("div","","opc-visual-column");col.dataset.coverage=point.value===null?"uncovered":"sampled";col.title=when(point.at)+" · "+(point.value===null?"Not reported":point.value.toLocaleString()+(metric.unit==="bytes"?" bytes":""));col.setAttribute("role","img");col.setAttribute("aria-label",col.title);const bar=node("div","","opc-visual-latency");if(point.value!==null)bar.style.height=(point.value/max*100)+"%";col.append(bar);plot.append(col);}panel.append(plot);
     }
     output.append(panel);
    }
-  }catch{if(turn===epoch&&uid===owner&&hours===windowHours()&&host.isConnected)output.replaceChildren(node("p","Unable to load cloud metrics. Refresh or verify monitoring access.","opc-muted"));}
+  }catch{if(turn===epoch&&uid===owner&&hours===windowHours()&&current()&&output.isConnected)output.replaceChildren(node("p","Unable to load cloud metrics. Refresh or verify monitoring access.","opc-muted"));}
   finally{if(host.isConnected)load.disabled=false;}
  });
  host.append(load,output);
