@@ -895,7 +895,7 @@ test("subject grading policy pins exact scheme and requires valid weight totals;
  assert.equal(assigned.settings.appliedSchemeRevision,2);assert.equal(assigned.policy.subjectAssignmentRevision,1);
 });
 
-test("all canonical evidence writers share a transactional submission freeze guard",async()=>{
+test("transactional offering guard rejects locked, official and mismatched grade evidence",async()=>{
  const {assertOfferingGradeWritable}=require("../functions/school-grade-governance.js");
  const schoolId="school-a",offeringId="offering-a",submissionId="a".repeat(64);
  const lock={schoolId,offeringId,submissionId,finalizationRevision:1,sourceDigest:"digest",subjectAssignmentRevision:1,state:"locked"};
