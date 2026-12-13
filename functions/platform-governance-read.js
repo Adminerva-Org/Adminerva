@@ -79,4 +79,51 @@ async function readSchoolIntegrity(db,schoolId){
  const ids=new Set(["institution","school_admin","people","teacher_access","student_access","academic_catalog","course_offerings","teaching_assignments","student_enrollments"]);
  return {schoolId,coverage:"bounded_setup_relationship_review",progress:report.progress,steps:report.steps.filter(s=>ids.has(s.id)).map(({id,label,status,detail,count})=>({id,label,status,detail,...(Number.isInteger(count)?{count}:{})}))};
 }
-module.exports={readPlatformAudit,readPrivilegedAccess,readSecurityEvents,inspectAccount,readFeatureControls,readSchoolRollout,readSchoolIntegrity};
+// Reuse the canonical school directory reconciliation, not a competing identity or placement authority.
+// All labels and counts below are projections; no person IDs, account IDs or mutation payloads leave this reader.
+const DIRECTORY_FINDINGS=Object.freeze({
+ duplicate_auth_person_link:["identity","Account linked to multiple person records","Review canonical identity and account history in People & Access."],
+ inactive_person_active_membership:["orphan","Inactive person with active membership","Review membership and person lifecycle in People & Access."],
+ inactive_person_active_assignment:["orphan","Inactive person with teaching assignment","Review staff appointment and teaching assignment."],
+ inactive_person_active_adviser_assignment:["orphan","Inactive person with adviser assignment","Review adviser appointment."],
+ inactive_person_active_enrollment:["enrollment","Inactive person with active enrollment","Review student placement and enrollment history."],
+ inactive_person_active_registration:["enrollment","Inactive person with active registration","Review registration lifecycle with the Registrar."],
+ student_access_missing:["orphan","Student account membership mismatch","Review verified student login and membership links."],
+ membership_person_mismatch:["orphan","Membership person mismatch","Review canonical person and membership links."],
+ student_role_person_kind_mismatch:["identity","Student role and person kind conflict","Review identity classification and role assignment."],
+ teacher_role_person_kind_mismatch:["identity","Teacher role and person kind conflict","Review identity classification and role assignment."],
+ registrar_role_person_kind_mismatch:["identity","Registrar role and person kind conflict","Review identity classification and role assignment."],
+ student_teacher_role_conflict:["identity","Student and staff role conflict","Review the assigned school roles."],
+ active_membership_without_role:["orphan","Active membership without role","Review role authority; do not grant a role automatically."],
+ enrollment_dependency:["enrollment","Enrollment dependency missing or inactive","Review the authoritative student and course offering."],
+ assignment_dependency:["orphan","Teaching assignment dependency missing or inactive","Review the teacher membership and offering."],
+ adviser_dependency:["orphan","Adviser assignment dependency incomplete","Review the adviser membership and section/year reference."],
+ invitation_inactive_person:["orphan","Pending invitation references unavailable person","Review the invitation and canonical person before account linking."],
+ registration_dependency:["enrollment","Registration dependency missing or incomplete","Review student identity and registration scope."],
+ duplicate_period_registration:["enrollment","Multiple active registrations in a period","Review official placement and movement history; preserve historical records."],
+ enrollment_scope_mismatch:["enrollment","Enrollment and offering scope mismatch","Compare official placement with course offering metadata."],
+ duplicate_active_class_enrollment:["enrollment","Repeated active class enrollment","Review course relationship and academic evidence before correcting."],
+ selective_registration_link:["enrollment","Selective class has official registration ownership","Review selective roster and registration linkage."],
+ enrollment_registration_mismatch:["enrollment","Automatic enrollment registration mismatch","Review authoritative registration and linked course."],
+ automatic_class_without_registration:["enrollment","Automatic class lacks unique official placement","Review canonical registration; never infer a missing placement."],
+ conflicting_compatibility_sections:["enrollment","Compatibility placement spans multiple sections","Review legacy-compatible placement before migration."],
+ student_registration_without_classes:["enrollment","Official registration without automatic classes","Review course offering coverage; not necessarily an error."]
+});
+function projectDirectoryReview(report,schoolId,mode){
+ if(report?.schoolId!==schoolId||!Array.isArray(report.issues)||typeof report.truncated!=="boolean")throw new TenantAccessError("failed-precondition","Directory review scope could not be verified.");
+ if(!["orphan","identity","enrollment","repair"].includes(mode))throw new TenantAccessError("invalid-argument","Choose a supported directory review.");
+ const counts=new Map();let unclassified=0;
+ for(const issue of report.issues){
+  if(!Object.hasOwn(DIRECTORY_FINDINGS,issue?.type)){unclassified++;continue;}
+  counts.set(issue.type,(counts.get(issue.type)||0)+1);
+ }
+ const findings=Object.entries(DIRECTORY_FINDINGS).filter(([type,[category]])=>(mode==="repair"||category===mode)&&(counts.get(type)||0)>0).map(([type,[category,label,guidance]])=>({type,category,label,observedCount:counts.get(type),guidance}));
+ return {schoolId,mode,coverage:"canonical_directory_findings_sample",sampledIssues:report.issues.length,totalDirectoryIssues:Number.isSafeInteger(report.counts?.total)&&report.counts.total>=report.issues.length?report.counts.total:null,truncated:report.truncated,unclassified,findings,repairExecutable:false};
+}
+async function readDirectoryFindings(db,request,schoolId,mode){
+ checkedSchoolId(schoolId);
+ const {createPeopleDirectoryService}=require("./people-directory.js");
+ const report=await createPeopleDirectoryService({db})({auth:request.auth,data:{schoolId,action:"reconcile_directory"}});
+ return projectDirectoryReview(report,schoolId,mode);
+}
+module.exports={readPlatformAudit,readPrivilegedAccess,readSecurityEvents,inspectAccount,readFeatureControls,readSchoolRollout,readSchoolIntegrity,projectDirectoryReview,readDirectoryFindings};
