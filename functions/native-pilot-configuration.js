@@ -1,5 +1,5 @@
 "use strict";
-const {activeRoles,platformAuthority}=require("./tenant-access.js");
+const {activeRoles,platformAuthority,listVerifiedSchools}=require("./tenant-access.js");
 // A reviewed rollout is independent of Store registration or a successful build.
 // Environment values are server-only. Never export them to a renderer or logs.
 function nativePilotConfiguration(env=process.env,{db}={}){
@@ -22,7 +22,9 @@ function nativePilotConfiguration(env=process.env,{db}={}){
  // Existing verified platform administrators may test native password admission
  // independently of school-wide rollout. No school membership or role is granted.
  const ownerPasswordPilot=env.ADMINERVA_NATIVE_ANDROID_OWNER_PASSWORD_PILOT_ENABLED==="true"&&typeof db?.doc==="function";
- const passwordEnabled=env.ADMINERVA_NATIVE_ANDROID_PASSWORD_ENABLED==="true"&&Buffer.byteLength(secret,"utf8")>=32&&((accounts.size>0&&platforms.has("android"))||releaseAndroid||ownerPasswordPilot);
+ // Password-only rollout follows canonical verified memberships, never opens anonymous pairing.
+ const schoolPasswordRollout=env.ADMINERVA_NATIVE_ANDROID_SCHOOL_PASSWORD_ENABLED==="true"&&typeof db?.doc==="function"&&typeof db?.collection==="function";
+ const passwordEnabled=env.ADMINERVA_NATIVE_ANDROID_PASSWORD_ENABLED==="true"&&Buffer.byteLength(secret,"utf8")>=32&&((accounts.size>0&&platforms.has("android"))||releaseAndroid||ownerPasswordPilot||schoolPasswordRollout);
  async function accountAllowed(uid,kind){
   if(typeof uid!=="string"||!uid||uid.length>128||/[\/\x00-\x1f\x7f]/.test(uid))return false;
   if(kind==="android"&&releaseAndroid){
@@ -45,8 +47,10 @@ function nativePilotConfiguration(env=process.env,{db}={}){
   passwordAccountAllowed:async(uid,request)=>{
    if(!passwordEnabled||request?.auth?.uid!==uid||request?.auth?.token?.email_verified!==true)return false;
    if(await accountAllowed(uid,"android"))return true;
-   if(!ownerPasswordPilot)return false;
-   return (await platformAuthority({db,request})).platformAdmin===true;
+   if(ownerPasswordPilot&&(await platformAuthority({db,request})).platformAdmin===true)return true;
+   if(!schoolPasswordRollout)return false;
+   const schools=await listVerifiedSchools({db,request});
+   return schools.some(s=>s.platformOverride!==true&&["active","pilot"].includes(s.schoolState)&&s.productionAuthorized===true&&s.roles.some(r=>["school_admin","registrar","teacher","student"].includes(r)));
   },
   pilotAccountAllowed:uid=>enabled&&typeof uid==="string"&&accounts.has(uid),
   rateSecret:secret
