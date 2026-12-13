@@ -125,7 +125,7 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
     const active=()=>epoch===otherAnswersEpoch&&token===generation&&currentTask?.taskId===task.taskId&&otherAnswersDialog.open;
     const header=make("div","flex flex-wrap items-center justify-between gap-2");
     const close=make("button","rounded-lg border px-3 py-2 text-sm font-semibold","Close");close.type="button";
-    close.addEventListener("click",()=>otherAnswersDialog.close());
+    close.addEventListener("click",()=>{if(!otherAnswersDialog.dataset.accepting)otherAnswersDialog.close();});
     header.append(make("h2","font-bold text-lg","Review other answers"),close);
     const select=make("select","w-full rounded-lg border border-slate-300 p-2 text-sm");select.setAttribute("aria-label","Question to review");
     const entries=summary.items.filter(item=>item.unmatched.length);
@@ -135,7 +135,9 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
     const previewButton=make("button","rounded-lg bg-indigo-700 px-3 py-2 text-sm font-bold text-white","Preview selected answers");
     previewButton.type="button";previewButton.disabled=true;
     const selected=new Map(),questions=new Map((task.identificationQuestions||[]).map(q=>[q.id,q]));
-    function resetPreview(){message.textContent="";previewButton.disabled=!selected.size;}
+    let approval=null,accepting=false,previewEpoch=0;
+    const acceptButton=make("button","rounded-lg bg-emerald-700 px-3 py-2 text-sm font-bold text-white","Accept selected answers");acceptButton.type="button";acceptButton.disabled=true;
+    function resetPreview(){previewEpoch++;approval=null;acceptButton.disabled=true;message.textContent="";previewButton.disabled=!selected.size||accepting;}
     function render(){
       content.replaceChildren();const item=entries.find(row=>row.questionId===select.value);
       if(!item){content.append(make("p","text-sm","No unmatched nonblank answers to review."));return;}
@@ -160,20 +162,45 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
     }
     select.addEventListener("change",render);
     previewButton.addEventListener("click",()=>void (async()=>{
-      if(!active()||!selected.size)return;
-      const snapshot=JSON.stringify([...selected.values()]);previewButton.disabled=true;message.textContent="Checking current frozen responses…";
+      if(!active()||!selected.size||accepting)return;
+      const turn=++previewEpoch,snapshot=JSON.stringify([...selected.values()]);approval=null;acceptButton.disabled=true;previewButton.disabled=true;message.textContent="Checking current frozen responses…";
       try{
         const data=await scoped(gradeApi,"identification_preview",{taskId:task.taskId,selections:JSON.parse(snapshot)});
         picker.scope.assertLease(lease);
-        if(!active()||snapshot!==JSON.stringify([...selected.values()]))return;
-        message.textContent=data.affectedResponses+" response(s) affected · "+data.pointsAdded+" additional raw points. Preview only; no grades or answer keys changed.";
-      }catch(error){if(active())message.textContent=error?.message||"Preview unavailable. Refresh responses.";}
-      finally{if(active())previewButton.disabled=!selected.size;}
+        if(!active()||turn!==previewEpoch||snapshot!==JSON.stringify([...selected.values()]))return;
+        message.textContent=data.affectedResponses+" affected responses · "+data.pointsAdded+" raw points. "+data.eligibleDrafts+" automatic grade drafts eligible for "+data.eligiblePointsAdded+" additional points; "+data.manualPreserved+" manual or protected grades retained; "+data.missingGrades+" affected responses not yet graded. "+(data.approvalAllowed?"Review and accept if correct.":"Acceptance requires an ended submission window and no released grades.");
+        if(data.approvalAllowed&&typeof data.previewToken==="string"){approval={snapshot,token:data.previewToken};acceptButton.disabled=false;}
+      }catch(error){if(active()&&turn===previewEpoch)message.textContent=error?.message||"Preview unavailable. Refresh responses.";}
+      finally{if(active()&&turn===previewEpoch)previewButton.disabled=!selected.size;}
     })());
-    otherAnswersDialog.replaceChildren(header,make("p","text-sm text-slate-600 my-2","Select acceptable variations by question. This preview does not change scores. Approval and audited recalculation are not enabled yet."),select,content,previewButton,message);
+    acceptButton.addEventListener("click",()=>void (async()=>{
+      if(!active()||accepting||!approval||approval.snapshot!==JSON.stringify([...selected.values()]))return;
+      if(!confirm("Accept these answer variations for this assessment? Only eligible automatic private grade drafts will be recalculated. Manual and published scores are protected."))return;
+      const request=approval;approval=null;accepting=true;otherAnswersDialog.dataset.accepting="true";
+      acceptButton.disabled=true;previewButton.disabled=true;close.disabled=true;select.disabled=true;
+      content.querySelectorAll("input").forEach(control=>control.disabled=true);
+      message.textContent="Applying accepted answers and recording grade revisions…";
+      try{
+        const result=await scoped(gradeApi,"identification_accept",{taskId:task.taskId,selections:JSON.parse(request.snapshot),previewToken:request.token});
+        picker.scope.assertLease(lease);
+        if(!active())return;
+        message.textContent="Accepted · key revision "+result.keyRevision+" · "+result.recalculatedDrafts+" private grades updated · "+result.pointsAdded+" points added. "+result.manualPreserved+" manual or protected grades unchanged.";
+        previewButton.disabled=true;
+        // Invalidate the old selection and refresh the ordinary results view.
+        selected.clear();accepting=false;delete otherAnswersDialog.dataset.accepting;
+        otherAnswersDialog.close();await loadInbox();
+        status.textContent="Accepted answer variations saved. "+result.recalculatedDrafts+" automatic grade drafts recalculated.";
+      }catch(error){if(active())message.textContent=(error?.message||"Approval could not be confirmed.")+" Preview again before retrying.";}
+      finally{
+        if(active()){accepting=false;delete otherAnswersDialog.dataset.accepting;close.disabled=false;select.disabled=false;content.querySelectorAll("input").forEach(control=>control.disabled=false);previewButton.disabled=!selected.size;}
+      }
+    })());
+    const actions=make("div","flex flex-wrap gap-2 mt-3");actions.append(previewButton,acceptButton);
+    otherAnswersDialog.replaceChildren(header,make("p","text-sm text-slate-600 my-2","Select acceptable variations by question. Preview the impact before accepting. Acceptance is deployment-specific and available only after submissions end, before any grades are released."),select,content,actions,message);
     select.hidden=!entries.length;render();if(!otherAnswersDialog.open)otherAnswersDialog.showModal();
   }
-  otherAnswersDialog.addEventListener("close",()=>{otherAnswersEpoch++;otherAnswersDialog.replaceChildren();});
+  otherAnswersDialog.addEventListener("cancel",event=>{if(otherAnswersDialog.dataset.accepting)event.preventDefault();});
+  otherAnswersDialog.addEventListener("close",()=>{otherAnswersEpoch++;delete otherAnswersDialog.dataset.accepting;otherAnswersDialog.replaceChildren();});
   async function loadChoiceSummary(task,token){
     if(view!=="results"||!objectiveSource(task.submissionSource)||task.legacyCompatibility)return;
     const lease=picker.scope.lease();
