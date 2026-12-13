@@ -16,7 +16,7 @@ const requestedFilter=new URL(location.href).searchParams.get("view");
 let requestedDeployment=new URL(location.href).searchParams.get("task")||"";
 let items=[],archivedItems=[],archivedNextCursor=null,archivedLoading=false,archivedEpoch=0,deployments=[],legacyDeploymentHistory=[],legacyDeploymentWarning="",filter=["mine","shared","school","deployed","archived"].includes(requestedFilter)?requestedFilter:"mine",editing=null,sharing=null,deploying=null,
   lifecycleTask=null,lifecycleAction=null,blueprintLifecycle=null,deploymentSettingsTask=null,pendingWrite=false,personalizing=null,personalizationState=null,shareEpoch=0,deployEpoch=0,deployReady=false,recipientsReady=false,finalSaveRefreshTimer=null;
-let choiceContentReady=false,choiceLearningSupportReady=false,identificationDraftReady=false,aiEditorEpoch=0,editorCreateKey=null;
+let choiceContentReady=false,choiceLearningSupportReady=false,identificationDraftReady=false,identificationDeploymentReady=false,aiEditorEpoch=0,editorCreateKey=null;
 const say=message=>status.textContent=message;
 function editorStatus(message=""){const target=el("tl-editor-status");target.textContent=message;target.hidden=!message;}
 
@@ -24,7 +24,7 @@ const picker=createTenantSchoolPicker({
   host:el("tl-school-switcher"),status,
   onBeforeChange:async()=>{
     if(pendingWrite||editorDialog?.open)throw new Error("Save or close the assessment editor before switching schools.");
-    clearAuthoringAI();choiceContentReady=false;choiceLearningSupportReady=false;identificationDraftReady=false;form.elements.defaultSubmissionSource.querySelector('option[value="identification"]').disabled=true;++shareEpoch;++deployEpoch;deployReady=false;recipientsReady=false;items=[];archivedItems=[];archivedNextCursor=null;archivedEpoch++;archivedLoading=false;deployments=[];legacyDeploymentHistory=[];legacyDeploymentWarning="";editing=null;sharing=null;deploying=null;
+    clearAuthoringAI();choiceContentReady=false;choiceLearningSupportReady=false;identificationDraftReady=false;identificationDeploymentReady=false;form.elements.defaultSubmissionSource.querySelector('option[value="identification"]').disabled=true;++shareEpoch;++deployEpoch;deployReady=false;recipientsReady=false;items=[];archivedItems=[];archivedNextCursor=null;archivedEpoch++;archivedLoading=false;deployments=[];legacyDeploymentHistory=[];legacyDeploymentWarning="";editing=null;sharing=null;deploying=null;
     if(finalSaveRefreshTimer){clearTimeout(finalSaveRefreshTimer);finalSaveRefreshTimer=null;}
     deployOfferings=[];deploymentOfferingNames.clear();deploySelectedOfferings.clear();deploySucceededOfferings.clear();deployRequestKeys.clear();
     bulkSettingsDialog?.close();bulkSettingsTasks=[];bulkSettingsSucceeded.clear();
@@ -1275,7 +1275,7 @@ function render(){
       controls.append(actionButton("Edit",()=>edit(item),true));
       controls.append(actionButton("Share",()=>void share(item)));
       if(personalized(item))controls.append(actionButton(item.legacyImport?.assessmentId?"New school pool":"Personalization",()=>void loadPersonalization(item)));
-      if(item.defaultSubmissionSource==="identification"){controls.append(choiceControl("span",{className:"tl-muted",textContent:"Private preparation · deployment pending"}));}
+      if(item.defaultSubmissionSource==="identification"&&!identificationDeploymentReady){controls.append(choiceControl("span",{className:"tl-muted",textContent:"Private preparation · deployment pending"}));}
       else controls.append(actionButton(item.legacyImport?.assessmentId?"Deploy new":"Deploy",()=>void prepareDeployment(item),true));
       controls.append(actionButton("Archive",()=>openBlueprintLifecycle(item,"archive"),true));
     }else{
@@ -1489,7 +1489,13 @@ async function refresh(){
   choiceContentReady=result.choiceContentVersion===1&&deployed.choiceContentVersion===1;
   choiceLearningSupportReady=result.choiceLearningSupportVersion===1&&deployed.choiceLearningSupportVersion===1;
   identificationDraftReady=result.identificationDraftVersion===1;
-  form.elements.defaultSubmissionSource.querySelector('option[value="identification"]').disabled=!identificationDraftReady;
+  identificationDeploymentReady=identificationDraftReady&&deployed.identificationDeploymentVersion===1;
+  const identificationOption=form.elements.defaultSubmissionSource.querySelector('option[value="identification"]');
+  identificationOption.disabled=!identificationDraftReady;
+  identificationOption.textContent=identificationDeploymentReady?"Identification":"Identification · private draft";
+  el("tl-identification-description").textContent=identificationDeploymentReady
+    ?"Set questions and accepted answers. Each class deployment freezes its own private key; alternate-answer approval is available after the submission window ends and before results are released."
+    :"Prepare private questions and accepted answers. Deployment is not yet enabled for this school.";
   for(const id of ["tl-choice-questions","tl-identification-questions"])for(const row of el(id).children)row.syncHintPolicy?.();
   items=result.items||[];
   if(archiveFetchEpoch===archivedEpoch){
@@ -2101,8 +2107,9 @@ function freezeBulkDeploymentSettings(){
 }
 async function prepareDeployment(item){
   if(pendingWrite)return;
+  if(item.defaultSubmissionSource==="identification"&&!identificationDeploymentReady){say("Identification deployment is not enabled for this school. Refresh and retry after activation.");return;}
   if(!choiceContentReady&&item.defaultSubmissionSource==="multiple_choice"&&item.multipleChoiceQuestions?.some(q=>q.contentFormat||q.image||q.options?.some(o=>o.contentFormat||o.image))){say("Formatted assessment deployment is not available yet. Refresh and retry.");return;}
-  if(!choiceLearningSupportReady&&item.multipleChoiceQuestions?.some(q=>q.learningSupport)){say("Hint and feedback deployment is not available yet. Refresh and retry.");return;}
+  if(!choiceLearningSupportReady&&[...(item.multipleChoiceQuestions||[]),...(item.identificationQuestions||[])].some(q=>q.learningSupport)){say("Hint and feedback deployment is not available yet. Refresh and retry.");return;}
   const turn=++deployEpoch;deployReady=false;
   // Deployment settings come first; do not force the blueprint's old
   // variant target before knowing which new course offerings are selected.
@@ -2112,8 +2119,9 @@ async function prepareDeployment(item){
   el("tl-deploy-title").textContent=item.title;
   const shuffleSummary=el("tl-deploy-choice-settings");shuffleSummary.hidden=item.defaultSubmissionSource!=="multiple_choice";shuffleSummary.textContent=choiceSettingsLabel(item.choiceSettings)+". This order policy is frozen for the class deployment.";
   const form=el("tl-deploy-form");form.reset();
-  form.elements.submissionSource.disabled=personalized(item)||item.defaultSubmissionSource==="multiple_choice";
+  form.elements.submissionSource.disabled=personalized(item)||["multiple_choice","identification"].includes(item.defaultSubmissionSource);
   form.elements.submissionSource.querySelector('option[value="multiple_choice"]').disabled=item.defaultSubmissionSource!=="multiple_choice";
+  form.elements.submissionSource.querySelector('option[value="identification"]').disabled=item.defaultSubmissionSource!=="identification"||!identificationDeploymentReady;
   form.elements.submissionSource.value=personalized(item)?"studio":(item.defaultSubmissionSource||"text");
   for(const name of ["manualOpenRequired","opensAt","dueAt","allowLateSubmissions"])
     form.elements[name].disabled=false;
@@ -2292,6 +2300,7 @@ for(const name of ["opensAt","dueAt"]){
 }
 el("tl-deploy-form").addEventListener("submit",event=>{
   event.preventDefault();if(!deploying||pendingWrite||!deployReady)return;
+  if(deploying.defaultSubmissionSource==="identification"&&!identificationDeploymentReady){el("tl-deploy-feedback").textContent="Identification deployment is not enabled. Refresh before retrying.";return;}
   const form=event.currentTarget;
   if(!form.reportValidity())return;
   if(deployRangePending){el("tl-deploy-feedback").textContent="Choose the second calendar date before deploying.";return;}

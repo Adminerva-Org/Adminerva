@@ -167,7 +167,12 @@ test("objective lifecycle freezes keys, rejects out-of-scope or stale answers, c
   }
   // Exercise real deployment, not a hand-written task fixture. Only this local
   // emulator service instance has the server-side gate enabled.
-  const assignIdentification=assessments.createSchoolAssessmentService({db,identificationDeploymentEnabled:true});
+  const assignIdentification=assessments.createSchoolAssessmentService({db,identificationDeploymentEnabled:scope=>scope===schoolId});
+  const assignOtherSchoolOnly=assessments.createSchoolAssessmentService({db,identificationDeploymentEnabled:scope=>scope===other});
+  assert.equal((await assign(req(teacher,"list_teacher"))).identificationDeploymentVersion,0);
+  assert.equal((await assignOtherSchoolOnly(req(teacher,"list_teacher"))).identificationDeploymentVersion,0);
+  assert.equal((await assignIdentification(req(teacher,"list_teacher"))).identificationDeploymentVersion,1);
+  await assert.rejects(assignIdentification(req(student,"list_teacher")),{code:"permission-denied"});
   const idSettings={blueprintId:prepared.id,offeringId,requestKey:"id-real-deployment",submissionSource:"identification",opensAt:new Date(Date.now()-60000).toISOString(),dueAt:new Date(Date.now()+600000).toISOString()};
   await assert.rejects(assign(req(teacher,"deploy",{...idSettings,identificationDeploymentEnabled:true})),{code:"invalid-argument"});
   await assert.rejects(assignIdentification(req(student,"deploy",idSettings)),{code:"permission-denied"});
@@ -186,7 +191,8 @@ test("objective lifecycle freezes keys, rejects out-of-scope or stale answers, c
   assert.deepEqual(initialIdKey.identificationKey[0].acceptedAnswers,["HyperText Markup Language"]);
   assert.equal(initialIdKey.blueprintRevision,1);
   assert.equal((await assign(req(student,"student_task",{taskId:idTask}))).assignment,null);
-  const idPublished=await assign(req(teacher,"publish",{taskId:idTask,expectedRevision:1}));
+  await assert.rejects(assign(req(teacher,"publish",{taskId:idTask,expectedRevision:1})),{code:"failed-precondition"});
+  const idPublished=await assignIdentification(req(teacher,"publish",{taskId:idTask,expectedRevision:1}));
   const idVisible=(await assign(req(student,"student_task",{taskId:idTask}))).assignment;
   assert.equal(idVisible.identificationQuestions.length,2);
   assert.equal(JSON.stringify(idVisible).includes("acceptedAnswers"),false);

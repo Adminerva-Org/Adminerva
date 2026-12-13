@@ -55,7 +55,7 @@ test("canonical Assessment Studio separates archived blueprint restore from depl
   assert.match(library,/openBlueprintLifecycle\(item,"archive"\)/);
   assert.match(library,/await perform\(action,\{resourceId:item\.id,expectedRevision:item\.contentRevision,reason\}\)/);
   assert.match(library,/performScoped\(scopedAssessmentApi,action,details\)/);
-  assert.match(shell,/teacher-assessment-library\.mjs\?v=20261213-identification-ai/);
+  assert.match(shell,/teacher-assessment-library\.mjs\?v=20261213-identification-deploy/);
 });
 
 test("blueprint archival automatically audits the action and retains original history",()=>{
@@ -265,12 +265,16 @@ test("learning support AI proposals do not change the key or enable hints automa
  assert.match(library,/row\.readLearningSupport/);
 });
 
-test("identification private drafts expose accepted answer controls and remain deployment gated",()=>{
+test("identification authoring and deployment negotiate a separate school capability",()=>{
  assert.match(shell,/id="tl-identification-editor"/);
  assert.match(shell,/value="identification" disabled/);
  assert.match(library,/identificationDraftReady=result\.identificationDraftVersion===1/);
  assert.match(library,/identificationQuestions,identificationDraftVersion:1/);
  assert.match(library,/Private preparation · deployment pending/);
+ assert.match(library,/identificationDeploymentReady=identificationDraftReady&&deployed\.identificationDeploymentVersion===1/);
+ assert.match(library,/item\.defaultSubmissionSource==="identification"&&!identificationDeploymentReady/);
+ assert.match(library,/\["multiple_choice","identification"\]\.includes\(item\.defaultSubmissionSource\)/);
+ assert.match(shell,/<option value="identification" disabled>Identification in Adminerva<\/option>/);
  assert.match(library,/row\.readIdentification/);
 });
 

@@ -281,7 +281,7 @@ if(host){
               <h3 class="font-extrabold text-slate-900">2. Identification questions</h3>
               <p id="tl-identification-total" class="text-sm font-bold" aria-live="polite"></p>
             </div>
-            <p class="mt-1 mb-3 text-xs text-slate-600">Prepare private questions and accepted answers. Student deployment and alternate-answer approval will be enabled after the coordinated assessment release.</p>
+            <p id="tl-identification-description" class="mt-1 mb-3 text-xs text-slate-600">Prepare private questions and accepted answers. Deployment is not yet enabled for this school.</p>
             <div id="tl-identification-questions" class="space-y-3"></div>
             <button type="button" class="tl-action alt mt-3" id="tl-identification-add">Add question</button>
           </section>
@@ -396,6 +396,7 @@ if(host){
               <select name="submissionSource" class="tl-input" required>
                 <option value="text">Written response in Adminerva</option>
                 <option value="multiple_choice">Multiple choice in Adminerva</option>
+                <option value="identification" disabled>Identification in Adminerva</option>
                 <option value="link">Submission link</option>
                 <option value="studio">Adminerva Studio project</option>
                 <option value="github">GitHub / repository evidence</option>
@@ -481,5 +482,5 @@ if(host){
 
   `;
 
-  await import("../repo-review/teacher-assessment-library.mjs?v=20261213-identification-ai");
+  await import("../repo-review/teacher-assessment-library.mjs?v=20261213-identification-deploy");
 }

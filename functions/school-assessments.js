@@ -67,6 +67,8 @@ function createSchoolAssessmentService({db,identificationDeploymentEnabled=false
   const input=request.data||{},ctx=await getSchoolContext({db,request,schoolId:input.schoolId});
   if(["exam_integrity_status","exam_integrity_prepare_notice","exam_companion_connect","exam_companion_connection_check","exam_companion_disconnect","exam_companion_stop_session"].includes(input.action))return examIntegrityStatus({ctx,input,request});
   if(["exam_policy_draft_get","exam_policy_draft_save","exam_policy_notice_approve","exam_policy_notice_withdraw"].includes(input.action))return examPolicyDraft({ctx,input});
+  const identificationDeployReady=identificationDeploymentEnabled===true||
+    (typeof identificationDeploymentEnabled==="function"&&identificationDeploymentEnabled(ctx.schoolId)===true);
   const prefix="schools/"+ctx.schoolId+"/";
   const schoolRef=db.doc("platform_schools/"+ctx.schoolId);
   const membershipRef=db.doc(prefix+"memberships/"+ctx.uid);
@@ -78,7 +80,7 @@ function createSchoolAssessmentService({db,identificationDeploymentEnabled=false
    const key=checkId(input.requestKey,"Request key",100);
    const source=input.submissionSource;
    if(!["studio","github","text","link",CHOICE_SOURCE].includes(source)&&
-      !(source===IDENTIFICATION_SOURCE&&identificationDeploymentEnabled===true))
+      !(source===IDENTIFICATION_SOURCE&&identificationDeployReady))
     deny("invalid-argument","Choose a supported assessment submission method.");
    const manualOpenRequired=input.manualOpenRequired===true;
    if(manualOpenRequired&&source!=="studio")
@@ -133,7 +135,7 @@ function createSchoolAssessmentService({db,identificationDeploymentEnabled=false
     // private answer keys or share grants in a student-visible deployment.
     // Gate is server-owned, never taken from callable input. The production
     // service keeps its default false until coordinated frontend/backend release.
-    if(original.defaultSubmissionSource===IDENTIFICATION_SOURCE&&identificationDeploymentEnabled!==true)
+    if(original.defaultSubmissionSource===IDENTIFICATION_SOURCE&&!identificationDeployReady)
       deny("failed-precondition","Identification is available for private preparation only until its submission and grading workflow is released.");
     if((source===IDENTIFICATION_SOURCE)!==(original.defaultSubmissionSource===IDENTIFICATION_SOURCE))
       deny("failed-precondition","Identification deployment requires an identification blueprint and response method.");
@@ -492,6 +494,9 @@ function createSchoolAssessmentService({db,identificationDeploymentEnabled=false
       result={taskId,published:publish,revision,alreadyCurrent:true,
         offeringId:data.offeringId,title:data.title||"Assessment"};return;
     }
+    // Closing the rollout gate blocks new publication, not access to issued work.
+    if(publish&&data.submissionSource===IDENTIFICATION_SOURCE&&!identificationDeployReady)
+      deny("failed-precondition","Identification publication is not enabled for this school.");
     const now=FieldValue.serverTimestamp(),nextRevision=revision+1;
     tx.update(taskRef,{published:publish,revision:nextRevision,updatedAt:now,
       ...(publish?{publishedAt:now,publishedByUid:ctx.uid}:
@@ -810,7 +815,7 @@ function createSchoolAssessmentService({db,identificationDeploymentEnabled=false
         unique.set(doc.id,doc);
     docs=[...unique.values()];
    }
-   return {choiceContentVersion:1,choiceLearningSupportVersion:1,assessments:docs.map(doc=>({
+   return {choiceContentVersion:1,choiceLearningSupportVersion:1,identificationDeploymentVersion:identificationDeployReady?1:0,assessments:docs.map(doc=>({
       taskId:doc.id,blueprintId:doc.data().blueprintId||null,
       blueprintRevision:doc.data().blueprintRevision||null,
       title:doc.data().title,description:doc.data().description||"",
