@@ -248,13 +248,12 @@ onAuthStateChanged(auth, user => {
   syncPolicyControls();
   field("raw-events").replaceChildren(); field("module-usage").replaceChildren();
   field("operations").hidden = staffRole(user) !== "admin";
-  if (staffRole(user) === "admin") void operation("Loading monitoring…", async()=>{
-    const generation=epoch;
-    await refreshDirectory();
-    if(generation!==epoch||auth.currentUser?.uid!==user.uid)return;
-    await refresh();
-  });
-  else field("admin-analytics-status").textContent = "Administrator access requires a verified authorized account. No monitoring records were requested.";
+  if (staffRole(user) === "admin"){
+    field("admin-analytics-status").textContent="Legacy administrator access verified. Open the maintenance panel and load its data.";
+    for(const id of ["save-roster","retire-roster","publish-engagement","purge-events"])field(id).disabled=true;
+  }else field("admin-analytics-status").textContent = "Legacy maintenance requires its existing verified administrator authority. No legacy records were requested; authorized research remains separate.";
 });
 
+function openMaintenance(){if(location.hash==="#operations")field("legacy-monitoring").open=true;}
+window.addEventListener("hashchange",openMaintenance);openMaintenance();
 field("roster-teacher").addEventListener("change",()=>{if(activeOperation){field("roster-teacher").value=teacherEmail;return;}teacherEmail=field("roster-teacher").value;epoch++;void operation("Loading selected instructor assignment…",refresh);});
