@@ -876,6 +876,8 @@ test("manual grade correction application recomputes one student's result and re
 
 test("subject grading policy pins exact scheme and requires valid weight totals; freeze fails closed",async()=>{
  const g=require("../functions/school-grade-governance.js"),{cleanSettings}=require("../functions/school-class-record.js");
+ const fence=require("../functions/school-grade-write-fence.js");
+ for(const key of ["freezeMatches","assertSubmissionWritable","assertOfferingGradeWritable"])assert.equal(g[key],fence[key],`${key} must use the shared grade write fence`);
  const policy={submissionFreezeEnabled:true},env={ADMINERVA_ENABLE_SUBMISSION_FREEZE:"true"};
  assert.equal(g.submissionFreezeEnabled(policy,env),true);assert.equal(g.submissionFreezeEnabled(policy,{}),false);assert.equal(g.submissionFreezeEnabled({},env),false);
  const id="a".repeat(64),lock={schoolId:"s",offeringId:"o",submissionId:id,finalizationRevision:1,sourceDigest:"d",subjectAssignmentRevision:1,state:"locked"},head={schoolId:"s",offeringId:"o",revision:1,sourceDigest:"d",submissionFreeze:lock};
