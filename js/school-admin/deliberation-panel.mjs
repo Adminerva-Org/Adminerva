@@ -10,17 +10,48 @@ const time=v=>new Date(v).toLocaleString();
 export function createDeliberationPanel(host){
   let context=null,generation=0,busy=false;
   const status=el("p","","text-sm break-words");status.setAttribute("role","status");
-  const body=el("div","","grid gap-3"),bar=el("div","","flex flex-wrap gap-2"),list=button("My sessions",()=>void run(load)),configure=button("Schedule session",()=>void run(configureForm));
-  bar.append(list,configure);host.replaceChildren(el("summary","Academic deliberation","font-bold cursor-pointer"),bar,status,body);host.hidden=true;
+  const body=el("div","","grid gap-3"),bar=el("div","","flex flex-wrap gap-2"),list=button("My sessions",()=>void run(load)),configure=button("Schedule session",()=>void run(configureForm)),policyButton=button("Honors & awards policy",()=>void run(configureAwards));
+  bar.append(list,configure,policyButton);host.replaceChildren(el("summary","Academic deliberation","font-bold cursor-pointer"),bar,status,body);host.hidden=true;
   const current=(c,g)=>c&&c===context&&g===generation&&c.isCurrent()&&auth.currentUser?.uid===c.uid;
   async function call(action,payload={},client=api,c=context,g=generation){if(!current(c,g))throw Error("School access changed.");const r=(await client({schoolId:c.schoolId,action,...payload})).data;if(!current(c,g)||(r.schoolId&&r.schoolId!==c.schoolId))throw Error("School access changed.");return r;}
-  async function run(fn){if(busy||!current(context,generation))return;const c=context,g=generation;busy=true;list.disabled=configure.disabled=true;const controls=[...body.querySelectorAll("button,input,select,textarea")].filter(x=>!x.disabled);controls.forEach(x=>x.disabled=true);status.textContent="Checking current session authority…";try{await fn(c,g);}catch(e){if(current(c,g))status.textContent=e?.message||"Deliberation unavailable.";}finally{if(current(c,g)){busy=false;list.disabled=configure.disabled=false;controls.filter(x=>x.isConnected).forEach(x=>x.disabled=false);}}}
-  function clear(){++generation;context=null;busy=false;host.hidden=true;host.open=false;body.replaceChildren();status.textContent="";list.disabled=configure.disabled=false;}
-  function setScope(c){clear();if(!c||c.platformOverride||!c.roles?.some(r=>["teacher","school_admin","registrar"].includes(r)))return;context=c;host.hidden=false;configure.hidden=!c.roles.includes("school_admin");status.textContent="Open a designated session to review official grade evidence.";}
+  async function run(fn){if(busy||!current(context,generation))return;const c=context,g=generation;busy=true;list.disabled=configure.disabled=policyButton.disabled=true;const controls=[...body.querySelectorAll("button,input,select,textarea")].filter(x=>!x.disabled);controls.forEach(x=>x.disabled=true);status.textContent="Checking current session authority…";try{await fn(c,g);}catch(e){if(current(c,g))status.textContent=e?.message||"Deliberation unavailable.";}finally{if(current(c,g)){busy=false;list.disabled=configure.disabled=policyButton.disabled=false;controls.filter(x=>x.isConnected).forEach(x=>x.disabled=false);}}}
+  function clear(){++generation;context=null;busy=false;host.hidden=true;host.open=false;body.replaceChildren();status.textContent="";list.disabled=configure.disabled=policyButton.disabled=false;}
+  function setScope(c){clear();if(!c||c.platformOverride||!c.roles?.some(r=>["teacher","school_admin","registrar"].includes(r)))return;context=c;host.hidden=false;configure.hidden=policyButton.hidden=!c.roles.includes("school_admin");status.textContent="Open a designated session to review official grade evidence.";}
   async function load(c,g){
     const data=await call("list_deliberations",{},api,c,g);if(!current(c,g))return;body.replaceChildren();
     for(const r of data.rows||[]){const row=el("article","","border rounded-lg p-3 min-w-0");row.append(el("strong",r.label),el("p",r.state+" · "+time(r.opensAt)+" – "+time(r.closesAt),"text-sm"),button("Open session",()=>void run((cc,gg)=>open(r,cc,gg))));body.append(row);}
     status.textContent=data.rows?.length?data.rows.length+" session(s).":"No sessions assigned or configured.";
+  }
+  async function configureAwards(c,g){
+    const [programData,termData]=await Promise.all(["academic_programs","terms"].map(kind=>call("list_catalog",{kind},academics,c,g)));if(!current(c,g))return;
+    const programs=(programData.items||[]).filter(x=>x.status==="active"),terms=(termData.items||[]).filter(x=>x.status==="active");
+    body.replaceChildren();body.append(el("h3","School honors & awards policy","font-bold"),el("p","Define award categories once for a program and period. Changes apply to future sessions only; scheduled sessions retain their pinned revision.","text-sm"));
+    const form=el("div","","grid gap-2");body.append(form);const program=field(form,"Program","select"),term=field(form,"Academic period","select");choices(program,programs);choices(term,[]);
+    const editor=el("div","","grid gap-3");form.append(editor);
+    program.addEventListener("change",()=>{choices(term,terms.filter(t=>t.programId===program.value));editor.replaceChildren();});term.addEventListener("change",()=>editor.replaceChildren());
+    form.append(button("Load current policy",()=>void run(async(cc,gg)=>{
+      const t=terms.find(x=>x.id===term.value&&x.programId===program.value);if(!t)throw Error("Select an academic program and period.");
+      const scope={yearId:t.yearId,programId:program.value,termId:t.id};
+      const [result,staff]=await Promise.all([call("get_academic_award_policy",scope,api,cc,gg),call("list_academic_award_approvers",scope,api,cc,gg)]);
+      if(!current(cc,gg))return;editor.replaceChildren();const prior=result.policy;editor.append(el("p",prior?"Current policy revision "+prior.revision:"No award policy configured.","text-sm font-bold"));
+      const approver=field(editor,"Independent award approver","select");choices(approver,staff.candidates.map(x=>({id:x.personId,name:x.name+" · "+x.authority.replaceAll("_"," ")})));approver.value=prior?.approverPersonId||"";
+      const method=field(editor,"Award average calculation","select");selectValues(method,[["","Choose explicitly"],["equal_subject_unrounded_v1","Equal subject weight, compare unrounded average"]]);method.value=prior?.averageMethod||"";
+      editor.append(el("p","Initial recognition policy selects one award per student per period. This average method is not a claim about the official report-card average.","text-sm"));
+      const entries=el("div","","grid gap-2");editor.append(entries);let rows=[];
+      const add=(a={})=>{if(rows.length>=10)return;const box=el("div","","grid gap-2 border rounded-lg p-3");entries.append(box);
+        const name=field(box,"Award name"),average=field(box,"Minimum average"),minimum=field(box,"Minimum subject grade"),ratings=field(box,"Permitted approved conduct ratings (optional, one per line)","textarea"),absences=field(box,"Maximum absences (optional)"),lates=field(box,"Maximum late days (optional)");
+        name.maxLength=80;ratings.maxLength=500;for(const [control,max,step] of [[average,100,"0.01"],[minimum,100,"1"],[absences,366,"1"],[lates,366,"1"]]){control.type="number";control.min="0";control.max=String(max);control.step=step;}
+        name.value=a.name||"";average.value=a.minimumAverage??"";minimum.value=a.minimumSubjectGrade??"";ratings.value=(a.acceptableConductRatings||[]).join("\n");absences.value=a.maximumAbsences??"";lates.value=a.maximumLateDays??"";
+        const row={name,average,minimum,ratings,absences,lates};rows.push(row);box.append(button("Remove award",()=>{rows=rows.filter(r=>r!==row);box.remove();}));
+      };for(const a of prior?.awards||[])add(a);if(!rows.length)add();editor.append(button("Add award category",()=>add()));
+      const reason=field(editor,"Institutional reason for policy configuration","textarea");reason.maxLength=500;const confirm=field(editor,"I confirm these are the school-approved criteria and approver");confirm.type="checkbox";confirm.className="w-auto";
+      editor.append(button("Save policy revision",()=>void run(async(c2,g2)=>{
+        if(program.value!==scope.programId||term.value!==scope.termId||!approver.value||!method.value||!confirm.checked||reason.value.trim().length<8||!rows.length||rows.some(r=>!r.name.value.trim()||!r.average.value||!r.minimum.value))throw Error("Complete and confirm all required policy fields.");
+        const awards=rows.map(r=>({name:r.name.value.trim(),minimumAverage:Number(r.average.value),minimumSubjectGrade:Number(r.minimum.value),acceptableConductRatings:r.ratings.value.split("\n").map(x=>x.trim()).filter(Boolean),maximumAbsences:r.absences.value===""?null:Number(r.absences.value),maximumLateDays:r.lates.value===""?null:Number(r.lates.value)}));
+        const saved=await call("save_academic_award_policy",{...scope,expectedRevision:prior?.revision||0,averageMethod:method.value,selectionMode:"one_per_period",approverPersonId:approver.value,awards,reason:reason.value,confirmReviewed:true},api,c2,g2);
+        editor.replaceChildren(el("p","Saved school award policy revision "+saved.policy.revision+". Reload the policy to amend or schedule a new session.","text-sm font-bold"));status.textContent="Policy saved. Existing sessions retain their original criteria.";
+      })));status.textContent="Configure the school's approved eligibility requirements.";
+    })));status.textContent="Select a program and period to configure awards.";
   }
   async function configureForm(c,g){
     const catalogs=await Promise.all(["academic_programs","terms","sections"].map(kind=>call("list_catalog",{kind},academics,c,g)));if(!current(c,g))return;
@@ -33,24 +64,23 @@ export function createDeliberationPanel(host){
       const t=terms.find(x=>x.id===term.value),scope={yearId:t?.yearId,programId:program.value,termId:term.value,sectionId:section.value};
       if(!Object.values(scope).every(Boolean))throw Error("Select program, period and section.");
       const r=await call("get_deliberation",scope,api,cc,gg);if(r.session){await open(scope,cc,gg);return;}
-      const data=await call("list_deliberation_participants",scope,api,cc,gg);if(!current(cc,gg))return;
+      const [data,policyData]=await Promise.all([call("list_deliberation_participants",scope,api,cc,gg),call("get_academic_award_policy",scope,api,cc,gg)]);if(!current(cc,gg))return;
+      const awardPolicy=policyData.policy;
       rest.replaceChildren();
-      const leader=field(rest,"Designated leader","select");choices(leader,data.candidates.filter(x=>x.canLead).map(x=>({id:x.personId,name:x.name})));
+      const leader=field(rest,"Designated leader","select");choices(leader,data.candidates.filter(x=>x.canLead&&x.personId!==awardPolicy?.approverPersonId).map(x=>({id:x.personId,name:x.name})));
       const participants=el("fieldset","","grid gap-1");participants.append(el("legend","Additional designated participants","text-sm font-bold"));rest.append(participants);
-      const checks=[];for(const x of data.candidates){const label=el("label",x.name,"flex items-center gap-2 text-sm"),check=el("input");check.type="checkbox";check.value=x.personId;label.prepend(check);participants.append(label);checks.push(check);}
+      const checks=[];for(const x of data.candidates){const label=el("label",x.name,"flex items-center gap-2 text-sm"),check=el("input");check.type="checkbox";check.value=x.personId;if(x.personId===awardPolicy?.approverPersonId){check.checked=true;check.disabled=true;label.append(document.createTextNode(" (required award approver)"));}label.prepend(check);participants.append(label);checks.push(check);}
       const opens=field(rest,"Opens (local time)"),closes=field(rest,"Closes (local time)");opens.type=closes.type="datetime-local";
       const passing=field(rest,"School-approved passing grade"),borderline=field(rest,"School-approved upper borderline grade");for(const v of [passing,borderline]){v.type="number";v.min="0";v.max="100";v.step="1";}
       const values=field(rest,"School-approved conduct values (one per line)","textarea");values.maxLength=1000;
       const scale=field(rest,"Conduct rating scale (two to eight ratings, one per line; optional)","textarea");scale.maxLength=500;
-      const award=field(rest,"Optional award name"),average=field(rest,"Award minimum average"),minimum=field(rest,"Award minimum subject grade");for(const v of [average,minimum]){v.type="number";v.min="0";v.max="100";v.step="1";}
-      rest.append(el("p","Averages are equal-subject previews, not official report-card averages. Award flags are candidates for human review; no award is issued.","text-sm"));
+      rest.append(el("p",awardPolicy?"Pinned school award policy revision "+awardPolicy.revision+": "+awardPolicy.awards.map(a=>a.name).join(", "):"No award policy configured. This session will not include official award nominations. Use Honors & awards policy to configure criteria.","text-sm"));
       const reason=field(rest,"Institutional reason","textarea");reason.maxLength=500;
       const confirm=field(rest,"I reviewed the school criteria, appointments and schedule");confirm.type="checkbox";confirm.className="w-auto";
       rest.append(button("Schedule deliberation",()=>void run(async(c2,g2)=>{
         if(program.value!==scope.programId||term.value!==scope.termId||section.value!==scope.sectionId||!leader.value||!passing.value||!borderline.value||!opens.value||!closes.value||!confirm.checked||reason.value.trim().length<8)throw Error("Complete and confirm the session configuration.");
-        if(award.value.trim()&&(!average.value||!minimum.value))throw Error("Enter both award thresholds.");
-        const criteria={passingGrade:Number(passing.value),borderlineGrade:Number(borderline.value),conductValues:values.value.split("\n").map(x=>x.trim()).filter(Boolean),conductScale:scale.value.split("\n").map(x=>x.trim()).filter(Boolean),awards:award.value.trim()?[{name:award.value.trim(),minimumAverage:Number(average.value),minimumSubjectGrade:Number(minimum.value)}]:[]};
-        await call("schedule_deliberation",{...scope,leaderPersonId:leader.value,participantPersonIds:checks.filter(x=>x.checked&&x.value!==leader.value).map(x=>x.value),opensAt:Date.parse(opens.value),closesAt:Date.parse(closes.value),criteria,reason:reason.value,expectedRevision:0,confirmReviewed:true},api,c2,g2);
+        const criteria={passingGrade:Number(passing.value),borderlineGrade:Number(borderline.value),conductValues:values.value.split("\n").map(x=>x.trim()).filter(Boolean),conductScale:scale.value.split("\n").map(x=>x.trim()).filter(Boolean),awards:[]};
+        await call("schedule_deliberation",{...scope,awardPolicyRevision:awardPolicy?.revision||null,leaderPersonId:leader.value,participantPersonIds:checks.filter(x=>x.checked&&x.value!==leader.value).map(x=>x.value),opensAt:Date.parse(opens.value),closesAt:Date.parse(closes.value),criteria,reason:reason.value,expectedRevision:0,confirmReviewed:true},api,c2,g2);
         await open(scope,c2,g2);
       })));
       status.textContent="Select eligible staff and explicit school-approved thresholds.";
@@ -82,7 +112,10 @@ export function createDeliberationPanel(host){
       detail.append(el("strong","Average preview: "+(p.standing.average??"Incomplete")),el("p",p.standing.flags.map(x=>x.replaceAll("_"," ")).join(" · ")||"No configured academic flags","text-sm"));
       for(const grade of p.grades)detail.append(el("p",grade.subjectName+" · "+grade.finalGrade+" (revision "+grade.revision+")","text-sm"));
       for(const missing of p.missing)detail.append(el("p",missing.subjectName+" · Missing verified evidence","text-sm"));
-      detail.append(el("p","Academic award candidates: "+(p.standing.awardCandidates.join(", ")||"None"),"text-sm"));
+      detail.append(el("p","Academic threshold candidates: "+(p.standing.awardCandidates.join(", ")||"None"),"text-sm"));
+      for(const award of p.awardEligibility||[])detail.append(el("p",award.name+" · "+(award.eligible?"All configured eligibility checks met":award.reasons.map(r=>r.replaceAll("_"," ")).join(" · ")),"text-sm break-words"));
+      if(p.awardDecision)detail.append(el("p","Recognition decision: "+p.awardDecision.awardName+" · "+p.awardDecision.state.replaceAll("_"," ")+(p.awardDecision.current?"":" · Evidence changed")+" — not issued","text-sm font-bold"));
+      if(data.canDecideAward&&p.review?.current&&p.review.awardReview==="academic_eligibility_confirmed"&&!p.awardDecision){const reason=field(detail,"Independent award decision rationale","textarea");reason.maxLength=500;for(const [decision,label] of [["approve","Approve for recognition"],["reject","Reject nomination"]]){const b=button(label,()=>void run(async(cc,gg)=>{await mutate("decide_academic_award",{personId:p.personId,awardName:p.review.awardName,expectedAwardRevision:0,expectedContextDigest:p.contextDigest,decision,reason:reason.value});await open(s,cc,gg);}));b.disabled=decision==="approve"&&!p.awardEligibility?.some(a=>a.name===p.review.awardName&&a.eligible);detail.append(b);}}
       if(p.attendance){const a=p.attendance;detail.append(el("p","Saved attendance: "+a.present+" present · "+a.late+" late · "+a.absent+" absent · "+a.excused+" excused · "+a.unmarked+" unmarked · "+a.notOnSavedRoster+" not on saved roster","text-sm break-words"));}
       for(const o of p.observations||[])detail.append(el("p",o.value+" · "+o.observation.replaceAll("_"," ")+" · "+o.note,"text-sm break-words"));
       if(data.canObserve){const value=field(detail,"Conduct value","select");selectValues(value,(data.session.criteria.conductValues||[]).map(v=>[v,v]));const observation=field(detail,"Observation","select");selectValues(observation,[["observed_strength","Observed strength"],["needs_support","Needs support"],["insufficient_evidence","Insufficient evidence"]]);const note=field(detail,"Specific observed evidence (avoid private health or family details)","textarea");note.maxLength=500;detail.append(button("Save my observation",()=>void run(async(cc,gg)=>{if(note.value.trim().length<8)throw Error("Enter specific observed evidence.");await mutate("save_deliberation_observation",{personId:p.personId,expectedContextDigest:p.contextDigest,value:value.value,observation:observation.value,note:note.value});await open(s,cc,gg);})) );}
@@ -94,8 +127,9 @@ export function createDeliberationPanel(host){
       if(!data.canReview)return;
       const decision=field(detail,"Reviewed outcome","select");selectValues(decision,[["retain","Retain with justification"],["review_evidence","Review evidence"],["remediation_review","Review permitted remediation"],["correction_referral","Refer for formal correction"],["conference_preparation","Prepare conference"],["defer","Defer"]]);
       const conduct=field(detail,"Conduct / core values review status","select"),awards=field(detail,"Award review status","select");for(const x of [conduct,awards])selectValues(x,[["not_reviewed","Not reviewed"],["reviewed","Reviewed"],["follow_up_required","Follow-up required"]]);
-      if(p.standing.awardCandidates.length)awards.add(new Option("Academic eligibility confirmed","academic_eligibility_confirmed"));
-      const awardName=field(detail,"Verified academic candidate","select");selectValues(awardName,[["","Select award"],...p.standing.awardCandidates.map(n=>[n,n])]);const awardField=awardName.parentElement;const syncAward=()=>{awardField.hidden=awards.value!=="academic_eligibility_confirmed";};awards.addEventListener("change",syncAward);
+      const eligibleAwards=data.session.awardPolicy?(p.awardEligibility||[]).filter(a=>a.eligible).map(a=>a.name):p.standing.awardCandidates;
+      if(eligibleAwards.length)awards.add(new Option("Academic eligibility confirmed","academic_eligibility_confirmed"));
+      const awardName=field(detail,"Verified academic candidate","select");selectValues(awardName,[["","Select award"],...eligibleAwards.map(n=>[n,n])]);const awardField=awardName.parentElement;const syncAward=()=>{awardField.hidden=awards.value!=="academic_eligibility_confirmed";};awards.addEventListener("change",syncAward);
       const follow=el("div","","grid gap-2 border rounded-lg p-2");detail.append(follow);const owner=field(follow,"Assigned follow-up owner","select");choices(owner,(data.followUpOwners||[]).map(x=>({id:x.personId,name:x.name})));const due=field(follow,"Follow-up due");due.type="datetime-local";const subject=field(follow,"Correction referral subject","select");choices(subject,p.grades.map(x=>({id:x.offeringId,name:x.subjectName})));const requiresFollow=()=>decision.value!=="retain"||conduct.value==="follow_up_required"||awards.value==="follow_up_required";const syncFollow=()=>{follow.hidden=!requiresFollow();subject.parentElement.hidden=decision.value!=="correction_referral";};for(const control of [decision,conduct,awards])control.addEventListener("change",syncFollow);
       const reason=field(detail,"Review rationale","textarea");reason.maxLength=500;
       if(p.review){decision.value=p.review.decision;conduct.value=p.review.conductReview;awards.value=p.review.awardReview;reason.value=p.review.reason;awardName.value=p.review.awardName||"";if(p.review.followUp){owner.value=p.review.followUp.ownerPersonId;subject.value=p.review.followUp.offeringId||"";const d=new Date(p.review.followUp.dueAt);due.value=new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,16);}}syncAward();syncFollow();
