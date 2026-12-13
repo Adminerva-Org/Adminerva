@@ -4,7 +4,7 @@
 const {createHash}=require("node:crypto");
 const {FieldValue}=require("firebase-admin/firestore");
 const {TenantAccessError}=require("./tenant-access.js");
-const {normalizeNumericConductRubric}=require("./school-numeric-conduct-rubric.js");
+const {normalizeNumericConductRubric,calculateNumericConduct}=require("./school-numeric-conduct-rubric.js");
 const deny=(code,message)=>{throw new TenantAccessError(code,message);};
 const id=v=>typeof v==="string"&&/^[A-Za-z0-9_-]{1,128}$/.test(v)&&!/^__.*__$/.test(v);
 const positive=v=>Number.isSafeInteger(v)&&v>0;
@@ -85,4 +85,16 @@ async function conductPolicyOperation({db,ctx,prefix,input,environment=process.e
   return {...scope,revision,state:eventAction};
  });
 }
-module.exports={actions,policyRef,normalizePolicy,validRevision,validHead,readPinnedPolicy,conductPolicyOperation,equal};
+function numericResult(policy,marks,observed){
+ if(!policy||policy.rubric.criteria.some(c=>c.kind==="verified_count"))deny("failed-precondition","Verified attendance classification is required.");
+ if(!marks||typeof marks!=="object"||Array.isArray(marks)||Object.keys(marks).length!==policy.rubric.criteria.length)deny("invalid-argument","Review every configured conduct criterion.");
+ if(policy.rubric.criteria.some(c=>!observed.some(o=>o.value===c.label&&["observed_strength","needs_support"].includes(o.observation))))deny("failed-precondition","Every criterion requires documented observation evidence.");
+ const result=calculateNumericConduct(policy.rubric,{observations:marks});
+ if(!result.complete)deny("failed-precondition","Every observable indicator must be reviewed; unknown evidence cannot be scored.");
+ return {policyRevision:policy.revision,marks,result,ratings:[{value:"Overall conduct",rating:result.letter}]};
+}
+function numericCurrent(row,policy,observationDigest,observed){
+ if(!row||!policy||row.policyRevision!==policy.revision||row.observationDigest!==observationDigest||!positive(row.revision)||!id(row.adviserPersonId)||!["submitted","approved","returned"].includes(row.state)||row.state==="approved"&&(!id(row.approvedByPersonId)||row.approvedByPersonId===row.adviserPersonId))return false;
+ try{const calculated=numericResult(policy,row.marks,observed);return equal(calculated.result,row.result)&&equal(calculated.ratings,row.ratings);}catch{return false;}
+}
+module.exports={actions,policyRef,normalizePolicy,validRevision,validHead,readPinnedPolicy,conductPolicyOperation,equal,numericResult,numericCurrent};
