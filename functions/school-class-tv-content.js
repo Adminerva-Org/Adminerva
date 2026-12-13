@@ -15,7 +15,7 @@ function requireScreenText(value, max, required) {
   return value.trim();
 }
 
-async function changeClassTvContent({db, tx, scope, uid, input, now, permissions, scopeId}) {
+async function changeClassTvContent({db, tx, scope, uid, input, now, permissions, scopeId, schoolTimeZone}) {
   const publish = input.action === "content_publish";
   const withdraw = input.action === "content_withdraw";
   const draft = input.action === "content_draft";
@@ -52,6 +52,8 @@ async function changeClassTvContent({db, tx, scope, uid, input, now, permissions
     if (!current || current.status !== "draft" || !TYPES.has(current.kind)) {
       deny("failed-precondition", "Review an unpublished draft first.");
     }
+    if(input.expectedSchoolTimeZone!==undefined&&(input.expectedSchoolTimeZone!==schoolTimeZone||input.durationMs!==undefined||input.visibleFrom===undefined))
+      deny("failed-precondition","School timezone changed. Refresh and review the display window again.");
     const relative = input.durationMs !== undefined;
     if (relative && (input.visibleFrom !== undefined || input.visibleUntil !== undefined ||
         !Number.isSafeInteger(input.durationMs) || input.durationMs < 1 || input.durationMs > MS_30_DAYS)) {
@@ -85,7 +87,7 @@ function currentClassTvPublications(scopedCollection, now) {
     .where("audience", "==", "class-display").where("visibleUntil", ">", now);
 }
 
-async function listClassTvContent({db, tx, scope, uid, now, permissions, scopeId}) {
+async function listClassTvContent({db, tx, scope, uid, now, permissions, scopeId, schoolTimeZone}) {
   const prefix = "schools/" + scope.schoolId + "/";
   const mode = permissions.adviser ? "adviser" : permissions.officer ? "officer" :
     permissions.schoolAdmin ? "school_admin" : null;
@@ -124,7 +126,7 @@ async function listClassTvContent({db, tx, scope, uid, now, permissions, scopeId
     });
   }
   items.sort((a, b) => b.updatedAtMs - a.updatedAtMs || a.itemId.localeCompare(b.itemId));
-  return {items};
+  return {items,...(schoolTimeZone?{schoolTimeZone}:{})};
 }
 
 function safeListedText(value, max) {
