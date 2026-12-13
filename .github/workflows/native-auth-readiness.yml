@@ -119,6 +119,7 @@ jobs:
               rateSecretConfigured:Buffer.byteLength(e[key]||"","utf8")>=32||s.some(row=>row.key===key),
               androidPasswordEnabled:yes("ADMINERVA_NATIVE_ANDROID_PASSWORD_ENABLED"),
               androidOwnerPasswordEnabled:yes("ADMINERVA_NATIVE_ANDROID_OWNER_PASSWORD_PILOT_ENABLED"),
+              androidSchoolPasswordEnabled:yes("ADMINERVA_NATIVE_ANDROID_SCHOOL_PASSWORD_ENABLED"),
               androidReleaseEnabled:yes("ADMINERVA_NATIVE_ANDROID_RELEASE_ENABLED"),
               androidReleaseSchoolsConfigured:present("ADMINERVA_NATIVE_ANDROID_RELEASE_SCHOOLS"),
               androidOwnerPilotEnabled:yes("ADMINERVA_NATIVE_ANDROID_PILOT_ENABLED"),
@@ -127,6 +128,43 @@ jobs:
           })().catch(error=>{console.error("Unable to inspect deployed configuration; HTTP status:",error.response?.status||"unavailable");process.exitCode=1;});
           NODE
 
+      - name: Check designated test-student membership eligibility (aggregate only)
+        working-directory: functions
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_REPOREVIEW_E7CA4 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const {initializeApp,cert,deleteApp}=require("firebase-admin/app");
+          const {getFirestore}=require("firebase-admin/firestore");
+          const {getAuth}=require("firebase-admin/auth");
+          const {listVerifiedSchools}=require("./tenant-access");
+          (async()=>{
+            const app=initializeApp({credential:cert(JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT)),projectId:"reporeview-e7ca4"});
+            const db=getFirestore(app),auth=getAuth(app);
+            const snapshot=await db.collection("platform_test_accounts").where("status","==","active").limit(50).get();
+            const counts={designatedStudents:0,verifiedPasswordAccounts:0,noDiscoveredSchool:0,pilotOnly:0,productionEligible:0,otherSchoolState:0,accountUnavailable:0,lookupUnavailable:0};
+            for(const doc of snapshot.docs){
+              if(doc.data().kind!=="student")continue;
+              counts.designatedStudents++;
+              let user;
+              try{user=await auth.getUser(doc.id);}catch(e){counts.accountUnavailable++;continue;}
+              if(!user.emailVerified||user.disabled||!user.providerData.some(p=>p.providerId==="password"))continue;
+              counts.verifiedPasswordAccounts++;
+              try{
+                const schools=await listVerifiedSchools({db,request:{auth:{uid:user.uid,token:{email:user.email,email_verified:true}}}});
+                const memberships=schools.filter(s=>!s.platformOverride&&s.roles.includes("student"));
+                if(!memberships.length)counts.noDiscoveredSchool++;
+                else if(memberships.some(s=>s.schoolState==="active"&&s.productionAuthorized))counts.productionEligible++;
+                else if(memberships.some(s=>s.schoolState==="pilot"))counts.pilotOnly++;
+                else counts.otherSchoolState++;
+              }catch(e){counts.lookupUnavailable++;}
+            }
+            console.log(JSON.stringify({testStudentAdmission:counts,possiblyTruncated:snapshot.size===50}));
+            await deleteApp(app);
+          })().catch(()=>{console.log("Test-student eligibility aggregate unavailable.");process.exitCode=1;});
+          NODE
       - name: Check rate secret metadata (no value access)
         working-directory: functions
         env:

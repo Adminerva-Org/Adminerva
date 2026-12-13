@@ -423,8 +423,17 @@ test("school-wide Android password rollout admits only canonical authorized memb
  for(const school of [{state:"suspended",productionAuthorized:true},{state:"active",productionAuthorized:false},{state:"draft",productionAuthorized:true}]){
   db.data.set("platform_schools/school-a",school);assert.equal(await cfg.passwordAccountAllowed(uid,req),false);
  }
- db.data.set("platform_schools/school-a",{state:"pilot",productionAuthorized:true});
+ db.data.set("platform_schools/school-a",{state:"pilot",productionAuthorized:false});
+ for(const role of ["student","teacher","registrar","school_admin"]){
+  db.data.set(path,{schoolId:"school-a",status:"active",roles:[role]});
+  assert.equal(await cfg.passwordAccountAllowed(uid,req),true);
+ }
+ db.data.set(path,{schoolId:"school-a",status:"withdrawn",roles:["student"]});
+ assert.equal(await cfg.passwordAccountAllowed(uid,req),false);
+ db.data.set(path,{schoolId:"school-a",status:"active",roles:["student"]});
  assert.equal(await cfg.passwordAccountAllowed(uid,req),true);
+ assert.equal(await cfg.nativeAccountAllowed(uid,"android"),false);
+ assert.equal(cfg.enabled(),false);
  assert.equal(await cfg.passwordAccountAllowed("other",req),false);
  assert.equal(await cfg.passwordAccountAllowed(uid,{auth:{uid,token:{email_verified:false}}}),false);
  db.data.delete("platform_users/"+uid+"/memberships/school-a");
