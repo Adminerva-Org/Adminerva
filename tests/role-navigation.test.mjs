@@ -262,7 +262,7 @@ test("Home contains public resources for every role without granting school work
 
 
 test("Home reuses role landing pages without stealing ordinary operational routes",()=>{
- for(const [ctx,path,query] of [[teacher,"teacher-home.html",""],[student,"student-home.html",""],[{isSchoolAdmin:true},"school-admin.html","?workspace=home"],[{isRegistrar:true},"school-enrollment.html","?workspace=home"],[{isPlatformOwner:true},"owner-schools.html","?workspace=home"]]){
+ for(const [ctx,path,query] of [[teacher,"teacher-home.html",""],[student,"student-home.html",""],[{isSchoolAdmin:true},"school-admin.html","?workspace=home"],[{isRegistrar:true},"school-enrollment.html","?workspace=home"],[{isPlatformOwner:true},"platform-operations.html","?workspace=home"]]){
   const ia=nav(path,query,"",ctx);
   assert.equal(ia.homeRoute,path+query);
   assert.equal(ia.activeWorkspaceId,"home");
@@ -335,7 +335,7 @@ test("navigation preserves verified school on known private routes without forwa
  assert.equal(home.currentRoute,"downloads.html?workspace=home");
  assert.equal(home.homeRoute,"student-home.html?schoolId=school-a");
  const system=nav("owner-schools.html","","",{isPlatformOwner:true,verifiedSchoolId:"school-a"});
- assert.equal(system.homeRoute,"owner-schools.html?workspace=home");
+ assert.equal(system.homeRoute,"platform-operations.html?workspace=home");
 });
 
 test("Home Resume does not read another school or an unscoped legacy key in multi-school context",async()=>{
@@ -378,7 +378,7 @@ test("normal verified navigation includes planned destinations without a preview
   ["teacher",adviser,"teacher-home.html"],
   ["registrar",{isRegistrar:true},"school-enrollment.html"],
   ["schooladmin",{isSchoolAdmin:true},"school-admin.html"],
-  ["platformowner",{isPlatformOwner:true},"owner-schools.html"]
+  ["platformowner",{isPlatformOwner:true},"platform-operations.html"]
  ];
  let checked=0;
  for(const [role,context,path] of cases){
@@ -430,4 +430,12 @@ test("school announcements use the same workspace for verified school roles",()=
 test("platform announcements remain distinct from school publishing",()=>{
  const system=nav("platform-announcements.html","","",{isPlatformOwner:true});assert.equal(system.currentPage,"Platform Announcements");assert.ok(system.workspaces.some(w=>w.id==="platform-communications"));assert.ok(!system.workspaces.some(w=>w.id==="communications"));
  const staff=nav("platform-announcements.html","","",teacher);assert.equal(staff.currentPage,"Platform Announcements");assert.ok(!staff.workspaces.some(w=>w.id==="platform-communications"));
+});
+
+test("platform administration defaults to Operations Center and retains explicit registry and investigation routes",async()=>{
+ const {roleHome,workspaceHome,sessionDestination}=await import("../js/core/session-destination-v4-pilot.mjs");
+ assert.equal(roleHome("platformowner"),"platform-operations.html");assert.equal(workspaceHome({platformAdmin:true}),"platform-operations.html");
+ assert.equal(nav("platform-operations.html","","",{isPlatformOwner:true}).activeWorkspaceId,"platform-admin");
+ assert.equal(nav("owner-schools.html","","",{isPlatformOwner:true}).activeWorkspaceId,"platform-admin");
+ const previous=globalThis.location;try{globalThis.location={href:"https://example.test/login.html"};assert.equal(sessionDestination("platform-logs.html?fingerprint=abc",{platformAdmin:true}),"platform-logs.html?fingerprint=abc");assert.equal(sessionDestination("platform-operations.html",{schoolAdmin:true}),"school-admin.html");}finally{globalThis.location=previous;}
 });

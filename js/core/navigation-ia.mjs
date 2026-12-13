@@ -352,7 +352,8 @@ export function buildNavigationIA(ctx){
   };
 
   const system=()=>[
-    ws("platform-admin","Platform Administration","owner-schools.html","Institution registry, platform users, operational monitoring and releases",[
+    ws("platform-admin","Platform Administration","platform-operations.html","Institution registry, platform users, operational monitoring and releases",[
+      group("Operations overview",[live("operations-center","Operations Center","platform-operations.html","Visual platform health, costs, diagnostic patterns and incident investigation.")]),
       group("Institutions & Access",[
         live("system-schools","School Registry","owner-schools.html","Provision, activate, suspend, recover and assist verified school tenants."),
         live("system-users","Platform Users","system-users.html","Complete global login directory with audited account and Platform Administrator lifecycle controls.")
@@ -361,9 +362,8 @@ export function buildNavigationIA(ctx){
         live("runtime-lab","Runtime Lab","platform-runtime-lab.html","Platform-only local and browser Java compatibility tests."),
         live("agency-headquarters","AI Agency Headquarters","agency-headquarters.html","Supervised development tasks, manual provider handoffs and executive decisions."),
         live("platform-logs","User Action & System Logs","platform-logs.html","Platform-only read-only log viewing with normal, warning and failure flags across user accounts."),
-        needs("platform-monitoring","Monitoring & Maintenance","admin-analytics.html","Operational telemetry plus revisioned legacy monitoring-assignment and maintenance-policy lifecycle controls; not a school academic administration surface."),
-        live("updates","Updates & Releases","patch-notes.html","Published source-controlled release history. Release entries are reviewed through repository release authority rather than edited as CRUD records."),
-        live("operations-center","Operations Center","platform-operations.html","Platform health, diagnostic patterns and incident investigation.")
+        needs("platform-monitoring","Maintenance & Research","admin-analytics.html","Explicit legacy maintenance, retention, monitoring assignments and research aggregates; current health is in Operations Center."),
+        live("updates","Updates & Releases","patch-notes.html","Published source-controlled release history. Release entries are reviewed through repository release authority rather than edited as CRUD records.")
       ])
     ]),
     ws("platform-governance","Governance & Security","future-workspace.html?workspace=platform-governance","Platform roles, permissions, privacy, audit and compliance",[
@@ -458,7 +458,7 @@ export function buildNavigationIA(ctx){
   // workspaces. An explicit Home context keeps those ordinary operational
   // routes and deep links intact while reusing their dashboard content.
   const sharedLanding=systemDefault||(!studentView&&(schoolAdminView||registrarView));
-  const landingRoute=systemDefault?"owner-schools.html":studentView?"student-home.html":
+  const landingRoute=systemDefault?"platform-operations.html":studentView?"student-home.html":
     schoolAdminView?"school-admin.html":registrarView?"school-enrollment.html":"teacher-home.html";
   let homeRoute=landingRoute+(sharedLanding?"?workspace=home":"");
   const home=ws("home","Home",homeRoute,"Your dashboard, opportunities, platform news and applications",[
