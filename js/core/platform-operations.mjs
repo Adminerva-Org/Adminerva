@@ -94,6 +94,20 @@ function barRows(card,rows){
   const track=node("div","","opc-visual-track"),fill=node("div","","opc-visual-fill");if(row.value!==null){fill.style.width=(row.value/max*100)+"%";track.append(fill);}else track.dataset.missing="true";track.setAttribute("aria-hidden","true");line.append(label,track);card.append(line);
  }
 }
+function distributionDonut(card,rows){
+ const total=rows.reduce((sum,row)=>sum+row.value,0);
+ if(!total){card.append(node("p",rows.length?"No recorded events in this distribution.":"Distribution unavailable in this response.","opc-muted"));return;}
+ const colors=["#087d91","#2563eb","#64748b","#d97706","#7c3aed","#be185d","#15803d","#a16207"];
+ const layout=node("div","","opc-donut-layout"),ring=node("div","","opc-donut"),legend=node("div","","opc-donut-legend");
+ let offset=0;const stops=[];
+ for(const [index,row] of rows.entries()){
+  const color=colors[index%colors.length],next=offset+row.value/total*100;
+  stops.push(color+" "+offset+"% "+next+"%");offset=next;
+  const label=node("div","","opc-donut-label"),swatch=node("span","","opc-donut-swatch");swatch.style.background=color;swatch.setAttribute("aria-hidden","true");
+  label.append(swatch,node("span",row.label),node("strong",row.value.toLocaleString()+" · "+(row.value/total*100).toFixed(1)+"%"));legend.append(label);
+ }
+ ring.style.background="conic-gradient("+stops.join(",")+")";ring.setAttribute("aria-hidden","true");ring.append(node("span",total.toLocaleString()));layout.append(ring,legend);card.append(layout);
+}
 function renderVisuals(data){
  const host=$("opc-visuals");host.replaceChildren();if(detailView)return;
  const model=visualMetrics(data),caption=model.available?(model.truncated?"Newest "+model.cap+" indexed events; older periods may be incomplete.":"Recorded diagnostic sample; not all user activity."):"Diagnostic trends unavailable.";
@@ -124,6 +138,15 @@ function renderVisuals(data){
  const recent=data.trends?.activity;
  const observed=data.sources?.trends==="available"&&Number.isFinite(recent?.recentBrowserAccounts15m)?recent.recentBrowserAccounts15m:null;
  presence.append(node("strong",observed===null?"—":observed.toLocaleString()+(recent.recentBrowserWindowCapped?"+":""),"opc-cloud-value"),node("p","Coverage depends on browser reporting and collection limits. Concurrent signed-in users: not connected.","opc-visual-caption"));
+ const accounts=metricCard(host,"Observed account activity","Distinct browser-reporting accounts in each available lookback window; windows overlap and are not additive.",logsHref());
+ if(model.accountWindows.length){
+  for(const row of model.accountWindows){const line=node("div","","opc-visual-bar-label");line.append(node("span",row.hours===.25?"15 minutes":row.hours===1?"1 hour":row.hours===24?"24 hours":row.hours===168?"7 days":"30 days"),node("strong",row.accounts.toLocaleString()+(row.capped?"+":"")));accounts.append(line);}
+  accounts.append(node("p","Capped values are lower bounds; all values exclude unreported activity.","opc-visual-caption"));
+ }else accounts.append(node("p","Account-window evidence unavailable.","opc-muted"));
+ const authCard=metricCard(host,"Authentication & session events","Recorded authentication-module outcomes and browser session reports; not all login attempts or unique sessions.",logsHref());barRows(authCard,model.authentication);
+ const devices=metricCard(host,"Device distribution","Share of recorded browser events, not unique devices.",logsHref());distributionDonut(devices,model.distributions.devices);
+ const browsers=metricCard(host,"Browser distribution","Share of recorded browser events, including unknown.",logsHref());distributionDonut(browsers,model.distributions.browsers);
+ const os=metricCard(host,"Operating systems","Share of recorded browser events, not unique installations.",logsHref());distributionDonut(os,model.distributions.os);
  const infra=metricCard(host,"Infrastructure traffic","Read-only Google Cloud project metrics; load on demand.",detailHref("opc-cloud-metrics"));
  renderCloudLoader(infra,false);
 }
