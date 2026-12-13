@@ -1,4 +1,4 @@
-import {scopedTvSections} from "../class-tv/scope.mjs?v=20261214-admin1";
+import {scopedTvSections,tvReleaseObservation} from "../class-tv/scope.mjs?v=20261214-release1";
 import {createClassTvNoticeManager} from "../class-tv/notice-manager.mjs?v=20261211-1";
 
 // A recent verified feed is evidence of past access, not live connectivity.
@@ -38,6 +38,7 @@ export function createClassTvOversight({host, launch, dialog, sectionSelect, not
     const turn=++overviewTurn,start=offset,batch=sections.slice(start,start+10);
     check.disabled=true;results.replaceChildren();metrics.replaceChildren();metrics.hidden=true;coverage.textContent="Checking authorized display leases…";
     let verified=0,leases=0;const totals={recent:0,older:0,unknown:0};
+    const releases={matching:0,different:0,unknown:0};
     for(const row of batch){
       let label="Could not verify";
       try{
@@ -46,6 +47,9 @@ export function createClassTvOversight({host, launch, dialog, sectionSelect, not
         if(typeof result?.enabled==="boolean"&&Number.isSafeInteger(result.leaseCount)&&result.leaseCount>=0&&result.leaseCount<=3){
           verified++;leases+=result.leaseCount;
           const freshness=leaseFreshness(result);for(const key of Object.keys(totals))totals[key]+=freshness[key];
+          if(Array.isArray(result.devices)&&result.devices.length===result.leaseCount){
+            for(const device of result.devices)releases[tvReleaseObservation(device).state]++;
+          }else releases.unknown+=result.leaseCount;
           label=(result.enabled?"Enabled":"Off")+" · "+result.leaseCount+" authorized lease(s)";
         }
       }catch{if(turn!==overviewTurn||!dialog.open)return;}
@@ -58,7 +62,9 @@ export function createClassTvOversight({host, launch, dialog, sectionSelect, not
       const caption=document.createElement("span");caption.className="flex-1";caption.textContent=label+" · "+totals[key];
       const bar=document.createElement("progress");bar.max=Math.max(1,leases);bar.value=totals[key];bar.setAttribute("aria-label",label);bar.className="w-24";line.append(caption,bar);metrics.append(line);
     }
-    metrics.hidden=false;
+    const releaseSummary=document.createElement("p");releaseSummary.className="text-sm";
+    releaseSummary.textContent=`Last observed release: ${releases.matching} matching, ${releases.different} differing, ${releases.unknown} unknown. Browser claims are not installation proof.`;
+    metrics.append(releaseSummary);metrics.hidden=false;
     offset=start+batch.length<sections.length?start+batch.length:0;
     check.textContent=offset?"Check next sections":"Check again";check.disabled=false;
   });
@@ -72,7 +78,8 @@ export function createClassTvOversight({host, launch, dialog, sectionSelect, not
       const row=document.createElement("li");row.className="py-2";
       const label=document.createElement("p");label.className="font-semibold";label.textContent="Device "+device.deviceId.slice(-5)+" · Authorized";
       const seen=document.createElement("p");seen.className="text-xs";seen.textContent="Last verified feed: "+(Number.isSafeInteger(device.lastVerifiedFeedAtMs)?new Date(device.lastVerifiedFeedAtMs).toLocaleString("en-PH",{timeZone:"Asia/Manila"})+" PHT":"Not yet recorded");
-      row.append(label,seen);directory.append(row);
+      const version=document.createElement("p");version.className="text-xs";version.textContent="Last observed release: "+tvReleaseObservation(device).label;
+      row.append(label,seen,version);directory.append(row);
     }
     directory.hidden=!result.devices.length;
   }
