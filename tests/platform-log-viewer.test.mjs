@@ -102,7 +102,7 @@ test("wide-screen compact workspace retains canonical log controls and responsiv
   assert.match(css,/\.pl-analysis-drawer>summary/);
   assert.match(css,/\.pl-filter-bar\{display:flex;flex-direction:column/);
   assert.match(page,/css\/platform-logs\.css\?v=20261213-investigation2/);
-  assert.match(page,/js\/core\/platform-logs\.mjs\?v=20261213-visual3/);
+  assert.match(page,/js\/core\/platform-logs\.mjs\?v=20261213-activity5/);
   assert.doesNotMatch(viewer,/setDoc|updateDoc|deleteDoc/);
 });
 
@@ -309,4 +309,18 @@ test("visual metrics preserve unavailable sources, partial buckets and zero obse
  assert.match(ops,/id="opc-visuals"/);assert.match(ops,/id="opc-detail-content" hidden/);
  assert.match(client,/Concurrent signed-in users/);assert.match(client,/not connected/i);assert.match(client,/recentBrowserAccounts15m/);assert.match(client,/infrastructure_metrics/);
  assert.match(client,/view:"details",windowHours/);
+});
+
+test("visual environment charts and account windows remain aggregate and distinguish absent evidence",async()=>{
+ const {visualMetrics}=await import("../js/core/platform-operations-visuals.mjs");
+ const absent=visualMetrics({sources:{trends:"available"},trends:{activity:{}}});
+ assert.deepEqual(absent.distributions.devices,[]);
+ assert.deepEqual(absent.accountWindows,[]);
+ assert.ok(absent.authentication.every(row=>row.value===null));
+ const m=visualMetrics({sources:{trends:"available"},trends:{activity:{authentication:{signedIn:0},distributions:{devices:[{label:"phone",events:4},{label:"unknown",events:1}]},observedAccountWindows:[{hours:.25,accounts:2,capped:true},{hours:24,accounts:3,capped:false}]},bucketHours:1,series:[{at:3600000,observedBrowserAccounts:2}]}});
+ assert.deepEqual(m.distributions.devices,[{label:"phone",value:4},{label:"unknown",value:1}]);
+ assert.equal(m.accountWindows[0].capped,true);
+ assert.equal(m.authentication.find(row=>row.label==="Sign-in events").value,0);
+ assert.equal(m.series[0].browserAccounts,2);
+ assert.deepEqual(visualMetrics({sources:{trends:"unavailable"},trends:{activity:{observedAccountWindows:[{hours:1,accounts:9}]}}}).accountWindows,[]);
 });
