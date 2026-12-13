@@ -6,7 +6,7 @@ import {verifyDisplayOrigin,checkDisplayOrigin,configureDisplayPwa,checkDisplayR
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
-import {pairingInput, accessCodeInput, receivedFeed, scheduleMarkers, scheduleCountdown} from "../apps/adminerva-tv/protocol.mjs";
+import {pairingInput, accessCodeInput, receivedFeed, scheduleMarkers, scheduleCountdown, classroomTimetable, classroomScheduleStatus} from "../apps/adminerva-tv/protocol.mjs";
 
 const start = Date.UTC(2026, 11, 10, 1);
 const feed = {label: "Anselm", date: "2026-12-10", timeZone: "Asia/Manila",
@@ -579,4 +579,29 @@ test("classroom school notices project only public safe fields and malformed opt
    const projected=receivedFeed({...feed,schoolNoticeState:"ready",schoolNotices:[bad]},0);
    assert.deepEqual(projected.schoolNotices,[]);assert.equal(projected.schoolNoticeState,"unavailable");
  }
+});
+
+
+test("classroom timetable distinguishes closure, gaps, overlap and unknown data",()=>{
+  const rows=[{startTime:"10:00",endTime:"11:00",subject:"Second"},{startTime:"09:00",endTime:"09:50",subject:"First"}];
+  const at=(h,m=0)=>Date.UTC(2026,11,10,h,m);
+  const zone="Asia/Manila";
+  const table=(attendance="not_recorded",scheduleState="ready",schedule=rows)=>classroomTimetable({attendance:{state:attendance},scheduleState,schedule});
+  const status=(model,h,m)=>classroomScheduleStatus(model,at(h,m),zone);
+  assert.deepEqual(table().rows.map(r=>r.subject),["First","Second"]);
+  assert.equal(status(table(),0,50).kind,"before");
+  assert.equal(status(table(),1,0).kind,"instruction");
+  assert.equal(status(table(),1,50).kind,"gap");
+  assert.equal(status(table(),1,50).countdown.remainingSeconds,600);
+  assert.equal(status(table(),3,0).kind,"finished");
+  assert.equal(status(table("not_scheduled"),1,0).kind,"instruction");
+  assert.equal(status(table("not_recorded","unavailable"),1,0).kind,"unavailable");
+  assert.equal(status(table("not_recorded","ready",[]),1,0).kind,"empty");
+  assert.deepEqual(table("closed"),{state:"closed",rows:[]});
+  assert.equal(status(table("closed"),1,0).countdown,null);
+  assert.equal(status(table("closed"),1,0).kind,"closed");
+  const overlap=table("official","ready",[...rows,{startTime:"09:10",endTime:"09:30",subject:"Conflict"}]);
+  assert.equal(status(overlap,1,15).kind,"overlap");
+  assert.equal(status(overlap,1,15).countdown,null);
+  assert.equal(classroomScheduleStatus(table(),at(1), "Invalid/Zone").kind,"unavailable");
 });
