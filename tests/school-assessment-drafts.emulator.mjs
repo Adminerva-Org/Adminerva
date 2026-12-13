@@ -86,7 +86,7 @@ test("objective lifecycle freezes keys, rejects out-of-scope or stale answers, c
    [p+"enrollments/"+academics.rowKey(personId,offeringId),{schoolId,personId,offeringId,status:"active"}]
   ];
   await Promise.all(rows.map(([path,data])=>db.doc(path).set(data)));
-  const matchingDraft={title:"Private matching",assessmentType:"Formative",defaultSubmissionSource:"matching",matchingDraftVersion:1,matchingSettings:{version:1,shuffleQuestions:true,shuffleChoices:true},matchingGroups:[{id:"group",prompt:"Match",allowReuse:false,options:[{id:"a",text:"A"},{id:"b",text:"B"}],pairs:[{id:"p1",prompt:"First",points:2,correctOptionId:"a"},{id:"p2",prompt:"Second",points:1,correctOptionId:"b"}]}]};
+  const matchingDraft={title:"Private matching",assessmentType:"Quiz",defaultSubmissionSource:"matching",matchingDraftVersion:1,matchingSettings:{version:1,shuffleQuestions:true,shuffleChoices:true},matchingGroups:[{id:"group",prompt:"Match",allowReuse:false,options:[{id:"a",text:"A"},{id:"b",text:"B"}],pairs:[{id:"p1",prompt:"First",points:2,correctOptionId:"a"},{id:"p2",prompt:"Second",points:1,correctOptionId:"b"}]}]};
   await assert.rejects(create(req(teacher,"create",{blueprint:{...matchingDraft,matchingDraftVersion:0}})),{code:"failed-precondition"});
   const matching=await create(req(teacher,"create",{blueprint:matchingDraft,requestKey:"matching-private"}));
   assert.equal(matching.visibility,"private");
@@ -393,5 +393,48 @@ test("objective lifecycle freezes keys, rejects out-of-scope or stale answers, c
   assert.equal((await grade(req(teacher,"get_draft",{taskId:practiceId,studentUid:student}))).grade.awarded,2);
   assert.equal((await respond(req(student,"my_status",{taskId:practiceId}))).canResubmit,false);
   await assert.rejects(submitPractice([{questionId:"q2",optionId:"a"}],2),{code:"failed-precondition"});
+  // Matching lifecycle is available only in the explicitly injected emulator instance.
+  const matchingLifecycle=assessments.createSchoolAssessmentService({db,matchingPreparationEnabled:scope=>scope===schoolId,matchingLifecycleEnabled:scope=>scope===schoolId});
+  await assert.rejects(assign(req(teacher,"publish",{taskId:matchingTask,expectedRevision:1,matchingLifecycleEnabled:true})),{code:"failed-precondition"});
+  const matchingPublished=await matchingLifecycle(req(teacher,"publish",{taskId:matchingTask,expectedRevision:1}));
+  const matchingVisible=(await assign(req(student,"student_task",{taskId:matchingTask}))).assignment;
+  assert.equal(matchingVisible.matchingQuestionCount,2);
+  assert.equal(matchingVisible.matchingGroups.length,1);
+  assert.equal(JSON.stringify(matchingVisible).includes("correctOptionId"),false);
+  assert.deepEqual(matchingVisible,(await assign(req(student,"student_task",{taskId:matchingTask}))).assignment);
+  assert.deepEqual((await assign(req(student,"list_student"))).assignments.find(x=>x.taskId===matchingTask).matchingGroups,[]);
+  assert.equal((await assign(req(outsider,"student_task",{taskId:matchingTask}))).assignment,null);
+  const matchingAnswers=[{questionId:"p1",optionId:"a"},{questionId:"p2",optionId:"b"}];
+  const matchingDraftReceipt=await respond(req(student,"save_draft",{taskId:matchingTask,answers:matchingAnswers,expectedRevision:0,submissionVersion:0}));
+  assert.equal(matchingDraftReceipt.revision,1);
+  assert.deepEqual((await respond(req(student,"get_draft",{taskId:matchingTask}))).payload.answers,matchingAnswers);
+  await assert.rejects(respond(req(outsider,"get_draft",{taskId:matchingTask})),{code:"permission-denied"});
+  await assert.rejects(respond(req(student,"save_draft",{taskId:matchingTask,answers:[matchingAnswers[0]],expectedRevision:0,submissionVersion:0})),{code:"failed-precondition"});
+  await assert.rejects(respond(req(student,"submit",{taskId:matchingTask,answers:[{questionId:"p1",optionId:"a"},{questionId:"p2",optionId:"a"}],expectedDraftRevision:1})),{code:"invalid-argument"});
+  await assert.rejects(respond(req(student,"submit",{taskId:matchingTask,answers:matchingAnswers,expectedDraftRevision:0})),{code:"failed-precondition"});
+  await freezeRef.set(freeze);
+  await assert.rejects(respond(req(student,"submit",{taskId:matchingTask,answers:matchingAnswers,expectedDraftRevision:1})),{code:"failed-precondition"});
+  assert.equal((await respond(req(student,"get_draft",{taskId:matchingTask}))).revision,1);
+  await freezeRef.delete();
+  const matchingReceipt=await respond(req(student,"submit",{taskId:matchingTask,answers:matchingAnswers,expectedDraftRevision:1}));
+  assert.equal(matchingReceipt.version,1);
+  assert.equal((await respond(req(student,"my_status",{taskId:matchingTask}))).submitted,true);
+  const matchingGrade=(await grade(req(teacher,"get_draft",{taskId:matchingTask,studentUid:student}))).grade;
+  assert.equal(matchingGrade.awarded,3);assert.equal(matchingGrade.total,3);assert.equal(matchingGrade.status,"draft");
+  assert.equal(matchingGrade.draftSource,"auto_checker");
+  assert.equal((await grade(req(student,"my_published"))).grades.some(x=>x.taskId===matchingTask),false);
+  await assert.rejects(grade(req(student,"matching_summary",{taskId:matchingTask})),{code:"permission-denied"});
+  await assert.rejects(grade(req(anotherTeacher,"matching_summary",{taskId:matchingTask})),{code:"permission-denied"});
+  const matchingSummary=await grade(req(teacher,"matching_summary",{taskId:matchingTask}));
+  assert.equal(matchingSummary.responses,1);assert.equal(matchingSummary.mean,3);
+  assert.equal(matchingSummary.items[0].groupId,"group");
+  await assert.rejects(grade(req(teacher,"publish_task_drafts",{taskId:matchingTask})),{code:"failed-precondition"});
+  await matchingLifecycle(req(teacher,"close",{taskId:matchingTask,expectedRevision:matchingPublished.revision,reason:"Matching window completed"}));
+  assert.equal((await grade(req(teacher,"publish_task_drafts",{taskId:matchingTask}))).published,1);
+  assert.equal((await grade(req(student,"my_published"))).grades.find(x=>x.taskId===matchingTask).awarded,3);
+  assert.equal((await respond(req(student,"submit",{taskId:matchingTask,answers:[...matchingAnswers].reverse(),expectedDraftRevision:1}))).alreadyExisted,true);
+  assert.equal((await db.collection(p+"assessment_submissions/"+matchingReceipt.submissionId+"/versions").get()).size,1);
+  assert.equal((await db.collection(p+"student_grades").where("taskId","==",matchingTask).get()).size,1);
+
  }finally{await deleteApp(app);}
 });
