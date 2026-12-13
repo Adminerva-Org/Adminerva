@@ -56,7 +56,7 @@ export function attendanceProjection(value) {
 }
 export function prayerProjection(value) {
   const result={};
-  for (const key of ["opening","closing","beforeMeals","afterMeals"]) {
+  for (const key of ["opening","closing","lastPeriod","beforeMeals","afterMeals","lordsPrayer","hailMary","angelus","divineMercy"]) {
     const row=value?.[key];
     if (plain(row?.title,100) && row.title.trim() && plain(row.text,5000) && row.text.trim()) result[key]={title:row.title,text:row.text};
   }

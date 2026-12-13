@@ -152,7 +152,11 @@ function pickNumber() {
   picked=choices[Math.floor(Math.random()*choices.length)];
   pickedNumbers.add(picked);
 }
-const actionNames={opening:"Opening prayer",closing:"Closing prayer",beforeMeals:"Prayer before meals",afterMeals:"Prayer after meals"};
+const actionNames={opening:"Opening prayer",closing:"Closing prayer",beforeMeals:"Prayer before meals",afterMeals:"Prayer after meals",lastPeriod:"End-of-day prayer",lordsPrayer:"Lord’s Prayer",hailMary:"Hail Mary",angelus:"Angelus",divineMercy:"3 o’clock prayer"};
+const optionalPrayerActions=[["last-period-prayer","lastPeriod"],["lords-prayer","lordsPrayer"],["hail-mary","hailMary"],["angelus","angelus"],["divine-mercy","divineMercy"]];
+function renderPrayerActions(){
+  for(const [id,mode] of optionalPrayerActions)byId(id).hidden=!prayers[mode];
+}
 function renderAction() {
   if (!actionMode || !actionDialog.open) return;
   const title=byId("action-title"), text=byId("action-text"), next=byId("action-next");
@@ -195,7 +199,7 @@ actionDialog.addEventListener("close",()=>{
   revealDock();
 });
 byId("action-next").addEventListener("click",()=>{if(actionMode==="recitation"&&!board.hidden){pickNumber();renderAction();}});
-for (const [id,mode] of [["school-events-action","schoolEvents"],["recitation","recitation"],["opening-prayer","opening"],["closing-prayer","closing"],["before-meals","beforeMeals"],["after-meals","afterMeals"]]) {
+for (const [id,mode] of [["school-events-action","schoolEvents"],["recitation","recitation"],["opening-prayer","opening"],["closing-prayer","closing"],["before-meals","beforeMeals"],["after-meals","afterMeals"],...optionalPrayerActions]) {
   byId(id).addEventListener("click",()=>openAction(mode));
 }
 
@@ -217,7 +221,7 @@ function clearBoard(preserveRotation = false) {
   }
   byId("schedule-countdown").textContent = "";
   if (!preserveRotation) {
-    clearAction(); setLargeText(false); setFocusLayout(false); setEffects(false); lastAppearance=null; delete document.body.dataset.classroomTheme; attendance={state:"unavailable"}; prayers={}; renderAttendance();
+    clearAction(); setLargeText(false); setFocusLayout(false); setEffects(false); lastAppearance=null; delete document.body.dataset.classroomTheme; attendance={state:"unavailable"}; prayers={}; renderPrayerActions(); renderAttendance();
   }
   board.hidden = true;
   lobbyBoard.hidden=true;
@@ -340,7 +344,7 @@ function show(feed) {
   schoolTimeAnchor = {server:feed.displayTimeMs,monotonic:performance.now()};
   const schedule = byId("schedule"), items = byId("items"), reminders=byId("reminders");
   if (attendance.total!==feed.attendance.total) {picked=null;pickedNumbers.clear();}
-  attendance=feed.attendance; prayers=feed.prayers;
+  attendance=feed.attendance; prayers=feed.prayers; renderPrayerActions();
   renderAttendance();
   applyAppearance(feed);
   timetable = classroomTimetable(feed);

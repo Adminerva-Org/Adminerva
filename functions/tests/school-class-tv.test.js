@@ -1429,3 +1429,18 @@ test("configuring adviser can change classroom appearance without rotating devic
   const retained=await current.access("teacher",{action:"display_settings"});
   assert.equal(retained.classroomTheme,"forest");assert.equal(retained.classroomLayout,"timetable");assert.equal(retained.classroomEffects,true);
 });
+
+
+test("school prayer variants use only the verified grade and published school",()=>{
+ const p=(title)=>({title,text:"Fixture text"});
+ const row={schoolId:"fixture",status:"published",openingByWeekday:{mon:p("Monday"),fri:p("Friday")},closing:p("Legacy"),closingByGradeLevel:{"2":p("Young"),"12":p("Senior")},lastPeriodByGradeLevel:{"2":p("End young"),"12":p("Senior")},angelus:p("Angelus")};
+ assert.equal(publishedPrayers(row,"fixture","mon","12").closing.title,"Senior");
+ assert.equal(publishedPrayers(row,"fixture","fri","2").lastPeriod.title,"End young");
+ assert.equal(publishedPrayers(row,"fixture","mon","unknown").closing,undefined);
+ assert.equal(publishedPrayers(row,"fixture","mon","constructor").closing,undefined);
+ assert.equal(publishedPrayers(row,"fixture","sun","2").opening,undefined);
+ assert.equal(publishedPrayers(row,"fixture","mon","2").angelus.title,"Angelus");
+ assert.deepEqual(publishedPrayers(row,"other","mon","12"),{});
+ assert.deepEqual(publishedPrayers({...row,status:"draft"},"fixture","mon","12"),{});
+ assert.equal(publishedPrayers({schoolId:"fixture",status:"published",closing:p("Legacy")},"fixture","mon").closing.title,"Legacy");
+});

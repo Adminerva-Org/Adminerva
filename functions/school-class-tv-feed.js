@@ -130,16 +130,24 @@ async function todayAttendance({db,tx,prefix,scope,date}) {
 
 // Optional school-owned published liturgical content. No TV-side editing or
 // default religious policy; department authoring is a separate authenticated workflow.
-function publishedPrayers(row,schoolId,day) {
+function publishedPrayers(row,schoolId,day,gradeLevel) {
   if (row?.schoolId!==schoolId || row.status!=="published") return {};
   const safe = value => {
     if (typeof value?.title!=="string" || !value.title.trim() || value.title.length>100 ||
         typeof value.text!=="string" || !value.text.trim() || value.text.length>5000) return null;
     return {title:value.title,text:value.text};
   };
+  // Only the verified section's canonical grade key selects a variant.
+  // Explicit grade maps never fall back to a different grade's prayer.
+  const grade=typeof gradeLevel==="string" && /^[a-zA-Z0-9_-]{1,30}$/.test(gradeLevel)?gradeLevel:null;
+  const gradePrayer=(map,fallback)=>map===undefined?safe(fallback):
+    grade&&map&&typeof map==="object"&&Object.hasOwn(map,grade)?safe(map[grade]):null;
   return Object.fromEntries(Object.entries({
-    opening:safe(row.openingByWeekday?.[day]),closing:safe(row.closing),
-    beforeMeals:safe(row.beforeMeals),afterMeals:safe(row.afterMeals)
+    opening:safe(row.openingByWeekday?.[day]),closing:gradePrayer(row.closingByGradeLevel,row.closing),
+    lastPeriod:gradePrayer(row.lastPeriodByGradeLevel,row.lastPeriod),
+    beforeMeals:safe(row.beforeMeals),afterMeals:safe(row.afterMeals),
+    lordsPrayer:safe(row.lordsPrayer),hailMary:safe(row.hailMary),
+    angelus:safe(row.angelus),divineMercy:safe(row.divineMercy)
   }).filter(([,value])=>value));
 }
 
@@ -189,7 +197,7 @@ function createClassTvFeedService({
       return {...projected, ...CLASSROOM_CHANNEL, ...classroomAppearance(lease), leaseExpiresAtMs: lease.expiresAtMs, validUntil: Math.min(projected.validUntil, lease.expiresAtMs, local.dayEndsAtMs,...schoolResult.items.map(item=>item.visibleUntil)),
         serverNow, timeZone, date: local.date, scheduleState: schedule.state, itemState, attendance,
         schoolNoticeState:schoolResult.state,schoolNotices:schoolResult.items,
-        prayers:publishedPrayers(prayerDoc.data(),scope.schoolId,local.day)};
+        prayers:publishedPrayers(prayerDoc.data(),scope.schoolId,local.day,sectionRow.gradeLevel)};
     });
   };
 }
