@@ -5,7 +5,7 @@ const require=createRequire(import.meta.url);
 const {createPlatformOperationsService,vendorProbe}=require("../functions/platform-operations.js");
 const PATTERN="a".repeat(20),REASON="Investigate operational failure sample";
 const request=(action,extra={},uid="owner")=>({auth:{uid,token:{email:uid+"@example.test",email_verified:true}},data:{action,reason:REASON,...extra}});
-function fixture({unavailableSource="",cloudMetrics}={}){
+function fixture({unavailableSource="",cloudMetrics,billingMetrics}={}){
  const docs=new Map([["platform_admins/owner",{role:"platform_admin",status:"active"}]]);let seq=0,clock=1000000;
  const ref=path=>({path,id:path.split("/").at(-1),get:async()=>{if(unavailableSource==="health"&&path==="platform_operations/latest_probe")throw Error("Temporary probe read failure");return snap(path);}});
  const snap=path=>({id:path.split("/").at(-1),exists:docs.has(path),data:()=>docs.get(path)});
@@ -16,7 +16,7 @@ function fixture({unavailableSource="",cloudMetrics}={}){
  const diagnostics={service:async req=>{reads.push(req);if(req.data.action===unavailableSource)throw Error("Temporary diagnostic read failure");if(req.data.action==="global_impact")return {windowHours:24,eventsSampled:7,truncated:true,clusters:[{key:PATTERN,module:"studio",action:"api_failed",errorCode:"unavailable",severity:"failure",observedAccounts:3,observedEvents:5,firstAt:100,lastAt:200}]};return {eventsSampled:7};}};
  const auth={listUsers:async()=>({users:[]})};
  const fetcher=async url=>({ok:true,json:async()=>url.includes("google")?[]:{status:{indicator:"none"}}});
- const api=createPlatformOperationsService({db,auth,diagnostics,FieldValue:{serverTimestamp:()=>clock},fetcher,now:()=>clock,cloudMetrics});
+ const api=createPlatformOperationsService({db,auth,diagnostics,FieldValue:{serverTimestamp:()=>clock},fetcher,now:()=>clock,cloudMetrics,billingMetrics});
  return {api,docs,reads,advance:ms=>clock+=ms};
 }
 test("operations reads use the canonical reason-audited queries and reject non-platform accounts",async()=>{
@@ -240,4 +240,34 @@ test("scheduled job charts distinguish latest state, completed receipt history a
  assert.equal(m.stale,1);assert.equal(m.states.find(r=>r.label==="not_observed").value,1);
  assert.equal(m.outcomes.find(r=>r.label==="returned").value,1);assert.equal(m.outcomes.find(r=>r.label==="skipped").value,1);
  assert.deepEqual(m.jobs[0].history.map(r=>r.finishedAt),[1,2]);
+});
+
+test("billing metrics are platform-authorized, audited and constrained to accepted windows",async()=>{
+ let calls=0;
+ const {api,docs}=fixture({billingMetrics:async hours=>{calls++;return {state:"reported",hours};}});
+ await assert.rejects(api(request("billing_metrics",{},"teacher")),/System Administrator/);
+ await assert.rejects(api(request("billing_metrics",{windowHours:2})),/supported monitoring window/);
+ assert.equal(calls,0);
+ assert.equal((await api(request("billing_metrics",{windowHours:168,view:"untrusted"}))).hours,168);
+ assert.equal(calls,1);assert.ok([...docs.values()].some(row=>row.action==="billing_metrics_viewed"&&row.actorUid==="owner"));
+});
+test("billing reader rejects incomplete reports, caps queries and keeps currencies separate",async()=>{
+ const {createBillingReader}=require("../functions/platform-billing-metrics.js");
+ let calls=0;
+ const opts={projectId:"test-project",view:"test-project.finance.daily_costs",location:"US",getToken:async()=>"test-token",now:()=>Date.UTC(2026,11,13,12)};
+ const row=(...values)=>({f:values.map(v=>({v}))});
+ const fetcher=async(url,init)=>{
+  calls++;assert.equal(new URL(url).hostname,"bigquery.googleapis.com");
+  const body=JSON.parse(init.body);
+  assert.equal(body.maximumBytesBilled,"104857600");
+  assert.match(body.query,/WHERE project_id=@project/);
+  assert.equal(body.queryParameters.find(p=>p.name==="project").parameterValue.value,"test-project");
+  return {ok:true,json:async()=>({jobComplete:true,totalRows:"2",rows:[row("2026-12-12","USD","10","-3"),row("2026-12-12","PHP","500","-10")]})};
+ };
+ assert.equal((await createBillingReader({...opts,fetcher})(24)).state,"not_configured");assert.equal(calls,0);
+ const read=createBillingReader({...opts,fetcher,enabled:true});
+ const data=await read(24);assert.equal(data.state,"reported");assert.equal(data.totals.find(x=>x.currency==="USD").net,7);assert.equal(data.totals.find(x=>x.currency==="PHP").net,490);assert.equal(data.endExclusive,"2026-12-13");
+ await read(24);assert.equal(calls,1);
+ assert.equal((await createBillingReader({...opts,enabled:true,fetcher:async()=>({ok:true,json:async()=>({jobComplete:false})})})(24)).state,"incomplete");
+ assert.equal((await createBillingReader({...opts,enabled:true,fetcher:async()=>({ok:true,json:async()=>({jobComplete:true,totalRows:"0"})})})(24)).state,"no_data");
 });

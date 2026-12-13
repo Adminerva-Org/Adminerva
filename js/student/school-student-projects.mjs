@@ -1,7 +1,7 @@
 import {app,auth} from "../core/firebase-core.js?v=1.3.0";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs?v=4.0.0";
-import {authorizeGithubSession,getGithubSession} from "./github-session.mjs?v=36ac8a91ce4a";
+import {authorizeGithubSession,getGithubSession} from "./github-session.mjs?v=e4976001438f";
 
 const functions=getFunctions(app,"asia-southeast1");
 const profileApi=httpsCallable(functions,"schoolStudentProfile");

@@ -200,7 +200,7 @@ onAuthStateChanged(auth,()=>{
   if(exportButton)exportButton.disabled=true;
   rows?.replaceChildren();details?.replaceChildren();
   if(legacy)legacy.textContent="Legacy source counts have not been loaded.";
-  if(auth.currentUser)void refresh();
+  if(status)status.textContent=auth.currentUser?"Select Refresh research aggregates to request authorized data.":"Sign in to request authorized research aggregates.";
 });
 
 /* Preserve existing deep links after moving the research panel behind disclosure. */
