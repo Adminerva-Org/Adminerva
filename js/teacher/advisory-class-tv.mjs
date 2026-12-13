@@ -175,7 +175,22 @@ export function createAdvisoryClassTv({host, launch, dialog, status, body, pinOu
       const attendanceVisibility=node("select","","av-input min-h-[44px]");attendanceVisibility.id="class-tv-show-attendance";
       attendanceVisibility.add(new Option("Show aggregate attendance","show"));attendanceVisibility.add(new Option("Hide attendance and picker","hide"));
       attendanceVisibility.value=settings.classroomShowAttendance===false?"hide":"show";
-      appearance.append(label,theme,layoutLabel,layout,effectsLabel,effects,sizeLabel,size,attendanceLabel,attendanceVisibility,
+      const preview=node("section","","w-full rounded-lg border border-slate-300 p-3 space-y-2");
+      preview.setAttribute("aria-label","Sample display layout preview");
+      const previewTitle=node("p","Sample layout preview · not a live display","text-xs font-bold");
+      const sample=node("div","","grid grid-cols-2 gap-1 rounded-lg p-2 text-white");
+      const summary=node("p","","text-xs text-slate-600");
+      const paintPreview=()=>{
+        const palettes={midnight:"#15263a",ocean:"#15384d",forest:"#183f35",burgundy:"#50273d"};
+        sample.style.backgroundColor=palettes[theme.value]||palettes.midnight;
+        const panels=layout.value==="timetable"?["Timetable","Class bulletin","Reminders"]:layout.value==="bulletin"?["Class bulletin","Reminders","Timetable"]:["Class bulletin","Timetable","Reminders"];
+        if(attendanceVisibility.value==="show")panels.push("Attendance");
+        sample.replaceChildren(...panels.map((name,index)=>node("div",name,"rounded border border-white/40 p-2 "+(index===0&&layout.value!=="standard"?"col-span-2 ":"")+(size.value==="large"?"text-sm font-bold":"text-xs"))));
+        summary.textContent="Illustrative preview only. "+(effects.value==="on"?"Effects enabled (respect reduced motion). ":"Effects disabled. ")+(attendanceVisibility.value==="hide"?"Attendance and picker hidden.":"Aggregate attendance visible.");
+      };
+      for(const field of [theme,layout,effects,size,attendanceVisibility])field.addEventListener("change",paintPreview);
+      preview.append(previewTitle,sample,summary);paintPreview();
+      appearance.append(label,theme,layoutLabel,layout,effectsLabel,effects,sizeLabel,size,attendanceLabel,attendanceVisibility,preview,
         action("Save appearance",()=>mutate("display_classroom_theme",{expectedRevision:settings.revision,theme:theme.value,layout:layout.value,effects:effects.value==="on",readingSize:size.value,showAttendance:attendanceVisibility.value==="show"},"Classroom appearance saved. Existing access code and devices are unchanged.")));
       displays.append(appearance);
     }

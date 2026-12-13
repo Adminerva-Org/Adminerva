@@ -1472,3 +1472,22 @@ test("school prayer variants use only the verified grade and published school",(
  assert.equal(publishedPrayers({...row,policy:{...row.policy,effectiveFromMs:50}},"fixture","mon","12",50).closing.title,"Senior");
  assert.equal(publishedPrayers({schoolId:"fixture",status:"published",closing:p("Legacy")},"fixture","mon").closing.title,"Legacy");
 });
+
+
+test("classroom branding uses only the canonical school-owned public logo and identity",async()=>{
+ const logo={mime:"image/jpeg",base64:"/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAoHBwgHBgoICAgLCgoLDhgQDg0NDh0VFhEYIx8lJCIfIiEmKzcvJik0KSEiMEExNDk7Pj4+JS5ESUM8SDc9Pjv/2wBDAQoLCw4NDhwQEBw7KCIoOzs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozv/wAARCAAgACADASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAb/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAAAAX/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCJAUk0AAAAAB//2Q=="};
+ const current=setup({overrides:canonicalFeedRows()});
+ const profile=prefix+"configuration/profile",branding=prefix+"configuration/branding";
+ current.rows[profile]={schoolId:scope.schoolId,officialName:"Fixture school",shortName:"FS",privateContact:"not projected"};
+ current.rows[branding]={schoolId:scope.schoolId,revision:1,logo,updatedByUid:"private-admin"};
+ const {pin}=await rotate(current),device=await current.pair(pin);
+ let feed=await current.feed(device);
+ assert.equal(feed.schoolName,"FS");assert.deepEqual(feed.schoolLogo,logo);
+ assert.ok(!JSON.stringify(feed).includes("private-admin"));assert.ok(!JSON.stringify(feed).includes("privateContact"));
+ current.rows[branding].schoolId="foreign";current.rows[profile].schoolId="foreign";
+ feed=await current.feed(device);assert.equal(feed.schoolLogo,undefined);assert.equal(feed.schoolName,undefined);
+ current.rows[branding]={schoolId:scope.schoolId,revision:2,logo:{url:"https://example.invalid"}};
+ assert.equal((await current.feed(device)).schoolLogo,undefined);
+ current.rows[branding]={schoolId:scope.schoolId,revision:3,logo:null};
+ assert.equal((await current.feed(device)).schoolLogo,undefined);
+});

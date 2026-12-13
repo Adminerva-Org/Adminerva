@@ -314,3 +314,6 @@ body:has(#board[data-effects="on"]) #display-effects,body:has(#board[data-layout
   #board[data-layout="bulletin"]:has(#announcement-strip[hidden]):has(.attendance-panel[hidden]) .schedule-panel {grid-row:1/3;}
 }
 @media(max-width:65rem),(max-height:539px){#board[data-layout="bulletin"] #announcement-strip{order:-3;}#board[data-layout="bulletin"] .feature-panel{order:-2;}}
+
+#classroom-school-logo {aspect-ratio:1;object-fit:contain;background:#fff;padding:.15rem;}
+.classroom-school-name {color:var(--dim);font-size:clamp(.72rem,.95vw,1.1rem);line-height:1.2;margin:0 0 .2rem;overflow-wrap:anywhere;}

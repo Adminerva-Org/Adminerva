@@ -81,7 +81,7 @@ try {
     const serverNow = Date.UTC(2026,11,10,0,30);
     const validUntil = serverNow + (shortFeed ? 1800 : 30000);
     if(activeChannel==="lobby")return json({channelType:"lobby",displayMode:"information_tv",label:"Fixture lobby",schoolName:"Fixture institution",schoolShortName:"FI",schoolLogo:{mime:"image/jpeg",base64:"/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAoHBwgHBgoICAgLCgoLDhgQDg0NDh0VFhEYIx8lJCIfIiEmKzcvJik0KSEiMEExNDk7Pj4+JS5ESUM8SDc9Pjv/2wBDAQoLCw4NDhwQEBw7KCIoOzs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozv/wAARCAAgACADASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAb/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAAAAX/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCJAUk0AAAAAB//2Q=="},date:"2026-12-10",timeZone:"Asia/Manila",serverNow,validUntil,leaseExpiresAtMs:leaseExpiry,itemState:"ready",serviceInfo:{hours:"Weekdays, 8 AM–4 PM",instructions:"Ask at the reception desk.",status:"open",statusUntil:validUntil},items:[{title:"Visitor notice",body:"Welcome to our school.",visibleUntil:validUntil,event:{startsAt:serverNow+3600000,endsAt:serverNow+7200000}}]});
-    return json({label:"Fixture classroom",date:"2026-12-10",timeZone:"Asia/Manila",
+    return json({label:"Fixture classroom",schoolName:"Fixture school",schoolLogo:{mime:"image/jpeg",base64:"/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAoHBwgHBgoICAgLCgoLDhgQDg0NDh0VFhEYIx8lJCIfIiEmKzcvJik0KSEiMEExNDk7Pj4+JS5ESUM8SDc9Pjv/2wBDAQoLCw4NDhwQEBw7KCIoOzs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozv/wAARCAAgACADASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAb/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAAAAX/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCJAUk0AAAAAB//2Q=="},date:"2026-12-10",timeZone:"Asia/Manila",
       serverNow,validUntil,leaseExpiresAtMs:leaseExpiry,scheduleState:"ready",itemState:"ready",
       attendance:closedDay?{state:"closed"}:{state:"provisional",total:3,present:2,late:0,absent:1,excused:0,unmarked:0},
       prayers:{opening:{title:"Fixture opening prayer",text:"Read together.\nAmen."}},
@@ -115,6 +115,9 @@ try {
     assert.equal(await page.getByLabel("Display access code").inputValue(),"");
     await pressStart("k7m4-x9p2");
     await page.getByRole("heading",{name:"Fixture classroom"}).waitFor();
+    await page.locator("#classroom-school-logo").waitFor({state:"visible"});
+    assert.equal(await page.locator("#classroom-school-name").textContent(),"Fixture school");
+    assert.equal(await page.locator("#platform-emblem").isHidden(),true);
     await page.locator('[data-schedule="now"]').getByText("Fixture programming",{exact:false}).waitFor();
     await page.locator('[data-schedule="next"]').getByText("Fixture illustration",{exact:false}).waitFor();
     await page.getByText(literalNotice,{exact:true}).waitFor();
@@ -292,6 +295,9 @@ try {
 
     await pressStart("r8t3-w6n5");
     await page.getByRole("heading",{name:"Fixture lobby"}).waitFor();
+    assert.equal(await page.locator("#classroom-school-logo").isHidden(),true);
+    assert.equal(await page.locator("#classroom-school-name").isHidden(),true);
+    assert.equal(await page.locator("#classroom-school-logo").getAttribute("src"),null);
     await page.getByText("Fixture institution",{exact:true}).waitFor();
     await page.getByText("Visitor notice",{exact:true}).waitFor();
     await page.getByText("Welcome to our school.",{exact:true}).waitFor();
