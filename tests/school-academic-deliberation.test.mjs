@@ -53,3 +53,46 @@ async function accessChecks({deliberationOperation}){
  ck(writes===0);return n;
 }
 test("deliberation activation and school scope fail closed without writes",async()=>assert.equal(await accessChecks(deps),9));
+
+function contextChecks({normalizeCriteria,normalizeObservation,normalizeAwardDecision,normalizeFollowUp,projectAttendance}){
+ let n=0;const ck=x=>{assert.ok(x);n++;},reject=fn=>{assert.throws(fn);n++;};
+ const criteria=normalizeCriteria({passingGrade:76,borderlineGrade:80,awards:[],conductValues:["Respect","Responsibility"]});
+ ck(criteria.conductValues.length===2);
+ reject(()=>normalizeCriteria({...criteria,conductValues:["Respect"," respect "]}));
+ ck(normalizeObservation({value:"Respect",observation:"observed_strength",note:"Helped a classmate with assigned work."},criteria).value==="Respect");
+ reject(()=>normalizeObservation({value:"Unknown",observation:"observed_strength",note:"Observed classroom activity."},criteria));
+ reject(()=>normalizeObservation({value:"Respect",observation:"invalid",note:"Observed classroom activity."},criteria));
+ reject(()=>normalizeObservation({value:"Respect",observation:"needs_support",note:"short"},criteria));
+ const student={standing:{complete:true,awardCandidates:["Merit"]},grades:[{offeringId:"class",revision:2}]};
+ ck(normalizeAwardDecision({awardReview:"academic_eligibility_confirmed",awardName:"Merit"},student).awardName==="Merit");
+ reject(()=>normalizeAwardDecision({awardReview:"academic_eligibility_confirmed",awardName:"Other"},student));
+ reject(()=>normalizeAwardDecision({awardReview:"academic_eligibility_confirmed",awardName:"Merit"},{...student,standing:{...student.standing,complete:false}}));
+ reject(()=>normalizeAwardDecision({awardReview:"reviewed",awardName:"Merit"},student));
+ const now=1000,followUp={ownerPersonId:"teacher",dueAt:now+10000,offeringId:"class"};
+ const referral={decision:"correction_referral",conductReview:"reviewed",awardReview:"reviewed",followUp};
+ ck(normalizeFollowUp(referral,student,["teacher"],now).officialRevision===2);
+ reject(()=>normalizeFollowUp({...referral,followUp:{...followUp,offeringId:"other"}},student,["teacher"],now));
+ reject(()=>normalizeFollowUp(referral,student,["other"],now));
+ reject(()=>normalizeFollowUp({...referral,followUp:{...followUp,dueAt:now}},student,["teacher"],now));
+ ck(normalizeFollowUp({decision:"retain",conductReview:"reviewed",awardReview:"reviewed"},student,["teacher"],now)===null);
+ reject(()=>normalizeFollowUp({decision:"retain",conductReview:"follow_up_required",awardReview:"reviewed"},student,["teacher"],now));
+ const scope={schoolId:"school",yearId:"year",sectionId:"section"},dates=["2026-12-07","2026-12-08","2026-12-09","2026-12-10","2026-12-11"];
+ const doc=row=>({exists:!!row,data:()=>row});
+ const day=(i,entries,dayType="instruction")=>({...scope,date:dates[i],status:"active",revision:1,dayType,entries});
+ const records=[doc(day(0,{a:{status:"present",note:"private"},b:{status:"absent"}})),doc(day(1,{a:{status:"unmarked"}})),doc(null),doc(day(3,{},"holiday")),doc(day(4,{a:{status:"late"},b:{status:"present"}}))];
+ const calendar=dates.map((_,i)=>({type:i===3||i===4?"holiday":"instruction",revision:i===3||i===4?1:0}));
+ const schedule={revision:1,versions:[{effectiveFrom:"2026-12-01",weekdays:[1,2,3,4,5]}]};
+ const args={scope,dates,records,calendar,schedule,personIds:["a","b"]},result=projectAttendance(args);
+ ck(result.students.a.present===1&&result.students.a.late===0&&result.students.a.absent===0);
+ ck(result.students.a.unmarked===1);
+ ck(result.students.b.absent===1&&result.students.b.notOnSavedRoster===1);
+ ck(result.coverage.missing===1&&result.coverage.conflicts===1&&result.coverage.closures===1);
+ ck(!JSON.stringify(result).includes("private"));
+ reject(()=>projectAttendance({...args,records:[doc({...day(0,{a:{status:"present"}}),schoolId:"foreign"}),...records.slice(1)]}));
+ reject(()=>projectAttendance({...args,records:[doc(day(0,{a:{status:"invalid"}})),...records.slice(1)]}));
+ return n;
+}
+test("attendance context, configured conduct observations, academic award confirmation and exact follow-up validation",()=>{
+ const {projectAttendance}=require("../functions/school-deliberation-attendance.js");
+ assert.equal(contextChecks({...deps,projectAttendance}),23);
+});
