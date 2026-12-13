@@ -164,3 +164,22 @@ test("canonical identity correction enforces school membership, duplicate number
   assert.equal(audit.value.before.studentNumber,"001");assert.equal(audit.value.after.studentNumber,"002");
   assert.ok(!valid.writes.some(row=>/student_registrations|class_record_period_grades|enrollments\//.test(row.path)));
 });
+
+test("administration workflow uses verified school, role and enrollment authority",async()=>{
+  const {workflowItemsFor}=await import("../js/school-admin/workflow-shell.mjs");
+  const scope={schoolId:"verified-school",roles:["school_admin"],enrollmentMode:"canonical"};
+  assert.deepEqual(workflowItemsFor(null),[]);
+  assert.deepEqual(workflowItemsFor({...scope,roles:["teacher"]}),[]);
+  assert.deepEqual(workflowItemsFor({...scope,roles:["platform_admin"]}),[]);
+  assert.deepEqual(workflowItemsFor({...scope,schoolId:""}),[]);
+  const canonical=workflowItemsFor(scope);
+  assert.equal(canonical.length,10);
+  assert.ok(canonical.every(item=>new URL(item.href,"https://example.test").searchParams.get("schoolId")==="verified-school"));
+  assert.equal(canonical.find(item=>item.key==="enrollment").href,"school-enrollment.html?schoolId=verified-school");
+  const compatibility=workflowItemsFor({...scope,schoolId:"another-school",enrollmentMode:"compatibility"});
+  assert.equal(compatibility.find(item=>item.key==="enrollment").href,"people-access.html?schoolId=another-school#classes");
+  const registrar=workflowItemsFor({...scope,roles:["registrar"],enrollmentMode:"compatibility"});
+  assert.deepEqual(registrar.map(item=>item.key),["enrollment","student-records"]);
+  assert.equal(registrar[0].href,"school-enrollment.html?schoolId=verified-school");
+  assert.equal(workflowItemsFor({...scope,roles:["registrar","school_admin"]}).length,10);
+});
