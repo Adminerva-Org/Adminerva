@@ -33,7 +33,18 @@ function sprite(index){
  const shirt=["#2c6c8a","#398473","#b66b3c","#405ea2","#8466a4","#8c4c55"][index%6];
  rect(4,55,88,12,"#927b60");rect(12,37,72,8,"#6a4c36");rect(12,45,6,15,"#563b30");rect(78,45,6,15,"#563b30");rect(48,13,32,22,"#253c4b");rect(51,16,26,15,"#86a9b5");rect(54,20,16,2,"#d3e6df");rect(54,25,10,2,"#d3e6df");rect(61,35,7,5,"#253c4b");rect(47,40,28,3,"#e1cfa8");rect(22,15,19,21,"#26394a");rect(24,19,15,15,"#d7a67a");rect(23,15,17,7,"#44342e");rect(26,26,2,2,"#26394a");rect(35,26,2,2,"#26394a");rect(19,36,25,17,shirt);rect(14,39,6,12,shirt);rect(43,39,6,12,shirt);rect(24,53,7,9,"#253c4b");rect(34,53,7,9,"#253c4b");return s;
 }
+function renderQueueSummary(){
+ const host=$("ah-queue-summary");host.replaceChildren();
+ const groups=[["review","Needs decision"],["handed_off","Handoff prepared"],["queued","Queued"],["blocked","Blocked"],["all","All loaded"]];
+ for(const [key,label] of groups){
+  const count=key==="all"?state.tasks.length:state.tasks.filter(t=>t.status===key).length;
+  const tile=button("",()=>{state.role=null;state.selected=null;$("ah-filter").value=key;render();view("work");$("ah-filter").focus();});
+  tile.className="ah-queue-tile";tile.setAttribute("aria-pressed",String(!state.role&&$("ah-filter").value===key));tile.append(el("span",label),el("strong",String(count)));host.append(tile);
+ }
+ $("ah-queue-coverage").textContent=state.tasks.length+" loaded task"+(state.tasks.length===1?"":"s")+(state.next?" · older tasks available; counts are partial":" · loaded queue only")+" · "+(state.paused?"New handoffs paused":"Manual supervised handoffs")+".";
+}
 function render(){
+ renderQueueSummary();
  const office=$("ah-office");office.replaceChildren();
  for(const department of [...new Set(state.roles.map(r=>r.department))]){
  const room=el("section",undefined,"ah-room");room.dataset.department=department.toLowerCase();room.append(el("h3",department));const stations=el("div",undefined,"ah-stations");
@@ -46,9 +57,11 @@ function render(){
  }room.append(stations);office.append(room);}
  const hall=el("div",undefined,"ah-hall");hall.append(el("strong","ADMINERVA · CENTRAL ATRIUM"),el("small",state.paused?"New handoffs and reviews paused":"Supervised handoff coordination"));office.append(hall);
  const queue=$("ah-tasks");queue.replaceChildren();const filter=$("ah-filter").value;
- const rows=state.tasks.filter(t=>(!state.role||t.role===state.role)&&(filter==="all"||filter===t.status)).sort((a,b)=>({critical:0,high:1,normal:2}[a.priority]-{critical:0,high:1,normal:2}[b.priority]));
+ const rank=t=>({review:0,blocked:1,revision_requested:2,recheck_requested:2,handed_off:3,queued:4,deferred:5,approved:6,rejected:6,cancelled:6}[t.status]??7);
+ const rows=state.tasks.filter(t=>(!state.role||t.role===state.role)&&(filter==="all"||filter===t.status)).sort((a,b)=>rank(a)-rank(b)||({critical:0,high:1,normal:2}[a.priority]??3)-({critical:0,high:1,normal:2}[b.priority]??3));
+ if(state.selected&&!rows.some(t=>t.id===state.selected))state.selected=null;
  if(!rows.length)queue.append(el("p","No matching tasks in the loaded queue."));
- for(const t of rows){const b=button("",()=>{state.selected=t.id;renderDetail();for(const row of queue.querySelectorAll("button"))row.setAttribute("aria-pressed",String(row===b));});b.className="ah-task";b.setAttribute("aria-pressed",String(t.id===state.selected));b.append(el("strong",t.title),el("small",human(t.status)+" · "+roleName(t.role)+" · "+t.priority));queue.append(b);}
+ for(const t of rows){const b=button("",()=>{state.selected=t.id;renderDetail();$("ah-detail").focus({preventScroll:true});if(window.matchMedia("(max-width: 900px)").matches)$("ah-detail").scrollIntoView({block:"start"});for(const row of queue.querySelectorAll("button"))row.setAttribute("aria-pressed",String(row===b));});b.className="ah-task";b.setAttribute("aria-pressed",String(t.id===state.selected));b.append(el("strong",t.title),el("small",human(t.status)+" · "+roleName(t.role)+" · "+t.priority));queue.append(b);}
  $("ah-more").hidden=!state.next;renderDetail();
 }
 function link(url,label){const a=el("a",label);a.href=url;a.target="_blank";a.rel="noopener noreferrer";return a;}
@@ -56,10 +69,10 @@ function workerState(t){const w=t.worker,time=state.observedAt||Date.now();if(!w
 function reviewNeedsStop(w){return w?.kind==="plan_review"&&!!w.reviewStartedAt&&!w.externalStopConfirmedAt&&w.receipt?.outcome!=="completed";}
 function renderDetail(){
  const d=$("ah-detail"),t=task();d.replaceChildren();if(!t){d.append(el("p","Select a task or create one."));return;}
- d.append(el("h3",t.title),el("p",human(t.status)+" · revision "+t.revision+" · "+roleName(t.role)),el("p",t.brief));
+ d.append(el("h3",t.title),el("p",human(t.status)+" · revision "+t.revision+" · "+roleName(t.role)));const brief=el("details",undefined,"ah-task-context");brief.append(el("summary","Task brief & repository scope"),el("p",t.brief));d.append(brief);
  if(t.dependencies?.length){d.append(el("h4","Prerequisites"));for(const dep of t.dependencies){const row=state.tasks.find(x=>x.id===dep);d.append(el("p",row?row.title+" · "+human(row.status):"Task "+dep+" · not in loaded queue"));}}
  if(t.objectiveTitle)d.append(el("p","Objective: "+t.objectiveTitle+" · "+human(t.objectiveStep)));
- d.append(el("h4","Repository reservation"),el("p",t.fileScopes?.length?t.fileScopes.join("\n"):"Exclusive / unspecified scope"));
+ brief.append(el("h4","Repository reservation"),el("p",t.fileScopes?.length?t.fileScopes.join("\n"):"Exclusive / unspecified scope"));
  if(t.worker){const w=t.worker;if(w.kind==="plan_review"&&w.reviewStartedAt&&workerState(t)==="claimed")d.append(el("p","Review start authorized · provider activity not independently observed."));if(reviewNeedsStop(w)&&!["claimed","paired"].includes(workerState(t)))d.append(el("p","Prior review may have consumed plan usage. Confirm it stopped before replacing or importing a result."));d.append(el("h4","Local worker · "+(w.kind==="plan_review"?"ChatGPT read-only review":w.kind==="workspace_prepare"?"Isolated checkout":"Git preflight")),el("p",human(workerState(t))+" · as of last refresh"));if(w.receipt){const rr=w.receipt;d.append(el("p",human(rr.outcome)+(rr.baseSha?" · pinned base "+rr.baseSha:"")+(rr.headSha?" · HEAD "+rr.headSha:"")+(rr.cachedMainSha?" · cached main "+rr.cachedMainSha:"")+(typeof rr.clean!=="boolean"?"":rr.clean?" · clean checkout":" · dirty checkout")),el("p",w.kind==="plan_review"?"Capability-authenticated worker report; not independently attested by the provider.":"Capability-authenticated report, not independently verified; no AI task was executed."));}}
  if(t.blocker)d.append(el("h4","Operator-reported blocker"),el("p",human(t.blocker.reason)+(t.blocker.note?" · "+t.blocker.note:"")));
  if(t.output){d.append(el("h4",t.output.provenance==="capability_authenticated_worker_report"?"Worker-reported AI review (not independently attested)":"Operator-reported output (not independently verified)"),el("p",t.output.summary),el("h4","Reported checks / limitations"),el("p",t.output.checks));if(t.output.evidenceUrl&&/^https:\/\/github\.com\/Adminerva-Org\/Adminerva\/(?:pull\/[1-9]\d*|commit\/[a-f0-9]{40})$/i.test(t.output.evidenceUrl))d.append(link(t.output.evidenceUrl,"Inspect GitHub evidence"));}
@@ -79,7 +92,7 @@ function renderDetail(){
  if(t.status==="deferred"){add("Resume","resume");add("Delegate","delegate");}
  if(t.status==="blocked")add("Return to queue","unblock");
  if(!["approved","rejected","cancelled"].includes(t.status)&&!(t.status==="handed_off"&&["paired","claimed"].includes(workerState(t))))add("Cancel task","cancel");
- actions.append(button("Revision history",()=>history(t,d)));d.append(actions);
+ actions.append(button("Revision history",()=>history(t,d)));d.insertBefore(actions,brief);
 }
 async function copyHandoff(t){
  const role=state.roles.find(r=>r.id===t.role);
@@ -130,8 +143,8 @@ $("ah-worker-copy").onclick=async()=>{try{await navigator.clipboard.writeText($(
 $("ah-worker-close").onclick=()=>$("ah-worker-dialog").close();$("ah-worker-dialog").addEventListener("close",()=>$("ah-worker-credential").value="");
 $("ah-close").onclick=()=>dialog.close();dialog.addEventListener("cancel",e=>{if($("ah-submit").disabled)e.preventDefault();});
 $("ah-pause").onclick=async()=>{if(!state.ready||state.busy)return;const b=$("ah-pause");b.disabled=true;try{await request({action:"set_pause",paused:!state.paused,expectedRevision:state.controlRevision});await load();}catch(e){status(errorText(e));}finally{b.disabled=false;}};
-$("ah-refresh").onclick=()=>load();$("ah-more").onclick=()=>load(true);$("ah-new").onclick=()=>openForm("create");$("ah-new-objective").onclick=()=>openForm("create_objective");$("ah-filter").onchange=render;
+$("ah-refresh").onclick=()=>load();$("ah-more").onclick=()=>load(true);$("ah-new").onclick=()=>openForm("create");$("ah-new-objective").onclick=()=>openForm("create_objective");$("ah-filter").onchange=()=>{state.selected=null;render();};
 $("ah-clear-role").onclick=()=>{state.role=null;state.selected=null;render();};
 $("ah-office-toggle").onclick=()=>{const compact=$("ah-office").classList.toggle("compact");$("ah-office-toggle").setAttribute("aria-pressed",String(compact));$("ah-office-toggle").textContent=compact?"Pixel office":"Compact view";};
 document.querySelectorAll(".ah-mobile button").forEach(b=>b.onclick=()=>view(b.dataset.view));
-onAuthStateChanged(auth,user=>{state.epoch++;state.uid=user?.uid||null;state.ready=false;state.busy=false;state.tasks=[];state.roles=[];state.selected=null;state.role=null;$("ah-workspace").hidden=true;$("ah-tasks").replaceChildren();$("ah-detail").replaceChildren();$("ah-office").replaceChildren();if(dialog.open)dialog.close();if($("ah-worker-dialog").open)$("ah-worker-dialog").close();$("ah-worker-credential").value="";if(user?.emailVerified)load();else status("Verified System Administrator sign-in required.");});
+onAuthStateChanged(auth,user=>{state.epoch++;state.uid=user?.uid||null;state.ready=false;state.busy=false;state.tasks=[];state.roles=[];state.selected=null;state.role=null;$("ah-workspace").hidden=true;$("ah-queue-summary").replaceChildren();$("ah-queue-coverage").textContent="";$("ah-tasks").replaceChildren();$("ah-detail").replaceChildren();$("ah-office").replaceChildren();if(dialog.open)dialog.close();if($("ah-worker-dialog").open)$("ah-worker-dialog").close();$("ah-worker-credential").value="";if(user?.emailVerified)load();else status("Verified System Administrator sign-in required.");});
