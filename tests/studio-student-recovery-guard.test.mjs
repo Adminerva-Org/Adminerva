@@ -71,6 +71,11 @@ function harness({locked=false,missing=false,invalidDigest=false,uid=STUDENT,exa
   const mockedRequire=name=>{
     if(name==="node:crypto")return {createHash};
     if(name==="./assessment-submission-policy.js")return require("../functions/assessment-submission-policy.js");
+    if(name==="./school-grade-write-fence.js"){
+      const fence={exports:{}};
+      vm.runInNewContext(readFileSync(new URL("../functions/school-grade-write-fence.js",import.meta.url),"utf8"),{module:fence,require:mockedRequire},{filename:"school-grade-write-fence.js"});
+      return fence.exports;
+    }
     if(name==="firebase-admin/firestore")return {FieldValue:{serverTimestamp:()=>({toMillis:()=>2000})},Timestamp:{}};
     if(name==="./tenant-access.js")return {
       TenantAccessError:AccessError,
@@ -125,6 +130,18 @@ test("missing submission does not fabricate a recovery source",async()=>{
 
 const statusRequest={data:{...request.data,action:"my_status"}};
 const submitRequest={data:{...request.data,action:"submit",projectId:"assessment-project",projectRevision:2}};
+test("canonical grade freeze blocks Studio writes but preserves receipts; valid return permits revision",async()=>{
+ const service=harness({exam:false}),path="schools/"+SCHOOL+"/class_record_finalizations/"+OFFERING;
+ const lock={schoolId:SCHOOL,offeringId:OFFERING,submissionId:"a".repeat(64),finalizationRevision:1,sourceDigest:"digest",subjectAssignmentRevision:1,state:"locked"};
+ const head={schoolId:SCHOOL,offeringId:OFFERING,revision:1,sourceDigest:"digest",submissionFreeze:lock};
+ service.records.set(path,head);
+ const before=[...service.records];
+ await assert.rejects(service(submitRequest),/grades are submitted and locked/i);
+ const receipt=await service({data:{...request.data,action:"my_receipt",projectId:"assessment-project",projectRevision:1,version:1}});
+ assert.equal(receipt.found,true);assert.deepEqual([...service.records],before);
+ service.records.set(path,{...head,submissionFreeze:{...lock,state:"returned",returnDecisionRevision:2,returnedByPersonId:"reviewer"}});
+ assert.equal((await service(submitRequest)).version,2);
+});
 test("ordinary ungraded Studio resubmission appends a frozen version without changing version one",async()=>{
   const service=harness({exam:false});
   const before=await service(statusRequest);
