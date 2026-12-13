@@ -583,6 +583,8 @@ PR #526 at `76bca3f576c1` is open and non-mergeable at inspection. Branch founda
 
 **Administration alignment checkpoint (PR #544, branch only):** Same-document People & Access links now invoke the existing tab controller only after verified school readiness; unknown fragments are ignored and browser return to the unfragmented People route selects People. Existing server authorization and canonical enrollment routing are unchanged. Reconcile main and #407/#489/#507 before merge; focused browser acceptance remains outstanding. No institutional policy configuration, production access or pilot data changed.
 
+**2026-12-14 — Institutional configuration entry point (PR #544, branch only):** Adds a compact policy directory inside the existing verified School Profile workspace, with school-scoped links to grading, enrollment and academic calendar, and an in-page handoff to the existing exam informational notice draft/approval editor. Links clear during school changes and use the verified school ID. The directory is navigation and guidance, not a policy readiness assessment or new policy store. Existing exam monitoring remains disabled; shared provenance fields, lifecycle controls, impact preview, authorized pilot configuration and other domains remain outstanding. No policy writes or activation.
+
 ## 7. Canonical administrator workflow
 
 A School Administrator should not need to understand Adminerva's internal page history.
