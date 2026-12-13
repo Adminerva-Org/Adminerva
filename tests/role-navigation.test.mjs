@@ -456,8 +456,9 @@ test("platform catalog retains five workspaces, planned tools and admitted gover
  assert.equal(system.length,5);
  const items=system.flatMap(w=>w.groups.flatMap(g=>g.items));
  assert.equal(new Set(items.map(i=>i[0])).size,items.length);
- assert.equal(items.filter(i=>i[3].future).length,109);
- for(const id of ["feature-flags","integrity-scanner","security-events","sessions","online-presence","deployment-history","backup-management","support-queue","consent-management","institution-plans","agency-security"]){
+ assert.equal(items.filter(i=>i[3].future).length,108);
+ assert.equal(nav("platform-governance.html","?view=security","",ctx).currentPage,"Security Events");
+ for(const id of ["feature-flags","integrity-scanner","sessions","online-presence","deployment-history","backup-management","support-queue","consent-management","institution-plans","agency-security"]){
   const w=system.find(w=>w.groups.some(g=>g.items.some(i=>i[0]===id)));
   const query="?workspace="+w.id+"&feature="+id;
   assert.equal(nav("future-workspace.html",query,"",ctx).plannedFeature[0],id);
