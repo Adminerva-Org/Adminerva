@@ -159,3 +159,18 @@ main[data-home-stable][data-home-experience="admin"]>section{margin-block-start:
   #adminerva-nav .av-phone-dock button.av-phone-dock-center:active{background:#244db3}
 }
 @media(prefers-reduced-motion:reduce){#adminerva-nav .av-phone-dock button{transition:none}}
+
+/* Only canonical Home dialogs: preserve native dialog lifecycle, validation and
+   existing save/cancel handlers. No global changes to exam or Studio forms. */
+@media (max-width:767px) {
+  main[data-home-stable] dialog[open] {
+    box-sizing:border-box; max-inline-size:calc(100vw - 1rem);
+    max-block-size:calc(100vh - 1rem); max-block-size:calc(100dvh - 1rem - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px));
+    overflow:auto; overscroll-behavior:contain;
+  }
+  main[data-home-stable] dialog :is(input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]),select,textarea) {
+    max-inline-size:100%; min-inline-size:0; font-size:16px; scroll-margin-block:1rem;
+  }
+  main[data-home-stable] dialog :is(button,select,input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"])) { min-block-size:44px; }
+  main[data-home-stable] dialog label { overflow-wrap:anywhere; }
+}

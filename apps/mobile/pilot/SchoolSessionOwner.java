@@ -97,20 +97,39 @@ final class SchoolSessionOwner {
         android.widget.LinearLayout fields = new android.widget.LinearLayout(activity);
         fields.setOrientation(android.widget.LinearLayout.VERTICAL);
         int pad = (int)(24 * activity.getResources().getDisplayMetrics().density);
-        fields.setPadding(pad, 0, pad, 0);
+        fields.setPadding(pad, 0, pad, pad / 2);
+        android.widget.ScrollView formScroll = new android.widget.ScrollView(activity);
+        formScroll.setFillViewport(true);
+        formScroll.addView(fields);
         android.widget.EditText email = new android.widget.EditText(activity);
         email.setHint("Email address"); email.setSingleLine(true);
+        email.setId(android.view.View.generateViewId());
+        email.setMinHeight(2 * pad);
+        email.setSaveEnabled(false);
+        email.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_NEXT);
         email.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
         android.widget.EditText password = new android.widget.EditText(activity);
         password.setHint("Adminerva password"); password.setSingleLine(true);
+        password.setId(android.view.View.generateViewId());
+        password.setMinHeight(2 * pad);
+        password.setSaveEnabled(false);
+        password.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+        email.setNextFocusForwardId(password.getId());
         password.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
         if (android.os.Build.VERSION.SDK_INT >= 26) {
             email.setAutofillHints(android.view.View.AUTOFILL_HINT_EMAIL_ADDRESS);
             password.setAutofillHints(android.view.View.AUTOFILL_HINT_PASSWORD);
         }
-        fields.addView(email); fields.addView(password);
+        android.widget.TextView emailLabel = new android.widget.TextView(activity);
+        emailLabel.setText("Email address"); emailLabel.setLabelFor(email.getId());
+        android.widget.TextView passwordLabel = new android.widget.TextView(activity);
+        passwordLabel.setText("Password"); passwordLabel.setLabelFor(password.getId());
+        passwordLabel.setPadding(0, pad / 2, 0, 0);
+        fields.addView(emailLabel); fields.addView(email);
+        fields.addView(passwordLabel); fields.addView(password);
         android.widget.CheckBox reveal = new android.widget.CheckBox(activity);
         reveal.setText("Show password");
+        reveal.setMinHeight(2 * pad);
         reveal.setOnCheckedChangeListener((button, checked) -> {
             password.setTransformationMethod(checked ? null : android.text.method.PasswordTransformationMethod.getInstance());
             password.setSelection(password.getText().length());
@@ -118,18 +137,26 @@ final class SchoolSessionOwner {
         fields.addView(reveal);
         passwordDialog = new android.app.AlertDialog.Builder(activity)
             .setTitle("Sign in with email and password").setMessage("Use your existing verified Adminerva account.")
-            .setView(fields).setNegativeButton("Cancel", (d,w) -> close("canceled"))
+            .setView(formScroll).setNegativeButton("Cancel", (d,w) -> close("canceled"))
             .setPositiveButton("Sign in", null).create();
         passwordDialog.setOnCancelListener(d -> close("canceled"));
         passwordDialog.setOnDismissListener(d -> { password.getText().clear(); email.getText().clear(); });
         passwordDialog.show();
-        if (passwordDialog.getWindow() != null)
+        if (passwordDialog.getWindow() != null) {
             passwordDialog.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
+            passwordDialog.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        }
+        passwordDialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setMinHeight(2 * pad);
+        passwordDialog.getButton(android.app.AlertDialog.BUTTON_NEGATIVE).setMinHeight(2 * pad);
         passwordDialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
             if (generation != attempt || pending != call || !foreground) return;
             final String address = email.getText().toString().trim(), secret = password.getText().toString();
-            if (address.length() > 254 || !android.util.Patterns.EMAIL_ADDRESS.matcher(address).matches() || secret.isEmpty() || secret.length() > 1024) {
-                password.setError("Enter your account email and password."); return;
+            email.setError(null); password.setError(null);
+            if (address.length() > 254 || !android.util.Patterns.EMAIL_ADDRESS.matcher(address).matches()) {
+                email.setError("Enter a valid account email address."); email.requestFocus(); return;
+            }
+            if (secret.isEmpty() || secret.length() > 1024) {
+                password.setError("Enter your account password."); password.requestFocus(); return;
             }
             android.app.AlertDialog old = passwordDialog; passwordDialog = null; old.dismiss();
             network.execute(() -> {

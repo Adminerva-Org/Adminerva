@@ -54,3 +54,20 @@ test("phone workspace sheet and School Administration reuse verified controls",(
  assert.match(admin,/home-layout\.css\?v=20261213-phone-home2/);
  assert.match(admin,/adminerva-nav\.js\?v=20261213-phone-home2/);
 });
+
+test("native launch branding and credential form keep existing security controls",()=>{
+ const generator=read("scripts/generate-native-icons.py"),owner=read("apps/mobile/pilot/SchoolSessionOwner.java"),shell=read("apps/mobile/pilot/school-shell.css"),home=read("css/home-layout.css"),nav=read("js/core/adminerva-nav.js");
+ assert.match(generator,/windowSplashScreenAnimatedIcon/);
+ assert.match(generator,/postSplashScreenTheme/);
+ assert.match(generator,/LaunchScreen\.storyboard/);
+ assert.match(generator,/school_channel\(project\)/);
+ assert.match(owner,/setLabelFor\(email\.getId\(\)\)/);
+ assert.match(owner,/setLabelFor\(password\.getId\(\)\)/);
+ assert.match(owner,/SOFT_INPUT_ADJUST_RESIZE/);
+ assert.match(owner,/FLAG_SECURE/);
+ assert.match(owner,/password\.getText\(\)\.clear\(\)/);
+ assert.match(owner,/setSaveEnabled\(false\)/);
+ assert.match(shell,/min-width:700px/);
+ assert.match(home,/main\[data-home-stable\] dialog\[open\]/);
+ assert.match(nav,/requestAnimationFrame\(\(\)=>\{/);
+});

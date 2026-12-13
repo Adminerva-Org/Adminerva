@@ -66,3 +66,12 @@ body.mobile-school-shell {
 @media (max-width: 350px) { .mobile-school-brand { gap: .65rem; padding: .85rem; } .mobile-school-brand img { width: 48px; height: 48px; } }
 @media (max-height: 500px) { .mobile-school-main { margin-block: 0; } }
 @media (forced-colors: active) { .mobile-school-brand { border: 1px solid CanvasText; } .mobile-school-shell button:focus-visible { outline-color: Highlight; } }
+
+/* Tablet and landscape: use available horizontal room without changing sign-in
+   ordering, hiding controls, or trapping the on-screen keyboard. */
+@media (min-width:700px) and (min-height:441px) {
+  .mobile-school-main { max-width:860px; grid-template-columns:minmax(220px,.85fr) minmax(0,1.15fr); align-items:start; gap:1rem; }
+  .mobile-school-brand { grid-row:1 / span 2; min-height:220px; flex-direction:column; justify-content:center; text-align:center; }
+  .mobile-school-brand img { width:92px; height:92px; }
+  .mobile-school-card,.mobile-school-tools { grid-column:2; min-width:0; }
+}
