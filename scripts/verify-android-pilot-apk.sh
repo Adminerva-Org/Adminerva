@@ -11,6 +11,7 @@ badging="$("$aapt" dump badging "$apk")"
 grep -Fq "package: name='io.adminerva.mobile.schoolpilot' versionCode='$code' versionName='$version'" <<< "$badging" || { echo "Unexpected package identity or version" >&2; exit 1; }
 if grep -q '^application-debuggable' <<< "$badging"; then echo "Debuggable APK rejected" >&2; exit 1; fi
 permissions="$("$aapt" dump permissions "$apk")"
+grep -Fq "android.permission.INTERNET" <<< "$permissions" || { echo "APK internet permission missing"; exit 1; }
 if [[ "$updates" == false ]] && grep -Fq 'android.permission.REQUEST_INSTALL_PACKAGES' <<< "$permissions"; then
   echo "Initial-install APK must not request package installation permission" >&2; exit 1
 fi

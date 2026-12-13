@@ -109,6 +109,13 @@ final class SchoolSessionOwner {
             password.setAutofillHints(android.view.View.AUTOFILL_HINT_PASSWORD);
         }
         fields.addView(email); fields.addView(password);
+        android.widget.CheckBox reveal = new android.widget.CheckBox(activity);
+        reveal.setText("Show password");
+        reveal.setOnCheckedChangeListener((button, checked) -> {
+            password.setTransformationMethod(checked ? null : android.text.method.PasswordTransformationMethod.getInstance());
+            password.setSelection(password.getText().length());
+        });
+        fields.addView(reveal);
         passwordDialog = new android.app.AlertDialog.Builder(activity)
             .setTitle("Sign in with email and password").setMessage("Use your existing verified Adminerva account.")
             .setView(fields).setNegativeButton("Cancel", (d,w) -> close("canceled"))
@@ -129,7 +136,9 @@ final class SchoolSessionOwner {
                 try {
                     JSONObject credentials = new JSONObject();
                     credentials.put("email", address); credentials.put("password", secret); credentials.put("returnSecureToken", true);
+                    credentials.put("clientType", "CLIENT_TYPE_ANDROID");
                     JSONObject signed = passwordRequest("https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=" + SchoolPilotBuild.FIREBASE_API_KEY, credentials, null);
+                    if (signed.has("mfaPendingCredential")) throw new PasswordFailure("additional-verification");
                     String uid = signed.optString("localId"), idToken = signed.optString("idToken");
                     if (uid.isEmpty() || uid.length() > 128 || idToken.length() < 32 || idToken.length() > 16384)
                         throw new IllegalStateException("Invalid Firebase session");
@@ -156,6 +165,29 @@ final class SchoolSessionOwner {
     private static final class PasswordFailure extends Exception {
         final String state; PasswordFailure(String state) { this.state = state; }
     }
+    static String passwordErrorState(int status, String code, boolean handoff) {
+        if (status == 429 || "TOO_MANY_ATTEMPTS_TRY_LATER".equals(code) || "RESOURCE_EXHAUSTED".equals(code)) return "rate-limited";
+        if (handoff) {
+            if (status == 401) return "verification-required";
+            if (status == 403 || "FAILED_PRECONDITION".equals(code)) return "not-enabled";
+            return "admission-unavailable";
+        }
+        switch (code) {
+            case "INVALID_LOGIN_CREDENTIALS": case "INVALID_PASSWORD": case "EMAIL_NOT_FOUND":
+                return "credentials-rejected";
+            case "USER_DISABLED": return "account-disabled";
+            case "MFA_REQUIRED": case "MISSING_RECAPTCHA_TOKEN": case "INVALID_RECAPTCHA_TOKEN":
+            case "CAPTCHA_CHECK_FAILED": case "RECAPTCHA_REQUIRED": case "INVALID_RECAPTCHA_ACTION":
+                return "additional-verification";
+            case "MISSING_CLIENT_TYPE": case "INVALID_CLIENT_TYPE": case "MISSING_RECAPTCHA_VERSION":
+            case "INVALID_RECAPTCHA_VERSION": case "OPERATION_NOT_ALLOWED": case "API_KEY_INVALID":
+            case "PROJECT_NOT_FOUND": case "INVALID_API_KEY": case "APP_NOT_AUTHORIZED":
+                return "firebase-configuration";
+            case "MISSING_EMAIL": case "MISSING_PASSWORD": case "INVALID_EMAIL":
+                return "request-rejected";
+            default: return status == 400 || status == 403 ? "request-rejected" : "unavailable";
+        }
+    }
     private JSONObject passwordRequest(String address, JSONObject payload, String idToken) throws Exception {
         HttpsURLConnection connection = (HttpsURLConnection) new URL(address).openConnection();
         try {
@@ -170,12 +202,22 @@ final class SchoolSessionOwner {
             }
             int status = connection.getResponseCode();
             if (status != 200) {
-                // Never read, log or display raw Firebase credential/error bodies.
-                if (status == 429) throw new PasswordFailure("rate-limited");
-                if (idToken == null && status == 400) throw new PasswordFailure("credentials-rejected");
-                if (idToken != null && status == 401) throw new PasswordFailure("verification-required");
-                if (idToken != null && (status == 400 || status == 403)) throw new PasswordFailure("not-enabled");
-                throw new PasswordFailure("unavailable");
+                // Parse a bounded error body only to classify fixed provider codes.
+                // Never retain, log, return or display the raw body or credentials.
+                String code = "";
+                try (InputStream input = connection.getErrorStream()) {
+                    if (input != null) {
+                        ByteArrayOutputStream errorBytes = new ByteArrayOutputStream();
+                        byte[] buffer = new byte[1024]; int count;
+                        while ((count = input.read(buffer)) != -1) {
+                            if (errorBytes.size() + count > 8192) throw new IllegalStateException("Oversized authentication error");
+                            errorBytes.write(buffer, 0, count);
+                        }
+                        JSONObject error = new JSONObject(errorBytes.toString("UTF-8")).optJSONObject("error");
+                        if (error != null) code = error.optString(idToken == null ? "message" : "status", "").split(" : ", 2)[0];
+                    }
+                } catch (Exception ignored) { /* Unknown response remains generic. */ }
+                throw new PasswordFailure(passwordErrorState(status, code, idToken != null));
             }
             ByteArrayOutputStream bytes = new ByteArrayOutputStream();
             try (InputStream input = connection.getInputStream()) {
