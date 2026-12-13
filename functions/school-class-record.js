@@ -686,7 +686,7 @@ function officialApprovalHistoryMatches(row,decisions,schoolId,submissionId){
     d.revision===i+2&&d.stage===stages[i]&&d.decision==="approve"&&d.actorAuthority===stages[i]&&d.actorPersonId===reviewers[i]&&
     d.previousState==="submitted_for_review"&&d.state===(i===stages.length-1?"approval_chain_complete":"submitted_for_review"));
 }
-async function verifyCanonicalOfficialSources({db,tx,schoolId,prefix,offeringId,offering,sheet,header,grades}){
+async function readCanonicalOfficialSources({db,tx,schoolId,prefix,offeringId,offering,sheet,header}){
   if(offering.status!=="active"||!Array.isArray(sheet.columns))deny("failed-precondition","Active class layout is required.");
   const columns=sheet.columns.map(c=>({...c,...(c.kind==="assessment"&&!c.assessmentSource?{assessmentSource:SCHOOL_SOURCE}:{}),archived:c.archived===true}));
   const active=columns.filter(c=>!c.archived);
@@ -732,7 +732,11 @@ async function verifyCanonicalOfficialSources({db,tx,schoolId,prefix,offeringId,
   const scopedDb={collection:path=>({limit:n=>({get:()=>tx.get(db.collection(path).limit(n))})})};
   const settings=(await resolveSchoolGradingPolicy({db:scopedDb,prefix,schoolId,offering,periodType:String(term.data().periodType||"term").trim().toLowerCase()})).settings;
   if((settings.appliedSchemeId||null)!==(header.appliedSchemeId||null)||(settings.appliedSchemeRevision||null)!==(header.appliedSchemeRevision||null))deny("failed-precondition","The applied grading scheme changed.");
-  const snapshot=computePeriodSnapshot({columns,settings,roster,manualScores,publishedGrades,cellStates});
+  const inputs={columns,settings,roster,manualScores,publishedGrades,cellStates};
+  return {inputs,snapshot:computePeriodSnapshot(inputs)};
+}
+async function verifyCanonicalOfficialSources(args){
+  const {snapshot}=await readCanonicalOfficialSources(args),{header,grades}=args;
   if(!snapshot.ready||snapshot.sourceDigest!==header.sourceDigest||snapshot.grades.length!==grades.length||
     snapshot.grades.some(g=>!grades.some(prior=>prior.personId===g.personId&&prior.finalGrade===g.finalGrade)))
     deny("failed-precondition","Live grade evidence changed. Finalize and submit a new revision before recording.");
@@ -855,7 +859,7 @@ function createSchoolClassRecordService({db,resolveUsers=null}){
   return async request=>{
     const input=request.data||{};
     const ctx=await getSchoolContext({db,request,schoolId:input.schoolId});
-    if(["list_grade_corrections","get_grade_correction","submit_grade_correction","withdraw_grade_correction","review_grade_correction","decide_grade_correction"].includes(input.action))return correctionOperation({db,ctx,input,prefix:"schools/"+ctx.schoolId+"/",officialRecordingMatches,validApprovalPolicy,gradeApprovalStages});
+    if(["list_grade_corrections","get_grade_correction","submit_grade_correction","withdraw_grade_correction","review_grade_correction","decide_grade_correction","apply_grade_correction"].includes(input.action))return correctionOperation({db,ctx,input,prefix:"schools/"+ctx.schoolId+"/",officialRecordingMatches,validApprovalPolicy,gradeApprovalStages,readCanonicalOfficialSources,computePeriodSnapshot,gradeSubmissionEvidenceMatches});
     if(["configure_grade_approval","get_grade_approval_policy","list_grade_approval_queue","review_grade_approval","decide_grade_approval","record_official_grade"].includes(input.action))return gradeApprovalOperation({db,ctx,input,prefix:"schools/"+ctx.schoolId+"/"});
     const teacher=ctx.roles.includes("teacher"),admin=ctx.roles.includes("school_admin");
     if(!teacher&&!admin)
