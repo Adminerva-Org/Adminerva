@@ -7,6 +7,7 @@
 const {createHash}=require("node:crypto");
 const {Timestamp,FieldValue,FieldPath}=require("firebase-admin/firestore");
 const {getSchoolContext,TenantAccessError}=require("./tenant-access.js");
+const {assertOfferingGradeWritable}=require("./school-grade-governance.js");
 const {rowKey,checkId}=require("./school-academics.js");
 const {digestProject,digestSource}=require("./school-studio-projects.js");
 const {studentAccountUids,studentRecordUidAllowed}=require("./student-account-history.js");
@@ -127,6 +128,7 @@ function createSchoolAssessmentService({db}){
        {result={taskId,status:"deployed",published:prior.published===true,alreadyExisted:true};return;}
       deny("already-exists","This deployment request was already used with different details.");
     }
+    await assertOfferingGradeWritable({db,tx,schoolId:ctx.schoolId,offeringId});
     // Only non-confidential blueprint fields; copy by value, never reference mutable
     // private answer keys or share grants in a student-visible deployment.
     if((source===CHOICE_SOURCE)!==(original.defaultSubmissionSource===CHOICE_SOURCE))
@@ -479,6 +481,7 @@ function createSchoolAssessmentService({db}){
       result={taskId,published:publish,revision,alreadyCurrent:true,
         offeringId:data.offeringId,title:data.title||"Assessment"};return;
     }
+    await assertOfferingGradeWritable({db,tx,schoolId:ctx.schoolId,offeringId:data.offeringId});
     const now=FieldValue.serverTimestamp(),nextRevision=revision+1;
     tx.update(taskRef,{published:publish,revision:nextRevision,updatedAt:now,
       ...(publish?{publishedAt:now,publishedByUid:ctx.uid}:
@@ -559,6 +562,7 @@ function createSchoolAssessmentService({db}){
       deny("permission-denied","You must still be assigned to this course offering.");
     if(revision!==expectedRevision)
       deny("failed-precondition","This assessment changed. Reload it before saving deployment settings.");
+    await assertOfferingGradeWritable({db,tx,schoolId:ctx.schoolId,offeringId:data.offeringId});
     if(["archived","cancelled"].includes(lifecycle))
       deny("failed-precondition","Restore this assessment before editing its deployment settings.");
     if(data.submissionSource===CHOICE_SOURCE&&data.choiceResultsReleasedAt&&
@@ -627,6 +631,7 @@ function createSchoolAssessmentService({db}){
       deny("permission-denied","You must still be assigned to this course offering.");
     if(revision!==expectedRevision)
       deny("failed-precondition","This assessment changed. Reload it before saving the lifecycle change.");
+    if(input.action!=="close")await assertOfferingGradeWritable({db,tx,schoolId:ctx.schoolId,offeringId:data.offeringId});
     let next=lifecycle,extra={};
     if(input.action==="close"){
       if(lifecycle!=="active")deny("failed-precondition","Only an active assessment can be closed.");

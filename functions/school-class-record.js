@@ -589,7 +589,7 @@ function approvalPolicyRef(db,prefix,programId,termId){
 function validApprovalPolicy(policy,schoolId,programId,termId){
   return policy?.schoolId===schoolId&&policy.programId===programId&&policy.termId===termId&&
     Number.isSafeInteger(policy.revision)&&policy.revision>0&&typeof policy.requiresShsCoordinator==="boolean"&&
-    (policy.officialRecordingEnabled===undefined||typeof policy.officialRecordingEnabled==="boolean")&&Number.isSafeInteger(policy.opensAt)&&Number.isSafeInteger(policy.dueAt)&&policy.opensAt>=0&&policy.dueAt>policy.opensAt;
+    (policy.officialRecordingEnabled===undefined||typeof policy.officialRecordingEnabled==="boolean")&&(policy.submissionFreezeEnabled===undefined||typeof policy.submissionFreezeEnabled==="boolean")&&Number.isSafeInteger(policy.opensAt)&&Number.isSafeInteger(policy.dueAt)&&policy.opensAt>=0&&policy.dueAt>policy.opensAt;
 }
 function nextGradeApproval(submission,actor,decision,reason){
   const stages=gradeApprovalStages(submission.approval?.requiresShsCoordinator);
@@ -822,7 +822,7 @@ async function gradeApprovalOperation({db,ctx,input,prefix}){
       tx.get(approvalPolicyRef(db,prefix,row.programId,row.termId)),tx.get(db.doc(prefix+"course_offerings/"+offeringId)),
       tx.get(db.doc(prefix+"class_records/"+offeringId)),tx.get(finalRef),tx.get(finalRef.collection("revisions").doc(String(revision)))]);
     const policy=policyDoc.data(),offering=offeringDoc.data(),sheet=sheetDoc.data(),head=headDoc.data(),header=headerDoc.data();
-    if(!validApprovalPolicy(policy,ctx.schoolId,row.programId,row.termId)||policy.revision!==row.approval.policyRevision||policy.requiresShsCoordinator!==row.approval.requiresShsCoordinator||
+    if(!validApprovalPolicy(policy,ctx.schoolId,row.programId,row.termId)||policy.revision!==row.approval.policyRevision||policy.requiresShsCoordinator!==row.approval.requiresShsCoordinator||Boolean(policy.submissionFreezeEnabled)!==Boolean(row.approval.submissionFreezeEnabled)||
       offering?.schoolId!==ctx.schoolId||["yearId","termId","programId","sectionId","subjectId"].some(key=>offering[key]!==row[key])||
       sheet?.schoolId!==ctx.schoolId||sheet.revision!==row.sheetRevision||head?.releasedRevision>0||!Array.isArray(header?.personIds)||header.personIds.length>MAX_CLASS_SIZE||
       header.personIds.some(id=>!approvalId(id)))deny("failed-precondition","The policy or finalized class revision changed. Reconcile before reviewing.");
@@ -833,7 +833,7 @@ async function gradeApprovalOperation({db,ctx,input,prefix}){
     assertGradeUnlocked(head);
     const frozen=row.approval.submissionFreezeEnabled===true;
     if(frozen&&(!freezeMatches(head,ctx.schoolId,offeringId,submissionId,row.sourceDigest)||head.submissionFreeze.state!=="locked"||row.submissionFreeze?.submissionId!==submissionId))deny("data-loss","Submission lock requires reconciliation.");
-    if(frozen&&!recording)await verifyCanonicalOfficialSources({db,tx,schoolId:ctx.schoolId,prefix,offeringId,offering,sheet,header,grades});
+    if(frozen&&!recording&&input.action==="decide_grade_approval"&&decision==="approve")await verifyCanonicalOfficialSources({db,tx,schoolId:ctx.schoolId,prefix,offeringId,offering,sheet,header,grades});
     if(recording){
       if(input.action==="record_official_grade"&&!officialRecordingEnabled(policy,row.approval))deny("failed-precondition","Official recording is not enabled for this deployment and school policy.");
       const decisions=await Promise.all(stages.map((_,i)=>tx.get(ref.collection("decisions").doc(String(i+2)))));
