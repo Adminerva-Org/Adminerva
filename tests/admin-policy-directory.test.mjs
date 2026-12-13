@@ -1,0 +1,25 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+import {runInNewContext} from "node:vm";
+test("institutional policy directory uses verified school scope and clears links",()=>{
+ const src=readFileSync("js/school-admin/school-profile.mjs","utf8");
+ const html=readFileSync("school-profile.html","utf8");
+ const routes=[...html.matchAll(/data-policy-route="([^"]+)"/g)].map(m=>m[1]);
+ assert.deepEqual(routes,["school-grading-schemes.html","school-enrollment.html","school-academic-structure.html#academic-calendar"]);
+ const links=routes.map(route=>({dataset:{policyRoute:route},removeAttribute(name){delete this[name];}}));
+ const button={disabled:false};
+ const ctx={URL,location:{href:"https://example.test/school-profile.html?schoolId=untrusted-school"},document:{querySelectorAll:()=>links},el:()=>button};
+ const start=src.indexOf("function setPolicyDirectorySchool("),end=src.indexOf('el("sp-policy-exam-open")?.addEventListener',start);
+ assert.ok(start>=0&&end>start);
+ runInNewContext(src.slice(start,end),ctx);
+ ctx.setPolicyDirectorySchool("verified-school");
+ assert.ok(links.every(link=>new URL(link.href,ctx.location.href).searchParams.get("schoolId")==="verified-school"));
+ assert.equal(new URL(links[2].href,ctx.location.href).hash,"#academic-calendar");
+ assert.equal(button.disabled,false);
+ ctx.setPolicyDirectorySchool(null);
+ assert.ok(links.every(link=>link.href===undefined));assert.equal(button.disabled,true);
+ ctx.setPolicyDirectorySchool("another-school");
+ assert.ok(links.every(link=>new URL(link.href,ctx.location.href).searchParams.get("schoolId")==="another-school"));
+ assert.match(src,/workspace\.hidden=false;setPolicyDirectorySchool\(scope\.current\.schoolId\)/);
+});
