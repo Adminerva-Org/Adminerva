@@ -845,7 +845,7 @@ function createSchoolAssessmentService({db,identificationDeploymentEnabled=false
         unique.set(doc.id,doc);
     docs=[...unique.values()];
    }
-   return {choiceContentVersion:1,choiceLearningSupportVersion:1,identificationDeploymentVersion:identificationDeployReady?1:0,assessments:docs.map(doc=>({
+   return {choiceContentVersion:1,choiceLearningSupportVersion:1,identificationDeploymentVersion:identificationDeployReady?1:0,matchingDeploymentVersion:matchingLifecycleReady?1:0,assessments:docs.map(doc=>({
       taskId:doc.id,blueprintId:doc.data().blueprintId||null,
       blueprintRevision:doc.data().blueprintRevision||null,
       title:doc.data().title,description:doc.data().description||"",
