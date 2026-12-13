@@ -275,10 +275,10 @@ function schemeScopesOverlap(first={},second={},context={}){
   if(b.sectionId&&a.programId&&bSectionProgram&&bSectionProgram!==a.programId)return false;
   return true;
 }
-async function resolveSchoolGradingPolicy({db,tx=null,prefix,schoolId,offering,periodType}){
+async function resolveSchoolGradingPolicy({db,tx=null,prefix,schoolId,offering,periodType,schemeSnapshot=null}){
   const assigned=await readSubjectPolicy({db,tx,prefix,schoolId,offering,cleanSettings});
   if(assigned)return assigned;
-  const query=db.collection(prefix+"grading_schemes").limit(51),snap=tx?await tx.get(query):await query.get();
+  const query=db.collection(prefix+"grading_schemes").limit(51),snap=schemeSnapshot||(tx?await tx.get(query):await query.get());
   if(snap.size===51)deny("resource-exhausted","School grading policies require pagination.");
   const matches=snap.docs.filter(doc=>doc.data().schoolId===schoolId&&
     doc.data().status==="active"&&schemeMatchesOffering(doc.data().applicability||{},offering,periodType))
@@ -881,7 +881,7 @@ function createSchoolClassRecordService({db,resolveUsers=null}){
   return async request=>{
     const input=request.data||{};
     const ctx=await getSchoolContext({db,request,schoolId:input.schoolId});
-    if(["get_subject_grading_policy","assign_subject_grading_policy"].includes(input.action))return subjectPolicyOperation({db,ctx,prefix:"schools/"+ctx.schoolId+"/",input,cleanSettings});
+    if(["get_subject_grading_policy","preview_subject_grading_policy","assign_subject_grading_policy"].includes(input.action))return subjectPolicyOperation({db,ctx,prefix:"schools/"+ctx.schoolId+"/",input,cleanSettings,resolveSchoolGradingPolicy,settingsCoreKey});
     if(["list_grade_corrections","get_grade_correction","submit_grade_correction","withdraw_grade_correction","review_grade_correction","decide_grade_correction","apply_grade_correction"].includes(input.action))return correctionOperation({db,ctx,input,prefix:"schools/"+ctx.schoolId+"/",officialRecordingMatches,validApprovalPolicy,gradeApprovalStages,readCanonicalOfficialSources,computePeriodSnapshot,gradeSubmissionEvidenceMatches});
     if(["configure_grade_approval","get_grade_approval_policy","list_grade_approval_queue","review_grade_approval","decide_grade_approval","record_official_grade"].includes(input.action))return gradeApprovalOperation({db,ctx,input,prefix:"schools/"+ctx.schoolId+"/"});
     const teacher=ctx.roles.includes("teacher"),admin=ctx.roles.includes("school_admin");
