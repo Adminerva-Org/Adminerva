@@ -398,3 +398,23 @@ test("Matching public preview and aggregate analysis share exact IDs and scores"
  assert.deepEqual(summary.distribution,[{score:0,count:1},{score:2,count:1},{score:3,count:1}]);
  assert.throws(()=>summarizeMatchingResponses(publicContent.matchingGroups,privateContent.matchingKey,publicContent.rubric,Array.from({length:201},()=>[])));
 });
+
+test("Matching uses the shared objective dispatcher and result-release fence",()=>{
+ const {MATCHING_SOURCE,isObjectiveSource,freezeObjectiveQuestions,objectiveQuestions,objectiveKey,normalizeObjectiveAnswers,checkedObjectiveScores,choiceReleaseAllowed}=require("../functions/multiple-choice-assessment.js");
+ const groups=[{id:"g",prompt:"Match",allowReuse:false,options:[{id:"a",text:"A"},{id:"b",text:"B"}],pairs:[{id:"p1",prompt:"First",points:2,correctOptionId:"a"},{id:"p2",prompt:"Second",points:1,correctOptionId:"b"}]}];
+ const frozen=freezeObjectiveQuestions(MATCHING_SOURCE,groups);
+ const task={submissionSource:MATCHING_SOURCE,matchingGroups:frozen.questions,lifecycle:"active",dueAt:{toMillis:()=>200},allowLateSubmissions:false};
+ const key={matchingKey:frozen.key};
+ assert.equal(isObjectiveSource(MATCHING_SOURCE),true);
+ assert.equal(isObjectiveSource("text"),false);
+ assert.deepEqual(objectiveQuestions(task),frozen.questions);
+ assert.deepEqual(objectiveKey(MATCHING_SOURCE,key),frozen.key);
+ const answers=[{questionId:"p2",optionId:"b"},{questionId:"p1",optionId:"a"}];
+ assert.deepEqual(normalizeObjectiveAnswers(MATCHING_SOURCE,objectiveQuestions(task),answers),[...answers].reverse());
+ assert.equal(checkedObjectiveScores(MATCHING_SOURCE,objectiveQuestions(task),objectiveKey(MATCHING_SOURCE,key),answers,frozen.rubric).awarded,3);
+ assert.throws(()=>normalizeObjectiveAnswers(MATCHING_SOURCE,frozen.questions,[{questionId:"p1",optionId:"a"},{questionId:"p2",optionId:"a"}]),{code:"invalid-argument"});
+ assert.equal(choiceReleaseAllowed(task,100),false);
+ assert.equal(choiceReleaseAllowed(task,201),true);
+ assert.equal(choiceReleaseAllowed({...task,allowLateSubmissions:true},201),false);
+ assert.equal(choiceReleaseAllowed({...task,lifecycle:"closed"},100),true);
+});
