@@ -331,6 +331,7 @@ function createSchoolAssessmentSubmissionService({db}){
           deny("failed-precondition","A response is already submitted. Your teacher must request a revision before changes.");
         version=prior.currentVersion+1;
       }
+      await assertOfferingGradeWritable({db,tx,schoolId:ctx.schoolId,offeringId});
       const when=FieldValue.serverTimestamp();
       const immutable={schoolId:ctx.schoolId,taskId,offeringId,studentUid:ctx.uid,personId,
         submissionSource:source,payload,submissionDigest:digest,version,submittedAt:when};
@@ -386,7 +387,7 @@ function createSchoolAssessmentSubmissionService({db}){
        grant.data().offeringId!==offeringId||grant.data().status!=="active"||
        !currentTask.exists||currentTask.data().schoolId!==ctx.schoolId||
        (currentTask.data().reviewerUid||currentTask.data().ownerUid)!==ctx.uid||
-       currentTask.data().submissionSource!==source)
+       currentTask.data().submissionSource!==source||currentTask.data().offeringId!==offeringId)
       deny("permission-denied","Teacher review scope changed.");
     return currentTask.data();
   }
