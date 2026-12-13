@@ -533,6 +533,7 @@ function renderTrends(){
     ["Backend P95",data.backendDurationP95Ms===null?"Not recorded":data.backendDurationP95Ms+" ms"],
     ["Timed backend events",data.backendDurationSample||0]
   ];
+  if(data.activity){for(const [label,key] of [["Observed user actions","userActions"],["Observed control clicks","controlClicks"],["Navigation events","navigation"],["Session events (not signed-in users)","sessionEvents"],["Offline reports","networkOffline"],["Online reports","networkOnline"]])metricRows.push([label,data.activity[key]??"Not available"]);for(const row of data.activity.modules||[])metricRows.push(["Browser events · "+row.module,row.events]);}
   for(const [name,value] of metricRows){
     const card=make("div","pl-trend-metric");
     card.append(make("span","",name),make("strong","",value));
