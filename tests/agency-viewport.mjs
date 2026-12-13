@@ -33,9 +33,15 @@ try{
   assert.equal(await page.locator(".ah-station").count(),6);
   const assertWidth=async()=>assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+3),"Horizontal overflow at "+width);
   await assertWidth();
-  if(width>900){const ratio=await page.locator(".ah-office-panel").evaluate(n=>n.getBoundingClientRect().width/n.parentElement.getBoundingClientRect().width);assert.ok(ratio>.60&&ratio<.67,"Office ratio "+ratio);}
+  if(width>900){const ratio=await page.locator(".ah-office-panel").evaluate(n=>n.getBoundingClientRect().width/n.parentElement.getBoundingClientRect().width);assert.ok(ratio>.34&&ratio<.40,"Office ratio "+ratio);}
+  assert.equal(await page.locator(".ah-queue-tile").count(),5);
+  await page.locator(".ah-queue-tile").filter({hasText:"Needs decision"}).click();
+  assert.equal(await page.locator("#ah-filter").inputValue(),"review");
+  assert.equal(await page.locator(".ah-task").count(),1);
+  await page.locator(".ah-queue-tile").filter({hasText:"All loaded"}).click();
+  if(width<=900)await page.getByRole("button",{name:"Office",exact:true}).click();
+  await page.getByRole("button",{name:"Pixel office"}).click();assert.equal(await page.locator(".ah-office.compact").count(),0);
   await page.getByRole("button",{name:"Compact view"}).click();assert.equal(await page.locator(".ah-office.compact").count(),1);
-  await page.getByRole("button",{name:"Pixel office"}).click();
   await page.getByRole("button",{name:"Pause handoffs"}).click();await page.getByRole("button",{name:"Resume handoffs"}).waitFor();
   await page.getByRole("button",{name:"Resume handoffs"}).click();await page.getByRole("button",{name:"Pause handoffs"}).waitFor();
   await page.locator(".ah-office").getByRole("button",{name:/Software Engineer/}).click();await page.getByRole("button",{name:/Fixture: review isolated change/}).click();
