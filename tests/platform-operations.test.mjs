@@ -409,3 +409,45 @@ test("directory projection preserves truncation and rejects inconsistent scope",
  const result=projectDirectoryReview(report,"school-a","identity");assert.equal(result.truncated,true);assert.equal(result.totalDirectoryIssues,200);assert.equal(result.unclassified,1);assert.equal(result.findings[0].observedCount,1);assert.doesNotMatch(JSON.stringify(result),/private name|secret/);
  assert.throws(()=>projectDirectoryReview(report,"school-b","identity"),{code:"failed-precondition"});
 });
+
+test("recovery metadata reviews are exact-school, reason-audited and never certify restoration",async()=>{
+ const {api,docs,advance}=fixture();
+ const {POLICY_SCHEMA}=require("../functions/school-file-policy.js");
+ const {EXPORT_SCHEMA,CATEGORY_NAMES}=require("../functions/school-data-export.js");
+ const schoolId="school-a",root="schools/"+schoolId+"/",receiptPath=root+"private_config/continuity_export",policyPath=root+"private_config/file_policy",hash="a".repeat(64);
+ docs.set("platform_schools/"+schoolId,{state:"active",storageEnabled:true,compatibilityMode:"v4_only",firstAdminUid:"private-admin"});
+ docs.set(policyPath,{schema:POLICY_SCHEMA,schoolId,enabled:true,supportAttachmentsEnabled:true,retentionDays:90,maxBytes:1048576,revision:2,updatedByUid:"private-admin"});
+ docs.set(receiptPath,{schema:EXPORT_SCHEMA,schoolId,bundleSha256:hash,categoryIntegrity:Object.fromEntries(CATEGORY_NAMES.map(k=>[k,{count:1,sha256:hash}])),revision:3,preparedAt:1000000,preparedByUid:"private-admin"});
+ const run=mode=>api(request("governance_recovery_review",{schoolId,mode}));
+ await assert.rejects(api(request("governance_recovery_review",{schoolId,mode:"backup"},"teacher")),/System Administrator/);
+ await assert.rejects(api(request("governance_recovery_review",{schoolId,mode:"restore"})),/supported recovery review/);
+ await assert.rejects(api(request("governance_recovery_review",{schoolId,mode:"backup",reason:"short"})),/12/);
+ await assert.rejects(api(request("governance_recovery_review",{schoolId:"../bad",mode:"backup"})),{code:"invalid-argument"});
+ const before=[...docs.entries()].filter(([k])=>k.startsWith("schools/"));
+ const backup=await run("backup"),storage=await run("storage"),schema=await run("schema");
+ assert.equal(backup.rows.find(r=>r.id==="receipt_freshness").state,"reviewed");
+ assert.equal(backup.rows.find(r=>r.id==="backup_availability").state,"not_measured");
+ assert.equal(storage.rows.find(r=>r.id==="storage_registry").state,"reviewed");
+ assert.equal(storage.rows.find(r=>r.id==="objects").state,"not_measured");
+ assert.equal(schema.rows.find(r=>r.id==="cutover_decisions").state,"not_recorded");
+ assert.ok([backup,storage,schema].every(r=>r.repairExecutable===false));
+ assert.doesNotMatch(JSON.stringify([backup,storage,schema]),/private-admin|a{64}/);
+ assert.deepEqual([...docs.entries()].filter(([k])=>k.startsWith("schools/")),before);
+ advance(86400001);assert.equal((await run("backup")).rows.find(r=>r.id==="receipt_freshness").state,"attention");
+ docs.set(policyPath,{...docs.get(policyPath),schoolId:"school-b"});
+ assert.equal((await run("storage")).rows.find(r=>r.id==="file_policy_schema").state,"attention");
+ assert.ok([...docs.values()].some(r=>r.action==="governance_recovery_reviewed"&&r.schoolId===schoolId&&r.resourceId==="backup"));
+});
+test("academic review does not interpret empty or revised layouts as verified grades",async()=>{
+ const {api,docs}=fixture();const schoolId="school-a",root="schools/"+schoolId+"/";
+ docs.set("platform_schools/"+schoolId,{state:"active",compatibilityMode:"v4_only"});
+ const run=()=>api(request("governance_recovery_review",{schoolId,mode:"academic"}));
+ assert.equal((await run()).rows.find(r=>r.id==="missing_policy").state,"not_recorded");
+ docs.set(root+"class_records/offering-a",{schoolId,revision:4,columns:[],privateName:"Private grade data"});
+ docs.set(root+"class_record_finalizations/offering-a",{schoolId,revision:1,sheetRevision:3});
+ const result=await run();
+ assert.equal(result.rows.find(r=>r.id==="layout_revision").state,"attention");
+ assert.equal(result.rows.find(r=>r.id==="missing_policy").state,"attention");
+ assert.equal(result.rows.find(r=>r.id==="grade_evidence").state,"not_measured");
+ assert.doesNotMatch(JSON.stringify(result),/offering-a|Private grade data/);
+});
