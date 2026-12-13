@@ -805,3 +805,32 @@ test("official recording activation is deployment and policy gated; recorded hea
   assert.throws(()=>assertGradeUnlocked({officialRecording:{}}));
   assert.equal(officialRecordingMatches({schoolId:"school",offeringId:"class",revision:2,sourceDigest:"digest",officialRecording:{schoolId:"school",offeringId:"class",finalizationRevision:2,sourceDigest:"digest",submissionId:"wrong",policyRevision:1,recordedByPersonId:"registrar"}},"school","class"),false);
 });
+
+const {normalizeProposal,correctionStage,nextCorrectionDecision,caseScopeMatches,sameEvidence}=require("../functions/school-grade-corrections.js");
+test("formal correction proposal and approval are independent of official application",()=>{
+  const stages=["sac","principal","registrar"],proposal={reasonCategory:"calculation_encoding_error",reason:"Correct a score encoding error.",evidenceNote:"Original quiz and score revision reviewed.",columnId:"quiz",proposedFinalGrade:86};
+  assert.equal(normalizeProposal(proposal).proposedFinalGrade,86);
+  assert.throws(()=>normalizeProposal({...proposal,reasonCategory:"unknown"}));
+  assert.throws(()=>normalizeProposal({...proposal,evidenceNote:""}));
+  assert.throws(()=>normalizeProposal({...proposal,proposedFinalGrade:101}));
+  const row={state:"submitted_for_review",requesterPersonId:"teacher",revision:1,stageIndex:0,reviewers:[]};
+  assert.equal(correctionStage(row,"teacher",stages),null);
+  assert.throws(()=>nextCorrectionDecision(row,"teacher",stages,"approve",""));
+  assert.throws(()=>nextCorrectionDecision(row,"sac",stages,"return","short"));
+  const a={...row,...nextCorrectionDecision(row,"sac",stages,"approve","")};
+  assert.equal(correctionStage(a,"sac",stages),null);
+  const b={...a,...nextCorrectionDecision(a,"principal",stages,"approve","")};
+  const c={...b,...nextCorrectionDecision(b,"registrar",stages,"approve","")};
+  assert.equal(c.state,"approved_pending_application");
+  assert.equal(c.revision,4);
+  assert.equal(correctionStage(c,"other",stages),null);
+  assert.equal(nextCorrectionDecision(a,"principal",stages,"return","Review supporting evidence").state,"returned_for_correction");
+  const e={columnId:"quiz",kind:"assessment",taskId:"quiz",sourceId:"grade",sourceRevision:1,score:8,maxPoints:10};
+  assert.equal(sameEvidence(e,{...e}),true);
+  assert.equal(sameEvidence(e,{...e,sourceRevision:2}),false);
+  assert.equal(sameEvidence(e,{...e,score:9}),false);
+  const scope={schoolId:"school",offeringId:"class",personId:"student",officialRevision:1,yearId:"year",termId:"term",programId:"program",sectionId:"section",subjectId:"subject"};
+  assert.equal(caseScopeMatches(scope,"school","class","student",1,scope),true);
+  assert.equal(caseScopeMatches(scope,"other","class","student",1,scope),false);
+  assert.equal(caseScopeMatches(scope,"school","class","student",2,scope),false);
+});

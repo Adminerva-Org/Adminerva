@@ -573,6 +573,7 @@ function gradeSubmissionEvidenceMatches({schoolId,offeringId,offering,revision,s
 }
 
 const {requireAcademicAuthority,activeAssignment}=require("./school-academic-authority.js");
+const {correctionOperation}=require("./school-grade-corrections.js");
 const {refFor:staffAppointmentRef}=require("./staff-appointments.js");
 const approvalId=value=>typeof value==="string"&&/^[A-Za-z0-9_-]{1,128}$/.test(value);
 function gradeApprovalStages(requiresShsCoordinator){
@@ -854,6 +855,7 @@ function createSchoolClassRecordService({db,resolveUsers=null}){
   return async request=>{
     const input=request.data||{};
     const ctx=await getSchoolContext({db,request,schoolId:input.schoolId});
+    if(["list_grade_corrections","get_grade_correction","submit_grade_correction","withdraw_grade_correction","review_grade_correction","decide_grade_correction"].includes(input.action))return correctionOperation({db,ctx,input,prefix:"schools/"+ctx.schoolId+"/",officialRecordingMatches,validApprovalPolicy,gradeApprovalStages});
     if(["configure_grade_approval","get_grade_approval_policy","list_grade_approval_queue","review_grade_approval","decide_grade_approval","record_official_grade"].includes(input.action))return gradeApprovalOperation({db,ctx,input,prefix:"schools/"+ctx.schoolId+"/"});
     const teacher=ctx.roles.includes("teacher"),admin=ctx.roles.includes("school_admin");
     if(!teacher&&!admin)
