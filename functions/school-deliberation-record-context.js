@@ -3,6 +3,8 @@
 // form, award issuance, conduct publication or duplicated grade computation.
 const {createHash}=require("node:crypto");
 const {TenantAccessError}=require("./tenant-access.js");
+const {readPinnedPolicy,equal}=require("./school-conduct-policy.js");
+const {calculateNumericConduct}=require("./school-numeric-conduct-rubric.js");
 const hash=(...v)=>createHash("sha256").update(JSON.stringify(v)).digest("hex");
 const positive=v=>Number.isSafeInteger(v)&&v>0;
 const id=v=>typeof v==="string"&&/^[A-Za-z0-9_-]{1,128}$/.test(v)&&!/^__.*__$/.test(v);
@@ -48,6 +50,13 @@ async function readDeliberationRecordContext({db,ctx,personId,registrations,envi
     const c=await get(path+"/conduct_consolidations/"+personId+"/revisions/"+binding.conductRevision);
     if(!c||Object.keys(scope).some(k=>c[k]!==scope[k])||c.sessionId!==sessionId||c.personId!==personId||c.revision!==binding.conductRevision||c.state!=="approved"||!id(c.approvedByPersonId)||!id(c.adviserPersonId)||c.adviserPersonId===c.approvedByPersonId||!Array.isArray(c.ratings)||c.ratings.length>12||c.ratings.some(r=>typeof r.value!=="string"||typeof r.rating!=="string")){rows.push({...base,state:"conduct_evidence_unavailable"});continue;}
     conduct={revision:c.revision,ratings:c.ratings.map(r=>({value:r.value,rating:r.rating}))};
+    if(session.conductPolicyRevision!=null){
+     const policy=await readPinnedPolicy({db,tx,prefix,scope:{schoolId:scope.schoolId,yearId:scope.yearId,programId:scope.programId,termId:scope.termId},revision:session.conductPolicyRevision});
+     if(closure.conductPolicyRevision!==policy.revision||c.policyRevision!==policy.revision||policy.rubric.criteria.some(r=>r.kind==="verified_count")){rows.push({...base,state:"conduct_evidence_unavailable"});continue;}
+     const result=calculateNumericConduct(policy.rubric,{observations:c.marks});
+     if(!result.complete||!equal(result,c.result)||!equal(c.ratings,[{value:"Overall conduct",rating:result.letter}])){rows.push({...base,state:"conduct_evidence_unavailable"});continue;}
+     conduct={...conduct,policyRevision:policy.revision,grade:result.grade,letter:result.letter,totalScore:result.totalScore,maximumScore:result.maximumScore};
+    }else if(c.policyRevision!=null||c.result!=null){rows.push({...base,state:"conduct_evidence_unavailable"});continue;}
    }
    const attendance=review.attendance?Object.fromEntries(["present","late","absent","excused","unmarked","notOnSavedRoster"].map(k=>[k,Number.isSafeInteger(review.attendance[k])&&review.attendance[k]>=0?review.attendance[k]:null])):null;
    let awardDecision=null;
