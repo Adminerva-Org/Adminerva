@@ -439,3 +439,9 @@ test("platform administration defaults to Operations Center and retains explicit
  assert.equal(nav("owner-schools.html","","",{isPlatformOwner:true}).activeWorkspaceId,"platform-admin");
  const previous=globalThis.location;try{globalThis.location={href:"https://example.test/login.html"};assert.equal(sessionDestination("platform-logs.html?fingerprint=abc",{platformAdmin:true}),"platform-logs.html?fingerprint=abc");assert.equal(sessionDestination("platform-operations.html",{schoolAdmin:true}),"school-admin.html");}finally{globalThis.location=previous;}
 });
+
+test("school assist and role preview cannot open global administration routes directly",()=>{
+ const guard=readFileSync("js/core/auth-guard-v4-pilot.js","utf8");
+ assert.match(guard,/if\(platformSchoolView&&\/.*owner-schools\|system-users\|platform-logs\|platform-operations/);
+ assert.match(guard,/replacePage\(roleHome\(activeRole\)\+"\?schoolId="\+encodeURIComponent\(platformViewSchool\)\);return;/);
+});

@@ -95,6 +95,12 @@ test("Class TV workflow keeps manual rollback and changed-path releases scoped",
     };
     const narrow = "scope=school_class_tv\nclass_tv_indexes=false\nclass_tv_profile=false\n";
     const broad = "scope=full\nclass_tv_indexes=false\nclass_tv_profile=false\n";
+    const ops = "scope=platform_operations\nclass_tv_indexes=false\nclass_tv_profile=false\n";
+    assert.equal(select({event:"push",paths:["functions/platform-cloud-metrics.js"]}).output,ops);
+    assert.equal(select({event:"push",paths:["functions/platform-billing-metrics.js","functions/platform-operations.js"]}).output,ops);
+    assert.equal(select({event:"push",paths:["functions/platform-directory-metrics.js","functions/index.js"]}).output,broad);
+    assert.equal(select({event:"push",paths:["functions/platform-cloud-metrics.js","firestore.rules"]}).output,broad);
+    assert.equal(select({event:"push",paths:[]}).output,broad);
     assert.equal(select({event:"workflow_dispatch",manual:"true"}).output,narrow);
     const wrongBranch = select({event:"workflow_dispatch",manual:"true",ref:"refs/heads/feat/adminerva-tv"});
     assert.equal(wrongBranch.status,1);

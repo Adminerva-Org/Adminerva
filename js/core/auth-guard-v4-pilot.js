@@ -205,6 +205,10 @@ async function checkAccess(user){
     (v4Cutover||!access.students?.length)&&!access.schoolTeacher&&!access.schoolRegistrar&&!access.schoolAdmin;
   const v4OnlyTeacher=access.schoolTeacher&&!access.schoolRegistrar&&(v4Cutover||!["teacher","admin"].includes(access.legacyRole));
   if(!publicHomeShell){
+  // School assist/preview must not silently enter the global operations context.
+  if(platformSchoolView&&/\/(owner-schools|system-users|platform-logs|platform-operations|agency-headquarters|platform-runtime-lab|admin-analytics)\.html$/.test(currentPath)){
+    replacePage(roleHome(activeRole)+"?schoolId="+encodeURIComponent(platformViewSchool));return;
+  }
   const legacyAdminPage=currentPath.match(/\/(teacher-accounts|admin-analytics|admin-hub|users|manage-sections|manage-programs|manage-subjects)\.html$/)?.[1]||null;
   if(legacyAdminPage&&!(legacyAdminPage==="admin-analytics"&&access.platformAdmin&&!platformSchoolView)&&(admittedRole!=="admin"||v4Cutover)){
     if(access.schoolAdmin){

@@ -271,3 +271,20 @@ test("billing reader rejects incomplete reports, caps queries and keeps currenci
  assert.equal((await createBillingReader({...opts,enabled:true,fetcher:async()=>({ok:true,json:async()=>({jobComplete:false})})})(24)).state,"incomplete");
  assert.equal((await createBillingReader({...opts,enabled:true,fetcher:async()=>({ok:true,json:async()=>({jobComplete:true,totalRows:"0"})})})(24)).state,"no_data");
 });
+
+test("overview exposes only non-secret integration configuration and never contacts providers",async()=>{
+ const {createCloudMetricsReader}=require("../functions/platform-cloud-metrics.js");
+ const {createBillingReader}=require("../functions/platform-billing-metrics.js");
+ let calls=0;const never=async()=>{calls++;throw Error("provider must not be called");};
+ const cloudMetrics=createCloudMetricsReader({enabled:true,projectId:"test-project",getToken:never,fetcher:never});
+ const billingMetrics=createBillingReader({enabled:true,projectId:"test-project",view:"secret-project.private_dataset.private_view",location:"US",getToken:never,fetcher:never});
+ const {api}=fixture({cloudMetrics,billingMetrics});
+ await assert.rejects(api(request("overview",{},"teacher")),/System Administrator/);
+ const response=await api(request("overview"));
+ assert.deepEqual(response.integrations,{infrastructure:"configured",billing:"configured",presence:"not_implemented"});
+ assert.equal(calls,0);assert.doesNotMatch(JSON.stringify(response.integrations),/private|secret-project|test-project/);
+ assert.equal(createCloudMetricsReader().configuration(),"disabled");
+ assert.equal(createCloudMetricsReader({enabled:true}).configuration(),"incomplete");
+ assert.equal(createBillingReader().configuration(),"disabled");
+ assert.equal(createBillingReader({enabled:true,projectId:"test-project",getToken:never}).configuration(),"incomplete");
+});
