@@ -64,7 +64,7 @@
           <input name="officialName" class="sp-input mt-1" maxlength="160" required>
         </label>
         <label class="text-sm font-bold">Short name
-          <input name="shortName" class="sp-input mt-1" maxlength="60" placeholder="MCS">
+          <input name="shortName" class="sp-input mt-1" maxlength="60" placeholder="School abbreviation">
         </label>
         <label class="text-sm font-bold">Institution type
           <select name="institutionType" class="sp-input mt-1" required>
@@ -107,6 +107,17 @@
         <button id="sp-profile-reset" class="sp-btn" type="button">Reset unsaved changes</button>
       </div>
     </form>
+  <details id="sp-policy-directory" class="sp-card" style="grid-column:1/-1">
+    <summary class="font-extrabold cursor-pointer">Institutional configuration &amp; policy directory</summary>
+    <p class="sp-muted mt-2">Review the selected institution’s policies in their existing authoritative workspaces. This directory does not certify readiness, approve policies, or activate them.</p>
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-3">
+      <div class="sp-row"><strong>Grading &amp; assessment</strong><p class="sp-muted">Review subject and period applicability, weights and calculation rules.</p><a data-policy-route="school-grading-schemes.html" class="text-sm font-bold text-blue-700">Open grading policies</a></div>
+      <div class="sp-row"><strong>Examination notices</strong><p class="sp-muted">Draft, approve or withdraw informational notices. Monitoring remains disabled.</p><button id="sp-policy-exam-open" type="button" class="sp-btn mt-2">Open examination policy</button></div>
+      <div class="sp-row"><strong>Enrollment &amp; registration</strong><p class="sp-muted">Review applicable enrollment requirements and clearance settings in the authorized workflow.</p><a data-policy-route="school-enrollment.html" class="text-sm font-bold text-blue-700">Open enrollment</a></div>
+      <div class="sp-row"><strong>Academic calendar</strong><p class="sp-muted">Review school years, periods and calendar configuration.</p><a data-policy-route="school-academic-structure.html#academic-calendar" class="text-sm font-bold text-blue-700">Open academic calendar</a></div>
+    </div>
+    <p class="sp-muted mt-3">Before activating a policy, verify its institutional source and edition, applicability, effective dates, approval authority and evidence revision. Shared lifecycle controls and additional policy domains are not yet available here. No school inherits another institution’s rules.</p>
+  </details>
   <details id="sp-exam-policy" class="sp-card" hidden>
     <summary class="font-extrabold cursor-pointer">Examination integrity policy <span class="sp-muted">· Monitoring off</span></summary>
     <p class="sp-muted mt-2">Prepare a school notice and proposed retention. Approval permits display of informational text only; it does not approve observation, recording, consent or Companion. Do not describe monitoring as active. No student activity is collected.</p>
@@ -191,7 +202,7 @@
 <script src="js/core/adminerva-loader.js?v=09e4d652bd7d"></script>
 <script defer src="js/core/adminerva-nav.js?v=09e4d652bd7d"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=09e4d652bd7d"></script>
-<script type="module" src="js/school-admin/school-profile.mjs?v=20261212-branding-exam1"></script>
+<script type="module" src="js/school-admin/school-profile.mjs?v=20261214-policy-directory1"></script>
 <script type="module" src="js/school-admin/workflow-shell.mjs?v=09e4d652bd7d"></script>
 </body>
 </html>
