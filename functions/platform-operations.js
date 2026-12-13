@@ -7,7 +7,7 @@ const {deriveInsights,readJobs}=require("./platform-operations-insights.js");
 const {runCompiler}=require("./studio-compiler-relay.js");
 const {readMonitoring,updateMonitoring}=require("./platform-operations-monitor.js");
 const {readDirectoryMetrics}=require("./platform-directory-metrics.js");
-const {readPlatformAudit,readPrivilegedAccess}=require("./platform-governance-read.js");
+const {readPlatformAudit,readPrivilegedAccess,readSecurityEvents}=require("./platform-governance-read.js");
 const INCIDENTS="platform_operations_incidents";
 // Ordinary access is still audited by action, actor, scope and time. A typed note is reserved for consequential changes.
 const ROUTINE_PURPOSE="Routine platform operations review";
@@ -135,6 +135,11 @@ function createPlatformOperationsService({db,auth,diagnostics,FieldValue,fetcher
        const reason=required(input.reason,"Audit review reason",12,300);
        const result=await readPlatformAudit(db);
        await db.collection("platform_operations_audit").add(audit({action:"governance_audit_viewed",uid,reason}));return result;
+     }
+     case "governance_security":{
+       const reason=required(input.reason,"Security review reason",12,300);
+       const result=await readSecurityEvents(db);
+       await db.collection("platform_operations_audit").add(audit({action:"governance_security_viewed",uid,reason}));return result;
      }
      case "governance_access":{
        const result=await readPrivilegedAccess(db,auth);
