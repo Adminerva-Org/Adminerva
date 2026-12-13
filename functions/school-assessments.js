@@ -271,6 +271,9 @@ function createSchoolAssessmentService({db,identificationDeploymentEnabled=false
     }
     if(!opening&&before!=="open")
       deny("failed-precondition","This examination session is not currently open.");
+    // Opening a new session changes the evidence acquisition window. Closing
+    // remains available to stop an active session, even after grade freeze.
+    if(opening)await assertOfferingGradeWritable({db,tx,schoolId:ctx.schoolId,offeringId:data.offeringId});
     const now=FieldValue.serverTimestamp(),
       graceUntil=Timestamp.fromMillis(Date.now()+60000),
       sessionEpoch=opening?epoch+1:epoch;

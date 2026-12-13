@@ -1,5 +1,5 @@
-import {configureDisplayPwa, verifyDisplayOrigin, checkDisplayRelease, shouldApplyDisplayUpdate, currentReloadGuard} from "./pwa.mjs";
-import {accessCodeInput, receivedFeed, scheduleMarkers, scheduleCountdown, lobbyPage, isInformationChannel, INFORMATION_CHANNEL_LABELS} from "./protocol.mjs";
+import {configureDisplayPwa, checkDisplayOrigin, checkDisplayRelease, shouldApplyDisplayUpdate, currentReloadGuard} from "./pwa.mjs";
+import {accessCodeInput, receivedFeed, classroomTimetable, classroomScheduleStatus, lobbyPage, isInformationChannel, INFORMATION_CHANNEL_LABELS} from "./protocol.mjs";
 
 const byId = id => document.getElementById(id);
 const form = byId("pair"), board = byId("board"), lobbyBoard=byId("lobby-board"), status = byId("status");
@@ -7,10 +7,25 @@ const hasVisibleFeed=()=>!board.hidden||!lobbyBoard.hidden;
 const start = form.querySelector("button"), disconnect = byId("disconnect"), fullscreen = byId("fullscreen");
 let connected = false, requestVersion = 0, pending = null;
 let refreshTimer = 0, expiryTimer = 0, expiresAt = null, timeZone = "";
-let schoolTimeAnchor = null, scheduleRows = [];
+let lastVerified = null, retryAt = null, consecutiveFailures = 0;
+const connectionDetail = byId("connection-detail");
+function renderConnectionDetail() {
+  const age = lastVerified === null ? null : Math.max(0, Math.floor((performance.now()-lastVerified)/1000));
+  const parts = [];
+  if (age !== null) parts.push("Last verified feed: " + age + "s ago");
+  if (retryAt !== null && connected && navigator.onLine !== false && !document.hidden)
+    parts.push("Retry in " + Math.max(0,Math.ceil((retryAt-performance.now())/1000)) + "s");
+  connectionDetail.textContent = parts.join(" · ");
+  connectionDetail.hidden = parts.length === 0;
+}
+function feedFailureDelay() {
+  consecutiveFailures = Math.min(3, consecutiveFailures+1);
+  return Math.min(30000,10000 * 2 ** (consecutiveFailures-1));
+}
+let schoolTimeAnchor = null, timetable = {state:"unavailable",rows:[]};
 let lobbyNotices=[],lobbySettings=null,lobbyPageIndex=-1;
 let ready = false;
-let verifiedSchedule = false, availableUpdate = null, updateCheck = false, deferredUntil = 0, reloading = false;
+let availableUpdate = null, updateCheck = false, deferredUntil = 0, reloading = false;
 const currentRelease = document.querySelector('meta[name="adminerva-tv-release"]')?.content;
 let announcements=[], announcementSignature="", tickerAnimation=null, announcementPaused=matchMedia("(prefers-reduced-motion: reduce)").matches;
 let schoolNotices=[],schoolNoticeState="unavailable",schoolNoticeIndex=-1;
@@ -29,6 +44,75 @@ const DISCONNECT_PENDING = "adminerva-tv:disconnect-pending";
 let releasePending = false;
 let attendance = {state:"unavailable"}, prayers = {}, actionMode = null, picked = null, pickedNumbers = new Set();
 const actionDialog=byId("class-action");
+const readingSize=byId("display-size");
+function setLargeText(enabled) {
+  if (enabled) board.dataset.reading="large";
+  else delete board.dataset.reading;
+  readingSize.setAttribute("aria-pressed",String(enabled));
+}
+readingSize.addEventListener("click",()=>{
+  if (board.hidden || !connected) return;
+  setLargeText(board.dataset.reading!=="large");
+  // Recompute the ticker for its new font measurements.
+  renderAnnouncement(true);
+});
+const layoutButton=byId("display-layout"), effectsButton=byId("display-effects");
+const reducedMotion=matchMedia("(prefers-reduced-motion: reduce)");
+const finePointer=matchMedia("(pointer: fine)");
+const trail=new Set();
+let lastTrail=0, lastAppearance=null;
+function clearTrail(){
+  for(const dot of trail){dot.getAnimations().forEach(a=>a.cancel());dot.remove();}
+  trail.clear();
+}
+function setFocusLayout(enabled){
+  if(enabled)board.dataset.layout="timetable";else delete board.dataset.layout;
+  layoutButton.setAttribute("aria-pressed",String(enabled));
+}
+function setEffects(enabled){
+  const active=enabled&&!reducedMotion.matches;
+  if(active)board.dataset.effects="on";else {delete board.dataset.effects;clearTrail();}
+  effectsButton.setAttribute("aria-pressed",String(active));
+  effectsButton.disabled=reducedMotion.matches;
+  effectsButton.title=reducedMotion.matches?"Disabled by your reduced-motion preference":"Optional classroom decoration";
+}
+setEffects(false);
+// Apply school defaults on a fresh verified session or when the actual saved
+// preference changes. Ordinary polling must not undo a local override.
+function applyAppearance(feed){
+  const next={theme:feed.classroomTheme,layout:feed.classroomLayout,effects:feed.classroomEffects};
+  if(!lastAppearance||lastAppearance.theme!==next.theme)document.body.dataset.classroomTheme=next.theme;
+  if(!lastAppearance||lastAppearance.layout!==next.layout)setFocusLayout(next.layout==="timetable");
+  if(!lastAppearance||lastAppearance.effects!==next.effects)setEffects(next.effects);
+  lastAppearance=next;
+}
+reducedMotion.addEventListener("change",()=>setEffects(false));
+layoutButton.addEventListener("click",()=>{
+  if(board.hidden||!connected)return;
+  setFocusLayout(board.dataset.layout!=="timetable");
+  renderAnnouncement(true);
+});
+effectsButton.addEventListener("click",()=>{
+  if(board.hidden||!connected)return;
+  setEffects(board.dataset.effects!=="on");
+});
+board.addEventListener("pointermove",event=>{
+  if(board.hidden||!connected||board.dataset.effects!=="on"||reducedMotion.matches||
+    !finePointer.matches||event.pointerType!=="mouse"||document.hidden||actionDialog.open||
+    event.target.closest("button,a,input,select,textarea"))return;
+  const now=performance.now();
+  if(now-lastTrail<70)return;
+  lastTrail=now;
+  if(trail.size>=6)return;
+  const dot=document.createElement("span");
+  dot.className="tv-pointer-trail";dot.setAttribute("aria-hidden","true");
+  document.body.append(dot);trail.add(dot);
+  const at="translate3d("+event.clientX+"px,"+event.clientY+"px,0)";
+  const animation=dot.animate([{transform:at+" scale(1)",opacity:.55},{transform:at+" translateY(9px) scale(.25)",opacity:0}],{duration:420,easing:"ease-out"});
+  animation.finished.catch(()=>{}).finally(()=>{trail.delete(dot);dot.remove();});
+},{passive:true});
+document.addEventListener("visibilitychange",()=>{if(document.hidden){board.dataset.motionPaused="true";clearTrail();}else delete board.dataset.motionPaused;});
+window.addEventListener("blur",clearTrail);
 const attendanceKeys=["present","late","absent","excused","unmarked"];
 
 function rememberRelease(pendingRelease) {
@@ -74,7 +158,15 @@ function renderAction() {
   const title=byId("action-title"), text=byId("action-text"), next=byId("action-next");
   next.hidden=true;
   actionDialog.classList.toggle("picker",actionMode==="recitation");
-  if (actionMode==="recitation") {
+  actionDialog.classList.toggle("school-events",actionMode==="schoolEvents");
+  if (actionMode==="schoolEvents") {
+    title.textContent="School events & announcements";
+    const time=schoolTimeAnchor ? schoolTimeAnchor.server+Math.max(0,performance.now()-schoolTimeAnchor.monotonic) : null;
+    const items=time===null?[]:schoolNotices.filter(row=>row.visibleUntil>time);
+    text.textContent=schoolNoticeState!=="ready"?"School notices unavailable.":items.length?items.map(item=>[
+      item.title,item.event?formatSchoolEvent(item.event):"",item.body
+    ].filter(Boolean).join("\n")).join("\n\n"):"No approved school notices.";
+  } else if (actionMode==="recitation") {
     title.textContent="Class recitation picker";
     text.textContent=attendance.total && picked ? "Number "+picked+"\nUse your classroom’s assigned numbering." :
       "A recorded attendance total is needed to draw a classroom number.";
@@ -89,6 +181,7 @@ function openAction(mode) {
   if (board.hidden || !connected) return;
   actionMode=mode;
   if (mode==="recitation") pickNumber();
+  clearTrail();
   if (!actionDialog.open) actionDialog.showModal();
   renderAction();
 }
@@ -102,7 +195,7 @@ actionDialog.addEventListener("close",()=>{
   revealDock();
 });
 byId("action-next").addEventListener("click",()=>{if(actionMode==="recitation"&&!board.hidden){pickNumber();renderAction();}});
-for (const [id,mode] of [["recitation","recitation"],["opening-prayer","opening"],["closing-prayer","closing"],["before-meals","beforeMeals"],["after-meals","afterMeals"]]) {
+for (const [id,mode] of [["school-events-action","schoolEvents"],["recitation","recitation"],["opening-prayer","opening"],["closing-prayer","closing"],["before-meals","beforeMeals"],["after-meals","afterMeals"]]) {
   byId(id).addEventListener("click",()=>openAction(mode));
 }
 
@@ -111,8 +204,7 @@ function clearBoard(preserveRotation = false) {
   expiresAt = null;
   timeZone = "";
   schoolTimeAnchor = null;
-  scheduleRows = [];
-  verifiedSchedule = false;
+  timetable = {state:"unavailable",rows:[]};
   announcements=[];
   if(!preserveRotation){
     tickerAnimation?.cancel();tickerAnimation=null;announcementSignature="";
@@ -125,7 +217,7 @@ function clearBoard(preserveRotation = false) {
   }
   byId("schedule-countdown").textContent = "";
   if (!preserveRotation) {
-    clearAction(); attendance={state:"unavailable"}; prayers={}; renderAttendance();
+    clearAction(); setLargeText(false); setFocusLayout(false); setEffects(false); lastAppearance=null; delete document.body.dataset.classroomTheme; attendance={state:"unavailable"}; prayers={}; renderAttendance();
   }
   board.hidden = true;
   lobbyBoard.hidden=true;
@@ -160,6 +252,9 @@ function reset(message) {
   clearTimeout(refreshTimer);
   clearBoard();
   connected = false;
+  lastVerified = retryAt = null;
+  consecutiveFailures = 0;
+  renderConnectionDetail();
   byId("pin").value = "";
   start.disabled = false;
   disconnect.hidden = true;
@@ -247,9 +342,9 @@ function show(feed) {
   if (attendance.total!==feed.attendance.total) {picked=null;pickedNumbers.clear();}
   attendance=feed.attendance; prayers=feed.prayers;
   renderAttendance();
-  scheduleRows = feed.schedule;
-  verifiedSchedule = feed.scheduleState === "ready";
-  for (const row of scheduleRows) {
+  applyAppearance(feed);
+  timetable = classroomTimetable(feed);
+  for (const row of timetable.rows) {
     listRow(schedule,row.startTime + "–" + row.endTime,row.subject,"");
   }
   for (const item of feed.items) listRow(item.kind==="reminder"?reminders:items, ({announcement: "Announcement", reminder: "Reminder", event: "Event"})[item.kind],
@@ -258,8 +353,8 @@ function show(feed) {
   schoolNotices=feed.schoolNotices||[];
   schoolNoticeState=feed.schoolNoticeState||"unavailable";
   schoolNoticeIndex=-1;
-  byId("schedule-empty").textContent = feed.schedule.length ? "" :
-    feed.scheduleState === "ready" ? "No official classes listed for today." : "Today’s timetable could not be verified.";
+  byId("schedule-empty").textContent = timetable.rows.length ? "" :
+    timetable.state === "closed" ? "No instruction today." : timetable.state === "ready" ? "No official classes listed for today." : "Today’s timetable could not be verified.";
   byId("reminders-empty").textContent=reminders.children.length?"":feed.itemState==="ready"?"No approved class reminders.":"Reminders are temporarily unavailable.";
   byId("items-empty").textContent = items.children.length ? "" :
     feed.itemState === "ready" ? "No approved notices right now." : "Notices are temporarily unavailable.";
@@ -310,6 +405,8 @@ async function api(action, data, controller) {
 async function refresh() {
   if (!connected || pending || document.hidden || navigator.onLine === false) return;
   clearTimeout(refreshTimer);
+  retryAt = null;
+  renderConnectionDetail();
   const version = requestVersion;
   const beganAt = performance.now();
   const controller = new AbortController();
@@ -322,19 +419,27 @@ async function refresh() {
     const feed = receivedFeed(result, performance.now() - beganAt);
     if (!feed) {
       clearBoard();
+      delay = feedFailureDelay();
       status.textContent = "Waiting for a verified display feed.";
       return;
     }
+    lastVerified = performance.now();
+    consecutiveFailures = 0;
     show(feed);
     delay = Math.min(15_000, Math.max(7000, Math.floor(feed.ttlMs / 2)));
   } catch {
     if (version !== requestVersion) return;
     expireIfNeeded();
+    delay = feedFailureDelay();
     status.textContent = !hasVisibleFeed() ? "Reconnecting. Display content is hidden." : "Reconnecting. Last verified feed shown temporarily.";
   } finally {
     if (version === requestVersion) {
       pending = null;
-      if (!document.hidden) refreshTimer = setTimeout(refresh, delay);
+      if (!document.hidden && navigator.onLine !== false) {
+        if (consecutiveFailures) retryAt = performance.now()+delay;
+        refreshTimer = setTimeout(refresh, delay);
+      }
+      renderConnectionDetail();
     }
   }
 }
@@ -433,7 +538,7 @@ document.addEventListener("fullscreenchange", () => {
 });
 document.addEventListener("visibilitychange", () => {
   expireIfNeeded();
-  if (document.hidden) clearTimeout(refreshTimer);
+  if (document.hidden) { clearTimeout(refreshTimer); retryAt = null; renderConnectionDetail(); }
   else void refresh();
 });
 window.addEventListener("offline", () => {
@@ -443,7 +548,10 @@ window.addEventListener("offline", () => {
   pending?.abort();
   pending = null;
   clearTimeout(refreshTimer);
+  retryAt = null;
+  consecutiveFailures = 0;
   clearBoard();
+  renderConnectionDetail();
   status.textContent = "Offline. Display content is hidden.";
 });
 window.addEventListener("online", () => {
@@ -484,6 +592,10 @@ byId("announcement-pause").addEventListener("click",()=>{
   renderAnnouncement(!tickerAnimation);
 });
 window.addEventListener("resize",()=>{if(!board.hidden)renderAnnouncement(true);});
+function formatSchoolEvent(event){
+  const format=value=>new Intl.DateTimeFormat("en-PH",{timeZone,month:"short",day:"numeric",hour:"numeric",minute:"2-digit"}).format(value);
+  return format(event.startsAt)+" – "+format(event.endsAt);
+}
 function renderSchoolFeature(time){
   const items=schoolNotices.filter(row=>row.visibleUntil>time);
   const index=items.length?Math.floor(time/15000)%items.length:-1;
@@ -491,8 +603,7 @@ function renderSchoolFeature(time){
   schoolNoticeIndex=index;
   const item=items[index];
   byId("school-feature-text").textContent=item?item.title+" — "+item.body:schoolNoticeState==="ready"?"No approved school notices.":"School notices unavailable.";
-  const format=value=>new Intl.DateTimeFormat("en-PH",{timeZone,month:"short",day:"numeric",hour:"numeric",minute:"2-digit"}).format(value);
-  byId("school-feature-dates").textContent=item?.event?format(item.event.startsAt)+" – "+format(item.event.endsAt):"";
+  byId("school-feature-dates").textContent=item?.event?formatSchoolEvent(item.event):"";
 }
 async function checkForUpdate() {
   if (!ready || updateCheck || navigator.onLine === false || reloading) return;
@@ -520,10 +631,9 @@ function maybeApplyUpdate(manual = false) {
   expireIfNeeded();
   const schoolTime = schoolTimeAnchor ?
     schoolTimeAnchor.server + Math.max(0,performance.now() - schoolTimeAnchor.monotonic) : null;
-  const countdown = schoolTime === null ? null : scheduleCountdown(scheduleRows,schoolTime,timeZone);
-  const verifiedGap = !board.hidden && verifiedSchedule && schoolTime !== null &&
-    !scheduleMarkers(scheduleRows,schoolTime,timeZone).includes("Now") &&
-    (!countdown || (countdown.kind === "starts" && countdown.remainingSeconds >= 120));
+  const schedule = schoolTime === null ? null : classroomScheduleStatus(timetable,schoolTime,timeZone);
+  const verifiedGap = !board.hidden && schedule && ["before","gap","finished","empty","closed"].includes(schedule.kind) &&
+    (!schedule.countdown || (schedule.countdown.kind === "starts" && schedule.countdown.remainingSeconds >= 120));
   const guard = currentReloadGuard();
   const busy = !!pending || releasePending || actionDialog.open;
   const idle = !connected && !form.hidden && !byId("pin").value;
@@ -548,6 +658,7 @@ byId("tv-update-later").addEventListener("click", () => {
 });
 function clock() {
   expireIfNeeded();
+  renderConnectionDetail();
   renderAnnouncement();
   maybeApplyUpdate();
   const time = schoolTimeAnchor ?
@@ -555,9 +666,10 @@ function clock() {
   if(schoolTimeAnchor&&!lobbyBoard.hidden)renderLobbyPage(time);
   if (schoolTimeAnchor && !board.hidden) {
     renderSchoolFeature(time);
-    const markers = scheduleMarkers(scheduleRows,time,timeZone);
-    const active=scheduleRows.filter((_,i)=>markers[i]==="Now"), next=scheduleRows.filter((_,i)=>markers[i]==="Next");
-    byId("current-event").textContent=!verifiedSchedule?"Timetable unavailable":active.length===1?"Now · "+active[0].subject:active.length>1?"Overlapping scheduled classes":next.length?"Next · "+next.map(row=>row.subject).join(" / "):scheduleRows.length?"Scheduled classes finished":"No official classes today";
+    const schedule = classroomScheduleStatus(timetable,time,timeZone);
+    const {markers,current,next,countdown}=schedule;
+    const nextLabel = next.map(row=>row.subject).join(" / ");
+    byId("current-event").textContent = ({closed:"No instruction today",unavailable:"Timetable unavailable",empty:"No official classes today",finished:"Scheduled classes finished",overlap:"Overlapping scheduled classes",instruction:current.length?"Now · "+current[0].subject:"",before:"Before classes · Next: "+nextLabel,gap:"Between classes · Next: "+nextLabel})[schedule.kind];
     for (const [index,row] of [...byId("schedule").children].entries()) {
       const marker = markers[index];
       let badge = row.querySelector(".schedule-marker");
@@ -570,7 +682,6 @@ function clock() {
       if (badge.textContent !== marker) badge.textContent = marker;
       row.dataset.schedule = marker.toLowerCase();
     }
-    const countdown = scheduleCountdown(scheduleRows,time,timeZone);
     const seconds = countdown?.remainingSeconds ?? 0;
     const duration = Math.floor(seconds/60) + ":" + String(seconds%60).padStart(2,"0");
     byId("schedule-countdown").textContent = countdown ?
@@ -588,19 +699,51 @@ function resume() {
   disconnect.hidden = false;
   void refresh();
 }
-window.addEventListener("pageshow", event => {
-  if (event.persisted && ready) resume();
-});
-
-if (await verifyDisplayOrigin({location, fetch})) {
-  ready = true;
-  fullscreen.hidden = !document.fullscreenEnabled;
-  resume();
-  clock();
-  setInterval(clock, 1000);
-  void configureDisplayPwa({location, navigator, document, fetch});
-  void checkForUpdate();
-  setInterval(checkForUpdate, 30 * 60 * 1000);
-} else {
-  reset("Open Adminerva TV on the school’s dedicated secure display site.");
+let startupTimer = 0, startupPending = false, startupRejected = false;
+async function startDisplay() {
+  if (ready || startupPending || startupRejected) return;
+  clearTimeout(startupTimer);
+  if (navigator.onLine === false) {
+    status.textContent = "Offline. Waiting to verify the secure display site.";
+    return;
+  }
+  if (document.hidden) return;
+  startupPending = true;
+  status.textContent = "Verifying the secure display site…";
+  try {
+    const proof = await checkDisplayOrigin({location, fetch});
+    if (proof === "rejected") {
+      startupRejected = true;
+      reset("Open Adminerva TV on the school’s dedicated secure display site.");
+      return;
+    }
+    if (proof !== "verified" || navigator.onLine === false) {
+      status.textContent = "Display site unavailable. Retrying secure connection…";
+      if (!document.hidden && navigator.onLine !== false)
+        startupTimer = setTimeout(startDisplay, 10000);
+      return;
+    }
+    ready = true;
+    fullscreen.hidden = !document.fullscreenEnabled;
+    resume();
+    clock();
+    setInterval(clock, 1000);
+    void configureDisplayPwa({location, navigator, document, fetch});
+    void checkForUpdate();
+    setInterval(checkForUpdate, 30 * 60 * 1000);
+  } finally {
+    startupPending = false;
+  }
 }
+window.addEventListener("pageshow", event => {
+  if (!event.persisted) return;
+  if (ready) resume();
+  else void startDisplay();
+});
+window.addEventListener("online", () => { if (!ready) void startDisplay(); });
+document.addEventListener("visibilitychange", () => {
+  if (!ready && !document.hidden) void startDisplay();
+  else if (!ready) clearTimeout(startupTimer);
+});
+window.addEventListener("pagehide", () => clearTimeout(startupTimer));
+void startDisplay();

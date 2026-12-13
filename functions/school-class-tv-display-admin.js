@@ -7,6 +7,16 @@ const {preparePin} = require("./school-class-tv-pairing.js");
 const {allocateCode,recoverCode,codeRef,codeIndexRecord,retiredCodeIndexRecord,FORMATS}=require("./school-class-tv-access-code.js");
 
 const deny = (code, message) => { throw new TenantAccessError(code, message); };
+const CLASSROOM_THEMES = new Set(["midnight","ocean","forest","burgundy"]);
+const classroomTheme = value => CLASSROOM_THEMES.has(value) ? value : "midnight";
+const CLASSROOM_LAYOUTS=new Set(["standard","timetable"]);
+function classroomAppearance(config) {
+  return {
+    ...(config?.classroomTheme!==undefined?{classroomTheme:classroomTheme(config.classroomTheme)}:{}),
+    ...(config?.classroomLayout!==undefined?{classroomLayout:CLASSROOM_LAYOUTS.has(config.classroomLayout)?config.classroomLayout:"standard"}:{}),
+    ...(config?.classroomEffects!==undefined?{classroomEffects:config.classroomEffects===true}:{})
+  };
+}
 
 function displayConfigRef(db, scope, scopeId) {
   return db.doc("schools/" + scope.schoolId + "/class_tv_display_configs/" + scopeId);
@@ -15,6 +25,7 @@ function displayConfigRef(db, scope, scopeId) {
 function displayConfigSummary(config, context, uid) {
   return {
     enabled: config?.enabled === true,
+    ...classroomAppearance(config),
     revision: config?.revision ?? 0,
     canRotate: context.permissions.adviser,
     ...(config?.accessCodeKey ? {hasAccessCode:true} : {}),
@@ -39,10 +50,19 @@ async function manageDisplayDevices({db, tx, scope, scopeId, uid, input, now, co
   const pool = (await tx.get(poolRef)).data();
   const leases = activeLeases(pool, scope, scopeId, config.pinEpoch, now);
   if (!leases) deny("failed-precondition", "The TV device list requires review.");
-  if (!revoke) return {
-    revision: config.revision, canRevoke: currentAdviser,
-    devices: leases.map(({deviceId, expiresAtMs}) => ({deviceId, expiresAtMs}))
-  };
+  if (!revoke) {
+    const devices = await Promise.all(leases.map(async ({deviceId,expiresAtMs}) => {
+      const row = (await tx.get(deviceRef(db,scope,deviceId))).data();
+      if (!isClassroomChannel(row) || !sameScope(row,scope) || row.scopeId!==scopeId ||
+          row.deviceId!==deviceId || row.pinEpoch!==config.pinEpoch || row.state!=="active" ||
+          row.expiresAtMs!==expiresAtMs || !Number.isSafeInteger(row.createdAtMs) ||
+          row.createdAtMs<0 || row.createdAtMs>now) deny("failed-precondition","The TV device list requires review.");
+      const seen=row.lastVerifiedFeedAtMs;
+      return {deviceId,expiresAtMs,pairedAtMs:row.createdAtMs,
+        lastVerifiedFeedAtMs:Number.isSafeInteger(seen)&&seen>=row.createdAtMs&&seen<=now?seen:null};
+    }));
+    return {revision:config.revision,canRevoke:currentAdviser,devices};
+  }
 
   if (!validDeviceId(input.deviceId) || input.expectedRevision !== config.revision ||
       !leases.some(row => row.deviceId === input.deviceId)) {
@@ -71,7 +91,8 @@ async function manageDisplayConfig({db, tx, scope, scopeId, uid, input, now, con
   const codeAction = input.action === "display_access_code" || input.action === "display_rotate_code";
   const rotate = input.action === "display_rotate_pin" || input.action === "display_rotate_code";
   const disable = input.action === "display_disable";
-  if (!(adviser || schoolAdmin) || ((rotate || codeAction) && !adviser)) {
+  const themeAction = input.action === "display_classroom_theme";
+  if (!(adviser || schoolAdmin) || ((rotate || codeAction || themeAction) && !adviser)) {
     deny("permission-denied", "This Class TV display action is not available to your role.");
   }
   const ref = displayConfigRef(db, scope, scopeId);
@@ -85,6 +106,31 @@ async function manageDisplayConfig({db, tx, scope, scopeId, uid, input, now, con
   }
   if (input.action === "display_device_list" || input.action === "display_device_revoke") {
     return manageDisplayDevices({db, tx, scope, scopeId, uid, input, now, context, config: existing});
+  }
+  if (themeAction) {
+    if (!CLASSROOM_THEMES.has(input.theme) ||
+        (input.layout!==undefined&&!CLASSROOM_LAYOUTS.has(input.layout)) ||
+        (input.effects!==undefined&&typeof input.effects!=="boolean"))
+      deny("invalid-argument","Choose supported classroom appearance settings.");
+    if (!existing?.enabled || existing.adviserUid!==uid || existing.adviserRevision!==context.adviserRevision)
+      deny("permission-denied","Only the configuring adviser can change classroom appearance.");
+    if(input.expectedRevision!==existing.revision||existing.revision===Number.MAX_SAFE_INTEGER)
+      deny("failed-precondition","Display settings changed. Reload before saving.");
+    const previous=classroomAppearance(existing);
+    const appearance={...previous,classroomTheme:input.theme,
+      ...(input.layout!==undefined?{classroomLayout:input.layout}:{}),
+      ...(input.effects!==undefined?{classroomEffects:input.effects}:{})};
+    if((previous.classroomTheme??"midnight")===appearance.classroomTheme &&
+        (previous.classroomLayout??"standard")===(appearance.classroomLayout??"standard") &&
+        (previous.classroomEffects??false)===(appearance.classroomEffects??false))
+      return displayConfigSummary(existing,context,uid);
+    const next={...existing,...appearance,revision:existing.revision+1,updatedAtMs:now};
+    tx.set(ref,next);
+    tx.create(db.collection("schools/"+scope.schoolId+"/class_tv_audit").doc(),{
+      ...scope,action:"display_classroom_theme_changed",actorUid:uid,previousRevision:existing.revision,
+      revision:next.revision,theme:next.classroomTheme,layout:next.classroomLayout??"standard",effects:next.classroomEffects===true,createdAtMs:now
+    });
+    return displayConfigSummary(next,context,uid);
   }
   if (input.action === "display_access_code") {
     if (!existing?.enabled || existing.adviserUid !== uid || existing.adviserRevision !== context.adviserRevision)
@@ -134,6 +180,7 @@ async function manageDisplayConfig({db, tx, scope, scopeId, uid, input, now, con
       revision: revision + 1, updatedAtMs: now
     };
   }
+  Object.assign(next,classroomAppearance(existing));
   // A stale or corrupted pointer must never retire another channel's code.
   let oldRef,retired;
   if(existing?.accessCodeKey){
@@ -160,4 +207,4 @@ async function manageDisplayConfig({db, tx, scope, scopeId, uid, input, now, con
   return {...displayConfigSummary(next, context, uid), ...(allocated ? {code:allocated.code} : rotate ? {pin} : {})};
 }
 
-module.exports = {displayConfigRef, manageDisplayConfig};
+module.exports = {displayConfigRef, manageDisplayConfig, classroomAppearance};
