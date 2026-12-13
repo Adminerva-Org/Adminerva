@@ -18,7 +18,7 @@ function normalizePolicy(raw){
  if(source.length<8||source.length>300||!["zero_unexcused","perfect_attendance"].includes(raw?.zeroCountRule))deny("invalid-argument","Specify the approved source reference and zero-count interpretation.");
  const rubric=normalizeNumericConductRubric(raw.rubric);
  if(rubric.criteria.some(c=>c.kind==="verified_count"&&c.bands[0].points!==c.maximumPoints))deny("invalid-argument","The verified zero-count band must match its maximum score.");
- if(new Set(rubric.criteria.map(c=>c.label.toLowerCase())).size!==rubric.criteria.length||rubric.criteria.some(c=>c.label.length>80)||rubric.criteria.length>12||rubric.letterBands.length>8)deny("invalid-argument","Use distinct labels, at most twelve criteria and at most eight letter bands for the shared conduct workspace.");
+ if(new Set(rubric.criteria.map(c=>c.label.toLowerCase())).size!==rubric.criteria.length||rubric.criteria.some(c=>c.label.length>80)||rubric.criteria.length>12||rubric.letterBands.length<2||rubric.letterBands.length>8||new Set(rubric.letterBands.map(b=>b.code.trim().toLowerCase())).size!==rubric.letterBands.length||rubric.letterBands.some(b=>b.code!==b.code.trim()))deny("invalid-argument","Use distinct labels, at most twelve criteria and at most eight letter bands for the shared conduct workspace.");
  return {source,zeroCountRule:raw.zeroCountRule,rubric};
 }
 function validRevision(row,scope,revision){
