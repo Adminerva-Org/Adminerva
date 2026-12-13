@@ -179,6 +179,7 @@ export function receivedFeed(reply, elapsedMs) {
     classroomTheme:["midnight","ocean","forest","burgundy"].includes(reply.classroomTheme)?reply.classroomTheme:"midnight",
     classroomLayout:reply.classroomLayout==="timetable"?"timetable":"standard",
     classroomEffects:reply.classroomEffects===true,
+    classroomReadingSize:reply.classroomReadingSize==="large"?"large":"standard",
     scheduleState: reply.scheduleState, itemState: reply.itemState,
     attendance: attendanceProjection(reply.attendance), prayers:prayerProjection(reply.prayers),
     ...classroomSchoolNotices(reply),

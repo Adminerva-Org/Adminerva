@@ -80,10 +80,11 @@ setEffects(false);
 // Apply school defaults on a fresh verified session or when the actual saved
 // preference changes. Ordinary polling must not undo a local override.
 function applyAppearance(feed){
-  const next={theme:feed.classroomTheme,layout:feed.classroomLayout,effects:feed.classroomEffects};
+  const next={theme:feed.classroomTheme,layout:feed.classroomLayout,effects:feed.classroomEffects,readingSize:feed.classroomReadingSize};
   if(!lastAppearance||lastAppearance.theme!==next.theme)document.body.dataset.classroomTheme=next.theme;
   if(!lastAppearance||lastAppearance.layout!==next.layout)setFocusLayout(next.layout==="timetable");
   if(!lastAppearance||lastAppearance.effects!==next.effects)setEffects(next.effects);
+  if(!lastAppearance||lastAppearance.readingSize!==next.readingSize)setLargeText(next.readingSize==="large");
   lastAppearance=next;
 }
 reducedMotion.addEventListener("change",()=>setEffects(false));

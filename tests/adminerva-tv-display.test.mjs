@@ -614,6 +614,9 @@ test("classroom theme is an allowlisted display preset",()=>{
  assert.equal(receivedFeed(base,0).classroomTheme,"midnight");
  assert.equal(receivedFeed(base,0).classroomLayout,"standard");
  assert.equal(receivedFeed(base,0).classroomEffects,false);
+ assert.equal(receivedFeed(base,0).classroomReadingSize,"standard");
+ assert.equal(receivedFeed({...base,classroomReadingSize:"large"},0).classroomReadingSize,"large");
+ assert.equal(receivedFeed({...base,classroomReadingSize:"arbitrary"},0).classroomReadingSize,"standard");
  assert.equal(receivedFeed({...base,classroomLayout:"timetable",classroomEffects:true},0).classroomLayout,"timetable");
  assert.equal(receivedFeed({...base,classroomLayout:"timetable",classroomEffects:true},0).classroomEffects,true);
  assert.equal(receivedFeed({...base,classroomLayout:"arbitrary",classroomEffects:"true"},0).classroomLayout,"standard");
