@@ -98,11 +98,13 @@ export function createGradeApprovalPanel(host,{allowPolicy=false}={}){
       detail.replaceChildren(node("h3",result.studentName+" · Grade correction","font-extrabold break-words"),
         node("p","Official grade "+data.originalFinalGrade+" → proposed "+data.proposedFinalGrade+" (not applied)","font-bold"),
         node("p",data.reasonCategory.replaceAll("_"," ")+": "+data.reason,"text-sm break-words"),
-        node("p","Supporting evidence: "+data.evidence.label+" · "+data.evidence.score+"/"+data.evidence.maxPoints+" · Source revision "+data.evidence.sourceRevision,"text-sm break-words"),
+        node("p","Supporting evidence: "+data.evidence.label+(data.evidence.kind==="official_grade"?" · Official grade "+data.evidence.finalGrade:" · "+data.evidence.score+"/"+data.evidence.maxPoints)+" · Source revision "+data.evidence.sourceRevision,"text-sm break-words"),
         node("p",data.evidenceNote,"text-sm break-words"));
       if(data.applicationProposal)detail.append(node("p","Corrected manual score: "+data.applicationProposal.proposedManualScore+" / "+data.evidence.maxPoints+" · Recomputed final grade: "+data.proposedFinalGrade,"text-sm font-bold"));
       if(result.stale)detail.append(node("p","Source evidence changed. Application or approval is blocked.","text-sm font-bold"));
       if(data.currentStage==="application"&&!result.applicationEnabled){detail.append(node("p","Application is disabled or this proposal requires further source reconciliation. Official grades remain unchanged.","text-sm"));return;}
+      const blockedApproval=result.stale||(data.currentStage==="registrar"&&!result.applicationSupported);
+      if(data.currentStage==="registrar"&&!result.applicationSupported)detail.append(node("p","No verified application method is available for this request. Return for reconciliation or reject; the original grade remains unchanged.","text-sm font-bold"));
       const reason=field(detail,"Review rationale (required for return/rejection)",node("textarea"));reason.maxLength=500;
       const confirm=field(detail,"I reviewed this exact correction and evidence.",node("input"));confirm.type="checkbox";confirm.className="w-auto";
       const actions=node("div","","flex flex-wrap gap-2 mt-3");
@@ -116,11 +118,11 @@ export function createGradeApprovalPanel(host,{allowPolicy=false}={}){
             if(!current(c,g)||turn!==reviewRun)return;
             detail.hidden=true;detail.replaceChildren();queue.replaceChildren();cursor=null;more.hidden=true;
             status.textContent=response.case.state==="applied"?"Correction applied to a new official revision. Student release and academic record reconciliation remain pending.":response.case.state==="approved_pending_application"?"All stages approved; pending formal application. Official grade unchanged.":"Decision recorded: "+response.case.state.replaceAll("_"," ")+". Refresh correction queue.";
-          }catch(e){if(current(c,g)&&turn===reviewRun){status.textContent=e?.message||"Decision unavailable.";buttons.forEach(x=>x.disabled=false);if(result.stale)actions.firstElementChild.disabled=true;}}
+          }catch(e){if(current(c,g)&&turn===reviewRun){status.textContent=e?.message||"Decision unavailable.";buttons.forEach(x=>x.disabled=false);if(blockedApproval)actions.firstElementChild.disabled=true;}}
           finally{if(current(c,g))busy=false;}
-        });control.disabled=decision==="approve"&&result.stale;actions.append(control);
+        });control.disabled=decision==="approve"&&blockedApproval;actions.append(control);
       }
-      detail.append(actions);status.textContent="Review the request, supporting score and proposed outcome. Approval does not alter official grades.";
+      detail.append(actions);status.textContent="Review the request, supporting evidence and proposed outcome. Approval does not alter official grades.";
     }catch(e){if(current(c,g)&&turn===reviewRun)detail.replaceChildren(node("p",e?.message||"Correction review unavailable.","text-sm break-words"));}
     finally{if(current(c,g))busy=false;}
   }
