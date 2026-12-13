@@ -6,7 +6,10 @@ const CATALOG=Object.freeze([
  ["deletes","Firestore document deletes","firestore.googleapis.com/document/delete_ops_count","firestore.googleapis.com/Database","count"],
  ["requests","Cloud Run requests","run.googleapis.com/request_count","cloud_run_revision","count"],
  ["received","Cloud Run received bytes","run.googleapis.com/container/network/received_bytes_count","cloud_run_revision","bytes"],
- ["sent","Cloud Run sent bytes","run.googleapis.com/container/network/sent_bytes_count","cloud_run_revision","bytes"]
+ ["sent","Cloud Run sent bytes","run.googleapis.com/container/network/sent_bytes_count","cloud_run_revision","bytes"],
+ ["cpu","Cloud Run CPU utilization","run.googleapis.com/container/cpu/utilizations","cloud_run_revision","percent","peak_p95"],
+ ["memory","Cloud Run memory utilization","run.googleapis.com/container/memory/utilizations","cloud_run_revision","percent","peak_p95"],
+ ["storage","Cloud Storage object size","storage.googleapis.com/storage/v2/total_bytes","gcs_bucket","bytes","latest_mean"]
 ]);
 function createCloudMetricsReader({enabled=false,projectId="",getToken,fetcher=fetch,now=Date.now}={}){
  const cache=new Map(),ttl=300000;
@@ -23,11 +26,11 @@ function createCloudMetricsReader({enabled=false,projectId="",getToken,fetcher=f
     // Exclude the newest five minutes to accommodate documented ingestion latency.
     const end=Math.floor((at-300000)/1000/bucketSeconds)*bucketSeconds*1000;
     const start=end-windowHours*3600000;
-    const metrics=await Promise.all(CATALOG.map(async ([id,label,metric,resource,unit])=>{
-     const base={id,label,unit,points:[],total:null};
+    const metrics=await Promise.all(CATALOG.map(async ([id,label,metric,resource,unit,statistic="sum"])=>{
+     const base={id,label,unit,statistic,points:[],total:null,summaryValue:null,summaryAt:null};
      try{
       const url=new URL("https://monitoring.googleapis.com/v3/projects/"+projectId+"/timeSeries");
-      const params={filter:'metric.type = "'+metric+'" AND resource.type = "'+resource+'" AND resource.labels.project_id = "'+projectId+'"',"interval.startTime":new Date(start).toISOString(),"interval.endTime":new Date(end).toISOString(),"aggregation.alignmentPeriod":bucketSeconds+"s","aggregation.perSeriesAligner":"ALIGN_SUM","aggregation.crossSeriesReducer":"REDUCE_SUM",view:"FULL",pageSize:"1000"};
+      const params={filter:'metric.type = "'+metric+'" AND resource.type = "'+resource+'" AND resource.labels.project_id = "'+projectId+'"',"interval.startTime":new Date(start).toISOString(),"interval.endTime":new Date(end).toISOString(),"aggregation.alignmentPeriod":bucketSeconds+"s","aggregation.perSeriesAligner":statistic==="peak_p95"?"ALIGN_PERCENTILE_95":statistic==="latest_mean"?"ALIGN_MEAN":"ALIGN_SUM","aggregation.crossSeriesReducer":statistic==="peak_p95"?"REDUCE_MAX":"REDUCE_SUM",view:"FULL",pageSize:"1000"};
       for(const [k,v] of Object.entries(params))url.searchParams.set(k,v);
       const response=await fetcher(url.toString(),{headers:{Authorization:"Bearer "+token,accept:"application/json"},signal:AbortSignal.timeout(6000)});
       if(!response.ok)return {...base,state:response.status===403?"permission_denied":"unavailable"};
@@ -37,11 +40,13 @@ function createCloudMetricsReader({enabled=false,projectId="",getToken,fetcher=f
       for(const point of body.timeSeries?.[0]?.points||[]){
        const time=Date.parse(point.interval?.endTime),raw=point.value?.int64Value??point.value?.doubleValue;
        const value=raw===undefined||raw===null||raw===""?NaN:Number(raw);
-       if(time>start&&time<=end&&Number.isFinite(value)&&value>=0&&!seen.has(time))seen.set(time,value);
+       if(time>start&&time<=end&&Number.isFinite(value)&&value>=0&&!seen.has(time))seen.set(time,unit==="percent"?value*100:value);
       }
       const points=Array.from({length:windowHours*3600/bucketSeconds},(_,i)=>{const at=start+(i+1)*bucketSeconds*1000;return {at,value:seen.get(at)??null};});
       const observed=points.filter(p=>p.value!==null);
-      return {...base,state:!observed.length?"no_data":observed.length<points.length?"partial":"available",points,total:observed.length?observed.reduce((n,p)=>n+p.value,0):null};
+      const total=statistic==="sum"&&observed.length?observed.reduce((n,p)=>n+p.value,0):null;
+      const summary=statistic==="peak_p95"?observed.reduce((best,p)=>!best||p.value>best.value?p:best,null):observed.at(-1);
+      return {...base,state:!observed.length?"no_data":observed.length<points.length?"partial":"available",points,total,summaryValue:statistic==="sum"?total:summary?.value??null,summaryAt:summary?.at??null};
      }catch{return {...base,state:"unavailable"};}
     }));
     return {state:metrics.every(m=>m.state==="available")?"available":"partial",scope:"configured_project_only",windowStartAt:start,windowEndAt:end,bucketSeconds,generatedAt:at,metrics};
