@@ -159,6 +159,7 @@ async function deliberationOperation({db,ctx,prefix,input,officialRecordingMatch
         const immutable=(await tx.get(policyRef.collection("revisions").doc(String(current.revision)))).data();
         if(!validPolicy(immutable,policyScope)||immutable.revision!==current.revision||JSON.stringify(normalizePolicy(immutable))!==JSON.stringify(normalizePolicy(current)))deny("data-loss","Award policy revision requires reconciliation.");
         if(current.approverPersonId===input.leaderPersonId||!participantPersonIds.includes(current.approverPersonId)||!await approverAuthority({db,tx,prefix,schoolId:ctx.schoolId,programId,personId:current.approverPersonId}))deny("failed-precondition","Include the policy-designated independent award approver among session participants, distinct from the leader.");
+        if(current.awards.some(a=>a.minimumConductGrade!=null)&&!conductPolicy)deny("failed-precondition","The award policy requires an approved numeric conduct rubric.");
         if(!compatibleConduct(current.awards,criteria.conductValues,criteria.conductScale))deny("failed-precondition","The conduct scale must cover all award policy ratings.");
         awardPolicy={revision:current.revision,...normalizePolicy(current)};criteria.awards=awardPolicy.awards;
       }else{const current=(await tx.get(awardPolicyRef(db,prefix,programId,termId))).data();if(current)deny("failed-precondition","This program and period has a school award policy. Pin the current revision.");}
