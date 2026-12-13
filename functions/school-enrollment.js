@@ -794,7 +794,9 @@ function createSchoolEnrollmentService({db}){
           grade=grades[index],releasedRevision=finalization.exists&&finalization.data().schoolId===ctx.schoolId?
             Number(finalization.data().releasedRevision)||0:0,
           gradeData=grade.exists&&grade.data().schoolId===ctx.schoolId?grade.data():null,
-          ready=Number.isSafeInteger(releasedRevision)&&releasedRevision>0&&(!finalization.data().officialRecording||(finalization.data().revision===releasedRevision&&!finalization.data().academicRecordReview))&&gradeData&&gradeData.status==="finalized"&&
+          ready=Number.isSafeInteger(releasedRevision)&&releasedRevision>0&&
+            (!Object.prototype.hasOwnProperty.call(finalization.data(),"submissionFreeze")||Boolean(finalization.data().officialRecording))&&
+            (!Object.prototype.hasOwnProperty.call(finalization.data(),"officialRecording")||(finalization.data().officialRecording?.finalizationRevision===releasedRevision&&finalization.data().revision===releasedRevision&&!finalization.data().academicRecordReview))&&gradeData&&gradeData.status==="finalized"&&
             gradeData.personId===personId&&gradeData.offeringId===enrollment.data().offeringId&&
             Number(gradeData.finalizationRevision)===releasedRevision&&typeof gradeData.finalGrade==="number"&&Number.isFinite(gradeData.finalGrade)&&
             gradeData.yearId===source.yearId&&gradeData.termId===source.termId&&gradeData.sectionId===source.sectionId&&
@@ -2167,7 +2169,7 @@ function createSchoolEnrollmentService({db}){
         const sourceSlotRef=db.doc(root+"student_registration_slots/"+key(personId,source.yearId,source.termId)),
           sourceSlot=await tx.get(sourceSlotRef),now=FieldValue.serverTimestamp(),
           targetRegistrationId=review.target?.registrationId||null;
-        await Promise.all([...new Set((review.targetOfferings||[]).map(doc=>doc.id))].map(offeringId=>assertOfferingGradeWritable({db,tx,schoolId:ctx.schoolId,offeringId})));
+        await Promise.all([...new Set(review.targetOfferings.map(doc=>doc.id))].map(offeringId=>assertOfferingGradeWritable({db,tx,schoolId:ctx.schoolId,offeringId})));
         for(const enrollment of review.sourceEnrollments)
           tx.update(enrollment.ref,{status:"ended",endedByUid:ctx.uid,endedAt:now,
             endReason:reason,endReasonType:"progression",progressionType,
