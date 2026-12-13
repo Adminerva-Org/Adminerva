@@ -1,6 +1,294 @@
 {
   "releases": [
     {
+      "version": "3.5.0",
+      "status": "published",
+      "public": true,
+      "releasedAt": "2026-12-14",
+      "title": "Connected classrooms, smarter assessments and school operations",
+      "summary": "Adminerva expands beyond programming-focused classrooms with multiple-choice assessments, more compact student workspaces, classroom displays and stronger school operations. This update records released capabilities, including limited school and Android pilot foundations. Authenticated acceptance and wider rollout remain separate from deployment.",
+      "highlights": [
+        {
+          "title": "More flexible assessments",
+          "summary": "Author multiple-choice assessments with flexible question counts, shuffled questions and choices, formatted prompts, equations and bounded reference images. Automatic scoring remains private until teacher-controlled result release.",
+          "why": "Teachers can prepare more varied assessments while preserving consistent scoring and release control.",
+          "audience": [
+            "student",
+            "teacher",
+            "admin"
+          ]
+        },
+        {
+          "title": "Classrooms for more subjects",
+          "summary": "Subject-neutral classrooms, a compact subject switcher, clearer assignment status and grade summaries, and paginated discussion history support everyday academic work.",
+          "why": "Students can move between enrolled subjects and find schoolwork with less unnecessary navigation.",
+          "audience": [
+            "student",
+            "teacher",
+            "admin"
+          ]
+        },
+        {
+          "title": "Introducing Adminerva TV",
+          "summary": "The classroom web display supports access-code pairing, schedules, a scrolling announcement ticker and configurable appearance. Compatible released versions include connection recovery and authorized device oversight.",
+          "why": "Schools can present approved shared information without opening an individual learner workspace.",
+          "audience": [
+            "student",
+            "teacher",
+            "admin"
+          ]
+        },
+        {
+          "title": "Stronger attendance and Registrar foundations",
+          "summary": "Monthly and daily advisory attendance, restricted officer draft assistance, and verified registration and progression evidence review are available in the released foundations. Official records certification and school acceptance remain separate.",
+          "why": "Advisers and authorized school staff can review records with fewer disconnected steps.",
+          "audience": [
+            "teacher",
+            "admin"
+          ]
+        },
+        {
+          "title": "Clearer platform operations",
+          "summary": "Authorized platform administrators receive more compact dashboards, visual operational summaries, institution and resource analytics, scheduled-job monitoring and diagnostic drill-downs.",
+          "why": "Operational signals become easier to review without exposing them to ordinary school accounts.",
+          "audience": [
+            "admin"
+          ]
+        },
+        {
+          "title": "Signed Android pilot preview",
+          "summary": "A signed Android 0.2.2 pilot download is available for controlled device acceptance, separate from the website version. Native workspace authorization and wider rollout remain under validation.",
+          "why": "The pilot enables installation testing without implying general native-app availability.",
+          "audience": [
+            "all"
+          ]
+        }
+      ],
+      "changes": [
+        {
+          "type": "New",
+          "area": "Assessments",
+          "audience": [
+            "student",
+            "teacher",
+            "admin"
+          ],
+          "text": "Added school-scoped multiple-choice authoring, student answering, deterministic scoring and teacher-controlled result publication with preserved submission receipts."
+        },
+        {
+          "type": "Updated",
+          "area": "Assessments",
+          "audience": [
+            "student",
+            "teacher",
+            "admin"
+          ],
+          "text": "Removed the fixed question-count limit within documented content and scoring budgets; added wider authoring, stable question/choice shuffle, validation, equations and compact reference images."
+        },
+        {
+          "type": "Updated",
+          "area": "Classroom",
+          "audience": [
+            "student",
+            "teacher",
+            "admin"
+          ],
+          "text": "Expanded verified classroom access beyond programming subjects and improved exact assignment and classroom notification routing."
+        },
+        {
+          "type": "Updated",
+          "area": "Classroom",
+          "audience": [
+            "student",
+            "teacher",
+            "admin"
+          ],
+          "text": "Added scoped older-post and comment loading and controls for managing one's own eligible posts and comments."
+        },
+        {
+          "type": "Updated",
+          "area": "Student workspaces",
+          "audience": [
+            "student",
+            "admin"
+          ],
+          "text": "Compact My Grades summaries, assignment filters and action-first classroom navigation reduce scrolling; subject switching uses the verified offering list."
+        },
+        {
+          "type": "New",
+          "area": "Adminerva TV",
+          "audience": [
+            "student",
+            "teacher",
+            "admin"
+          ],
+          "text": "Released the classroom web display and adviser access-code setup with approved schedule and announcement projections; availability is subject to school configuration."
+        },
+        {
+          "type": "Updated",
+          "area": "Adminerva TV",
+          "audience": [
+            "student",
+            "teacher",
+            "admin"
+          ],
+          "text": "Improved landscape signage, scrolling announcements, reduced-motion controls, appearance presets, local recovery and authorized device oversight in compatible released display versions."
+        },
+        {
+          "type": "Updated",
+          "area": "Attendance",
+          "audience": [
+            "teacher",
+            "admin"
+          ],
+          "text": "Added daily and monthly advisory register foundations, period reporting and draft SF2 preparation. Official record certification and authenticated acceptance are separate."
+        },
+        {
+          "type": "New",
+          "area": "Attendance",
+          "audience": [
+            "student",
+            "teacher",
+            "admin"
+          ],
+          "text": "Restricted adviser-granted class officer draft assistance preserves adviser authority over official attendance."
+        },
+        {
+          "type": "Updated",
+          "area": "Registrar",
+          "audience": [
+            "admin"
+          ],
+          "text": "Expanded official registration, placement and learner progression evidence review and cross-period coverage; official document issuance remains separately governed."
+        },
+        {
+          "type": "New",
+          "area": "Communications",
+          "audience": [
+            "teacher",
+            "admin"
+          ],
+          "text": "Released school announcement and public-display publication foundations, with explicit audience and event targeting; wider channel rollout remains controlled."
+        },
+        {
+          "type": "Updated",
+          "area": "Platform administration",
+          "audience": [
+            "admin"
+          ],
+          "text": "Added compact visual dashboards, operational drill-downs and separated maintenance and cost-analysis entry points."
+        },
+        {
+          "type": "Updated",
+          "area": "Operations Center",
+          "audience": [
+            "admin"
+          ],
+          "text": "Expanded institution/resource utilization and scheduled-job summaries, connection readiness and scoped diagnostics; source coverage varies by available evidence."
+        },
+        {
+          "type": "Fixed",
+          "area": "Studio",
+          "audience": [
+            "student",
+            "teacher",
+            "admin"
+          ],
+          "text": "Improved recovery of eligible existing historical school-cloud coursework and protected closed practical-exam hand-in under its existing rules."
+        },
+        {
+          "type": "Fixed",
+          "area": "Account access",
+          "audience": [
+            "all"
+          ],
+          "text": "Improved email-verification recovery and linked student password management without creating a separate school identity."
+        },
+        {
+          "type": "New",
+          "area": "Android pilot",
+          "audience": [
+            "all"
+          ],
+          "text": "Published the signed Android pilot 0.2.2 download; authentication, device acceptance and wider rollout remain restricted and independently verified."
+        },
+        {
+          "type": "Updated",
+          "area": "Navigation",
+          "audience": [
+            "all"
+          ],
+          "text": "Consolidated responsive role-aware workspace entry points while distinguishing planned destinations from available tools."
+        }
+      ],
+      "development": [
+        {
+          "title": "Assessment expansion",
+          "summary": "Identification, True/False, Matching Type, additional submission policies and authoring refinements remain in development; they are not included as released capabilities.",
+          "audience": [
+            "student",
+            "teacher",
+            "admin"
+          ]
+        },
+        {
+          "title": "Academic governance and institutional policy",
+          "summary": "Grade submission and approval, final-grade corrections, conduct, deliberation, academic awards and institution-owned policy activation remain under review.",
+          "audience": [
+            "teacher",
+            "admin"
+          ]
+        },
+        {
+          "title": "Registrar, attendance and school acceptance",
+          "summary": "Official SF9/SF10 and other records issuance, certified reports, historical attendance classification, pilot data reconciliation and broader authenticated acceptance remain under validation.",
+          "audience": [
+            "teacher",
+            "admin"
+          ]
+        },
+        {
+          "title": "Adminerva TV expansion",
+          "summary": "Newer prayer-policy, attendance-privacy and device-release controls require compatible gateway and school acceptance; departmental, lobby and queue rollout remains controlled and is not announced as available.",
+          "audience": [
+            "student",
+            "teacher",
+            "admin"
+          ]
+        },
+        {
+          "title": "Native apps and Companion",
+          "summary": "Android sign-in recovery, permanent production app promotion, iOS, Windows, macOS, automatic updates and integrated exam integrity remain under development or restricted pilot validation.",
+          "audience": [
+            "all"
+          ]
+        },
+        {
+          "title": "Mobile and student navigation",
+          "summary": "Shared mobile Home/navigation, student academic agenda and further workspace refinements are not included as finished features.",
+          "audience": [
+            "student",
+            "teacher",
+            "admin"
+          ]
+        },
+        {
+          "title": "Platform governance and research",
+          "summary": "Additional governance tools, delegated operational controls, supervised AI Agency and evidence coverage remain under development; monitoring summaries are not proof of complete source coverage.",
+          "audience": [
+            "admin"
+          ]
+        },
+        {
+          "title": "Expanded School OS",
+          "summary": "Curriculum, finance, personnel, clinic, guidance, campus and other institutional services remain in development. School-specific policies are not global defaults.",
+          "audience": [
+            "all"
+          ]
+        }
+      ]
+    },
+    {
       "version": "3.4.0",
       "status": "published",
       "public": true,

@@ -78,7 +78,13 @@ function createClassTvHttpHandler({pair, feed, release, configuredOrigin, proxyS
         const result = await pair(input, source);
         return response.status(200).json(result);
       }
-      const result = await (operation === "release" ? release(input) : feed(input));
+      // These headers are admitted only after exact origin and private proxy
+      // authentication. Browser-provided shell metadata remains unverified.
+      const digest=value=>typeof value==="string"&&/^[a-f0-9]{64}$/.test(value)?value:null;
+      const gatewayRelease=digest(request.get("x-adminerva-tv-gateway-release"));
+      const observation=operation==="feed"&&!informationTarget(input)&&gatewayRelease?
+        {gatewayRelease,shellRelease:digest(request.get("x-adminerva-tv-shell-release"))}:undefined;
+      const result = await (operation === "release" ? release(input) : feed(input,observation));
       if (!result) return response.status(403).json({error: "Display unavailable"});
       return response.status(200).json(result);
     } catch (error) {

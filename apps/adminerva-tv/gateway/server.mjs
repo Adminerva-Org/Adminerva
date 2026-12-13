@@ -200,11 +200,22 @@ export function createGateway({
       if (direct && pairing && !admitPair()) return failure(response,429,{"Retry-After":"60"});
       stage="identity";
       const identityToken=await invokeToken();
+      // Only classroom feeds carry an optional release observation. The gateway
+      // digest is server-generated; the loaded shell digest is a browser claim.
+      const releaseHeaders={};
+      if(!pairing&&!releasing&&!informationScope(current)){
+        const serving=await releaseId().catch(()=>null);
+        const loaded=oneHeader(request,"x-adminerva-tv-loaded-release");
+        if(serving){
+          releaseHeaders["X-Adminerva-TV-Gateway-Release"]=serving;
+          if(typeof loaded==="string"&&/^[a-f0-9]{64}$/.test(loaded))releaseHeaders["X-Adminerva-TV-Shell-Release"]=loaded;
+        }
+      }
       stage="upstream";
       const upstream = await requestUpstream(config.upstream + path,{
         method:"POST",body,redirect:"error",signal:AbortSignal.timeout(pairing ? 11000 : 7000),
         headers:{"Authorization":"Bearer " + identityToken,"Content-Type":"application/json",
-          "Origin":config.origin,"X-Adminerva-TV-Proxy":config.proxyToken,"X-Adminerva-TV-Source":identity}
+          "Origin":config.origin,"X-Adminerva-TV-Proxy":config.proxyToken,"X-Adminerva-TV-Source":identity,...releaseHeaders}
       });
       const extra=!pairing&&upstream.status===403?cleared:{};
       if (![200,400,403,404,503].includes(upstream.status) || !upstream.body ||

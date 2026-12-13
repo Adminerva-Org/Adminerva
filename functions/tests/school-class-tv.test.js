@@ -74,7 +74,7 @@ function setup({overrides = {}, roster = [{personId: "person-a", name: "Fixture 
     lobbyFeed: input=>createClassTvFeedService({db,configuredPilot:()=>pilot,pairingSecret:()=>secret,lobbyEnabled:()=>lobbyDeviceEnabled,departmentEnabled:()=>departmentDeviceEnabled,queueEnabled:()=>queueEnabled,now:()=>time})(input),
     lobbyRelease: input=>createClassTvReleaseService({db,configuredPilot:()=>pilot,pairingSecret:()=>secret,lobbyEnabled:()=>lobbyDeviceEnabled,departmentEnabled:()=>departmentDeviceEnabled,now:()=>time})(input),
     release: (input, extra = {}) => createClassTvReleaseService({db, configuredPilot: () => pilot, pairingSecret: () => secret, now: () => time})({...scope, ...input, ...extra}),
-    feed: (input, extra = {}) => createClassTvFeedService({db, configuredPilot: () => pilot, pairingSecret: () => secret, now: () => time})({...scope, ...input, ...extra}),
+    feed: (input, extra = {}, observation) => createClassTvFeedService({db, configuredPilot: () => pilot, pairingSecret: () => secret, now: () => time})({...scope, ...input, ...extra},observation),
     pairCode: (code, source = "a".repeat(43)) => pair({code},source),
     pair: (pin, extra = {}, trustedSource = "a".repeat(43)) => pair({...scope, pin, ...extra}, trustedSource),
     authorize: (input, eligible = [scope]) => authorizeClassTvDevice({db, tx, scope, input, allowedPilot: eligible, secret, now: time}),
@@ -672,7 +672,8 @@ test("display HTTP requires a trusted proxy and exact origin, and rejects unexpe
   const origin = "https://tv.example.invalid", proof = Buffer.alloc(32, 2).toString("base64url");
   const source = "a".repeat(43), calls = [];
   const pair = async (data, from) => {calls.push({data, from});return {paired:true};};
-  const feed = async () => null;
+  const observations=[];
+  const feed = async (data, observation) => {observations.push(observation);return null;};
   const release = async () => ({released:true});
   const http = createClassTvHttpHandler({pair, feed, release, configuredOrigin: () => origin, proxySecret: () => proof});
   async function send({path="/api/class-tv/pair",url=path, method="POST", headers={}, data={...scope,pin:"0000000000"}} = {}) {
@@ -696,6 +697,11 @@ test("display HTTP requires a trusted proxy and exact origin, and rejects unexpe
   assert.deepEqual(calls,[{data:{...scope,pin:"0000000000"},from:source}]);
   const credential = {...scope,deviceId:"a".repeat(22),token:"b".repeat(43)};
   assert.equal((await send({path:"/api/class-tv/feed",data:credential})).code,403);
+  const headers={"x-adminerva-tv-gateway-release":"a".repeat(64),"x-adminerva-tv-shell-release":"b".repeat(64)};
+  assert.equal((await send({path:"/api/class-tv/feed",data:credential,headers})).code,403);
+  assert.equal((await send({path:"/api/class-tv/feed",data:credential,headers:{...headers,"x-adminerva-tv-shell-release":"invalid"}})).code,403);
+  assert.equal((await send({path:"/api/class-tv/feed",data:credential,headers:{...headers,"x-adminerva-tv-proxy":"b".repeat(43)}})).code,404);
+  assert.deepEqual(observations,[undefined,{gatewayRelease:"a".repeat(64),shellRelease:"b".repeat(64)},{gatewayRelease:"a".repeat(64),shellRelease:null}]);
   assert.deepEqual((await send({path:"/api/class-tv/release",data:credential})).body,{released:true});
 });
 
@@ -1388,16 +1394,27 @@ test("classroom device feed health is scoped, bounded and not a lease extension"
   assert.ok(await current.feed(device));
   assert.equal(current.writes.length,before+1);
   assert.equal((await list()).devices[0].lastVerifiedFeedAtMs,now);
+  const observation={gatewayRelease:"a".repeat(64),shellRelease:"b".repeat(64)};
   current.advanceBy(299999);
-  assert.ok(await current.feed(device));
+  assert.ok(await current.feed(device,{},observation));
   assert.equal(current.writes.length,before+1);
+  assert.equal((await list()).devices[0].lastGatewayRelease,undefined);
   current.advanceBy(1);
-  assert.ok(await current.feed(device));
+  const projected=await current.feed(device,{},observation);
+  assert.ok(projected);
+  assert.equal(projected.lastGatewayRelease,undefined);
+  assert.equal(projected.lastReportedShellRelease,undefined);
   assert.equal(current.writes.length,before+2);
   assert.equal(current.rows[path].expiresAtMs,device.expiresAtMs);
   const view=await current.access("admin",{action:"admin_display_view"});
   assert.equal(view.devices[0].lastVerifiedFeedAtMs,now+300000);
-  assert.deepEqual(Object.keys(view.devices[0]).sort(),["deviceId","expiresAtMs","lastVerifiedFeedAtMs","pairedAtMs"]);
+  assert.deepEqual(Object.keys(view.devices[0]).sort(),["deviceId","expiresAtMs","lastGatewayRelease","lastReportedShellRelease","lastVerifiedFeedAtMs","pairedAtMs"]);
+  assert.equal(view.devices[0].lastGatewayRelease,observation.gatewayRelease);
+  assert.equal(view.devices[0].lastReportedShellRelease,observation.shellRelease);
+  current.advanceBy(300000);
+  assert.ok(await current.feed(device,{}, {gatewayRelease:"invalid",shellRelease:"b".repeat(64)}));
+  assert.equal((await list()).devices[0].lastGatewayRelease,undefined);
+  assert.equal((await list()).devices[0].lastReportedShellRelease,undefined);
   await assert.rejects(current.access("officer",{action:"display_device_list"}),denied);
   await current.access("teacher",{action:"display_device_revoke",expectedRevision:1,deviceId:device.deviceId});
   const after=current.writes.length;
@@ -1410,12 +1427,13 @@ test("configuring adviser can change classroom appearance without rotating devic
   const current=setup({overrides:canonicalFeedRows()});
   const {pin}=await rotate(current);
   const device=await current.pair(pin);
-  const action={action:"display_classroom_theme",expectedRevision:1,theme:"forest",layout:"timetable",effects:true,readingSize:"large"};
+  const action={action:"display_classroom_theme",expectedRevision:1,theme:"forest",layout:"timetable",effects:true,readingSize:"large",showAttendance:false};
   for(const uid of ["admin","officer","teacher-other"])await assert.rejects(current.access(uid,action),denied);
   await assert.rejects(current.access("teacher",{...action,theme:"<script>"}),{code:"invalid-argument"});
   await assert.rejects(current.access("teacher",{...action,layout:"arbitrary"}),{code:"invalid-argument"});
   await assert.rejects(current.access("teacher",{...action,effects:"true"}),{code:"invalid-argument"});
   await assert.rejects(current.access("teacher",{...action,readingSize:"arbitrary"}),{code:"invalid-argument"});
+  await assert.rejects(current.access("teacher",{...action,showAttendance:"false"}),{code:"invalid-argument"});
   await assert.rejects(current.access("teacher",{...action,expectedRevision:0}),{code:"failed-precondition"});
   const result=await current.access("teacher",action);
   assert.equal(result.classroomTheme,"forest");assert.equal(result.revision,2);
@@ -1424,12 +1442,18 @@ test("configuring adviser can change classroom appearance without rotating devic
   const feed=await current.feed(device);
   assert.equal(feed.classroomTheme,"forest");assert.equal(feed.leaseExpiresAtMs,device.expiresAtMs);
   assert.equal(feed.classroomLayout,"timetable");assert.equal(feed.classroomEffects,true);assert.equal(feed.classroomReadingSize,"large");
+  assert.equal(feed.classroomShowAttendance,false);
+  assert.ok(["closed","unavailable"].includes(feed.attendance.state));
+  assert.deepEqual(Object.keys(feed.attendance),["state"]);
   assert.equal((await current.pair(pin)).paired,true);
   assert.equal((await current.access("admin",{action:"admin_display_view"})).classroomTheme,"forest");
-  assert.equal((await rotate(current,2)).revision,3);
+  const bulletin=await current.access("teacher",{...action,expectedRevision:2,layout:"bulletin"});
+  assert.equal(bulletin.classroomLayout,"bulletin");assert.equal(bulletin.revision,3);
+  assert.equal((await current.feed(device)).classroomLayout,"bulletin");
+  assert.equal((await rotate(current,3)).revision,4);
   assert.equal(await current.feed(device),null);
   const retained=await current.access("teacher",{action:"display_settings"});
-  assert.equal(retained.classroomTheme,"forest");assert.equal(retained.classroomLayout,"timetable");assert.equal(retained.classroomEffects,true);assert.equal(retained.classroomReadingSize,"large");
+  assert.equal(retained.classroomTheme,"forest");assert.equal(retained.classroomLayout,"bulletin");assert.equal(retained.classroomEffects,true);assert.equal(retained.classroomReadingSize,"large");assert.equal(retained.classroomShowAttendance,false);
 });
 
 
@@ -1447,4 +1471,23 @@ test("school prayer variants use only the verified grade and published school",(
  for(const policy of [undefined,{...row.policy,state:"draft"},{...row.policy,schoolId:"other"},{...row.policy,version:2},{...row.policy,effectiveFromMs:100},{...row.policy,effectiveUntilMs:20},{...row.policy,reviewerUid:""}])assert.deepEqual(publishedPrayers({...row,policy},"fixture","mon","12",50),{});
  assert.equal(publishedPrayers({...row,policy:{...row.policy,effectiveFromMs:50}},"fixture","mon","12",50).closing.title,"Senior");
  assert.equal(publishedPrayers({schoolId:"fixture",status:"published",closing:p("Legacy")},"fixture","mon").closing.title,"Legacy");
+});
+
+
+test("classroom branding uses only the canonical school-owned public logo and identity",async()=>{
+ const logo={mime:"image/jpeg",base64:"/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAoHBwgHBgoICAgLCgoLDhgQDg0NDh0VFhEYIx8lJCIfIiEmKzcvJik0KSEiMEExNDk7Pj4+JS5ESUM8SDc9Pjv/2wBDAQoLCw4NDhwQEBw7KCIoOzs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozv/wAARCAAgACADASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAb/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAAAAX/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCJAUk0AAAAAB//2Q=="};
+ const current=setup({overrides:canonicalFeedRows()});
+ const profile=prefix+"configuration/profile",branding=prefix+"configuration/branding";
+ current.rows[profile]={schoolId:scope.schoolId,officialName:"Fixture school",shortName:"FS",privateContact:"not projected"};
+ current.rows[branding]={schoolId:scope.schoolId,revision:1,logo,updatedByUid:"private-admin"};
+ const {pin}=await rotate(current),device=await current.pair(pin);
+ let feed=await current.feed(device);
+ assert.equal(feed.schoolName,"FS");assert.deepEqual(feed.schoolLogo,logo);
+ assert.ok(!JSON.stringify(feed).includes("private-admin"));assert.ok(!JSON.stringify(feed).includes("privateContact"));
+ current.rows[branding].schoolId="foreign";current.rows[profile].schoolId="foreign";
+ feed=await current.feed(device);assert.equal(feed.schoolLogo,undefined);assert.equal(feed.schoolName,undefined);
+ current.rows[branding]={schoolId:scope.schoolId,revision:2,logo:{url:"https://example.invalid"}};
+ assert.equal((await current.feed(device)).schoolLogo,undefined);
+ current.rows[branding]={schoolId:scope.schoolId,revision:3,logo:null};
+ assert.equal((await current.feed(device)).schoolLogo,undefined);
 });

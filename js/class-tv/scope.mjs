@@ -13,3 +13,15 @@ export function scopedTvSections(result, schoolId, {schoolAdmin=false}={}) {
   }
   return [...unique.values()];
 }
+
+// Compare exact release digests recorded during a previous authorized feed.
+// A browser claim is not cryptographic proof of the running or installed app.
+export function tvReleaseObservation(device){
+  const valid=v=>typeof v==="string"&&/^[a-f0-9]{64}$/.test(v);
+  const gateway=valid(device?.lastGatewayRelease)?device.lastGatewayRelease:null;
+  const shell=valid(device?.lastReportedShellRelease)?device.lastReportedShellRelease:null;
+  if(!gateway)return {state:"unknown",label:"Release not recorded"};
+  if(!shell)return {state:"unknown",label:"Gateway "+gateway.slice(0,12)+" · shell not reported"};
+  const match=gateway===shell;
+  return {state:match?"matching":"different",label:"Gateway "+gateway.slice(0,12)+" · reported shell "+shell.slice(0,12)+(match?" · matched":" · differed")};
+}
