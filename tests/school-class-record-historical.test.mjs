@@ -917,3 +917,24 @@ test("transactional offering guard rejects locked, official and mismatched grade
  assert.equal(readPaths.length,8);
  assert.ok(readPaths.every(path=>path==="schools/school-a/class_record_finalizations/offering-a"));
 });
+
+test("final-grade requests need not invent a source score adjustment",()=>{
+ const {normalizeProposal,officialGradeEvidence,sameEvidence}=require("../functions/school-grade-corrections.js");
+ const request={reasonCategory:"calculation_encoding_error",reason:"Verify recording against approved computation.",evidenceNote:"Reviewed official final grade and supporting records.",proposedFinalGrade:86};
+ assert.equal(normalizeProposal(request).columnId,null);
+ assert.equal(normalizeProposal({...request,columnId:""}).columnId,null);
+ assert.equal(normalizeProposal({...request,columnId:"column-a"}).columnId,"column-a");
+ assert.throws(()=>normalizeProposal({...request,proposedManualScore:18}),/exact score column/);
+ assert.throws(()=>normalizeProposal({...request,columnId:"../foreign"}));
+ assert.throws(()=>normalizeProposal({...request,proposedFinalGrade:100.1}));
+ const args={grade:{finalGrade:85},officialRevision:2,sourceDigest:"digest-a"};
+ const evidence=officialGradeEvidence(args);
+ assert.equal(evidence.kind,"official_grade");
+ assert.equal(evidence.finalGrade,85);
+ assert.equal(evidence.columnId,null);
+ assert.equal(evidence.score,undefined);
+ assert.ok(sameEvidence(evidence,officialGradeEvidence(args)));
+ assert.ok(!sameEvidence(evidence,officialGradeEvidence({...args,officialRevision:3})));
+ assert.ok(!sameEvidence(evidence,officialGradeEvidence({...args,sourceDigest:"digest-b"})));
+ assert.ok(!sameEvidence(evidence,officialGradeEvidence({...args,grade:{finalGrade:86}})));
+});
