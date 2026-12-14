@@ -1,13 +1,13 @@
 import {issueDeviceCookie,readDeviceCookie} from "../apps/adminerva-tv/gateway/device-session.mjs";
 import {createServer,request as httpRequest} from "node:http";
-import {createHash} from "node:crypto";
+import {createHash,webcrypto} from "node:crypto";
 import {createGateway,gatewayConfig,getIdToken} from "../apps/adminerva-tv/gateway/server.mjs";
 import vm from "node:vm";
 import {verifyDisplayOrigin,checkDisplayOrigin,configureDisplayPwa,checkDisplayRelease,shouldApplyDisplayUpdate,displayReloadGuard} from "../apps/adminerva-tv/pwa.mjs";
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
-import {pairingInput, accessCodeInput, receivedFeed, scheduleMarkers, scheduleCountdown, classroomTimetable, classroomScheduleStatus} from "../apps/adminerva-tv/protocol.mjs";
+import {pairingInput, accessCodeInput, receivedFeed, classroomPoster, fetchClassroomPoster, scheduleMarkers, scheduleCountdown, classroomTimetable, classroomScheduleStatus} from "../apps/adminerva-tv/protocol.mjs";
 
 const start = Date.UTC(2026, 11, 10, 1);
 const feed = {label: "Anselm", date: "2026-12-10", timeZone: "Asia/Manila",
@@ -690,4 +690,23 @@ test("gateway media is separately gated and only forwards exact cookie-bound req
   assert.equal(forwarded.length,12);assert.equal((await send()).status,429);assert.equal(forwarded.length,12);
   time+=60000;assert.equal((await send()).status,200);
  }finally{await new Promise(resolve=>server.close(resolve));}
+});
+
+
+test("optional classroom poster projection is bounded and fetch checks exact bytes without credentials",async()=>{
+ const bytes=Buffer.from([255,216,1,2,255,217]),assetId=createHash("sha256").update(bytes).digest("hex");
+ const poster={itemId:"notice",revision:2,assetId,title:"Poster",byteLength:bytes.length,width:32,height:32,visibleUntil:feed.validUntil};
+ assert.deepEqual(receivedFeed({...feed,poster},0).poster,poster);
+ for(const bad of [{revision:0},{assetId:"bad"},{width:9999},{visibleUntil:feed.validUntil-1},{byteLength:131073}])assert.equal(receivedFeed({...feed,poster:{...poster,...bad}},0).poster,undefined);
+ assert.equal(receivedFeed({...feed,itemState:"unavailable",poster},0).poster,undefined);
+ assert.equal(classroomPoster({...poster,url:"https://example.invalid"},feed.validUntil).url,undefined);
+ const headers={"Content-Type":"image/jpeg","Content-Length":String(bytes.length),"X-Adminerva-TV-Media-Digest":assetId,"X-Adminerva-TV-Media-Ttl-Ms":"10000"};
+ const result=await fetchClassroomPoster(poster,{crypto:webcrypto,fetch:async(url,options)=>{
+   assert.equal(url,"/api/class-tv/media");assert.equal(options.cache,"no-store");assert.deepEqual(JSON.parse(options.body),{itemId:"notice",revision:2,assetId});return new Response(bytes,{headers});
+ }});
+ assert.equal(result.src,"data:image/jpeg;base64,"+bytes.toString("base64"));assert.equal(result.ttlMs,10000);
+ assert.equal(await fetchClassroomPoster(poster,{crypto:webcrypto,fetch:async()=>new Response(Buffer.from([255,216,3,4,255,217]),{headers})}),null);
+ assert.equal(await fetchClassroomPoster(poster,{crypto:webcrypto,fetch:async()=>new Response(Buffer.alloc(10),{headers})}),null);
+ assert.equal(await fetchClassroomPoster(poster,{crypto:webcrypto,fetch:async()=>new Response(bytes,{headers:{...headers,"X-Adminerva-TV-Media-Ttl-Ms":"30001"}})}),null);
+ const controller=new AbortController();controller.abort();assert.equal(await fetchClassroomPoster(poster,{signal:controller.signal,fetch:()=>{throw Error("must not fetch")}}),null);
 });

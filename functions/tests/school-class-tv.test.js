@@ -15,7 +15,7 @@ const adviserPath = prefix + "section_advisers/" + key("teacher");
 const officerPath = prefix + "class_tv_officers/" + key("officer");
 const grant = {...scope, status: "active", studentUid: "officer", personId: "person-a",
   adviserUid: "teacher", adviserRevision: 2, revision: 1, permission: "class_tv_content"};
-function setup({overrides = {}, roster = [{personId: "person-a", name: "Fixture Student", accountLinked: true}], pilot = "fixture/section-a/year-a", secret = Buffer.alloc(32, 41).toString("base64url"), issuanceFormat="base32_8_v2", lobbyEnabled=false,lobbyDeviceEnabled=false,departmentEnabled=false,departmentDeviceEnabled=false,queueEnabled=false} = {}) {
+function setup({overrides = {}, roster = [{personId: "person-a", name: "Fixture Student", accountLinked: true}], pilot = "fixture/section-a/year-a", secret = Buffer.alloc(32, 41).toString("base64url"), issuanceFormat="base32_8_v2", lobbyEnabled=false,lobbyDeviceEnabled=false,departmentEnabled=false,departmentDeviceEnabled=false,queueEnabled=false,feedMediaEnabled=false} = {}) {
   const membership = (...roles) => ({schoolId: "fixture", status: "active", roles});
   const rows = {
     "platform_schools/fixture": {state: "active"},
@@ -74,7 +74,7 @@ function setup({overrides = {}, roster = [{personId: "person-a", name: "Fixture 
     lobbyFeed: input=>createClassTvFeedService({db,configuredPilot:()=>pilot,pairingSecret:()=>secret,lobbyEnabled:()=>lobbyDeviceEnabled,departmentEnabled:()=>departmentDeviceEnabled,queueEnabled:()=>queueEnabled,now:()=>time})(input),
     lobbyRelease: input=>createClassTvReleaseService({db,configuredPilot:()=>pilot,pairingSecret:()=>secret,lobbyEnabled:()=>lobbyDeviceEnabled,departmentEnabled:()=>departmentDeviceEnabled,now:()=>time})(input),
     release: (input, extra = {}) => createClassTvReleaseService({db, configuredPilot: () => pilot, pairingSecret: () => secret, now: () => time})({...scope, ...input, ...extra}),
-    feed: (input, extra = {}, observation) => createClassTvFeedService({db, configuredPilot: () => pilot, pairingSecret: () => secret, now: () => time})({...scope, ...input, ...extra},observation),
+    feed: (input, extra = {}, observation) => createClassTvFeedService({db, configuredPilot: () => pilot, pairingSecret: () => secret, mediaEnabled:()=>feedMediaEnabled, now: () => time})({...scope, ...input, ...extra},observation),
     media: (input, extra={}, enabled=true) => createClassTvMediaService({db,configuredPilot:()=>pilot,pairingSecret:()=>secret,deliveryEnabled:()=>enabled,now:()=>time})({...scope,...input,...extra}),
     pairCode: (code, source = "a".repeat(43)) => pair({code},source),
     pair: (pin, extra = {}, trustedSource = "a".repeat(43)) => pair({...scope, pin, ...extra}, trustedSource),
@@ -1655,9 +1655,15 @@ test("private poster delivery rechecks exact publication, live device pool and r
  const itemId="poster",publicationPath=prefix+"class_tv_publications/"+scopeId+"_"+itemId,time=Date.UTC(2026,11,10);
  const row={...scope,scopeId,itemId,revision:2,kind:"announcement",status:"published",audience:"class-display",title:"Poster",mediaAssetId:assetId,visibleFrom:time-1000,visibleUntil:time+20000};
  const registry={schoolId:scope.schoolId,revision:1,assets:[asset]},blob={schoolId:scope.schoolId,assetId,sanitizer:"jpeg-js-0.4.4-v1",image:{mime:image.mime,base64:image.base64}};
- const current=setup({overrides:{...canonicalFeedRows(),[registryPath]:registry,[blobPath]:blob,[publicationPath]:row}});
+ const current=setup({feedMediaEnabled:true,overrides:{...canonicalFeedRows(),[registryPath]:registry,[blobPath]:blob,[publicationPath]:row}});
  const {pin}=await rotate(current),paired=await current.pair(pin);
  const input={deviceId:paired.deviceId,token:paired.token,itemId,revision:2,assetId};
+ const firstFeed=await current.feed(paired);
+ assert.deepEqual(firstFeed.poster,{itemId,revision:2,assetId,title:"Poster",byteLength,width,height,visibleUntil:row.visibleUntil});
+ assert.ok(!JSON.stringify(firstFeed).includes(image.base64));
+ current.rows[registryPath]={...registry,assets:[{...asset,status:"retired"}]};
+ assert.equal((await current.feed(paired)).poster,undefined);
+ current.rows[registryPath]=registry;
  const before=current.writes.length;
  assert.equal(await current.media(input,{},false),null);
  assert.equal(await current.media(input,{sectionId:"foreign"}),null);

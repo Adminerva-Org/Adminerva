@@ -1,5 +1,5 @@
 import {configureDisplayPwa, checkDisplayOrigin, checkDisplayRelease, shouldApplyDisplayUpdate, currentReloadGuard} from "./pwa.mjs";
-import {accessCodeInput, receivedFeed, classroomTimetable, classroomScheduleStatus, lobbyPage, isInformationChannel, INFORMATION_CHANNEL_LABELS} from "./protocol.mjs";
+import {accessCodeInput, receivedFeed, fetchClassroomPoster, classroomTimetable, classroomScheduleStatus, lobbyPage, isInformationChannel, INFORMATION_CHANNEL_LABELS} from "./protocol.mjs";
 
 const byId = id => document.getElementById(id);
 const form = byId("pair"), board = byId("board"), lobbyBoard=byId("lobby-board"), status = byId("status");
@@ -228,7 +228,40 @@ function applyClassroomBranding(feed){
   if(feed.schoolLogo){const src="data:image/jpeg;base64,"+feed.schoolLogo.base64;if(logo.getAttribute("src")!==src)logo.src=src;logo.hidden=false;byId("platform-emblem").hidden=true;}
   else{logo.hidden=true;logo.removeAttribute("src");byId("platform-emblem").hidden=false;}
 }
+// Every new verified feed replaces poster authorization. Old or delayed
+// responses cannot restore a cleared screen; image failure leaves text intact.
+let posterVersion=0,posterController=null,posterTimer=0,posterExpiry=null;
+function clearPoster(){
+  posterVersion++;posterController?.abort();posterController=null;
+  clearTimeout(posterTimer);posterExpiry=null;
+  byId("class-poster").hidden=true;byId("class-poster-image").removeAttribute("src");byId("class-poster-image").alt="";
+  byId("class-poster-title").textContent="";
+}
+function expirePoster(){
+  if(posterExpiry&&(document.hidden||navigator.onLine===false||Date.now()>=posterExpiry.wall||performance.now()>=posterExpiry.monotonic))clearPoster();
+}
+async function showPoster(descriptor){
+  if(!descriptor||document.hidden||navigator.onLine===false||board.hidden||!expiresAt)return;
+  const version=posterVersion,controller=new AbortController();posterController=controller;
+  const began=performance.now(),wall=Date.now(),timeout=setTimeout(()=>controller.abort(),8000);
+  try{
+    const media=await fetchClassroomPoster(descriptor,{signal:controller.signal});
+    if(!media||version!==posterVersion||controller.signal.aborted)return;
+    const candidate=new Image();candidate.src=media.src;await candidate.decode();
+    if(version!==posterVersion||controller.signal.aborted||document.hidden||navigator.onLine===false||board.hidden||!expiresAt||
+       candidate.naturalWidth!==descriptor.width||candidate.naturalHeight!==descriptor.height)return;
+    const remaining=Math.min(expiresAt.wall-Date.now(),expiresAt.monotonic-performance.now(),
+      media.ttlMs-(performance.now()-began),media.ttlMs-(Date.now()-wall));
+    if(!(remaining>0))return;
+    const image=byId("class-poster-image");image.alt=descriptor.title;image.src=media.src;
+    byId("class-poster-title").textContent=descriptor.title;byId("class-poster").hidden=false;
+    posterExpiry={wall:Date.now()+remaining,monotonic:performance.now()+remaining};
+    posterTimer=setTimeout(clearPoster,remaining);
+  }catch{/* Optional image unavailable: keep the verified notice text. */}
+  finally{clearTimeout(timeout);if(version===posterVersion)posterController=null;}
+}
 function clearBoard(preserveRotation = false) {
+  clearPoster();
   clearTimeout(expiryTimer);
   expiresAt = null;
   timeZone = "";
@@ -391,6 +424,7 @@ function show(feed) {
     feed.itemState === "ready" ? "No approved notices right now." : "Notices are temporarily unavailable.";
   expiresAt = {wall: Date.now() + feed.ttlMs, monotonic: performance.now() + feed.ttlMs};
   board.hidden = false;
+  if(feed.poster)void showPoster(feed.poster);
   byId("class-actions").hidden=false;
   byId("school-feature").hidden=false;
   byId("current-event").hidden=false;
@@ -461,7 +495,7 @@ async function refresh() {
     delay = Math.min(15_000, Math.max(7000, Math.floor(feed.ttlMs / 2)));
   } catch {
     if (version !== requestVersion) return;
-    expireIfNeeded();
+    clearPoster();expireIfNeeded();
     delay = feedFailureDelay();
     status.textContent = !hasVisibleFeed() ? "Reconnecting. Display content is hidden." : "Reconnecting. Last verified feed shown temporarily.";
   } finally {
@@ -689,7 +723,7 @@ byId("tv-update-later").addEventListener("click", () => {
   byId("tv-update").hidden = true;
 });
 function clock() {
-  expireIfNeeded();
+  expireIfNeeded();expirePoster();
   renderConnectionDetail();
   renderAnnouncement();
   maybeApplyUpdate();

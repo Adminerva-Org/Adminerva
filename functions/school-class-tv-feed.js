@@ -1,7 +1,8 @@
 "use strict";
 
 const {currentClassTvPublications} = require("./school-class-tv-content.js");
-const {prepareClassTvRenewal} = require("./school-class-tv-display.js");
+const {prepareClassTvRenewal,mediaDeliveryEnabled} = require("./school-class-tv-display.js");
+const {reviewedMediaCatalog}=require("./school-display-media.js");
 const {canonicalKey,readClassTvDocuments} = require("./school-class-tv.js");
 const {classroomAppearance} = require("./school-class-tv-display-admin.js");
 const {brandingProjection}=require("./school-branding.js");
@@ -171,7 +172,7 @@ function publishedPrayers(row,schoolId,day,gradeLevel,now=Date.now()) {
 
 function createClassTvFeedService({
   db, configuredPilot = () => process.env.ADMINERVA_CLASS_TV_PILOT_SCOPES,
-  pairingSecret = () => process.env.ADMINERVA_CLASS_TV_PIN_PEPPER, lobbyEnabled=()=>false, departmentEnabled=()=>false, queueEnabled=()=>false, now = Date.now
+  pairingSecret = () => process.env.ADMINERVA_CLASS_TV_PIN_PEPPER, lobbyEnabled=()=>false, departmentEnabled=()=>false, queueEnabled=()=>false, mediaEnabled=()=>mediaDeliveryEnabled(), now = Date.now
 }) {
   return async (input, releaseObservation) => {
     if(informationTarget(input))return informationRuntimeAllowed(input,lobbyEnabled(),departmentEnabled())&&configuredPilot()===CANONICAL_SCOPE_MODE?
@@ -204,10 +205,16 @@ function createClassTvFeedService({
       const schoolResult=await publicDisplayNotices({db,tx,scope:{schoolId:scope.schoolId,channelType:"classroom"},now:serverNow}).then(items=>({state:"ready",items})).catch(()=>({state:"unavailable",items:[]}));
       const prayerWindow=prayerPolicyWindow(prayerRow,scope.schoolId,serverNow);
       const itemState = publications.size > LIMIT ? "unavailable" : "ready";
+      const rows=itemState==="ready"?publications.docs.filter(doc=>{const row=doc.data();return row.scopeId===scopeId&&typeof row.itemId==="string"&&ID.test(row.itemId)&&doc.id===scopeId+"_"+row.itemId;}).map(doc=>doc.data()):[];
+      // Keep the original text projection compatible with legacy notice records.
+      const textRows=itemState==="ready"?publications.docs.map(doc=>doc.data()).filter(row=>row.scopeId===scopeId):[];
+      let mediaCatalog=[];
+      if(mediaEnabled()===true&&rows.some(row=>typeof row.mediaAssetId==="string"&&row.visibleFrom<=serverNow&&row.visibleUntil>serverNow)){
+        try{mediaCatalog=await reviewedMediaCatalog({db,tx,schoolId:scope.schoolId});}catch{mediaCatalog=[];}
+      }
       const projected = displayProjection({scope, pilot: allowedPilot, now: serverNow,
         section: {...scope, status: "active", displayName: sectionRow.name},
-        schedule: schedule.rows, publications: itemState === "ready" ?
-          publications.docs.map(doc => doc.data()).filter(row => row.scopeId === scopeId) : []
+        schedule: schedule.rows, publications:textRows, mediaCatalog, mediaRows:rows
       });
       if (!projected) return null;
       lease.apply();

@@ -68,7 +68,7 @@ function text(value, max) {
 
 // Call only with server-loaded canonical scope, schedule rows, and the
 // screen-publication collection. Consumer must display returned strings as text.
-function displayProjection({scope, pilot, section, schedule = [], publications = [], now}) {
+function displayProjection({scope, pilot, section, schedule = [], publications = [], mediaCatalog=[], mediaRows=[], now}) {
   if (!Array.isArray(pilot) || pilot.length > 2 || !pilot.some(entry => sameScope(scope, entry)) || !sameScope(section, scope) || section.status !== "active" ||
       !Number.isSafeInteger(now) || now < 0 || !Number.isSafeInteger(now + 30_000)) return null;
   const label = text(section.displayName, 100);
@@ -81,17 +81,30 @@ function displayProjection({scope, pilot, section, schedule = [], publications =
     if (subject) slots.push({startTime: row.startTime, endTime: row.endTime, subject});
   }
   slots.sort((a, b) => a.startTime.localeCompare(b.startTime));
-  const items = [];
+  const items = [],posters=[];
+  const reviewed=new Map(mediaCatalog.filter(a=>a?.status==="reviewed").map(a=>[a.assetId,a]));
   for (const row of Array.isArray(publications) ? publications.slice(0, 60) : []) {
     if (!sameScope(row, scope) || row.status !== "published" || row.audience !== "class-display" ||
         !KINDS.has(row.kind) || !Number.isSafeInteger(row.visibleFrom) || !Number.isSafeInteger(row.visibleUntil) ||
         row.visibleFrom > now || row.visibleUntil <= now) continue;
     const title = text(row.title, 100);
-    if (title) items.push({kind: row.kind, title, body: text(row.body, 300), visibleUntil: row.visibleUntil});
+    if (title) {
+      items.push({kind: row.kind, title, body: text(row.body, 300), visibleUntil: row.visibleUntil});
+      const asset=reviewed.get(row.mediaAssetId);
+      if(asset&&mediaRows.some(candidate=>candidate.itemId===row.itemId&&candidate.revision===row.revision&&candidate.mediaAssetId===row.mediaAssetId&&sameScope(candidate,scope))&&
+         typeof row.itemId==="string"&&ID.test(row.itemId)&&Number.isSafeInteger(row.revision)&&row.revision>0&&
+         typeof asset.assetId==="string"&&/^[a-f0-9]{64}$/.test(asset.assetId)&&Number.isSafeInteger(asset.byteLength)&&asset.byteLength>=4&&asset.byteLength<=128*1024&&
+         Number.isSafeInteger(asset.width)&&asset.width>0&&asset.width<=1920&&Number.isSafeInteger(asset.height)&&asset.height>0&&asset.height<=1920&&asset.width*asset.height<=2073600){
+        posters.push({itemId:row.itemId,revision:row.revision,assetId:asset.assetId,title,byteLength:asset.byteLength,width:asset.width,height:asset.height,visibleUntil:row.visibleUntil});
+      }
+    }
     if (items.length === MAX_ITEMS) break;
   }
   const validUntil = Math.min(now + 30_000, ...items.map(row => row.visibleUntil));
-  return {label, validUntil, schedule: slots, items};
+  // Stable ordering; select one poster at each verified feed, no extra polling.
+  posters.sort((a,b)=>a.itemId.localeCompare(b.itemId));
+  const poster=posters.length?posters[Math.floor(now/15000)%posters.length]:null;
+  return {label, validUntil, schedule: slots, items,...(poster?{poster}:{})};
 }
 
 module.exports = {pilotScope, pilotScopes, sameScope, displayProjection, CANONICAL_SCOPE_MODE, requestedTvScope, CLASSROOM_CHANNEL, isClassroomChannel, sameDisplayScope, lobbyRuntimeEnabled, departmentRuntimeEnabled, queueRuntimeEnabled};

@@ -299,6 +299,7 @@ export function createGateway({
       if(lobby?(!isInformationChannel(data)||data.channelType!==current.channelType):!isClassroomChannel(data))return failure(response,503);
       const {leaseExpiresAtMs,...rawDisplay}=data;
       let display=rawDisplay;
+      if(!lobby&&config.mediaEnabled!==true){const {poster:_poster,...textDisplay}=rawDisplay;display=textDisplay;}
       if(lobby){
         const projected=receivedLobbyFeed(rawDisplay,0);
         if(!projected)return failure(response,503);
