@@ -510,3 +510,28 @@ test("scheduled jobs and dependencies show recorded receipts without executing j
  assert.equal(deps.olderThanHour,true);assert.equal(deps.services.find(r=>r.id==="firestore").state,"healthy");assert.equal(deps.services.find(r=>r.id==="firebase_auth").state,"not_observed");assert.equal(deps.liveTopologyVerified,false);
  assert.doesNotMatch(JSON.stringify([jobs,deps]),/Private job failure|Private probe note/);assert.deepEqual([...docs.entries()].filter(([k])=>k.startsWith("platform_operations/")),before);
 });
+
+test("resource and capacity review preserves partial intervals and project scope",async()=>{
+ const end=86400000*2,clock=end+600000;let calls=0;
+ const {api,docs,advance}=fixture({cloudMetrics:async hours=>{assert.equal(hours,24);calls++;return {state:"partial",scope:"configured_project_only",windowStartAt:end-86400000,windowEndAt:end,metrics:[{id:"cpu",unit:"percent",statistic:"peak_p95",state:"partial",summaryValue:81,summaryAt:end,points:[{value:81},{value:null}]},{id:"reads",unit:"count",statistic:"sum",state:"available",total:120,points:[{value:120}]},{id:"storage",unit:"bytes",statistic:"latest_mean",state:"no_data",summaryValue:null,points:[]},{id:"unknown",unit:"count",statistic:"sum",state:"available",total:400}]};}});advance(clock-1000000);
+ const run=mode=>api(request("governance_resource_review",{mode}));
+ await assert.rejects(api(request("governance_resource_review",{mode:"resources"},"teacher")),/System Administrator/);assert.equal(calls,0);
+ await assert.rejects(run("assign"),/supported resource review/);
+ const resources=await run("resources"),capacity=await run("capacity");assert.equal(resources.metrics.length,9);assert.equal(resources.metrics.find(r=>r.id==="reads").value,120);assert.equal(capacity.metrics.find(r=>r.id==="cpu").observedIntervals,1);assert.equal(capacity.metrics.find(r=>r.id==="cpu").expectedIntervals,2);assert.equal(capacity.metrics.find(r=>r.id==="storage").value,null);assert.equal(capacity.capacityLimitVerified,false);assert.equal(resources.tenantAllocationVerified,false);assert.ok(!resources.metrics.some(r=>r.id==="unknown"));
+ assert.ok([...docs.values()].some(r=>r.action==="governance_resource_reviewed"&&r.resourceId==="capacity"));
+ const unknown=await fixture().api(request("governance_resource_review",{mode:"resources"}));assert.ok(unknown.metrics.every(r=>r.value===null));
+});
+test("budget comparison uses complete reported month-to-date PHP coverage without currency conversion",async()=>{
+ const now=Date.parse("2026-12-04T12:00:00Z");let series=[{day:"2026-11-30",currency:"PHP",gross:1000,credits:0},...["01","02","03"].map(d=>({day:"2026-12-"+d,currency:"PHP",gross:110,credits:-10}))];
+ const {api,docs,advance}=fixture({billingMetrics:async hours=>{assert.equal(hours,720);return {state:"reported",scope:"configured_project_usage_cost",start:"2026-11-04",endExclusive:"2026-12-04",series};}});advance(now-1000000);docs.set("platform_operations/monitoring_policy",{revision:2,monthlyBudgetPHP:400});
+ const run=()=>api(request("governance_resource_review",{mode:"budget"}));let result=await run();assert.equal(result.expectedDays,3);assert.equal(result.totals[0].net,300);assert.equal(result.reportedBudgetPercent,75);assert.equal(result.comparison,"reported_below_budget");assert.equal(result.finalInvoiceVerified,false);
+ series=series.slice(0,-1);result=await run();assert.equal(result.state,"partial");assert.equal(result.comparison,"not_comparable");
+ series.push({day:"2026-12-03",currency:"USD",gross:10,credits:0});result=await run();assert.equal(result.comparison,"not_comparable");assert.equal(result.totals.length,2);
+ assert.equal(docs.get("platform_operations/monitoring_policy").monthlyBudgetPHP,400);
+});
+test("usage limit review exposes known configuration choices and bounded counters, not school entitlements",async()=>{
+ const {api,docs,advance}=fixture();advance(7200000);const path="platform_operations/latest_monitoring";
+ docs.set(path,{status:"returned",finishedAt:1000000,insights:{collection:{quotaCoverage:{day:"1970-01-01",accountsSampled:4,accountsWithCounters:3,observedAccounts:8,totalCapReached:1,normalCapReached:2,privateAccount:"private identity"}}}});
+ const run=()=>api(request("governance_resource_review",{mode:"limits"}));const result=await run();assert.equal(result.diagnosticDailyLimit,300);assert.deepEqual(result.attachmentSizeOptionsBytes,[1048576,2097152,5242880]);assert.equal(result.quotaSample.olderThanHour,true);assert.equal(result.quotaSample.accountsSampled,4);assert.equal(result.providerQuotasVerified,false);assert.equal(result.schoolEntitlementsVerified,false);assert.doesNotMatch(JSON.stringify(result),/private identity/);
+ docs.set(path,{...docs.get(path),status:"failed"});assert.equal((await run()).quotaSample,null);
+});
