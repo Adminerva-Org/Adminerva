@@ -235,11 +235,11 @@ function mountSubjectAssignment(){
   const actions=document.createElement("div");actions.className="flex flex-wrap gap-2";const review=text("button","Review policy impact","gs-btn"),exactReview=text("button","Preview approved exact table","gs-btn"),save=text("button","Assign pinned policy","gs-btn primary");review.type=exactReview.type=save.type="button";save.disabled=true;actions.append(review,exactReview,save);section.append(actions);list.before(section);
   let verified=null,pending=false;
   const current=()=>section.isConnected&&picker?.scope.current?.roles.includes("school_admin");
-  function reset(){++assignmentTurn;verified=null;save.disabled=true;check.checked=false;info.textContent="Select a subject, period and scheme, then review the impact before assigning.";}
+  function reset(){++assignmentTurn;verified=null;save.disabled=true;save.textContent="Assign pinned policy";check.checked=false;info.textContent="Select a subject, period and scheme, then review the impact before assigning.";}
   subject.addEventListener("change",reset);term.addEventListener("change",reset);scheme.addEventListener("change",reset);reset();
   async function reviewImpact(exact=false){
     if(pending||!current()||!subject.value||!term.value)return;
-    const selected={subjectId:subject.value,termId:term.value},turn=++assignmentTurn;verified=null;save.disabled=true;check.checked=false;pending=true;review.disabled=exactReview.disabled=true;
+    const selected={subjectId:subject.value,termId:term.value},turn=++assignmentTurn;verified=null;save.disabled=true;save.textContent="Assign pinned policy";check.checked=false;pending=true;review.disabled=exactReview.disabled=true;
     try{
       const response=await scoped("get_subject_grading_policy",selected);
       if(!current()||turn!==assignmentTurn||response.subjectId!==selected.subjectId||response.termId!==selected.termId)return;
@@ -258,7 +258,8 @@ function mountSubjectAssignment(){
       const summary=impact.impact;
       if(exact){
         const labels={existing_pinned_assignment_requires_amendment:"Existing assignment requires a reviewed amendment.",historical_finalizations_require_reconciliation:"Historical finalizations require reconciliation.",archived_classes_require_reconciliation:"Archived classes require reconciliation.",no_class_offerings:"No class offerings.",exact_policy_activation_disabled:"Activation remains disabled."};
-        info.textContent="Exact candidate revision "+impact.candidateRevision+" · "+summary.offeringCount+" affected classes · "+summary.finalizedCount+" finalized · "+impact.archivedCount+" archived. "+impact.blockers.map(b=>labels[b]||b).join(" ")+" Preview only; no assignment or grades changed.";
+        info.textContent="Exact candidate revision "+impact.candidateRevision+" · "+summary.offeringCount+" affected classes · "+summary.finalizedCount+" finalized · "+impact.archivedCount+" archived. "+impact.blockers.map(b=>labels[b]||b).join(" ")+" No active assignment or grades changed. "+(impact.stageable?"You may stage this reviewed candidate for future activation.":"Resolve protected class conflicts before staging.");
+        if(impact.stageable===true){verified={...payload,expectedCandidateRevision:impact.candidateRevision,expectedCandidateDigest:impact.candidateDigest,expectedImpactDigest:impact.impactDigest,expectedHandoffRevision:impact.expectedHandoffRevision,exactStage:true};save.textContent="Stage inactive policy";save.disabled=false;}
         return;
       }
       info.textContent=summary.offeringCount+" affected classes · "+summary.finalizedCount+" finalized · "+summary.changedCount+" policy changes · "+summary.blockedCount+" protected conflicts. "+(summary.blockedCount?"Resolve finalized-class conflicts before assignment.":"Review and confirm the proposed assignment.");
@@ -273,9 +274,10 @@ function mountSubjectAssignment(){
     if(pending||!current()||!verified||verified.subjectId!==subject.value||verified.termId!==term.value||!selected||verified.schemeId!==selected.schemeId||verified.expectedSchemeRevision!==selected.revision||!check.checked||reason.value.trim().length<8){info.textContent="Review the assignment, choose an active scheme, and provide the reason and confirmation.";return;}
     const turn=++assignmentTurn;pending=true;review.disabled=exactReview.disabled=save.disabled=true;const controls=[subject,term,scheme,reason,check];controls.forEach(x=>x.disabled=true);
     try{
-      const result=await scoped("assign_subject_grading_policy",{...verified,schemeId:selected.schemeId,expectedSchemeRevision:selected.revision,expectedRevision:0,reason:reason.value,confirmReviewed:true});
+      const {exactStage,...reviewed}=verified;
+      const result=await scoped(exactStage?"stage_exact_subject_grading_policy":"assign_subject_grading_policy",{...reviewed,schemeId:selected.schemeId,expectedSchemeRevision:selected.revision,expectedRevision:0,reason:reason.value,confirmReviewed:true});
       if(!current()||turn!==assignmentTurn)return;
-      verified=null;info.textContent="Assigned "+result.assignment.schemeName+" · Revision "+result.assignment.schemeRevision+". This period is pinned.";
+      verified=null;info.textContent=exactStage?"Inactive handoff revision "+result.handoffRevision+" staged. The current policy and grades are unchanged.":"Assigned "+result.assignment.schemeName+" · Revision "+result.assignment.schemeRevision+". This period is pinned.";
     }catch(error){if(current()&&turn===assignmentTurn){verified=null;info.textContent=(error?.message||"Assignment unavailable.")+" Review policy impact again before retrying.";}}
     finally{if(current()){pending=false;review.disabled=exactReview.disabled=false;controls.forEach(x=>x.disabled=false);}}
   });
