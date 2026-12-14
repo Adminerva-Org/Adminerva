@@ -15,6 +15,7 @@ const {projectPublishedSchoolGrades}=require("./published-assessment-score.js");
 const {FieldValue,FieldPath}=require("firebase-admin/firestore");
 const {createHash}=require("node:crypto");
 const {settingsCoreKey,pinnedComputationEvidence,storedComputationEvidenceMatches,computationEvidenceSetMatches}=require("./school-grade-computation-evidence.js");
+const {exactComputationReceipt,exactStudentComputationReceipt}=require("./school-exact-computation-receipt.js");
 const {actions:exactSchemeActions,exactSchemeOperation,readApprovedExactCandidate,validHead:validExactCandidateHead}=require("./school-exact-grading-policy.js");
 const {normalizeAcademicTable,lookupAcademicTable,exactWeightedPercentage,exactGradeEvidence,exactGradeEvidenceMatches}=require("./school-academic-transmutation.js");
 const {getSchoolContext,TenantAccessError}=require("./tenant-access.js");
@@ -2012,7 +2013,11 @@ function createSchoolClassRecordService({db,resolveUsers=null}){
         if(candidate.policy.applicability.sectionId||!schemeMatchesOffering(candidate.policy.applicability,offering,periodType)||settingsCoreKey({gradeComputation:candidate.policy.baseComputation,categoryWeights:candidate.policy.categoryWeights})!==settingsCoreKey(assigned.settings))
           deny("failed-precondition","Candidate scope or category weights differ from the pinned subject policy.");
         const {inputs,snapshot}=await readCanonicalOfficialSources({db,tx,schoolId:ctx.schoolId,prefix,offeringId,offering,sheet,header:assigned.settings});
-        return {offeringId,sheetRevision:sheet.revision,...compareExactGradePreview({inputs,baseline:snapshot,candidate,expectedSourceDigest:input.expectedSourceDigest})};
+        const comparison=compareExactGradePreview({inputs,baseline:snapshot,candidate,expectedSourceDigest:input.expectedSourceDigest});
+        if(!comparison.previewComplete)return {offeringId,sheetRevision:sheet.revision,...comparison};
+        const receipt=exactComputationReceipt({scope:{schoolId:ctx.schoolId,offeringId,yearId:offering.yearId,programId:offering.programId,termId:offering.termId,sectionId:offering.sectionId,subjectId:offering.subjectId,periodType},settings:{...assigned.settings,gradeComputation:"exact_table_v1",academicTable:candidate.policy.academicTable,categoryWeights:candidate.policy.categoryWeights},candidate,assignmentRevision:assigned.policy.subjectAssignmentRevision,sheetRevision:sheet.revision,sourceDigest:comparison.candidateSourceDigest});
+        return {offeringId,sheetRevision:sheet.revision,...comparison,computationReceiptDigest:receipt.digest,computationReceiptVersion:receipt.version,
+          grades:comparison.grades.map(g=>({...g,computationReceiptDigest:exactStudentComputationReceipt(receipt,{...g,periodGrade:g.candidateFinalGrade,finalGrade:g.candidateFinalGrade}).digest}))};
       });
     }
     if(input.action==="finalization_preview"){
