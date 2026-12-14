@@ -2,6 +2,8 @@
 const {TenantAccessError}=require("./tenant-access.js");
 const {FieldValue}=require("firebase-admin/firestore");
 const {readApprovedExactCandidate,digest:exactCandidateDigest}=require("./school-exact-grading-policy.js");
+const {canonical}=require("./school-exact-computation-receipt.js");
+const {createHash}=require("node:crypto");
 const deny=(code,message)=>{throw new TenantAccessError(code,message);};
 const id=v=>typeof v==="string"&&/^[A-Za-z0-9_-]{1,128}$/.test(v)&&!/^__.*__$/.test(v);
 const positive=v=>Number.isSafeInteger(v)&&v>0;
@@ -20,6 +22,17 @@ function validatePinnedSettings(raw,cleanSettings){
   const settings=cleanSettings(raw);
   return {categoryWeights:settings.categoryWeights,gradeComputation:settings.gradeComputation};
 }
+// New canonical assignments retain immutable revision evidence. Older unmarked
+// revision-one assignments remain valid; no automatic historical backfill.
+function assignmentSnapshot(row){
+  return Object.fromEntries(["schoolId","subjectId","termId","yearId","revision","schemeId","schemeRevision","schemeName","settings","reason","migrationImpact","assignedByPersonId","assignedByUid"].map(k=>[k,row[k]??null]));
+}
+const assignmentDigest=row=>createHash("sha256").update(JSON.stringify(canonical(assignmentSnapshot(row)))).digest("hex");
+async function verifyAssignmentRevision({db,tx=null,ref,row}){
+  if(!Object.hasOwn(row,"assignmentDigest"))return;
+  const frozenRef=db.doc(ref.path+"/revisions/"+row.revision),frozen=(tx?await tx.get(frozenRef):await frozenRef.get()).data();
+  if(!frozen||frozen.assignmentDigest!==row.assignmentDigest||row.assignmentDigest!==assignmentDigest(row)||frozen.assignmentDigest!==assignmentDigest(frozen))deny("data-loss","Subject assignment revision requires reconciliation.");
+}
 async function readSubjectPolicy({db,tx=null,prefix,schoolId,offering,cleanSettings}){
   if(!id(offering?.subjectId)||!id(offering?.termId)||!id(offering?.yearId))return null;
   const ref=subjectPolicyRef(db,prefix,offering.subjectId,offering.termId);
@@ -28,6 +41,7 @@ async function readSubjectPolicy({db,tx=null,prefix,schoolId,offering,cleanSetti
   const row=doc.data();
   if(!subjectPolicyMatches(row,{schoolId,subjectId:offering.subjectId,termId:offering.termId,yearId:offering.yearId}))
     deny("data-loss","Subject grading policy assignment requires reconciliation.");
+  await verifyAssignmentRevision({db,tx,ref,row});
   const settings=validatePinnedSettings(row.settings,cleanSettings);
   return {settings:{...settings,appliedSchemeId:row.schemeId,appliedSchemeRevision:row.schemeRevision,appliedSchemeName:row.schemeName},
     policy:{schemeId:row.schemeId,name:row.schemeName,revision:row.schemeRevision,subjectAssignmentRevision:row.revision,subjectId:row.subjectId,termId:row.termId,applicability:{subjectId:row.subjectId,programId:null,sectionId:null,periodTypes:[]}}};
@@ -47,7 +61,8 @@ function policyImpact({offerings,settings,schemeId,schemeRevision,settingsCoreKe
 async function subjectPolicyOperation({db,ctx,prefix,input,cleanSettings,resolveSchoolGradingPolicy,settingsCoreKey,environment=process.env}){
   if(ctx.platformOverride||prefix!=="schools/"+ctx.schoolId+"/")deny("permission-denied","Actual school administration authority is required.");
   const exactStage=input.action==="stage_exact_subject_grading_policy";
-  const exactPreview=input.action==="preview_exact_subject_grading_policy"||exactStage;
+  const exactAuthorize=input.action==="authorize_exact_subject_grading_policy";
+  const exactPreview=input.action==="preview_exact_subject_grading_policy"||exactStage||exactAuthorize;
   if(exactPreview&&environment.ADMINERVA_ENABLE_EXACT_SCHEME_CANDIDATES!=="true")deny("failed-precondition","Exact policy candidate review is not enabled.");
   const {subjectId,termId}=input,ref=subjectPolicyRef(db,prefix,subjectId,termId);
   return db.runTransaction(async tx=>{
@@ -62,13 +77,14 @@ async function subjectPolicyOperation({db,ctx,prefix,input,cleanSettings,resolve
       deny("failed-precondition","Subject or academic period is unavailable.");
     const scope={schoolId:ctx.schoolId,subjectId,termId,yearId:period.yearId};
     if(prior.exists&&!subjectPolicyMatches(prior.data(),scope))deny("data-loss","Existing subject assignment requires reconciliation.");
+    if(prior.exists)await verifyAssignmentRevision({db,tx,ref,row:prior.data()});
     if(input.action==="get_subject_grading_policy")return {...scope,assignment:prior.exists?prior.data():null};
     const preview=input.action==="preview_subject_grading_policy"||exactPreview;
     if((!preview&&input.action!=="assign_subject_grading_policy")||!id(input.schemeId)||!positive(input.expectedSchemeRevision)||(!preview&&(input.expectedRevision!==0||input.confirmReviewed!==true)))
       deny("invalid-argument","Review the subject, period and exact grading scheme revision.");
     if(prior.exists&&!exactPreview)deny("failed-precondition","This subject and period already have a pinned grading policy. A reviewed amendment workflow is required.");
     const reason=typeof input.reason==="string"?input.reason.trim():"";
-    if((!preview||exactStage)&&(reason.length<8||reason.length>500))deny("invalid-argument","Document the reason for the subject policy assignment.");
+    if((!preview||exactStage||exactAuthorize)&&(reason.length<8||reason.length>500))deny("invalid-argument","Document the reason for the subject policy assignment.");
     const scheme=(await tx.get(db.doc(prefix+"grading_schemes/"+input.schemeId))).data();
     if(scheme?.schoolId!==ctx.schoolId||scheme.status!=="active"||scheme.revision!==input.expectedSchemeRevision||typeof scheme.name!=="string"||!scheme.name.trim())
       deny("failed-precondition","The active grading scheme changed or is unavailable.");
@@ -108,8 +124,9 @@ async function subjectPolicyOperation({db,ctx,prefix,input,cleanSettings,resolve
       const handoffRef=db.doc(prefix+"subjects/"+subjectId+"/grading_policy_periods/"+termId+"/exact_handoff/current");
       const handoffDoc=await tx.get(handoffRef),handoff=handoffDoc.data();
       if(handoff&&(!positive(handoff.revision)||handoff.state!=="staged_inactive"||Object.keys(scope).some(k=>handoff[k]!==scope[k])))deny("data-loss","Exact policy handoff requires reconciliation.");
+      let frozen=null;
       if(handoff){
-        const frozen=(await tx.get(db.doc(handoffRef.path+"/revisions/"+handoff.revision))).data();
+        frozen=(await tx.get(db.doc(handoffRef.path+"/revisions/"+handoff.revision))).data();
         if(!frozen||frozen.revision!==handoff.revision||frozen.state!==handoff.state||Object.keys(scope).some(k=>frozen[k]!==scope[k])||frozen.impactDigest!==handoff.impactDigest||frozen.candidateDigest!==handoff.candidateDigest||frozen.schemeId!==handoff.schemeId||frozen.candidateRevision!==handoff.candidateRevision||frozen.baseSchemeRevision!==handoff.baseSchemeRevision||frozen.approvalRevision!==handoff.approvalRevision||!frozen.policy||exactCandidateDigest({schoolId:ctx.schoolId,schemeId:frozen.schemeId,baseSchemeRevision:frozen.baseSchemeRevision},frozen.candidateRevision,frozen.policy)!==frozen.candidateDigest)deny("data-loss","Exact policy handoff receipt requires reconciliation.");
       }
       const stageable=!impact.finalizedCount&&!affected.some(x=>x.status==="archived")&&affected.length>0;
@@ -118,6 +135,21 @@ async function subjectPolicyOperation({db,ctx,prefix,input,cleanSettings,resolve
       // Compare against the exact basis reviewed before the last staging write.
       const stagedReviewDigest=handoff?require("node:crypto").createHash("sha256").update(JSON.stringify([...reviewBasis,handoff.revision-1])).digest("hex"):null;
       const stagedCurrent=Boolean(handoff&&stageable&&handoff.schemeId===input.schemeId&&handoff.baseSchemeRevision===candidate.baseSchemeRevision&&handoff.candidateRevision===candidate.revision&&handoff.approvalRevision===candidate.approvalRevision&&handoff.candidateDigest===candidate.digest&&handoff.impactDigest===stagedReviewDigest);
+      const authorizationRef=handoff?db.doc(handoffRef.path+"/authorizations/"+handoff.revision):null;
+      const authorization=authorizationRef?(await tx.get(authorizationRef)).data():null;
+      const authorizationBasis=handoff?{...scope,handoffRevision:handoff.revision,schemeId:handoff.schemeId,baseSchemeRevision:handoff.baseSchemeRevision,candidateRevision:handoff.candidateRevision,approvalRevision:handoff.approvalRevision,candidateDigest:handoff.candidateDigest,impactDigest:handoff.impactDigest,priorAssignmentDigest:prior.exists?assignmentDigest(prior.data()):null,proposedAssignmentRevision:(prior.exists?prior.data().revision:0)+1}:null;
+      const authorizationDigest=authorizationBasis?createHash("sha256").update(JSON.stringify(canonical(authorizationBasis))).digest("hex"):null;
+      const storedAuthorizationValid=authorization&&Object.keys(scope).every(k=>authorization[k]===scope[k])&&authorization.handoffRevision===handoff.revision&&authorization.schemeId===handoff.schemeId&&authorization.candidateDigest===handoff.candidateDigest&&authorization.impactDigest===handoff.impactDigest&&id(authorization.authorizedByPersonId)&&authorization.authorizedByPersonId!==frozen.stagedByPersonId&&authorization.state==="authorized_inactive";
+      if(authorization&&!storedAuthorizationValid)deny("data-loss","Subject authorization requires reconciliation.");
+      const authorizedCurrent=Boolean(stagedCurrent&&storedAuthorizationValid&&authorization.authorizationDigest===authorizationDigest&&Object.keys(authorizationBasis).every(k=>authorization[k]===authorizationBasis[k]));
+      const canAuthorize=Boolean(stagedCurrent&&!authorization&&id(frozen?.stagedByPersonId)&&frozen.stagedByPersonId!==member.personId);
+      if(exactAuthorize){
+        if(!canAuthorize||input.confirmReviewed!==true||input.expectedHandoffRevision!==handoff?.revision||input.expectedImpactDigest!==candidateImpactDigest||input.expectedAuthorizationDigest!==authorizationDigest)deny("failed-precondition","A current staged review and independent school administrator authorization are required.");
+        const now=FieldValue.serverTimestamp(),record={...authorizationBasis,authorizationDigest,state:"authorized_inactive",authorizedByPersonId:member.personId,authorizedByUid:ctx.uid,reason,authorizedAt:now};
+        tx.create(authorizationRef,record);
+        tx.create(db.collection(prefix+"grading_scheme_audit").doc(),{...record,action:"exact_subject_policy_authorized_inactive",actorUid:ctx.uid,actorPersonId:member.personId,createdAt:now});
+        return {...scope,state:record.state,handoffRevision:handoff.revision,proposedAssignmentRevision:record.proposedAssignmentRevision,assignable:false};
+      }
       if(exactStage){
         if(!stageable||input.confirmReviewed!==true||input.expectedHandoffRevision!==(handoff?.revision||0)||input.expectedImpactDigest!==candidateImpactDigest)deny("failed-precondition","Review current impact; finalized, archived or absent classes cannot be staged.");
         const revision=(handoff?.revision||0)+1,now=FieldValue.serverTimestamp();
@@ -127,14 +159,16 @@ async function subjectPolicyOperation({db,ctx,prefix,input,cleanSettings,resolve
         tx.create(db.collection(prefix+"grading_scheme_audit").doc(),{...scope,revision,action:"exact_subject_policy_staged",schemeId:record.schemeId,candidateRevision:record.candidateRevision,candidateDigest:record.candidateDigest,impactDigest:record.impactDigest,actorUid:ctx.uid,actorPersonId:member.personId,reason,createdAt:now});
         return {...scope,handoffRevision:revision,state:record.state,assignable:false};
       }
-      return {...scope,impact,impactDigest:candidateImpactDigest,candidateRevision:candidate.revision,approvalRevision:candidate.approvalRevision,candidateDigest:candidate.digest,baseSchemeRevision:candidate.baseSchemeRevision,assignable:false,stageable,stagedCurrent,stagedState:!handoff?"not_staged":stagedCurrent?"review_current_inactive":"restaging_required",expectedHandoffRevision:handoff?.revision||0,blockers,archivedCount:affected.filter(x=>x.status==="archived").length,existingAssignment:prior.exists};
+      return {...scope,impact,impactDigest:candidateImpactDigest,candidateRevision:candidate.revision,approvalRevision:candidate.approvalRevision,candidateDigest:candidate.digest,baseSchemeRevision:candidate.baseSchemeRevision,assignable:false,stageable,stagedCurrent,authorizedCurrent,canAuthorize,authorizationDigest:canAuthorize?authorizationDigest:null,proposedAssignmentRevision:(prior.exists?prior.data().revision:0)+1,stagedState:!handoff?"not_staged":stagedCurrent?"review_current_inactive":"restaging_required",expectedHandoffRevision:handoff?.revision||0,blockers,archivedCount:affected.filter(x=>x.status==="archived").length,existingAssignment:prior.exists};
     }
     if(preview)return {...scope,impact,impactDigest};
     if(input.expectedImpactDigest!==impactDigest)deny("failed-precondition","Subject policy impact changed. Review the current migration preview.");
     if(impact.blockedCount)deny("failed-precondition","This assignment would change a finalized class policy. Preserve historical grades and resolve the affected classes before migration.");
     const now=FieldValue.serverTimestamp();
     const row={...scope,revision:1,schemeId:input.schemeId,schemeRevision:scheme.revision,schemeName:scheme.name,settings,reason,migrationImpact:{offeringCount:impact.offeringCount,finalizedCount:impact.finalizedCount,changedCount:impact.changedCount,impactDigest},assignedByPersonId:member.personId,assignedByUid:ctx.uid,assignedAt:now};
+    row.assignmentDigest=assignmentDigest(row);
     tx.create(ref,row);
+    tx.create(db.doc(ref.path+"/revisions/1"),row);
     tx.create(db.collection(prefix+"grading_scheme_audit").doc(),{...row,action:"subject_grading_policy_assigned",actorUid:ctx.uid,createdAt:now});
     return {...scope,assignment:{...row,assignedAt:null}};
   });
@@ -143,4 +177,4 @@ function submissionFreezeEnabled(policy,env=process.env){
   return policy?.submissionFreezeEnabled===true&&env.ADMINERVA_ENABLE_SUBMISSION_FREEZE==="true";
 }
 const {freezeMatches,assertSubmissionWritable,assertOfferingGradeWritable}=require("./school-grade-write-fence.js");
-module.exports={policyImpact,subjectPolicyRef,subjectPolicyMatches,validatePinnedSettings,readSubjectPolicy,subjectPolicyOperation,submissionFreezeEnabled,freezeMatches,assertSubmissionWritable,assertOfferingGradeWritable};
+module.exports={assignmentSnapshot,assignmentDigest,verifyAssignmentRevision,policyImpact,subjectPolicyRef,subjectPolicyMatches,validatePinnedSettings,readSubjectPolicy,subjectPolicyOperation,submissionFreezeEnabled,freezeMatches,assertSubmissionWritable,assertOfferingGradeWritable};
