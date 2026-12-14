@@ -70,13 +70,15 @@ async function readExactAssignmentEvidence({db,tx,prefix,schoolId,row,offering})
   if(!tx||prefix!=="schools/"+schoolId+"/"||!e||e.version!==1||row.settings?.gradeComputation!=="exact_table_v1"||
     !Object.keys(scope).every(k=>id(scope[k])&&row[k]===scope[k])||!id(e.programId)||e.programId!==offering.programId||!positive(row.revision)||!positive(row.schemeRevision)||!id(row.schemeId)||!positive(e.handoffRevision)||!positive(e.candidateRevision)||row.assignmentDigest!==assignmentDigest(row))deny("data-loss","Exact assignment evidence requires reconciliation.");
   const ref=subjectPolicyRef(db,prefix,row.subjectId,row.termId),base=ref.path+"/exact_handoff/current",candidateBase=prefix+"grading_schemes/"+row.schemeId+"/exact_table_candidate/current";
+  const immutable=(await tx.get(db.doc(ref.path+"/revisions/"+row.revision))).data();
+  if(!immutable||immutable.assignmentDigest!==row.assignmentDigest||immutable.assignmentDigest!==assignmentDigest(immutable))deny("data-loss","Immutable exact assignment revision requires reconciliation.");
   const [frozen,authorization,draft,approval]=await Promise.all([base+"/revisions/"+e.handoffRevision,base+"/authorizations/"+e.handoffRevision,candidateBase+"/revisions/"+e.candidateRevision,candidateBase+"/approvals/"+e.candidateRevision].map(async path=>(await tx.get(db.doc(path))).data()));
   const schemeScope={schoolId,schemeId:row.schemeId};
   if(!validDraft(draft,schemeScope,e.candidateRevision)||!validApproval(approval,draft,schemeScope)||draft.baseSchemeRevision!==row.schemeRevision||draft.digest!==e.candidateDigest||approval.approvalRevision!==e.approvalRevision)deny("data-loss","Historical exact candidate approval requires reconciliation.");
   const prior=row.revision>1?(await tx.get(db.doc(ref.path+"/revisions/"+(row.revision-1)))).data():null;
   if(row.revision>1&&(!prior||prior.assignmentDigest!==assignmentDigest(prior)))deny("data-loss","Previous assignment revision requires reconciliation.");
   const expected=prepareExactAssignment({scope,period:{programId:e.programId,periodType:e.periodType},scheme:{schoolId,status:"active",revision:row.schemeRevision,name:row.schemeName},candidate:{revision:draft.revision,baseSchemeRevision:draft.baseSchemeRevision,approvalRevision:approval.approvalRevision,digest:draft.digest,policy:draft.policy},frozen,authorization,prior,affected:(e.offeringIds||[]).map(offeringId=>({offeringId,status:"active",head:null}))});
-  if(expected.assignmentDigest!==row.assignmentDigest)deny("data-loss","Historical exact assignment evidence changed.");
+  if(expected.assignmentDigest!==row.assignmentDigest||!e.offeringIds.includes(offering.offeringId))deny("data-loss","Historical exact assignment evidence changed.");
   return {settings:{...expected.settings,appliedSchemeId:row.schemeId,appliedSchemeRevision:row.schemeRevision,appliedSchemeName:row.schemeName},candidate:{revision:draft.revision,approvalRevision:approval.approvalRevision,baseSchemeRevision:draft.baseSchemeRevision,digest:draft.digest,policy:draft.policy},assignmentRevision:row.revision,handoffRevision:e.handoffRevision,previewOnly:true};
 }
 async function verifyAssignmentRevision({db,tx=null,ref,row}){
