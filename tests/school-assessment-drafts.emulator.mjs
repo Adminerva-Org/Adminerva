@@ -441,6 +441,19 @@ test("objective lifecycle freezes keys, rejects out-of-scope or stale answers, c
   assert.equal((await grade(req(student,"my_published"))).grades.find(x=>x.taskId===matchingTask).awarded,3);
   assert.equal((await respond(req(student,"submit",{taskId:matchingTask,answers:[...matchingAnswers].reverse(),expectedDraftRevision:1}))).alreadyExisted,true);
   assert.equal((await db.collection(p+"assessment_submissions/"+matchingReceipt.submissionId+"/versions").get()).size,1);
+  // A receipt is proof of the immutable version, even after results release.
+  const matchingVersionRef=db.doc(p+"assessment_submissions/"+matchingReceipt.submissionId+"/versions/1");
+  const matchingSavedVersion=(await matchingVersionRef.get()).data();
+  await matchingVersionRef.set({...matchingSavedVersion,payload:{answers:[]}});
+  await assert.rejects(respond(req(student,"submit",{taskId:matchingTask,answers:matchingAnswers,expectedDraftRevision:1})),{code:"data-loss"});
+  await matchingVersionRef.delete();
+  await assert.rejects(respond(req(student,"submit",{taskId:matchingTask,answers:matchingAnswers,expectedDraftRevision:1})),{code:"data-loss"});
+  await matchingVersionRef.set(matchingSavedVersion);
+  await freezeRef.set({...freeze,officialRecording:{}});
+  const matchingLockedReplay=await respond(req(student,"submit",{taskId:matchingTask,answers:matchingAnswers,expectedDraftRevision:1}));
+  assert.equal(matchingLockedReplay.alreadyExisted,true);assert.equal(matchingLockedReplay.version,1);
+  await freezeRef.delete();
+  assert.equal((await db.collection(p+"assessment_submissions/"+matchingReceipt.submissionId+"/versions").get()).size,1);
   const matchingLedger=await db.collection(p+"student_grades").where("taskId","==",matchingTask).get();
   assert.equal(matchingLedger.size,1);
   const matchingRecord=matchingLedger.docs[0].data();
