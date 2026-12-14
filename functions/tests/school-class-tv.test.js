@@ -1531,8 +1531,9 @@ test("school display media intake accepts bounded baseline JPEG and rejects unsa
 });
 
 test("school media registry retains immutable drafts and requires exact review revisions",async()=>{
- const {manageSchoolDisplayMedia}=require("../school-display-media.js");
- const image={mime:"image/jpeg",base64:"/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAoHBwgHBgoICAgLCgoLDhgQDg0NDh0VFhEYIx8lJCIfIiEmKzcvJik0KSEiMEExNDk7Pj4+JS5ESUM8SDc9Pjv/2wBDAQoLCw4NDhwQEBw7KCIoOzs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozv/wAARCAAgACADASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAb/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAAAAX/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCJAUk0AAAAAB//2Q=="};
+ const {manageSchoolDisplayMedia,posterImage,sanitizePoster}=require("../school-display-media.js");
+ const jpeg=require("jpeg-js");
+ const image={mime:"image/jpeg",base64:jpeg.encode({width:32,height:32,data:Buffer.alloc(32*32*4,200)},85).data.toString("base64")};
  const rows=new Map(),writes=[];
  const db={doc:path=>path,collection:path=>({doc:()=>path+"/audit-"+writes.length})};
  const tx={get:async path=>({data:()=>rows.get(path)}),set:(path,row)=>{writes.push(path);rows.set(path,row);},create:(path,row)=>{assert.ok(!rows.has(path));writes.push(path);rows.set(path,row);}};
@@ -1542,7 +1543,9 @@ test("school media registry retains immutable drafts and requires exact review r
  assert.equal(draft.asset.status,"draft");assert.equal(draft.revision,1);
  const assetId=draft.asset.assetId;
  assert.equal((await invoke({action:"display_media_list"})).assets[0].image,undefined);
- assert.deepEqual((await invoke({action:"display_media_get",assetId})).image,image);
+ const stored=(await invoke({action:"display_media_get",assetId})).image;
+ assert.equal(posterImage(stored).assetId,assetId);
+ assert.equal((await sanitizePoster(image)).assetId,assetId);
  assert.equal((await invoke({action:"display_media_list"},"other")).assets.length,0);
  await assert.rejects(invoke({action:"display_media_get",assetId},"other"),{code:"not-found"});
  await assert.rejects(invoke({action:"display_media_create",expectedRevision:1,title:"Duplicate",image}),{code:"already-exists"});
@@ -1551,10 +1554,26 @@ test("school media registry retains immutable drafts and requires exact review r
  const path="schools/fixture/display_media_bytes/"+assetId,blob=rows.get(path);
  rows.set(path,{...blob,schoolId:"other"});
  await assert.rejects(invoke({action:"display_media_review",expectedRevision:1,assetId,screenSafe:true}),{code:"failed-precondition"});
+ rows.set(path,{...blob,sanitizer:"unknown"});
+ await assert.rejects(invoke({action:"display_media_review",expectedRevision:1,assetId,screenSafe:true}),{code:"failed-precondition"});
  rows.set(path,blob);
  const review=await invoke({action:"display_media_review",expectedRevision:1,assetId,screenSafe:true});
  assert.equal(review.asset.status,"reviewed");assert.equal(review.revision,2);
  assert.equal((await invoke({action:"display_media_retire",expectedRevision:2,assetId})).asset.status,"retired");
  assert.deepEqual(rows.get(path),blob);
  await assert.rejects(invoke({action:"display_media_review",expectedRevision:3,assetId,screenSafe:true}),{code:"failed-precondition"});
+});
+
+
+test("trusted poster sanitizer decodes and re-encodes bounded images and rejects truncated scan",async()=>{
+ const jpeg=require("jpeg-js"),{posterImage,sanitizePoster}=require("../school-display-media.js");
+ const bytes=jpeg.encode({width:64,height:64,data:Buffer.alloc(64*64*4,180)},90).data;
+ const image={mime:"image/jpeg",base64:bytes.toString("base64")};
+ const cleaned=await sanitizePoster(image);
+ assert.ok(cleaned);assert.equal(cleaned.width,64);assert.equal(cleaned.height,64);
+ assert.equal(jpeg.decode(Buffer.from(cleaned.base64,"base64"),{tolerantDecoding:false}).width,64);
+ const scan=bytes.indexOf(Buffer.from([255,218])),start=scan+2+bytes.readUInt16BE(scan+2);
+ const truncated=Buffer.concat([bytes.subarray(0,start+1),Buffer.from([255,217])]);
+ const bad={mime:"image/jpeg",base64:truncated.toString("base64")};
+ assert.ok(posterImage(bad));assert.equal(await sanitizePoster(bad),null);
 });

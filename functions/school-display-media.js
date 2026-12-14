@@ -1,6 +1,10 @@
 "use strict";
 
 const {createHash}=require("node:crypto");
+const {Worker}=require("node:worker_threads");
+const {join}=require("node:path");
+const SANITIZER="jpeg-js-0.4.4-v1";
+let activeWorkers=0;
 const {TenantAccessError}=require("./tenant-access.js");
 const MAX_BYTES=128*1024, MAX_ASSETS=30;
 const DIGEST=/^[a-f0-9]{64}$/;
@@ -53,6 +57,30 @@ function posterImage(value){
  }
  return null;
 }
+// Only server-reencoded bytes can enter a reviewed publication lifecycle.
+// Worker isolation bounds CPU time; strict preflight bounds input and pixels.
+async function sanitizePoster(value){
+ const source=posterImage(value);
+ if(!source)return null;
+ if(activeWorkers>=2)deny("resource-exhausted","Image processing is busy. Try again.");
+ activeWorkers++;
+ let worker,timer;
+ try{
+   worker=new Worker(join(__dirname,"school-display-media-worker.js"),{
+     workerData:{base64:source.base64,width:source.width,height:source.height},
+     resourceLimits:{maxOldGenerationSizeMb:48,maxYoungGenerationSizeMb:12,stackSizeMb:4}
+   });
+   const output=await new Promise((resolve,reject)=>{
+     timer=setTimeout(()=>reject(new Error("Image processing timed out")),5000);
+     worker.once("message",resolve);
+     worker.once("error",reject);
+     worker.once("exit",()=>reject(new Error("Image processing ended")));
+   });
+   const parsed=posterImage(output);
+   return parsed&&parsed.width===source.width&&parsed.height===source.height?parsed:null;
+ }catch{return null;}
+ finally{clearTimeout(timer);try{if(worker)await worker.terminate();}finally{activeWorkers--;}}
+}
 function validAsset(row){
  return row&&typeof row.assetId==="string"&&DIGEST.test(row.assetId)&&typeof row.title==="string"&&row.title.length>0&&row.title.length<=100&&
   !/[\u0000-\u001f\u007f-\u009f]/.test(row.title)&&["draft","reviewed","retired"].includes(row.status)&&
@@ -89,7 +117,7 @@ async function manageSchoolDisplayMedia({db,tx,schoolId,uid,input,now}){
  let assets=current.assets.slice(),changed,action;
  if(input.action==="display_media_create"){
    const title=typeof input.title==="string"?input.title.trim():"";
-   const parsed=posterImage(input.image);
+   const parsed=await sanitizePoster(input.image);
    if(!title||title.length>100||/[\u0000-\u001f\u007f-\u009f]/.test(title)||!parsed)
      deny("invalid-argument","Choose a titled baseline JPEG within 128 KiB and 1920 × 1920 (maximum 2,073,600 pixels).");
    if(assets.some(x=>x.assetId===parsed.assetId))deny("already-exists","This exact image is already registered.");
@@ -98,7 +126,7 @@ async function manageSchoolDisplayMedia({db,tx,schoolId,uid,input,now}){
    if((await tx.get(blobRef)).data())deny("failed-precondition","Existing media bytes require review.");
    changed={assetId:parsed.assetId,title,status:"draft",byteLength:parsed.byteLength,width:parsed.width,height:parsed.height,createdAtMs:now,createdByUid:uid};
    assets.push(changed);action="display_media_created";
-   tx.create(blobRef,{schoolId,assetId:parsed.assetId,image:{mime:parsed.mime,base64:parsed.base64},createdAtMs:now});
+   tx.create(blobRef,{schoolId,assetId:parsed.assetId,image:{mime:parsed.mime,base64:parsed.base64},sanitizer:SANITIZER,createdAtMs:now});
  }else{
    if(typeof assetId!=="string"||!DIGEST.test(assetId))deny("invalid-argument","Choose an exact media asset.");
    const index=assets.findIndex(x=>x.assetId===assetId);
@@ -109,8 +137,8 @@ async function manageSchoolDisplayMedia({db,tx,schoolId,uid,input,now}){
    if(review){
      const blob=(await tx.get(db.doc(root+"display_media_bytes/"+assetId))).data();
      const parsed=blob?.schoolId===schoolId&&blob.assetId===assetId?posterImage(blob.image):null;
-     if(!parsed||parsed.assetId!==assetId||parsed.byteLength!==asset.byteLength||parsed.width!==asset.width||parsed.height!==asset.height)
-       deny("failed-precondition","Media bytes require review.");
+     if(blob?.sanitizer!==SANITIZER||!parsed||parsed.assetId!==assetId||parsed.byteLength!==asset.byteLength||parsed.width!==asset.width||parsed.height!==asset.height)
+       deny("failed-precondition","Media bytes require trusted re-encoding before review.");
    }
    // Reviewed is not published. No TV feed or public asset route reads this registry.
    changed={...asset,status:review?"reviewed":"retired",updatedAtMs:now,updatedByUid:uid};
@@ -121,4 +149,4 @@ async function manageSchoolDisplayMedia({db,tx,schoolId,uid,input,now}){
  tx.create(db.collection(root+"directory_audit").doc(),{schoolId,actorUid:uid,action,assetId:changed.assetId,revision,createdAtMs:now});
  return {schoolId,revision,asset:summary(changed)};
 }
-module.exports={MEDIA_ACTIONS,posterImage,manageSchoolDisplayMedia,MAX_BYTES,MAX_ASSETS};
+module.exports={MEDIA_ACTIONS,posterImage,sanitizePoster,manageSchoolDisplayMedia,MAX_BYTES,MAX_ASSETS};
