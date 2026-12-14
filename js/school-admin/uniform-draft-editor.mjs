@@ -12,12 +12,13 @@ export function mountUniformDraftEditor({anchor,getScope,getUid,getClass,canOpen
  const actions=el("div","","flex gap-2 flex-wrap mt-2");actions.append(reload,save);
  panel.append(el("summary","Section uniform schedule · draft","text-sm font-bold cursor-pointer"),context,el("p","Shared by all subjects in this section and term. Leave unspecified days blank. These settings do not publish notices or affect attendance.","text-xs mt-2"),fields,el("h4","Dated exceptions","text-xs font-bold mt-3"),overrideHost,add,label("Source reference",source),label("Change reason (at least 8 characters)",reason),actions,status);anchor.after(panel);
  let revision=null,lease=null,scope=null,bounds=null,busy=false,dirty=false,generation=0,overrides=[];
- const permitted=()=>{const s=getScope()?.current,c=getClass();return Boolean(s&&s.uid===getUid()&&!s.platformOverride&&s.roles.includes("school_admin")&&c?.yearId&&c.termId&&c.sectionId&&canOpen());};
+ const scopePermitted=()=>{const s=getScope()?.current,c=getClass();return Boolean(s&&s.uid===getUid()&&!s.platformOverride&&s.roles.includes("school_admin")&&c?.yearId&&c.termId&&c.sectionId);};
+ const permitted=()=>scopePermitted()&&canOpen();
  const same=(c,s)=>Boolean(c&&s&&["yearId","termId","sectionId"].every(k=>c[k]===s[k]));
- const current=(l,g)=>{try{return generation===g&&permitted()&&same(getClass(),scope)&&getScope().assertLease(l)===true&&l.uid===getUid();}catch{return false;}};
+ const current=(l,g)=>{try{return generation===g&&scopePermitted()&&same(getClass(),scope)&&getScope().assertLease(l)===true&&l.uid===getUid();}catch{return false;}};
  function sync(){for(const n of panel.querySelectorAll("input,button"))n.disabled=busy||!permitted()||revision===null;reload.disabled=busy||!permitted();add.disabled=add.disabled||!bounds?.startDate||!bounds?.endDate||overrides.length>=60;}
  function reset(){++generation;revision=null;lease=null;scope=null;bounds=null;busy=false;dirty=false;overrides=[];overrideHost.replaceChildren();for(const n of Object.values(weekdays))n.value="";source.value="";reason.value="";context.textContent="";status.textContent="";panel.open=false;sync();}
- function refresh(){panel.hidden=!permitted();if(panel.hidden&&lease&&!busy)reset();else sync();}
+ function refresh(){if(!scopePermitted()||(lease&&!same(getClass(),scope))){reset();panel.hidden=true;}else{panel.hidden=!permitted();sync();}}
  function addOverride(value={}){
   if(overrides.length>=60)return;
   const host=el("div","","rounded border p-2 grid gap-1"),date=input("date"),attire=input("text",120),why=input("text",240),remove=button("Remove exception");
