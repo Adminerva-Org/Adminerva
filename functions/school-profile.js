@@ -2,7 +2,7 @@
 
 const {FieldValue}=require("firebase-admin/firestore");
 const {getSchoolContext,TenantAccessError}=require("./tenant-access.js");
-const {schoolLogo,brandingProjection,schoolLetterhead,letterheadProjection}=require("./school-branding.js");
+const {schoolLogo,brandingProjection,sanitizeSchoolLetterhead,letterheadProjection}=require("./school-branding.js");
 const documentTemplates=require("./school-document-template-drafts.js");
 const {MEDIA_ACTIONS,manageSchoolDisplayMedia}=require("./school-display-media.js");
 
@@ -158,7 +158,7 @@ function createSchoolProfileService({db}){
         if(input.action==="get_document_letterhead")return previous;
         if(!Number.isSafeInteger(input.expectedRevision)||input.expectedRevision!==previous.revision||previous.revision===Number.MAX_SAFE_INTEGER)
           deny("failed-precondition","Letterhead changed. Reload before saving.");
-        const image=input.image===null?null:schoolLetterhead(input.image);
+        const image=input.image===null?null:await sanitizeSchoolLetterhead(input.image);
         if(input.image!==null&&!image)deny("invalid-argument","Choose a compressed JPEG banner, 1600 × 600 maximum, at least 2:1 aspect, 128 KiB maximum.");
         const reason=requiredText(input.reason,"Letterhead change reason",500);
         if(reason.length<8)deny("invalid-argument","Record a letterhead change reason.");

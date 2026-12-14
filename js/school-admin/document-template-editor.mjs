@@ -68,7 +68,7 @@ export function mountDocumentTemplateEditor({anchor,getScope,getUid,canOpen,read
  assetSave.addEventListener("click",()=>void changeAsset(false));assetRemove.addEventListener("click",()=>void changeAsset(true));
  logo.addEventListener("change",()=>{if(logo.checked)letterheadChoice.checked=false;});letterheadChoice.addEventListener("change",()=>{if(letterheadChoice.checked)logo.checked=false;});
  panel.addEventListener("toggle",()=>{if(panel.open&&!busy&&revision===null)void load();});
- form.addEventListener("input",e=>{if(e.target===select)return;if(e.target===assetFile||e.target===assetReason){sync();return;}dirty=true;preview.replaceChildren();sync();});
+ form.addEventListener("input",e=>{if(e.target===select)return;if(e.target===assetFile||e.target===assetReason){sync();return;}dirty=true;preview.replaceChildren();cleanupPrint();sync();});
  select.addEventListener("change",()=>{if(dirty&&!confirm("Discard unsaved template settings?")){select.value=loadedType;return;}dirty=false;void load();});
  reload.addEventListener("click",()=>{if(!dirty||confirm("Discard unsaved template settings?"))void load();});
  show.addEventListener("click",()=>{if(!lease||!permitted()||revision===null)return;try{const s=settings();preview.replaceChildren(rendered(makeModel(s,revision),s));status.textContent="Blank draft preview. Not an issued document.";}catch(e){preview.replaceChildren();status.textContent=e.message;}});
@@ -81,11 +81,12 @@ export function mountDocumentTemplateEditor({anchor,getScope,getUid,canOpen,read
   }catch{if(current(l,g))status.textContent="Save not confirmed. Reload to check the current revision before retrying.";}
   finally{if(current(l,g)){busy=false;sync();}}
  });
- print.addEventListener("click",async()=>{if(!lease||busy||revision===null||!permitted())return;const l=lease,g=run;
+ print.addEventListener("click",async()=>{if(!lease||busy||revision===null||!permitted())return;const l=lease,g=++run;busy=true;sync();
   try{const s=settings(),model=makeModel(s,revision);cleanupPrint();const root=el("div","","av-school-draft-print-root"),style=el("style",printCSS+" "+model.pageRule);root.append(rendered(model,s));document.head.append(style);document.body.append(root);printing={root,style};
    await document.fonts?.ready;const img=root.querySelector("img");if(img&&!img.complete)await Promise.race([img.decode().catch(()=>{}),new Promise(resolve=>setTimeout(resolve,1200))]);
    if(!current(l,g)){cleanupPrint();return;}document.body.classList.add("av-school-draft-printing");window.print();status.textContent="Print dialog requested. Check page size and margins; this remains a blank draft.";
-  }catch{cleanupPrint();status.textContent="Printing unavailable. Try the browser preview again.";}
+  }catch{cleanupPrint();if(current(l,g))status.textContent="Printing unavailable. Try the browser preview again.";}
+  finally{if(current(l,g)){busy=false;sync();}}
  });
  window.addEventListener("afterprint",cleanupPrint);window.addEventListener("pagehide",reset);
  return {refresh,reset,get busy(){return busy;},canDiscard:()=>!(dirty||assetFile.files?.length||assetReason.value.trim())||confirm("Discard unsaved document template or artwork settings?")};

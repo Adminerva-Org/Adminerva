@@ -31,7 +31,15 @@ function boundedSchoolJpeg(value,{maxBytes,maxWidth,maxHeight,minAspect=0}){
 }
 function schoolLogo(value){return boundedSchoolJpeg(value,{maxBytes:MAX_LOGO_BYTES,maxWidth:256,maxHeight:256});}
 const MAX_LETTERHEAD_BYTES=128*1024;
-function schoolLetterhead(value){return boundedSchoolJpeg(value,{maxBytes:MAX_LETTERHEAD_BYTES,maxWidth:1600,maxHeight:600,minAspect:2});}
+function schoolLetterhead(value){
+ const parsed=require("./school-display-media.js").posterImage(value);
+ return parsed&&parsed.width<=1600&&parsed.height<=600&&parsed.width/parsed.height>=2?{mime:parsed.mime,base64:parsed.base64}:null;
+}
+async function sanitizeSchoolLetterhead(value){
+ if(!schoolLetterhead(value))return null;
+ const sanitized=await require("./school-display-media.js").sanitizePoster(value);
+ return sanitized?schoolLetterhead({mime:sanitized.mime,base64:sanitized.base64}):null;
+}
 function letterheadProjection(row,schoolId){
  if(!row)return {schoolId,revision:0,image:null};
  if(row.schoolId!==schoolId||!Number.isSafeInteger(row.revision)||row.revision<1)return null;
@@ -45,4 +53,4 @@ function brandingProjection(row,schoolId){
  const logo=schoolLogo(row.logo);
  return logo?{revision:row.revision,logo}:null;
 }
-module.exports={schoolLogo,brandingProjection,MAX_LOGO_BYTES,schoolLetterhead,letterheadProjection,MAX_LETTERHEAD_BYTES};
+module.exports={schoolLogo,brandingProjection,MAX_LOGO_BYTES,schoolLetterhead,sanitizeSchoolLetterhead,letterheadProjection,MAX_LETTERHEAD_BYTES};
