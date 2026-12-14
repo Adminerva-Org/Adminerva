@@ -597,12 +597,40 @@ function gradeLifecycleAuditContext(offering,{previousReleasedRevision=0,release
   actorAuthority:actorIsPlatform?"platform_assist":"primary_teacher",
   previousReleasedRevision:revision(previousReleasedRevision),releasedRevision:revision(releasedRevision)};
 }
+// Optional versioned evidence for newly finalized canonical pinned policies.
+// Legacy records are not rewritten; an exact-table candidate is never official.
+function pinnedComputationEvidence({schoolId,offering,settings,policy}){
+  if(!policy?.subjectAssignmentRevision||!["raw_weighted","deped_60_100"].includes(settings.gradeComputation)||
+    ![schoolId,offering.subjectId,offering.termId,offering.yearId,settings.appliedSchemeId].every(v=>typeof v==="string"&&v.length>0)||
+    policy.subjectId!==offering.subjectId||policy.termId!==offering.termId||policy.schemeId!==settings.appliedSchemeId||policy.revision!==settings.appliedSchemeRevision||
+    !Number.isSafeInteger(policy.revision)||policy.revision<1||!Number.isSafeInteger(policy.subjectAssignmentRevision)||policy.subjectAssignmentRevision<1)
+    deny("failed-precondition","A verified pinned subject computation policy is required.");
+  const evidence={version:1,schoolId,subjectId:offering.subjectId,termId:offering.termId,yearId:offering.yearId,schemeId:policy.schemeId,schemeRevision:policy.revision,assignmentRevision:policy.subjectAssignmentRevision,settingsDigest:hash(settingsCoreKey(settings))};
+  return {...evidence,digest:hash(evidence)};
+}
+function storedComputationEvidenceMatches(header){
+  if(!header||!Object.hasOwn(header,"computationEvidence"))return false;
+  const e=header.computationEvidence;
+  try{
+    if(!e||e.version!==1||!["raw_weighted","deped_60_100"].includes(header.gradeComputation)||!Number.isSafeInteger(e.assignmentRevision)||e.assignmentRevision<1||
+      !Number.isSafeInteger(e.schemeRevision)||e.schemeRevision<1||!["schoolId","subjectId","termId","yearId"].every(k=>typeof e[k]==="string"&&e[k]&&e[k]===header[k])||
+      typeof e.schemeId!=="string"||!e.schemeId||e.schemeId!==header.appliedSchemeId||e.schemeRevision!==header.appliedSchemeRevision||!Array.isArray(header.categoryWeights))return false;
+    const expected=pinnedComputationEvidence({schoolId:header.schoolId,offering:header,settings:header,policy:{subjectId:header.subjectId,termId:header.termId,schemeId:e.schemeId,revision:e.schemeRevision,subjectAssignmentRevision:e.assignmentRevision}});
+    return Object.keys(e).length===Object.keys(expected).length&&Object.keys(expected).every(k=>e[k]===expected[k]);
+  }catch{return false;}
+}
+function computationEvidenceSetMatches(head,header,grades){
+  if([head,header].some(r=>r?.gradeComputation==="exact_table_v1"))return false;
+  const marked=[head,header].some(r=>r&&Object.hasOwn(r,"computationEvidence"))||grades.some(g=>g&&Object.hasOwn(g,"computationEvidenceDigest"));
+  if(!marked)return true;
+  return storedComputationEvidenceMatches(head)&&storedComputationEvidenceMatches(header)&&head.computationEvidence.digest===header.computationEvidence.digest&&grades.every(g=>g?.computationEvidenceDigest===header.computationEvidence.digest);
+}
 function gradeSubmissionEvidenceMatches({schoolId,offeringId,offering,revision,sheetRevision,sourceDigest,head,header,grades}){
  const scope=["yearId","termId","subjectId","sectionId"];
  const matches=row=>row?.schoolId===schoolId&&row.offeringId===offeringId&&scope.every(key=>typeof offering[key]==="string"&&offering[key]&&row[key]===offering[key])&&row.status==="finalized"&&row.sheetRevision===sheetRevision&&row.sourceDigest===sourceDigest;
  if(typeof sourceDigest!=="string"||!sourceDigest||!matches(head)||!matches(header)||head.revision!==revision||header.revision!==revision||
     !Array.isArray(header.personIds)||!header.personIds.length||header.personIds.length>MAX_CLASS_SIZE||new Set(header.personIds).size!==header.personIds.length||
-    header.studentCount!==header.personIds.length||!Array.isArray(grades)||grades.length!==header.personIds.length)return false;
+    header.studentCount!==header.personIds.length||!Array.isArray(grades)||grades.length!==header.personIds.length||!computationEvidenceSetMatches(head,header,grades))return false;
  return header.personIds.every((personId,i)=>typeof personId==="string"&&/^[A-Za-z0-9_-]{1,128}$/.test(personId)&&matches(grades[i])&&grades[i].personId===personId&&grades[i].finalizationRevision===revision&&Number.isSafeInteger(grades[i].finalGrade)&&grades[i].finalGrade>=0&&grades[i].finalGrade<=100);
 }
 
@@ -768,6 +796,9 @@ async function readCanonicalOfficialSources({db,tx,schoolId,prefix,offeringId,of
   const resolvedPolicy=await resolveSchoolGradingPolicy({db,tx,prefix,schoolId,offering,periodType:String(term.data().periodType||"term").trim().toLowerCase()});
   const settings=resolvedPolicy.settings;
   if((settings.appliedSchemeId||null)!==(header.appliedSchemeId||null)||(settings.appliedSchemeRevision||null)!==(header.appliedSchemeRevision||null))deny("failed-precondition","The applied grading scheme changed.");
+  if(Object.hasOwn(header,"computationEvidence")){
+    if(!storedComputationEvidenceMatches(header)||pinnedComputationEvidence({schoolId,offering,settings,policy:resolvedPolicy.policy}).digest!==header.computationEvidence.digest)deny("failed-precondition","Pinned computation evidence changed. Preserve the official revision and reconcile the policy.");
+  }
   const inputs={columns,settings,roster,manualScores,publishedGrades,cellStates};
   return {inputs,snapshot:computePeriodSnapshot(inputs),gradingPolicy:resolvedPolicy.policy};
 }
@@ -2218,6 +2249,17 @@ function createSchoolClassRecordService({db,resolveUsers=null}){
         const currentRevision=currentFinalization.exists?Number(currentFinalization.data().revision)||0:0;
         if(currentRevision!==expectedFinalizationRevision)
           deny("failed-precondition","Another period finalization was recorded. Reload before creating a new revision.");
+        // Re-read pinned policy and canonical scores in the finalization transaction.
+        // Compatibility/historical links retain their existing path; no exact mode is activated.
+        let computationEvidence=null;
+        const liveOffering=currentOffering.data(),liveSheet=currentSheet.data();
+        if(data.gradingPolicy?.subjectAssignmentRevision&&activeColumns.every(c=>c.kind==="manual"||c.kind==="assessment"&&(c.assessmentSource||SCHOOL_SOURCE)===SCHOOL_SOURCE)){
+          if(["yearId","termId","subjectId","sectionId","programId"].some(k=>liveOffering[k]!==data.offering[k]))deny("failed-precondition","Class scope changed during finalization.");
+          const {inputs,snapshot,gradingPolicy}=await readCanonicalOfficialSources({db,tx,schoolId:ctx.schoolId,prefix,offeringId,offering:liveOffering,sheet:liveSheet,header:data.settings});
+          const reviewed=pinnedComputationEvidence({schoolId:ctx.schoolId,offering:data.offering,settings:data.settings,policy:data.gradingPolicy});
+          computationEvidence=pinnedComputationEvidence({schoolId:ctx.schoolId,offering:liveOffering,settings:inputs.settings,policy:gradingPolicy});
+          if(computationEvidence.digest!==reviewed.digest||!snapshot.ready||snapshot.sourceDigest!==data.snapshot.sourceDigest||snapshot.grades.length!==data.snapshot.grades.length||snapshot.grades.some(g=>!data.snapshot.grades.some(prior=>computedGradeMatches(g,prior))))deny("failed-precondition","Saved grade evidence or assigned policy changed. Reload and review before finalizing.");
+        }
         const now=FieldValue.serverTimestamp();
         const header={
           schoolId:ctx.schoolId,offeringId,
@@ -2228,6 +2270,7 @@ function createSchoolClassRecordService({db,resolveUsers=null}){
           ...(data.legacyAcceptedGrades.length?{legacySavedScorePolicy:"legacy_allowed",
             legacyAcceptedScoreCount:data.legacyAcceptedGrades.length}:{}),
           gradeComputation:data.settings.gradeComputation,
+          ...(computationEvidence?{computationEvidence}:{}),
           categoryWeights:data.settings.categoryWeights,
           appliedSchemeId:data.settings.appliedSchemeId||null,
           appliedSchemeRevision:data.settings.appliedSchemeRevision||null,
@@ -2261,6 +2304,7 @@ function createSchoolClassRecordService({db,resolveUsers=null}){
             subjectId:data.offering.subjectId,sectionId:data.offering.sectionId,
             status:"finalized",finalizationRevision:revision,
             sheetRevision:expectedSheetRevision,sourceDigest:data.snapshot.sourceDigest,
+            ...(computationEvidence?{computationEvidenceDigest:computationEvidence.digest}:{}),
             initialGrade:grade.initialGrade,periodGrade:grade.periodGrade,finalGrade:grade.finalGrade,
             categoryScores:grade.categoryScores,cellStatuses:grade.cellStatuses,
             studentNameSnapshot:grade.name,
@@ -2672,7 +2716,7 @@ function createSchoolClassRecordService({db,resolveUsers=null}){
   };
 }
 module.exports={
-  compareExactGradePreview,createSchoolClassRecordService,gradeLifecycleAuditContext,gradeSubmissionEvidenceMatches,gradeApprovalStages,nextGradeApproval,validApprovalPolicy,gradeApprovalProjection,queueStage,officialApprovalHistoryMatches,verifyCanonicalOfficialSources,computePeriodSnapshot,computedGradeMatches,officialRecordingEnabled,assertGradeUnlocked,officialRecordingMatches,cleanColumns,cleanSettings,
+  pinnedComputationEvidence,storedComputationEvidenceMatches,computationEvidenceSetMatches,compareExactGradePreview,createSchoolClassRecordService,gradeLifecycleAuditContext,gradeSubmissionEvidenceMatches,gradeApprovalStages,nextGradeApproval,validApprovalPolicy,gradeApprovalProjection,queueStage,officialApprovalHistoryMatches,verifyCanonicalOfficialSources,computePeriodSnapshot,computedGradeMatches,officialRecordingEnabled,assertGradeUnlocked,officialRecordingMatches,cleanColumns,cleanSettings,
   schemeMatchesOffering,schemeSpecificity,schemeScopesOverlap,
   matchesAssessmentTitle,canDiscloseAssessmentSource,exactAssessmentSearchId,exactCustodyCandidate,
   legacyRepositoryDeploymentSections,legacyRepositoryMetadataCandidate,
