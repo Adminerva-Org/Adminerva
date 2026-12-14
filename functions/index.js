@@ -182,14 +182,28 @@ exports.schoolClassTvDisplay=onRequest({
 const {createSchoolAssessmentService}=require("./school-assessments.js");
 exports.schoolAssessments=onCall(callOptions,safeCallable(createSchoolAssessmentService({db}),{diagnosticsService:"schoolAssessments"}));
 // Native sign-in stays fail-closed until signed-client and school acceptance.
-const {createNativeClientHandoffService}=require("./native-client-handoff.js");
+const {createNativeClientHandoffService,createNativePasswordTokenIssuer}=require("./native-client-handoff.js");
 const {createNativeHandoffLimiter}=require("./native-handoff-rate-limit.js");
 const {nativePilotConfiguration}=require("./native-pilot-configuration.js");
 const nativePilot=nativePilotConfiguration(process.env,{db});
+// Keep the default Admin app untouched. The named signer is initialized only
+// after password admission succeeds, using the existing runtime credential.
+let nativePasswordSignerAuth;
+const issueNativePasswordToken=createNativePasswordTokenIssuer({
+ signerId:process.env.ADMINERVA_NATIVE_PASSWORD_TOKEN_SIGNER,
+ defaultAuth:getAuth(),
+ resolveSignerAuth:signerId=>{
+  if(!nativePasswordSignerAuth){
+   const app=initializeApp({...getApp().options,serviceAccountId:signerId},"native-password-token-signer");
+   nativePasswordSignerAuth=getAuth(app);
+  }
+  return nativePasswordSignerAuth;
+ }
+});
 exports.nativeClientHandoff=onCall(
  {...callOptions,cors:[...callOptions.cors,"https://localhost","capacitor://localhost"],secrets:[defineSecret("ADMINERVA_NATIVE_HANDOFF_RATE_SECRET")],maxInstances:1,concurrency:5,timeoutSeconds:20},
  safeCallable(createNativeClientHandoffService({
-  db,auth:getAuth(),Timestamp,
+  db,auth:getAuth(),Timestamp,issuePasswordToken:issueNativePasswordToken,
   enabled:nativePilot.enabled,
   clientKindEnabled:nativePilot.clientKindEnabled,
   nativeAccountAllowed:nativePilot.nativeAccountAllowed,
