@@ -7,9 +7,12 @@ const finite=v=>typeof v==="number"&&Number.isFinite(v);
 export function summarizeAssessmentReflection({taskId,submissionReceipt,gradeReceipt,source}={}){
  if(!id(taskId)||submissionReceipt?.taskId!==taskId||gradeReceipt?.taskId!==taskId)
   throw Error("Assessment receipt context mismatch.");
- if(!["multiple_choice","text","link","studio","github"].includes(source))throw Error("Unsupported assessment source.");
+ const objective=["multiple_choice","identification","matching"].includes(source);
+ if(!objective&&!["text","link","studio","github"].includes(source))throw Error("Unsupported assessment source.");
+ // Match the existing bounded inbox and result service capacities; no new queries.
+ const limit=objective?200:100;
  const submissions=source==="github"?submissionReceipt.evidence:submissionReceipt.submissions,grades=gradeReceipt.results;
- if(!Array.isArray(submissions)||!Array.isArray(grades)||submissions.length>100||grades.length>100)
+ if(!Array.isArray(submissions)||!Array.isArray(grades)||submissions.length>limit||grades.length>limit)
   throw Error("Complete bounded assessment receipts are required.");
  const index=rows=>{
   const byUid=new Map(),people=new Set();
