@@ -1,8 +1,9 @@
 import {app,auth} from "./firebase-core.js?v=1.3.0";
+import {fetchNativeReleaseIndex} from "./native-release-index.mjs?v=20261130-1";
 import {onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 const $=id=>document.getElementById(id),api=httpsCallable(getFunctions(app,"asia-southeast1"),"platformOperations");
-const view=new URLSearchParams(location.search).get("view"),security=view==="security",permission=view==="permission",session=view==="session",inspect=permission||session,controls=view==="controls",rollout=view==="rollout",pause=view==="pause",integrity=view==="integrity",directoryReview=["orphan","identity","enrollment","repair"].includes(view),recoveryReview=["academic","schema","storage","backup","migration"].includes(view),caseReview=view==="cases",configHistory=view==="history",rollback=view==="rollback",infrastructure=["deployments","release","jobs","dependencies"].includes(view),resourceReview=["resources","budget","capacity","limits","trends"].includes(view),institutionReview=["institution-usage","institution-quotas","usage-warnings"].includes(view),institutionOverview=["readiness","school-health","module-config","school-comparison"].includes(view),comparison=view==="school-comparison",operational=institutionOverview||institutionReview||resourceReview||infrastructure||controls||rollout||pause||integrity||directoryReview||recoveryReview||caseReview||configHistory||rollback,schoolReview=institutionOverview||institutionReview||rollout||integrity||directoryReview||recoveryReview||caseReview,audit=!inspect&&!operational&&view!=="access",pageSize=25;
+const view=new URLSearchParams(location.search).get("view"),security=view==="security",permission=view==="permission",session=view==="session",inspect=permission||session,controls=view==="controls",rollout=view==="rollout",pause=view==="pause",integrity=view==="integrity",directoryReview=["orphan","identity","enrollment","repair"].includes(view),recoveryReview=["academic","schema","storage","backup","migration"].includes(view),caseReview=view==="cases",configHistory=view==="history",rollback=view==="rollback",infrastructure=["deployments","release","jobs","dependencies","environment-versions","app-distribution","version-compatibility","deployment-verification"].includes(view),resourceReview=["resources","budget","capacity","limits","trends"].includes(view),institutionReview=["institution-usage","institution-quotas","usage-warnings"].includes(view),institutionOverview=["readiness","school-health","module-config","school-comparison"].includes(view),comparison=view==="school-comparison",operational=institutionOverview||institutionReview||resourceReview||infrastructure||controls||rollout||pause||integrity||directoryReview||recoveryReview||caseReview||configHistory||rollback,schoolReview=institutionOverview||institutionReview||rollout||integrity||directoryReview||recoveryReview||caseReview,audit=!inspect&&!operational&&view!=="access",pageSize=25;
 let epoch=0,owner="",busy=false,loaded=false,rows=[],page=0,reviewedPolicy=null;
 const el=(tag,value="",cls="")=>{const n=document.createElement(tag);n.textContent=value;n.className=cls;return n;};
 const status=message=>$("pg-status").textContent=message;
@@ -11,7 +12,7 @@ const human=value=>String(value||"unknown").replaceAll("_"," ");
 const resourceTitles={resources:"Resource Allocation",budget:"Budget Monitoring",capacity:"Capacity Planning",limits:"Usage Limits",trends:"Resource Trends & Demand"};
 const institutionTitles={"institution-usage":"Institutional Usage Reports","institution-quotas":"Institutional Quotas","usage-warnings":"Usage Warnings"};
 const overviewTitles={readiness:"Institution Readiness Scorecard","school-health":"School Health Overview","module-config":"Module Configuration","school-comparison":"Institution Comparison"};
-const infraTitles={deployments:"Deployment History",release:"Release Evidence",jobs:"Scheduled Jobs",dependencies:"Service Dependencies"};
+const infraTitles={deployments:"Deployment History",release:"Release Evidence",jobs:"Scheduled Jobs",dependencies:"Service Dependencies","environment-versions":"Environment Versions","app-distribution":"Application Distribution","version-compatibility":"Version Compatibility","deployment-verification":"Deployment Verification"};
 const recoveryTitles={academic:"Academic Record Review",schema:"Data Schema Review",storage:"Storage Policy Review",backup:"Backup Receipt Review",migration:"Database Migration Review"};
 const directoryTitles={orphan:"Orphan Record Inspector",identity:"Duplicate Identity Review",enrollment:"Enrollment Integrity",repair:"Repair Review Preview"};
 $("pg-title").textContent=institutionOverview?overviewTitles[view]:institutionReview?institutionTitles[view]:resourceReview?resourceTitles[view]:infrastructure?infraTitles[view]:caseReview?"Recovery Center":configHistory?"Configuration History":rollback?"Configuration Rollback Preview":recoveryReview?recoveryTitles[view]:directoryReview?directoryTitles[view]:controls?"Feature Controls":rollout?"School Rollouts":pause?"Emergency Monitoring Pause":integrity?"Data Integrity Review":permission?"Permission Inspector":session?"Session Review":security?"Security Events":audit?"Platform Audit Log":"Privileged Access Review";
@@ -165,7 +166,7 @@ async function load(){
    }else if(infrastructure){
     if(data.mode!==view)throw Error("Infrastructure review scope mismatch");
     const host=$("pg-rows");
-    if(view==="deployments"||view==="release"){
+    if(["deployments","release","environment-versions","app-distribution","version-compatibility","deployment-verification"].includes(view)){
      if(data.coverage!=="successful_main_workflow_sample"||data.installedVersionVerified!==false||data.releaseCertified!==false||!["observed","unavailable"].includes(data.state))throw Error("Workflow evidence unavailable");
      const addRun=row=>{
       if(!row||!["frontend","backend"].includes(row.kind)||!/^[a-f0-9]{40}$/.test(row.sha)||!Number.isSafeInteger(row.runId)||row.runId<1)return;
@@ -176,7 +177,36 @@ async function load(){
      summary([["Source",human(data.state)],["Observed",format(data.observedAt)],["Workflow SHA comparison",human(data.relationship)]]);
      if(view==="deployments"){if(!Array.isArray(data.runs))throw Error("Workflow sample unavailable");for(const row of data.runs)addRun(row);}
      else{addRun(data.latest?.frontend);addRun(data.latest?.backend);const link=el("a","Open published Updates & Releases");link.href="patch-notes.html";host.append(link);}
-     $("pg-coverage").textContent="At most 20 matching successful frontend/backend workflow runs from the 50 most recent successful main-branch runs. A successful workflow can skip deployment steps; matching SHAs do not establish a complete release. Failed runs, installed client versions, signed native artifacts and authenticated operation are not verified.";
+     const card=(title,value,detail)=>{const n=el("article","","pg-row");n.append(el("strong",title),el("p",String(value)),el("small",detail));host.append(n);return n;};
+     const addLink=(label,href)=>{const link=el("a",label);link.href=href;host.append(link);};
+     if(["environment-versions","app-distribution","version-compatibility"].includes(view)){
+      const version=document.documentElement.dataset.adminervaRelease;
+      if(view!=="app-distribution")card("Site release manifest",typeof version==="string"&&/^\d+\.\d+\.\d+$/.test(version)?"v"+version:"Not reported","Manifest observed by this browser; not a fingerprint of every loaded asset.");
+      let releases=null;
+      try{releases=await fetchNativeReleaseIndex();}catch{}
+      if(turn!==epoch||uid!==owner||auth.currentUser?.uid!==uid)return;
+      for(const [id,label] of [["android","Android"],["windows","Windows"],["macos","macOS"],["ios","iOS / iPadOS"],["tv","Adminerva TV"]]){
+       const supported=["android","windows","macos"].includes(id),entry=supported&&releases?.[id];
+       const n=card(label,!supported?"Outside official native index":!releases?"Index unavailable":entry?"Official listing · v"+entry.version:"No official entry",id==="android"?"Pilot distribution is separate from the official index; open Downloads for its current link.":id==="tv"?"Web/kiosk gateway release and device acceptance are separate.":id==="ios"?"Store/TestFlight availability is outside this index.": "Developer previews and installed client versions are not established by the index.");
+       if(entry&&view==="app-distribution"){for(const asset of entry.assets){const a=el("a","Listed "+asset.arch+" asset");a.href=asset.url;a.rel="noopener noreferrer";n.append(a,el("small","SHA-256 listed: "+asset.sha256));}}
+      }
+      addLink("Open canonical Downloads and pilot distribution","downloads.html");
+      if(view==="version-compatibility"){
+       card("Web ↔ backend source evidence",human(data.relationship),"A matching workflow SHA is not a tested API compatibility contract.");
+       for(const label of ["Native app ↔ backend authentication","Mobile / desktop academic workflows","TV gateway ↔ classroom feed"])card(label,"Not verified","Requires exact compatible release identities and authenticated acceptance. No compatibility decision or minimum version is enforced here.");
+      }
+     }
+     if(view==="deployment-verification"){
+      if(!Array.isArray(data.deploymentSteps)||data.deploymentSteps.length!==2)throw Error("Deployment step evidence unavailable");
+      for(const check of data.deploymentSteps){
+       const latest=data.latest?.[check.kind];
+       if(!["frontend","backend"].includes(check.kind)||check.runtimeVerified!==false||check.runId!==(latest?.runId??null)||check.sha!==(latest?.sha??null)||!Array.isArray(check.steps))throw Error("Deployment step scope mismatch");
+       const n=card(human(check.kind)+" deployment steps",human(check.state),"Latest successful workflow sample only; scope may be restricted.");
+       for(const step of check.steps)n.append(el("small",step.name+" · "+human(step.state)));
+      }
+      card("Runtime and authenticated acceptance","Not verified","Deployment step success is not proof of currently installed revisions, all functions deployed, or operational school workflows.");
+     }
+     $("pg-coverage").textContent="At most 20 matching successful frontend/backend workflow runs from the 50 most recent successful main-branch runs. A successful workflow can skip deployment steps; matching SHAs do not establish a complete release. Recognized deployment step receipts, when requested, describe only the returned run and scope. Native index entries are publication metadata, not independently verified binary signatures or device acceptance. No compatibility, runtime, or release certification is inferred.";
     }else if(view==="jobs"){
      if(data.coverage!=="registered_job_receipts"||data.schedulerConfigurationVerified!==false||!Array.isArray(data.jobs))throw Error("Job coverage unavailable");
      summary([["Registered jobs",data.jobs.length],["Failed or stale",data.jobs.filter(row=>row.status==="failed"||row.stale===true||row.prolonged===true).length],["Not observed or unavailable",data.jobs.filter(row=>["not_observed","unavailable"].includes(row.status)).length]]);

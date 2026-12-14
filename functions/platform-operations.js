@@ -204,7 +204,7 @@ function createPlatformOperationsService({db,auth,diagnostics,FieldValue,fetcher
      }
      case "governance_infrastructure_review":{
        const reason=required(input.reason,"Investigation reason",12,300),mode=input.mode;
-       if(!["deployments","release","jobs","dependencies"].includes(mode))fail("invalid-argument","Choose a supported infrastructure review.");
+       if(!["deployments","release","jobs","dependencies","environment-versions","app-distribution","version-compatibility","deployment-verification"].includes(mode))fail("invalid-argument","Choose a supported infrastructure review.");
        const at=now();
        const result=mode==="jobs"?await readScheduledJobReview(db,at):mode==="dependencies"?await readDependencyReview(db,at):await readDeploymentEvidence(fetcher,at,mode);
        await db.collection("platform_operations_audit").add(audit({action:"governance_infrastructure_reviewed",uid,resourceId:mode,reason}));return {...result,mode};

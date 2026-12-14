@@ -5,7 +5,7 @@ const require=createRequire(import.meta.url);
 const {createPlatformOperationsService,vendorProbe}=require("../functions/platform-operations.js");
 const PATTERN="a".repeat(20),REASON="Investigate operational failure sample";
 const request=(action,extra={},uid="owner")=>({auth:{uid,token:{email:uid+"@example.test",email_verified:true}},data:{action,reason:REASON,...extra}});
-function fixture({unavailableSource="",cloudMetrics,billingMetrics,deploymentBody}={}){
+function fixture({unavailableSource="",cloudMetrics,billingMetrics,deploymentBody,deploymentJobs}={}){
  const docs=new Map([["platform_admins/owner",{role:"platform_admin",status:"active"}]]);let seq=0,clock=1000000;
  const ref=path=>({path,id:path.split("/").at(-1),get:async()=>{if(unavailableSource==="health"&&path==="platform_operations/latest_probe")throw Error("Temporary probe read failure");return snap(path);}});
  const snap=path=>({id:path.split("/").at(-1),exists:docs.has(path),data:()=>docs.get(path)});
@@ -16,7 +16,7 @@ function fixture({unavailableSource="",cloudMetrics,billingMetrics,deploymentBod
  const reads=[];
  const diagnostics={service:async req=>{reads.push(req);if(req.data.action===unavailableSource)throw Error("Temporary diagnostic read failure");if(req.data.action==="global_impact")return {windowHours:24,eventsSampled:7,truncated:true,clusters:[{key:PATTERN,module:"studio",action:"api_failed",errorCode:"unavailable",severity:"failure",observedAccounts:3,observedEvents:5,firstAt:100,lastAt:200}]};return {eventsSampled:7};}};
  const auth={listUsers:async()=>({users:[]}),getUsers:async ids=>({users:ids.map(({uid})=>({uid,emailVerified:true,disabled:false,email:"private@example.test"}))})};
- const fetcher=async url=>({ok:true,json:async()=>url.includes("/actions/runs")?deploymentBody:url.includes("google")?[]:{status:{indicator:"none"}}});
+ const fetcher=async url=>({ok:true,json:async()=>url.includes("/jobs?")?deploymentJobs?.[url.match(/runs\/(\d+)\/jobs/)?.[1]]:url.includes("/actions/runs")?deploymentBody:url.includes("google")?[]:{status:{indicator:"none"}}});
  const api=createPlatformOperationsService({db,auth,diagnostics,FieldValue:{serverTimestamp:()=>clock},fetcher,now:()=>clock,cloudMetrics,billingMetrics});
  return {api,docs,reads,advance:ms=>clock+=ms};
 }
@@ -605,4 +605,20 @@ test("institution overview reuses bounded setup and registry evidence without ex
  assert.deepEqual([...docs.entries()].filter(([k])=>!k.startsWith("platform_operations_audit/")),before);
  for(let i=0;i<1001;i++)docs.set("schools/"+a+"/people/"+i,{schoolId:a,status:"active"});
  const limited=await run("readiness");assert.equal(limited.institution.setup.state,"bounded_review_exceeded");assert.equal(limited.institution.setup.progress,null);
+});
+
+test("release management distinguishes workflow receipts, skipped deployment steps and runtime acceptance",async()=>{
+ const sha="a".repeat(40),other="b".repeat(40);
+ const make=(kind,id,head_sha)=>({path:kind==="frontend"?"dynamic/pages/pages-build-deployment":".github/workflows/firebase-deploy.yml",id,head_sha,head_branch:"main",status:"completed",conclusion:"success",updated_at:new Date(900000-id*1000).toISOString()});
+ const job=(run_id,head_sha,steps)=>({run_id,head_sha,steps});
+ const step=(name,conclusion)=>({name,status:"completed",conclusion});
+ const deploymentJobs={1:{total_count:1,jobs:[job(1,sha,[step("Deploy to GitHub Pages","success"),step("Unrecognized private step","success")])]},2:{total_count:1,jobs:[job(2,other,[step("Deploy Operations Center callable only","skipped")])]}};
+ const {api,docs}=fixture({deploymentBody:{workflow_runs:[make("frontend",1,sha),make("backend",2,other)]},deploymentJobs});
+ const run=(mode,uid="owner")=>api(request("governance_infrastructure_review",{mode},uid));
+ await assert.rejects(run("deployment-verification","teacher"),/System Administrator/);
+ for(const mode of ["environment-versions","app-distribution","version-compatibility"]){const r=await run(mode);assert.equal(r.mode,mode);assert.equal(r.releaseCertified,false);assert.equal(r.relationship,"different_workflow_sha");assert.equal(r.installedVersionVerified,false);}
+ let r=await run("deployment-verification");assert.deepEqual(r.deploymentSteps.map(x=>x.state),["deployment_step_succeeded","recognized_steps_skipped"]);assert.ok(r.deploymentSteps.every(x=>x.runtimeVerified===false));assert.doesNotMatch(JSON.stringify(r),/Unrecognized private step/);
+ deploymentJobs[2].jobs[0].head_sha=sha;r=await run("deployment-verification");assert.equal(r.deploymentSteps[1].state,"incomplete");
+ deploymentJobs[2].jobs[0].head_sha=other;deploymentJobs[2].total_count=2;r=await run("deployment-verification");assert.equal(r.deploymentSteps[1].state,"incomplete");
+ assert.ok([...docs.values()].some(x=>x.action==="governance_infrastructure_reviewed"&&x.resourceId==="deployment-verification"));
 });

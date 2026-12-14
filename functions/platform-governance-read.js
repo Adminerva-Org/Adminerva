@@ -259,12 +259,17 @@ async function readMigrationReview(db,schoolId,now=Date.now()){
 }
 // Fixed canonical operational readers; never accept provider endpoints or job names from clients.
 async function readDeploymentEvidence(fetcher,now,mode){
- const {observeDeployments}=require("./platform-operations-deployments.js");
+ const {observeDeployments,inspectDeploymentSteps}=require("./platform-operations-deployments.js");
  const observation=await observeDeployments({fetcher,at:now});
  const runs=observation.runs.filter(row=>["frontend","backend"].includes(row.kind));
  const latest=Object.fromEntries(["frontend","backend"].map(kind=>[kind,runs.find(row=>row.kind===kind)||null]));
  const relationship=latest.frontend&&latest.backend?(latest.frontend.sha===latest.backend.sha?"matching_workflow_sha":"different_workflow_sha"):"insufficient_evidence";
- return {mode,coverage:"successful_main_workflow_sample",state:observation.state,observedAt:observation.observedAt,runs:mode==="deployments"?runs:[],latest,relationship,installedVersionVerified:false,releaseCertified:false};
+ const base={mode,coverage:"successful_main_workflow_sample",state:observation.state,observedAt:observation.observedAt,runs:mode==="deployments"?runs:[],latest,relationship,installedVersionVerified:false,releaseCertified:false};
+ if(mode==="deployment-verification"){
+  const checks=await Promise.all(["frontend","backend"].map(async kind=>latest[kind]?inspectDeploymentSteps({fetcher,run:latest[kind]}):{kind,runId:null,sha:null,state:"not_observed",steps:[],runtimeVerified:false}));
+  return {...base,deploymentSteps:checks};
+ }
+ return base;
 }
 async function readScheduledJobReview(db,now){
  const {readJobs}=require("./platform-operations-insights.js");
