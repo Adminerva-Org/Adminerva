@@ -1,4 +1,4 @@
-import {summarizeAssessmentReflection,renderAssessmentReflection} from "../core/assessment-reflection-preview.mjs?v=20261214-1";
+import {summarizeAssessmentReflection,renderAssessmentReflection} from "../core/assessment-reflection-preview.mjs?v=20261214-objective2";
 import {renderAssessmentContent} from "../assessment/question-content.mjs?v=20261212-question-content";
 import {queueMatches,nextUngradedRow,gradeFormFingerprint,initialAssessmentTask,assessmentClassLabel} from "./services/review-queue.mjs?v=20261130-cross-section";
 import {observedAcademicCallable} from "../core/academic-callable-diagnostics.mjs?v=20261128-academic-trace";
