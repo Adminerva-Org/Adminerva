@@ -1,3 +1,4 @@
+import {sourceImageDimensions} from "../js/school-admin/display-media-manager.mjs";
 import {officerSections} from "../js/student/class-tv-officer.mjs";
 import {scopedTvSections,tvReleaseObservation} from "../js/class-tv/scope.mjs";
 import {leaseFreshness} from "../js/school-admin/class-tv-oversight.mjs";
@@ -516,4 +517,18 @@ test("school local TV notice windows convert to exact instants and reject DST am
  assert.equal(scheduledNoticeWindow("2026-12-14T09:00","2026-12-14T10:00",now,"Invalid/Zone"),null);
  assert.equal(scheduledNoticeWindow("2026-11-01T01:30","2026-11-01T03:00",Date.parse("2026-10-31T00:00:00Z"),"America/New_York"),null);
  assert.equal(scheduledNoticeWindow("2027-03-14T02:30","2027-03-14T04:00",Date.parse("2027-03-13T00:00:00Z"),"America/New_York"),null);
+});
+
+
+test("display media preflight bounds JPEG and PNG dimensions before decoding",()=>{
+ const png=new Uint8Array(24);png.set([137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82]);
+ const view=new DataView(png.buffer);view.setUint32(16,1920);view.setUint32(20,1080);
+ assert.deepEqual(sourceImageDimensions(png,"image/png"),{width:1920,height:1080});
+ view.setUint32(20,8192);assert.equal(sourceImageDimensions(png,"image/png"),null);
+ view.setUint32(20,0);assert.equal(sourceImageDimensions(png,"image/png"),null);
+ const jpeg=Uint8Array.from([255,216,255,192,0,17,8,0,32,0,64,3,1,17,0,2,17,0,3,17,0,255,217,0]);
+ assert.deepEqual(sourceImageDimensions(jpeg,"image/jpeg"),{width:64,height:32});
+ assert.equal(sourceImageDimensions(jpeg,"image/png"),null);
+ assert.equal(sourceImageDimensions(jpeg,"image/webp"),null);
+ assert.equal(sourceImageDimensions(jpeg.slice(0,10),"image/jpeg"),null);
 });
