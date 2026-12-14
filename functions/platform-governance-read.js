@@ -370,6 +370,39 @@ async function readBudgetReview(db,billingMetrics,now){
  const php=byCurrency.get("PHP"),comparable=totals.length===1&&php?.days===days&&policy.monthlyBudgetPHP!==null;
  return {...base,state:totals.every(r=>r.days===days)?"reported":"partial",totals,reportedDays:php?.days??0,comparison:comparable?(php.net>=policy.monthlyBudgetPHP?"reported_at_or_above_budget":"reported_below_budget"):"not_comparable",reportedBudgetPercent:comparable?php.net/policy.monthlyBudgetPHP*100:null};
 }
+// Institution usage is limited to an existing bounded, school-owned manifest.
+// This is logical registered payload size, never object inventory or billable bytes.
+async function readInstitutionResources(db,schoolId,mode){
+ checkedSchoolId(schoolId);
+ const {manageSchoolDisplayMedia,MAX_ASSETS,MAX_BYTES:MEDIA_BYTES}=require("./school-display-media.js");
+ return db.runTransaction(async tx=>{
+  const school=await tx.get(db.doc("platform_schools/"+schoolId));
+  if(!school.exists)throw new TenantAccessError("not-found","School is not registered.");
+  const s=school.data()||{};
+  const policySnap=await tx.get(db.doc("schools/"+schoolId+"/private_config/file_policy"));
+  const policy=policySnap.exists?policySnap.data():null;
+  const rows=storagePolicyRows(schoolId,s,policy);
+  const policyState=rows.find(r=>r.id==="file_policy_schema").state;
+  const filePolicy={state:policyState,registryAgreement:rows.find(r=>r.id==="storage_registry").state,
+   enabled:policyState==="reviewed"?policy.enabled:null,supportAttachmentsEnabled:policyState==="reviewed"?policy.supportAttachmentsEnabled:null,
+   maxBytes:policyState==="reviewed"?policy.maxBytes:null,retentionDays:policyState==="reviewed"?policy.retentionDays:null,revision:policyState==="reviewed"?policy.revision:null};
+  let media={state:"not_recorded",revision:null,registeredAssets:null,registeredBytes:null,retiredAssets:null,reviewedAssets:null,draftAssets:null,assetLimit:MAX_ASSETS,perAssetBytes:MEDIA_BYTES};
+  try{
+   const manifest=await manageSchoolDisplayMedia({db,tx,schoolId,input:{action:"display_media_list"}});
+   if(manifest.schoolId!==schoolId||manifest.limit!==MAX_ASSETS)throw new TenantAccessError("failed-precondition","Media scope requires review.");
+   if(manifest.revision>0){
+    const assets=manifest.assets;
+    media={...media,state:"recorded",revision:manifest.revision,registeredAssets:assets.length,registeredBytes:assets.reduce((n,a)=>n+a.byteLength,0),
+     retiredAssets:assets.filter(a=>a.status==="retired").length,reviewedAssets:assets.filter(a=>a.status==="reviewed").length,draftAssets:assets.filter(a=>a.status==="draft").length};
+   }
+  }catch(error){if(error?.code!=="failed-precondition")throw error;media={...media,state:"invalid"};}
+  const warnings=[];
+  if(media.state==="recorded"&&media.registeredAssets>=Math.ceil(MAX_ASSETS*0.8))warnings.push({id:"media_capacity",level:media.registeredAssets>=MAX_ASSETS?"limit_reached":"advisory",observed:media.registeredAssets,limit:MAX_ASSETS});
+  if(media.state==="invalid")warnings.push({id:"media_registry",level:"review_required"});
+  if(filePolicy.state==="attention"||filePolicy.registryAgreement==="attention")warnings.push({id:"file_policy",level:"review_required"});
+  return {schoolId,mode,coverage:"school_registered_media_and_file_policy",schoolState:["draft","pilot","active","suspended","archived"].includes(s.state)?s.state:"unknown",media,filePolicy,warnings,advisoryThresholdPercent:80,providerUsageVerified:false,costAttributionVerified:false,enforcementChanged:false};
+ });
+}
 async function readUsageLimitReview(db,now){
  const {PER_ACCOUNT_DAILY_LIMIT}=require("./platform-account-diagnostics.js");
  const {MAX_BYTES,RETENTION_DAYS}=require("./school-file-policy.js");
@@ -379,4 +412,4 @@ async function readUsageLimitReview(db,now){
  const valid=data?.status==="returned"&&at!==null&&at<=now&&quota&&typeof quota.day==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(quota.day)&&fields.every(k=>Number.isSafeInteger(quota[k])&&quota[k]>=0)&&quota.accountsSampled<=50&&quota.accountsWithCounters<=quota.accountsSampled&&quota.accountsSampled<=quota.observedAccounts&&quota.totalCapReached<=quota.accountsWithCounters&&quota.normalCapReached<=quota.accountsWithCounters;
  return {coverage:"known_application_limits_and_recorded_quota_sample",diagnosticDailyLimit:PER_ACCOUNT_DAILY_LIMIT,attachmentSizeOptionsBytes:[...MAX_BYTES].sort((a,b)=>a-b),attachmentRetentionOptionsDays:[...RETENTION_DAYS].sort((a,b)=>a-b),quotaSample:valid?{day:quota.day,observedAt:at,...Object.fromEntries(fields.map(k=>[k,quota[k]])),olderThanHour:now-at>3600000,currentUtcDay:quota.day===new Date(now).toISOString().slice(0,10)}:null,providerQuotasVerified:false,schoolEntitlementsVerified:false};
 }
-module.exports={readPlatformAudit,readPrivilegedAccess,readSecurityEvents,inspectAccount,readFeatureControls,readSchoolRollout,readSchoolIntegrity,projectDirectoryReview,readDirectoryFindings,readRecoveryReview,storagePolicyRows,continuityReceiptRows,readRecoveryCases,readMonitoringHistory,previewMonitoringRollback,readMigrationReview,readDeploymentEvidence,readScheduledJobReview,readDependencyReview,readResourceReview,readResourceTrends,readBudgetReview,readUsageLimitReview};
+module.exports={readPlatformAudit,readPrivilegedAccess,readSecurityEvents,inspectAccount,readFeatureControls,readSchoolRollout,readSchoolIntegrity,projectDirectoryReview,readDirectoryFindings,readRecoveryReview,storagePolicyRows,continuityReceiptRows,readRecoveryCases,readMonitoringHistory,previewMonitoringRollback,readMigrationReview,readDeploymentEvidence,readScheduledJobReview,readDependencyReview,readResourceReview,readResourceTrends,readBudgetReview,readUsageLimitReview,readInstitutionResources};

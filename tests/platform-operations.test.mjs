@@ -555,3 +555,25 @@ test("resource trends compare complete aligned UTC weeks and expose only a fresh
  metrics[0].points=points(10,20);advance(3*day);result=await run();assert.equal(result.stale,true);assert.equal(get("requests").recent,140);assert.equal(get("requests").repeatWeekScenario,null);
  scope="foreign_project";result=await run();assert.equal(result.sourceState,"incomplete");assert.deepEqual(result.metrics,[]);
 });
+
+test("institution resource reviews aggregate only the exact school media registry and existing policy",async()=>{
+ const {api,docs}=fixture();const schoolId="school-a",root="schools/"+schoolId+"/",manifest=root+"configuration/display_media",policy=root+"private_config/file_policy";
+ docs.set("platform_schools/"+schoolId,{state:"pilot",storageEnabled:true});docs.set("platform_schools/school-b",{state:"active",storageEnabled:false});
+ const asset=i=>({assetId:i.toString(16).padStart(64,"0"),title:"Private poster "+i,status:i===0?"retired":"reviewed",byteLength:1000,width:20,height:20,createdByUid:"private-uid"});
+ docs.set(policy,{schoolId,schema:"adminerva-school-file-policy-v1",revision:2,enabled:true,supportAttachmentsEnabled:true,maxBytes:2097152,retentionDays:90,updatedByUid:"private-uid"});
+ docs.set("schools/school-b/configuration/display_media",{schoolId:"school-b",revision:1,assets:[asset(99)]});
+ const run=(mode="institution-usage",id=schoolId,uid="owner")=>api(request("governance_institution_resources",{mode,schoolId:id},uid));
+ await assert.rejects(run("institution-usage",schoolId,"teacher"),/System Administrator/);
+ await assert.rejects(run("modify"),/supported institution resource review/);
+ await assert.rejects(run("institution-usage","school-missing"),{code:"not-found"});
+ let result=await run();assert.equal(result.media.state,"not_recorded");assert.equal(result.media.registeredAssets,null);assert.equal(result.filePolicy.maxBytes,2097152);assert.equal(result.filePolicy.registryAgreement,"reviewed");
+ docs.set(manifest,{schoolId,revision:3,assets:Array.from({length:24},(_,i)=>asset(i))});
+ const before=[...docs.entries()].filter(([k])=>k.startsWith("schools/")||k.startsWith("platform_schools/"));
+ result=await run("usage-warnings");assert.equal(result.media.registeredAssets,24);assert.equal(result.media.registeredBytes,24000);assert.equal(result.media.retiredAssets,1);assert.equal(result.warnings[0].level,"advisory");
+ assert.equal(result.costAttributionVerified,false);assert.equal(result.providerUsageVerified,false);assert.equal(result.enforcementChanged,false);
+ assert.doesNotMatch(JSON.stringify(result),/Private poster|private-uid|school-b/);assert.deepEqual([...docs.entries()].filter(([k])=>k.startsWith("schools/")||k.startsWith("platform_schools/")),before);
+ assert.ok([...docs.values()].some(r=>r.action==="governance_institution_resources_reviewed"&&r.schoolId===schoolId&&r.resourceId==="usage-warnings"));
+ docs.set(manifest,{schoolId,revision:4,assets:Array.from({length:30},(_,i)=>asset(i))});assert.equal((await run("institution-quotas")).warnings[0].level,"limit_reached");
+ docs.set(manifest,{schoolId:"school-b",revision:5,assets:[asset(0)]});docs.set(policy,{...docs.get(policy),schoolId:"school-b"});
+ result=await run();assert.equal(result.media.state,"invalid");assert.equal(result.media.registeredBytes,null);assert.equal(result.filePolicy.maxBytes,null);assert.equal(result.warnings.length,2);
+});
