@@ -146,6 +146,44 @@ export function classroomSchoolNotices(reply){
   }
   return {schoolNoticeState:"ready",schoolNotices:items};
 }
+export function classroomPoster(row,validUntil){
+  if(!row||typeof row.itemId!=="string"||! /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(row.itemId)||
+     !Number.isSafeInteger(row.revision)||row.revision<1||typeof row.assetId!=="string"||! /^[a-f0-9]{64}$/.test(row.assetId)||
+     !plain(row.title,100)||!row.title.trim()||!Number.isSafeInteger(row.byteLength)||row.byteLength<4||row.byteLength>128*1024||
+     !Number.isSafeInteger(row.width)||row.width<1||row.width>1920||!Number.isSafeInteger(row.height)||row.height<1||row.height>1920||
+     row.width*row.height>2073600||!Number.isSafeInteger(row.visibleUntil)||row.visibleUntil<validUntil)return null;
+  const {itemId,revision,assetId,title,byteLength,width,height,visibleUntil}=row;
+  return {itemId,revision,assetId,title,byteLength,width,height,visibleUntil};
+}
+
+// No persistent image storage, arbitrary URL, credential body or unbounded read.
+export async function fetchClassroomPoster(poster,{fetch:request=globalThis.fetch,crypto=globalThis.crypto,signal}={}){
+  const descriptor=classroomPoster(poster,0);
+  if(!descriptor||!crypto?.subtle||signal?.aborted)return null;
+  const {itemId,revision,assetId,byteLength}=descriptor;
+  const response=await request("/api/class-tv/media",{method:"POST",body:JSON.stringify({itemId,revision,assetId}),
+    headers:{"Content-Type":"application/json"},credentials:"same-origin",cache:"no-store",redirect:"error",referrerPolicy:"no-referrer",signal});
+  const ttl=response.headers.get("X-Adminerva-TV-Media-Ttl-Ms");
+  if(!response.ok||response.headers.get("content-type")?.toLowerCase()!=="image/jpeg"||
+     response.headers.get("X-Adminerva-TV-Media-Digest")!==assetId||response.headers.get("content-length")!==String(byteLength)||
+     !/^[0-9]{1,5}$/.test(ttl??"")||Number(ttl)<1||Number(ttl)>30000||!response.body){
+    await response.body?.cancel().catch(()=>{});return null;
+  }
+  const reader=response.body.getReader(),bytes=new Uint8Array(byteLength);let offset=0;
+  try{
+    while(true){
+      const {done,value}=await reader.read();if(done)break;
+      if(signal?.aborted||offset+value.length>byteLength){await reader.cancel();return null;}
+      bytes.set(value,offset);offset+=value.length;
+    }
+  }finally{reader.releaseLock();}
+  if(offset!==byteLength||signal?.aborted||bytes[0]!==255||bytes[1]!==216||bytes.at(-2)!==255||bytes.at(-1)!==217)return null;
+  const digest=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),value=>value.toString(16).padStart(2,"0")).join("");
+  if(signal?.aborted||digest!==assetId)return null;
+  let binary="";for(const value of bytes)binary+=String.fromCharCode(value);
+  return {src:"data:image/jpeg;base64,"+btoa(binary),ttlMs:Number(ttl)};
+}
+
 export function receivedFeed(reply, elapsedMs) {
   if(isInformationChannel(reply))return receivedLobbyFeed(reply,elapsedMs);
   if (!isClassroomChannel(reply) || !plain(reply.label, 100) || !reply.label.trim() ||
@@ -174,7 +212,8 @@ export function receivedFeed(reply, elapsedMs) {
         !Number.isSafeInteger(row.visibleUntil) || row.visibleUntil < reply.validUntil) continue;
     items.push({kind: row.kind, title: row.title, body: row.body});
   }
-  return {channelType:"classroom",displayMode:"operational_tv",label: reply.label, timeZone: reply.timeZone, date: reply.date, ttlMs,
+  const poster=reply.itemState==="ready"?classroomPoster(reply.poster,reply.validUntil):null;
+  return {channelType:"classroom",displayMode:"operational_tv",...(poster?{poster}:{}),label: reply.label, timeZone: reply.timeZone, date: reply.date, ttlMs,
     displayTimeMs: reply.serverNow,
     schoolName:plain(reply.schoolName,60)?reply.schoolName:"",schoolLogo:publicSchoolLogo(reply.schoolLogo),
     classroomTheme:["midnight","ocean","forest","burgundy"].includes(reply.classroomTheme)?reply.classroomTheme:"midnight",

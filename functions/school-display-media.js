@@ -149,4 +149,21 @@ async function manageSchoolDisplayMedia({db,tx,schoolId,uid,input,now}){
  tx.create(db.collection(root+"directory_audit").doc(),{schoolId,actorUid:uid,action,assetId:changed.assetId,revision,createdAtMs:now});
  return {schoolId,revision,asset:summary(changed)};
 }
-module.exports={MEDIA_ACTIONS,posterImage,sanitizePoster,manageSchoolDisplayMedia,MAX_BYTES,MAX_ASSETS};
+// Publication is separately gated; this does not authorize device delivery.
+function mediaPublicationEnabled(env=process.env){return env.ADMINERVA_TV_MEDIA_ENABLED==="true"&&env.ADMINERVA_TV_MEDIA_PUBLICATION_ENABLED==="true";}
+async function reviewedMediaCatalog({db,tx,schoolId}){
+ const current=registry((await tx.get(db.doc("schools/"+schoolId+"/configuration/display_media"))).data(),schoolId);
+ return current.assets.filter(a=>a.status==="reviewed").map(summary);
+}
+async function reviewedMediaAsset({db,tx,schoolId,assetId}){
+ if(typeof assetId!=="string"||!DIGEST.test(assetId))deny("invalid-argument","Choose an exact reviewed image.");
+ const catalog=await reviewedMediaCatalog({db,tx,schoolId});
+ const asset=catalog.find(a=>a.assetId===assetId);
+ if(!asset)deny("failed-precondition","The selected image is no longer reviewed and available.");
+ const blob=(await tx.get(db.doc("schools/"+schoolId+"/display_media_bytes/"+assetId))).data();
+ const parsed=blob?.schoolId===schoolId&&blob.assetId===assetId&&blob.sanitizer===SANITIZER?posterImage(blob.image):null;
+ if(!parsed||parsed.assetId!==assetId||parsed.byteLength!==asset.byteLength||parsed.width!==asset.width||parsed.height!==asset.height)
+   deny("failed-precondition","The selected image requires review.");
+ return {asset,image:{mime:parsed.mime,base64:parsed.base64}};
+}
+module.exports={MEDIA_ACTIONS,posterImage,sanitizePoster,manageSchoolDisplayMedia,MAX_BYTES,MAX_ASSETS,mediaPublicationEnabled,reviewedMediaCatalog,reviewedMediaAsset};

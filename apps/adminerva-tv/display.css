@@ -317,3 +317,9 @@ body:has(#board[data-effects="on"]) #display-effects,body:has(#board[data-layout
 
 #classroom-school-logo {aspect-ratio:1;object-fit:contain;background:#fff;padding:.15rem;}
 .classroom-school-name {color:var(--dim);font-size:clamp(.72rem,.95vw,1.1rem);line-height:1.2;margin:0 0 .2rem;overflow-wrap:anywhere;}
+
+/* Optional verified poster; never replace the text notices or timetable. */
+#class-poster {margin:.75rem 0 0;min-width:0;}
+#class-poster[hidden] {display:none;}
+#class-poster-image {display:block;max-width:100%;width:100%;height:clamp(8rem,25vh,22rem);object-fit:contain;background:#0b1420;border-radius:.55rem;}
+#class-poster-title {margin-top:.35rem;font-size:.9em;overflow-wrap:anywhere;color:var(--dim);}
