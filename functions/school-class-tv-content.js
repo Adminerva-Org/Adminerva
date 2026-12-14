@@ -49,7 +49,9 @@ async function changeClassTvContent({db, tx, scope, uid, input, now, permissions
     }
     if (!TYPES.has(input.kind)) deny("invalid-argument", "Choose an announcement, reminder or event.");
     const mediaAssetId=input.mediaAssetId===undefined?current?.mediaAssetId??null:input.mediaAssetId;
-    if(input.mediaAssetId!==undefined&&(!permissions.adviser||!mediaEnabled))deny("permission-denied","Poster attachments are not available.");
+    // Allow an adviser to remove an existing attachment even during a media shutdown.
+    // Explicit null must not grant an officer media-management authority.
+    if(input.mediaAssetId!==undefined&&(!permissions.adviser||(!mediaEnabled&&!(input.mediaAssetId===null&&current?.mediaAssetId!==undefined))))deny("permission-denied","Poster attachments are not available.");
     if(mediaAssetId!==null){
       if(!permissions.adviser||!mediaEnabled)deny("failed-precondition","Remove or review the poster attachment first.");
       await reviewedMediaAsset({db,tx,schoolId:scope.schoolId,assetId:mediaAssetId});

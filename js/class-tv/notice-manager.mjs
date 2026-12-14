@@ -108,17 +108,18 @@ export function createClassTvNoticeManager({host, call}) {
     const save = node("button", "Save draft", BUTTON);
     save.type = "submit";
     const itemId = record?.itemId ?? crypto.randomUUID();
-    const media=state.mode==="adviser"&&Array.isArray(state.mediaCatalog)?node("select","",FIELD):null;
+    const catalog=Array.isArray(state.mediaCatalog)?state.mediaCatalog:[];
+    const media=state.mode==="adviser"&&(Array.isArray(state.mediaCatalog)||record?.mediaAssetId)?node("select","",FIELD):null;
     if(media){
       media.append(new Option("No poster",""));
-      for(const asset of state.mediaCatalog)media.append(new Option(asset.title,asset.assetId));
-      if(record?.mediaAssetId&&!state.mediaCatalog.some(a=>a.assetId===record.mediaAssetId))media.append(new Option("Unavailable poster — remove or replace",record.mediaAssetId));
+      for(const asset of catalog)media.append(new Option(asset.title,asset.assetId));
+      if(record?.mediaAssetId&&!catalog.some(a=>a.assetId===record.mediaAssetId))media.append(new Option("Unavailable poster — remove or replace",record.mediaAssetId));
       media.value=record?.mediaAssetId??"";
     }
     form.append(node("h4", record ? "Edit draft" : "Write a classroom draft", "font-bold"),
       node("p", "Do not include names, grades, attendance, contact information or private feedback.", "text-sm text-slate-700"),
       field("Notice type", kind), field("Title", title), field("Message (optional)", body),
-      ...(media?[field("Reviewed school poster (optional)",media),node("p","Poster attachment only; TV image playback is not yet available.","text-xs text-slate-600")]:[]),
+      ...(media?[field("Reviewed school poster (optional)",media),node("p",Array.isArray(state.mediaCatalog)?"Poster attachment only; TV image playback is not yet available.":"Media publication is unavailable. Remove the attachment to save a text-only draft.","text-xs text-slate-600")]:[]),
       save, action("Cancel", () => {editor.replaceChildren(); status.focus();}));
     form.addEventListener("submit", event => {
       event.preventDefault();
@@ -245,6 +246,7 @@ export function createClassTvNoticeManager({host, call}) {
     } catch {
       if (turn === generation) {
         list.replaceChildren();
+        state.mediaCatalog=null;
         status.textContent = [message, "Class notices couldn’t load. Refresh to try again."].filter(Boolean).join(" ");
       }
     } finally {if (turn === generation) setBusy(false);}
