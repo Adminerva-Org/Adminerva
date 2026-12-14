@@ -80,6 +80,7 @@ async function exactSubjectChecks({subjectPolicyOperation,digest},assert){
  await assert.rejects(()=>call(auth,{ctx:reviewer}),{code:"failed-precondition"});
  const authPath=handoffPath+"/authorizations/2",saved=records.get(authPath);assert.equal(saved.proposedAssignmentRevision,2);
  records.set(authPath,{...saved,authorizedByPersonId:"staff"});await assert.rejects(()=>call(),{code:"data-loss"});records.set(authPath,saved);
+ records.set(authPath,{...saved,proposedAssignmentRevision:3});await assert.rejects(()=>call(),{code:"data-loss"});records.set(authPath,saved);
  offerings.push({id:"class2",value:offering});assert.equal((await call()).authorizedCurrent,false);offerings.pop();
  assert.equal(writes,8);
 }
