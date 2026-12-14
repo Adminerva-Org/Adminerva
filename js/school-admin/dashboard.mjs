@@ -2,7 +2,7 @@ import {app,auth} from "../core/firebase-core.js?v=1.3.0";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs?v=4.0.1";
 
-import {createClassTvOversight} from "./class-tv-oversight.mjs?v=20261213-device1";
+import {createClassTvOversight} from "./class-tv-oversight.mjs?v=20261214-zone1";
 import {createDisplayChannelManager} from "../class-tv/display-channel-manager.mjs?v=20261212-7";
 
 const get=id=>document.getElementById(id);
