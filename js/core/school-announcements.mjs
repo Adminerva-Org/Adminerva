@@ -10,7 +10,7 @@ const form=el("form"),list=el("list"),status=el("status"),workspace=el("workspac
 const labels={all:platform?"All verified signed-in users":"All school members",student:"Students",teacher:"Teacher access (earlier notices)",faculty:"Faculty",non_teaching:"Non-Teaching Personnel",middle_management:"Middle Management",registrar:"Registrar personnel",school_admin:"School administrators",public_display:"Public Displays (TV)"};
 const requestedNotice=new URLSearchParams(location.search).get("notice");
 let noticePending=Boolean(requestedNotice),picker,mode="list",canManage=false,rows=[],cursor=null,busy=false,epoch=0,owner=null,editing=null,dirty=false,createId=null,clockOffset=0;
-let displayDiscovery=0;
+let displayDiscovery=0,mediaCatalog=null;
 const displayApi=!platform?httpsCallable(getFunctions(app,"asia-southeast1"),"schoolClassTv"):null;
 async function callDisplay(schoolId,action,data={}){
   const lease=picker.scope.lease();
@@ -42,9 +42,21 @@ function selectedAudiences(){return platform?["all"]:[...form.querySelectorAll('
 function setAudiences(values){if(platform)return;for(const input of form.querySelectorAll('input[name="audiences"]'))input.checked=values.includes(input.value);}
 const displayLabels={all:"All public information displays",classroom:"Classroom TVs",lobby:"Lobby",faculty:"Faculty Room",registrar:"Registrar",finance:"Finance",canteen:"Canteen",library:"Library",school_store:"School Store",school_admin:"School Administration"};
 function displayTargets(){return [...form.querySelectorAll('input[name="displayTargets"]:checked')].map(input=>input.value);}
+function syncMediaPicker(selected=form.elements.mediaAssetId?.value||""){
+  if(platform)return;
+  const field=form.elements.mediaAssetId,wrap=el("media-picker");
+  field.replaceChildren(new Option("No poster (text only)",""));
+  for(const asset of mediaCatalog||[])field.add(new Option(asset.title+" · "+asset.width+" × "+asset.height,asset.assetId));
+  if(selected&&!Array.from(field.options).some(option=>option.value===selected))field.add(new Option("Existing poster — unavailable; remove before saving",selected));
+  field.value=selected;
+  const display=selectedAudiences().includes("public_display");
+  wrap.hidden=!display||(!mediaCatalog&&!selected);
+  field.disabled=!display;
+}
 function syncPublicDisplay(){
   if(platform)return;
   const display=selectedAudiences().includes("public_display");
+  syncMediaPicker();
   form.elements.title.maxLength=display?100:160;form.elements.body.maxLength=display?300:6000;
   form.elements.expiresAt.required=display;
   el("display-targets").hidden=!display;el("display-targets").disabled=!display;
@@ -59,7 +71,7 @@ function syncPublicDisplay(){
 if(!platform)el("display-targets").addEventListener("change",event=>{if(event.target.name!=="displayTargets")return;const selected=event.target;if(selected.checked)for(const input of el("display-targets").querySelectorAll("input"))if(input!==selected&&(selected.value==="all"||input.value==="all"))input.checked=false;dirty=true;});
 if(!platform)form.elements.eventEnabled.addEventListener("change",()=>{syncPublicDisplay();dirty=true;});
 function clearForm(){form.reset();syncPublicDisplay();form.hidden=true;editing=null;dirty=false;createId=null;}
-function clear(){clearDisplayOperations();clearProposals();epoch++;rows=[];cursor=null;busy=false;mode="list";el("lifecycle").value="all";canManage=false;clearForm();list.replaceChildren();workspace.hidden=true;el("management").hidden=true;el("more").hidden=true;el("school").textContent="";controls();}
+function clear(){mediaCatalog=null;clearDisplayOperations();clearProposals();epoch++;rows=[];cursor=null;busy=false;mode="list";el("lifecycle").value="all";canManage=false;clearForm();list.replaceChildren();workspace.hidden=true;el("management").hidden=true;el("more").hidden=true;el("school").textContent="";controls();}
 function platformManagementContext(){const root=document.getElementById("adminerva-nav");return root?.dataset.verifiedAccountUid===auth.currentUser?.uid&&root?.dataset.platformAdmin==="true"&&!root?.dataset.platformViewSchool;}
 function controls(){
   if(el("public-editorial"))el("public-editorial").hidden=!canManage;
@@ -126,6 +138,7 @@ async function load({more=false}={}){
     if(run!==epoch)return;
     clockOffset=Number.isFinite(result.serverNow)?result.serverNow-Date.now():0;
     canManage=result.canManage===true&&(!platform||platformManagementContext());
+    mediaCatalog=!platform&&canManage&&Array.isArray(result.mediaCatalog)?result.mediaCatalog.filter(a=>typeof a?.assetId==="string"&&/^[a-f0-9]{64}$/.test(a.assetId)&&typeof a.title==="string"&&a.status==="reviewed"):null;
     const next=Array.isArray(result.items)?result.items:[];
     rows=more?[...rows,...next.filter(item=>!rows.some(row=>row.announcementId===item.announcementId))]:next;
     cursor=result.nextCursor||null;workspace.hidden=false;render();if(deepLink)document.getElementById("notice-"+requestedNotice)?.scrollIntoView({block:"nearest"});say(rows.length?"Announcements loaded.":"You're up to date.");return true;
@@ -227,6 +240,7 @@ function openForm(row=null){
   form.elements.expiresAt.value=localDate(row?.expiresAt);
   form.elements.tickerUntil.value=localDate(row?.tickerUntil);
   if(!platform){for(const input of form.querySelectorAll('input[name="displayTargets"]'))input.checked=(row?.publicDisplayTargets??["all"]).includes(input.value);form.elements.eventEnabled.checked=Boolean(row?.publicEvent);form.elements.eventStartsAt.value=localDate(row?.publicEvent?.startsAt);form.elements.eventEndsAt.value=localDate(row?.publicEvent?.endsAt);}
+  if(!platform)syncMediaPicker(row?.mediaAssetId||"");
   syncPublicDisplay();
   el("form-title").textContent=row?"Edit draft":"New announcement";form.hidden=false;form.elements.title.focus();
 }
@@ -269,6 +283,11 @@ form.addEventListener("submit",event=>{
     payload.publicEvent={startsAt,endsAt};
   }else payload.publicEvent=null;
   payload.publicDisplayTargets=!platform&&audiences.includes("public_display")?displayTargets():null;
+  if(!platform){
+    const selected=audiences.includes("public_display")?form.elements.mediaAssetId.value:"";
+    if(selected&&(payload.scheduledAt||payload.publicDisplayTargets?.includes("classroom"))){say("Posters require information-display destinations and cannot be scheduled yet.");return;}
+    if(selected||editing?.mediaAssetId)payload.mediaAssetId=selected||null;
+  }
   if(payload.publicDisplayTargets?.length===0){say("Select at least one public display destination.");return;}
   if(editing)payload.expectedRevision=editing.revision;else payload.publish=publish;
   void mutate(editing?(publish?"publish":"update"):"create",payload,publish?(payload.scheduledAt?"Announcement scheduled.":platform?"Platform announcement published.":"Announcement published in the school workspace."):"Draft saved.");

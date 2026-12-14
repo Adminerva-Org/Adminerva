@@ -2,6 +2,9 @@
 const {FieldValue}=require("firebase-admin/firestore");
 const {getSchoolContext,activeRoles,TenantAccessError,verifiedUid,platformAuthority}=require("./tenant-access.js");
 const {audienceRoles,authorizedDisplayDepartments}=require("./staff-appointments.js");
+const {mediaPublicationEnabled,reviewedMediaCatalog,reviewedMediaAsset}=require("./school-display-media.js");
+// Independent gate; classroom media publication alone cannot authorize Info TV.
+const infoMediaPublicationEnabled=(env=process.env)=>mediaPublicationEnabled(env)&&env.ADMINERVA_TV_INFO_MEDIA_PUBLICATION_ENABLED==="true";
 const PROPOSAL_ACTIONS=new Set(["proposal_list","proposal_submit","proposal_withdraw","proposal_approve","proposal_reject"]);
 const AUTHOR_ACTIONS=new Set(["proposal_list","proposal_submit","proposal_withdraw"]);
 const AUDIENCES=new Set(["all","student","teacher","faculty","non_teaching","middle_management","registrar","school_admin","public_display"]);
@@ -75,9 +78,9 @@ function project(doc,manage=false){
   const row=doc.data();
   return {announcementId:doc.id,title:row.title,body:row.body,audiences:rowAudiences(row),status:row.status,priority:row.priority||"normal",pinned:row.pinned===true,notify:row.notify===true,
     publishedAt:row.publishedAt?.toMillis?.()??null,expiresAt:row.expiresAt??null,tickerUntil:row.tickerUntil??null,
-    ...(manage?{publicEvent:row.publicEvent??null,publicDisplayTargets:row.publicDisplayTargets??null,scheduledAt:row.scheduledAt??null,blockedReason:row.blockedReason??null,revision:row.revision,updatedAt:row.updatedAt?.toMillis?.()??null,...(row.proposalAuthorUid?{departmentProposal:true,reviewReason:row.reviewReason??null,reviewOutcome:row.reviewOutcome??null}:{})}: {})};
+    ...(manage?{...(row.mediaAssetId!=null?{mediaAssetId:row.mediaAssetId}:{}),publicEvent:row.publicEvent??null,publicDisplayTargets:row.publicDisplayTargets??null,scheduledAt:row.scheduledAt??null,blockedReason:row.blockedReason??null,revision:row.revision,updatedAt:row.updatedAt?.toMillis?.()??null,...(row.proposalAuthorUid?{departmentProposal:true,reviewReason:row.reviewReason??null,reviewOutcome:row.reviewOutcome??null}:{})}: {})};
 }
-function createSchoolAnnouncementsService({db,stamp=()=>FieldValue.serverTimestamp(),now=Date.now,scope="school"}){
+function createSchoolAnnouncementsService({db,stamp=()=>FieldValue.serverTimestamp(),now=Date.now,scope="school",infoMediaEnabled=()=>infoMediaPublicationEnabled()}){
   return async request=>{
     const input=request.data||{},action=input.action||"list";
     if(!["list","get","ticker","notifications","manage","create","update","publish","archive","set_pin","return_to_draft"].includes(action)&&!PROPOSAL_ACTIONS.has(action))fail("invalid-argument","Unknown announcement action.");
@@ -121,6 +124,21 @@ function createSchoolAnnouncementsService({db,stamp=()=>FieldValue.serverTimesta
       }
       const inScope=row=>row?.schoolId===ctx.schoolId&&(!platform||row.scope==="platform");
       const currentTime=now();
+      async function mediaFields(fields,row=null){
+        // Older clients may edit ordinary text notices, but cannot silently remove or republish an attachment.
+        if(!Object.prototype.hasOwnProperty.call(input,"mediaAssetId")){
+          if(row?.mediaAssetId!=null)fail("failed-precondition","Review or remove the existing poster before saving.");
+          return fields;
+        }
+        const assetId=input.mediaAssetId;
+        if(assetId===null)return row?.mediaAssetId!=null?{...fields,mediaAssetId:null}:fields;
+        if(platform||!canManage||fields.audiences.join(",")!=="public_display"||!fields.publicDisplayTargets?.length||fields.publicDisplayTargets.includes("classroom")||fields.scheduledAt!==null)
+          fail("invalid-argument","Posters require explicit information-display destinations and immediate publication.");
+        if(infoMediaEnabled()!==true)fail("failed-precondition","Info TV poster publication is not enabled.");
+        if(typeof assetId!=="string"||! /^[a-f0-9]{64}$/.test(assetId))fail("invalid-argument","Choose an exact reviewed poster.");
+        await reviewedMediaAsset({db,tx,schoolId:ctx.schoolId,assetId});
+        return {...fields,mediaAssetId:assetId};
+      }
       if(action==="proposal_list"){
         let query=collection.where("proposalAuthorUid","==",ctx.uid);
         if(input.cursor){
@@ -169,7 +187,9 @@ function createSchoolAnnouncementsService({db,stamp=()=>FieldValue.serverTimesta
         const docs=page.docs.slice(0,PAGE_SIZE);
         if(docs.some(doc=>!inScope(doc.data())||(!manage&&!audienceMatches(doc.data(),roles))))
           fail("failed-precondition","Announcement scope could not be verified.");
-        return {items:docs.filter(doc=>manage||canRead(doc.data(),roles,currentTime)).map(doc=>project(doc,manage)),serverNow:currentTime,nextCursor:page.docs.length>PAGE_SIZE?docs.at(-1).id:null,canManage};
+        let mediaCatalog;
+        if(manage&&!platform&&canManage&&infoMediaEnabled()===true){try{mediaCatalog=await reviewedMediaCatalog({db,tx,schoolId:ctx.schoolId});}catch{/* Text notices remain available if media registry needs review. */}}
+        return {items:docs.filter(doc=>manage||canRead(doc.data(),roles,currentTime)).map(doc=>project(doc,manage)),serverNow:currentTime,nextCursor:page.docs.length>PAGE_SIZE?docs.at(-1).id:null,canManage,...(mediaCatalog?{mediaCatalog}:{})};
       }
       const ref=collection.doc(id(input.announcementId)),snap=await tx.get(ref),row=snap.data();
       if(snap.exists&&!inScope(row))fail("not-found","Announcement not found.");
@@ -205,7 +225,7 @@ function createSchoolAnnouncementsService({db,stamp=()=>FieldValue.serverTimesta
             if(author===ctx.uid)fail("permission-denied","A different School Administrator must review this proposal.");
             // Approve the exact submitted content, never caller-supplied replacement fields.
             const fields=proposalFields(row,assigned,currentTime);
-            if(row.pinned!==false||row.notify!==false||row.tickerUntil!==null||row.scheduledAt!==null||row.publicEvent!==null||row.priority!=="normal")fail("failed-precondition","Proposal settings need review.");
+            if(row.mediaAssetId!=null||row.pinned!==false||row.notify!==false||row.tickerUntil!==null||row.scheduledAt!==null||row.publicEvent!==null||row.priority!=="normal")fail("failed-precondition","Proposal settings need review.");
             next={...row,...fields,status:"published",publishedAt:stamp(),publishedBy:ctx.uid,reviewOutcome:"approved",reviewedBy:ctx.uid,reviewedAt:stamp()};
           }else{
             next={...row,status:"archived",archivedAt:stamp(),archivedBy:ctx.uid,reviewOutcome:action==="proposal_reject"?"rejected":"withdrawn",...(action==="proposal_reject"?{reviewReason:text(input.reason,300,"Review reason"),reviewedBy:ctx.uid,reviewedAt:stamp()}:{})};
@@ -213,7 +233,7 @@ function createSchoolAnnouncementsService({db,stamp=()=>FieldValue.serverTimesta
           next.revision=row.revision+1;next.updatedAt=stamp();next.updatedBy=ctx.uid;
         }
       }else if(action==="create"){
-        const fields=fieldsFor(input);
+        const fields=await mediaFields(fieldsFor(input));
         if(typeof input.publish!=="boolean")fail("invalid-argument","Choose Save draft or Publish.");
         const status=input.publish?(fields.scheduledAt!==null?"scheduled":"published"):"draft";
         if(snap.exists){
@@ -247,17 +267,17 @@ function createSchoolAnnouncementsService({db,stamp=()=>FieldValue.serverTimesta
           next={...row,status:"archived",archivedAt:stamp(),archivedBy:ctx.uid};
         }else{
           if(row.status!=="draft")fail("failed-precondition","Published and archived announcements are immutable. Create a correction instead.");
-          next={...row,...fieldsFor(input)};
+          next={...row,...await mediaFields(fieldsFor(input),row)};
           if(action==="publish"){validatePublication(next,currentTime);next.status=next.scheduledAt!==null?"scheduled":"published";if(next.status==="published"){next.publishedAt=stamp();next.publishedBy=ctx.uid;}else next.scheduledBy=ctx.uid;}
         }
         next.revision=row.revision+1;next.updatedAt=stamp();next.updatedBy=ctx.uid;
       }
       const revision={scope,schoolId:ctx.schoolId,title:next.title,body:next.body,audiences:rowAudiences(next),status:next.status,
-        expiresAt:next.expiresAt??null,tickerUntil:next.tickerUntil??null,priority:next.priority||"normal",pinned:next.pinned===true,notify:next.notify===true,scheduledAt:next.scheduledAt??null,publicEvent:next.publicEvent??null,publicDisplayTargets:next.publicDisplayTargets??null,revision:next.revision,actorUid:ctx.uid,action,recordedAt:stamp(),...(next.proposalAuthorUid?{proposalAuthorUid:next.proposalAuthorUid,reviewOutcome:next.reviewOutcome??null,reviewReason:next.reviewReason??null}:{})};
+        expiresAt:next.expiresAt??null,tickerUntil:next.tickerUntil??null,priority:next.priority||"normal",pinned:next.pinned===true,notify:next.notify===true,scheduledAt:next.scheduledAt??null,publicEvent:next.publicEvent??null,publicDisplayTargets:next.publicDisplayTargets??null,revision:next.revision,actorUid:ctx.uid,action,recordedAt:stamp(),...(next.mediaAssetId!==undefined?{mediaAssetId:next.mediaAssetId}:{}),...(next.proposalAuthorUid?{proposalAuthorUid:next.proposalAuthorUid,reviewOutcome:next.reviewOutcome??null,reviewReason:next.reviewReason??null}:{})};
       tx.create(ref.collection("revisions").doc(String(next.revision)),revision);
       if(snap.exists)tx.set(ref,next);else tx.create(ref,next);
       return {announcementId:ref.id,revision:next.revision,status:next.status};
     });
   };
 }
-module.exports={createSchoolAnnouncementsService,createPlatformAnnouncementsService:options=>createSchoolAnnouncementsService({...options,scope:"platform"}),canRead,content,normalizeAudiences,publicEvent,publicDisplayTargets};
+module.exports={createSchoolAnnouncementsService,createPlatformAnnouncementsService:options=>createSchoolAnnouncementsService({...options,scope:"platform"}),canRead,content,normalizeAudiences,publicEvent,publicDisplayTargets,infoMediaPublicationEnabled};

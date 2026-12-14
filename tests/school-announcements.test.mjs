@@ -7,7 +7,7 @@ const {createSchoolAnnouncementsService,createPlatformAnnouncementsService,conte
 const school="test-school",root="schools/"+school+"/",id="a1234567-1234-4123-8123-123456789abc",path=root+"school_announcements/"+id;
 const req=(uid,action,extra={})=>({auth:{uid,token:{email_verified:true,email:uid+"@example.test"}},data:{schoolId:school,action,...extra}});
 const fields={announcementId:id,title:"School bulletin",body:"No classes tomorrow.",audience:"student"};
-function fixture(){
+function fixture({infoMediaEnabled=()=>false}={}){
  const rows=new Map([["platform_schools/"+school,{state:"active"}],...["admin","student","teacher"].map(uid=>[root+"memberships/"+uid,{schoolId:school,status:"active",roles:[uid==="admin"?"school_admin":uid]}])]);
  const doc=p=>({path:p,id:p.split("/").at(-1),get:async()=>snap(p),collection:n=>collection(p+"/"+n)});
  const snap=p=>({...doc(p),exists:rows.has(p),data:()=>rows.get(p)});
@@ -39,7 +39,7 @@ function fixture(){
    const writes=[];const result=await cb({get:async ref=>ref.query?ref.read():snap(ref.path),create:(ref,value)=>{assert(!rows.has(ref.path));writes.push([ref.path,value]);},set:(ref,value)=>writes.push([ref.path,value])});
    for(const [p,v] of writes)rows.set(p,v);return result;
  }};
- return {rows,db,api:createSchoolAnnouncementsService({db,stamp:()=>({toMillis:()=>123})}),platform:createPlatformAnnouncementsService({db,stamp:()=>({toMillis:()=>123})})};
+ return {rows,db,api:createSchoolAnnouncementsService({db,stamp:()=>({toMillis:()=>123}),infoMediaEnabled}),platform:createPlatformAnnouncementsService({db,stamp:()=>({toMillis:()=>123})})};
 }
 test("draft, publication, immutable published content, archive and revision history",async()=>{
  const {api,rows}=fixture();
@@ -376,4 +376,32 @@ test("explicit classroom public-display targeting is valid but cannot be combine
  assert.deepEqual(content(payload).publicDisplayTargets,["classroom"]);
  assert.throws(()=>content({...payload,publicDisplayTargets:["all","classroom"]}));
  assert.throws(()=>content({...payload,audiences:["teacher"]}));
+});
+
+
+test("Info TV poster attachment is admin-only, gate-bound and revalidated at publication",async()=>{
+ const {sanitizePoster}=require("../functions/school-display-media.js"),jpeg=require("jpeg-js");
+ const image=await sanitizePoster({mime:"image/jpeg",base64:jpeg.encode({width:32,height:32,data:Buffer.alloc(32*32*4,128)},85).data.toString("base64")});
+ assert.ok(image);const {assetId,width,height,byteLength}=image;let enabled=false;
+ const {api,rows}=fixture({infoMediaEnabled:()=>enabled});
+ const registryPath=root+"configuration/display_media",blobPath=root+"display_media_bytes/"+assetId;
+ const asset={assetId,title:"School poster",status:"reviewed",byteLength,width,height};
+ rows.set(registryPath,{schoolId:school,revision:1,assets:[asset]});
+ rows.set(blobPath,{schoolId:school,assetId,sanitizer:"jpeg-js-0.4.4-v1",image:{mime:image.mime,base64:image.base64}});
+ const payload={...fields,audiences:["public_display"],publicDisplayTargets:["finance"],expiresAt:Date.now()+3600000,mediaAssetId:assetId,publish:false};
+ await assert.rejects(api(req("admin","create",payload)),/not enabled/);
+ enabled=true;
+ await assert.rejects(api(req("teacher","create",payload)),/School Administrator/);
+ for(const extra of [{audiences:["student"]},{publicDisplayTargets:["classroom"]},{scheduledAt:Date.now()+60000},{publicDisplayTargets:null}])await assert.rejects(api(req("admin","create",{...payload,...extra})),/information-display destinations/);
+ await assert.rejects(api(req("admin","create",{...payload,mediaAssetId:"a".repeat(64)})),/no longer reviewed/);
+ await api(req("admin","create",payload));assert.equal(rows.get(path).mediaAssetId,assetId);
+ assert.equal((await api(req("admin","manage"))).mediaCatalog[0].assetId,assetId);
+ assert.equal((await api(req("teacher","list"))).mediaCatalog,undefined);
+ const {mediaAssetId:_omit,...legacy}=payload;
+ await assert.rejects(api(req("admin","publish",{...legacy,expectedRevision:1})),/Review or remove/);
+ rows.set(registryPath,{schoolId:school,revision:2,assets:[{...asset,status:"retired"}]});
+ await assert.rejects(api(req("admin","publish",{...payload,expectedRevision:1})),/no longer reviewed/);
+ enabled=false;await api(req("admin","update",{...payload,mediaAssetId:null,expectedRevision:1}));
+ assert.equal(rows.get(path).mediaAssetId,null);assert.equal(rows.get(path+"/revisions/1").mediaAssetId,assetId);
+ await api(req("admin","publish",{...legacy,expectedRevision:2}));assert.equal(rows.get(path).status,"published");
 });
