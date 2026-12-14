@@ -535,3 +535,23 @@ test("usage limit review exposes known configuration choices and bounded counter
  const run=()=>api(request("governance_resource_review",{mode:"limits"}));const result=await run();assert.equal(result.diagnosticDailyLimit,300);assert.deepEqual(result.attachmentSizeOptionsBytes,[1048576,2097152,5242880]);assert.equal(result.quotaSample.olderThanHour,true);assert.equal(result.quotaSample.accountsSampled,4);assert.equal(result.providerQuotasVerified,false);assert.equal(result.schoolEntitlementsVerified,false);assert.doesNotMatch(JSON.stringify(result),/private identity/);
  docs.set(path,{...docs.get(path),status:"failed"});assert.equal((await run()).quotaSample,null);
 });
+
+test("resource trends compare complete aligned UTC weeks and expose only a fresh repeat-week scenario",async()=>{
+ const day=86400000,end=Date.parse("2026-12-13T00:00:00Z");let calls=0;
+ const points=(a,b)=>Array.from({length:30},(_,i)=>({at:end-(29-i)*day,value:i<23?a:b}));
+ const row=(id,unit,statistic,p)=>({id,unit,statistic,state:"available",points:p,privateLabel:"private resource label"});
+ let scope="configured_project_only",metrics=[row("requests","count","sum",points(10,20)),row("reads","count","sum",points(0,2)),row("cpu","percent","peak_p95",points(70,80)),row("storage","bytes","latest_mean",points(100,200)),row("unknown","count","sum",points(1,2))];
+ const {api,docs,advance}=fixture({cloudMetrics:async hours=>{assert.equal(hours,720);calls++;return {state:"partial",scope,windowStartAt:end-30*day,windowEndAt:end,bucketSeconds:86400,metrics};}});
+ advance(end+day/2-1000000);
+ const run=()=>api(request("governance_resource_review",{mode:"trends"}));
+ await assert.rejects(api(request("governance_resource_review",{mode:"trends"},"teacher")),/System Administrator/);assert.equal(calls,0);
+ let result=await run();const get=id=>result.metrics.find(r=>r.id===id);
+ assert.equal(result.metrics.length,9);assert.equal(get("requests").previous,70);assert.equal(get("requests").recent,140);assert.equal(get("requests").changePercent,100);assert.equal(get("requests").repeatWeekScenario,140);
+ assert.equal(get("reads").previous,0);assert.equal(get("reads").changePercent,null);assert.equal(get("cpu").recent,80);assert.equal(get("cpu").repeatWeekScenario,null);assert.equal(get("storage").recent,200);assert.equal(get("storage").repeatWeekScenario,null);
+ assert.equal(result.tenantAllocationVerified,false);assert.equal(result.capacityLimitVerified,false);assert.doesNotMatch(JSON.stringify(result),/private resource label|unknown/);
+ assert.ok([...docs.values()].some(r=>r.action==="governance_resource_reviewed"&&r.resourceId==="trends"));
+ metrics[0].points[29].value=null;result=await run();assert.equal(get("requests").recentDays,6);assert.equal(get("requests").recent,null);assert.equal(get("requests").changePercent,null);assert.equal(get("requests").repeatWeekScenario,null);
+ metrics[0].points[29].value=20;metrics[0].points[28].at=metrics[0].points[29].at;result=await run();assert.equal(get("requests").state,"incomplete");
+ metrics[0].points=points(10,20);advance(3*day);result=await run();assert.equal(result.stale,true);assert.equal(get("requests").recent,140);assert.equal(get("requests").repeatWeekScenario,null);
+ scope="foreign_project";result=await run();assert.equal(result.sourceState,"incomplete");assert.deepEqual(result.metrics,[]);
+});

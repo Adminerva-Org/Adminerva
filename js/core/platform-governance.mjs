@@ -2,13 +2,13 @@ import {app,auth} from "./firebase-core.js?v=1.3.0";
 import {onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 const $=id=>document.getElementById(id),api=httpsCallable(getFunctions(app,"asia-southeast1"),"platformOperations");
-const view=new URLSearchParams(location.search).get("view"),security=view==="security",permission=view==="permission",session=view==="session",inspect=permission||session,controls=view==="controls",rollout=view==="rollout",pause=view==="pause",integrity=view==="integrity",directoryReview=["orphan","identity","enrollment","repair"].includes(view),recoveryReview=["academic","schema","storage","backup","migration"].includes(view),caseReview=view==="cases",configHistory=view==="history",rollback=view==="rollback",infrastructure=["deployments","release","jobs","dependencies"].includes(view),resourceReview=["resources","budget","capacity","limits"].includes(view),operational=resourceReview||infrastructure||controls||rollout||pause||integrity||directoryReview||recoveryReview||caseReview||configHistory||rollback,schoolReview=rollout||integrity||directoryReview||recoveryReview||caseReview,audit=!inspect&&!operational&&view!=="access",pageSize=25;
+const view=new URLSearchParams(location.search).get("view"),security=view==="security",permission=view==="permission",session=view==="session",inspect=permission||session,controls=view==="controls",rollout=view==="rollout",pause=view==="pause",integrity=view==="integrity",directoryReview=["orphan","identity","enrollment","repair"].includes(view),recoveryReview=["academic","schema","storage","backup","migration"].includes(view),caseReview=view==="cases",configHistory=view==="history",rollback=view==="rollback",infrastructure=["deployments","release","jobs","dependencies"].includes(view),resourceReview=["resources","budget","capacity","limits","trends"].includes(view),operational=resourceReview||infrastructure||controls||rollout||pause||integrity||directoryReview||recoveryReview||caseReview||configHistory||rollback,schoolReview=rollout||integrity||directoryReview||recoveryReview||caseReview,audit=!inspect&&!operational&&view!=="access",pageSize=25;
 let epoch=0,owner="",busy=false,loaded=false,rows=[],page=0,reviewedPolicy=null;
 const el=(tag,value="",cls="")=>{const n=document.createElement(tag);n.textContent=value;n.className=cls;return n;};
 const status=message=>$("pg-status").textContent=message;
 const format=value=>Number.isFinite(value)&&value>0?new Date(value).toLocaleString("en-PH",{timeZone:"Asia/Manila"})+" PHT":"Not recorded";
 const human=value=>String(value||"unknown").replaceAll("_"," ");
-const resourceTitles={resources:"Resource Allocation",budget:"Budget Monitoring",capacity:"Capacity Planning",limits:"Usage Limits"};
+const resourceTitles={resources:"Resource Allocation",budget:"Budget Monitoring",capacity:"Capacity Planning",limits:"Usage Limits",trends:"Resource Trends & Demand"};
 const infraTitles={deployments:"Deployment History",release:"Release Evidence",jobs:"Scheduled Jobs",dependencies:"Service Dependencies"};
 const recoveryTitles={academic:"Academic Record Review",schema:"Data Schema Review",storage:"Storage Policy Review",backup:"Backup Receipt Review",migration:"Database Migration Review"};
 const directoryTitles={orphan:"Orphan Record Inspector",identity:"Duplicate Identity Review",enrollment:"Enrollment Integrity",repair:"Repair Review Preview"};
@@ -58,6 +58,25 @@ async function load(){
       if(row.unit==="percent"&&Number.isFinite(row.value)&&row.value>=0&&row.value<=100){const meter=document.createElement("meter");meter.min=0;meter.max=100;meter.value=row.value;meter.setAttribute("aria-label",row.label+" reported peak interval P95");card.append(meter);}
      }
      $("pg-coverage").textContent="24-hour project-scoped reported observations, not school allocations or capacity limits. CPU/memory are peaks of interval P95 values across revision series, not real-time utilization or quota headroom. Storage is the latest aligned mean, not a live measurement. Missing intervals are not zeros.";
+    }else if(view==="trends"){
+     if(data.coverage!=="project_weekly_resource_trends"||data.tenantAllocationVerified!==false||data.capacityLimitVerified!==false||data.scenarioDays!==7||!Array.isArray(data.metrics))throw Error("Trend evidence unavailable");
+     summary([["Source",human(data.sourceState)],["Window end (UTC)",Number.isFinite(data.windowEndAt)?new Date(data.windowEndAt).toISOString().slice(0,10):"Not reported"],["Planning baseline",data.stale===true?"Stale — withheld":data.metrics.some(r=>Number.isFinite(r.repeatWeekScenario))?"Repeat recent week":"Not available"]]);
+     const display=(v,unit)=>!Number.isFinite(v)?"Not reported":unit==="bytes"?number(v/1048576)+" MiB":number(v)+(unit==="percent"?"%":"");
+     for(const row of data.metrics){
+      const detail=human(row.statistic)+" · Previous "+row.previousDays+"/7 days · Recent "+row.recentDays+"/7 days";
+      const card=add(row.label,"Recent: "+display(row.recent,row.unit)+" · Previous: "+display(row.previous,row.unit),detail);
+      if(Number.isFinite(row.previous)&&Number.isFinite(row.recent)){
+       const max=Math.max(row.previous,row.recent,1);
+       for(const [name,value] of [["Previous week",row.previous],["Recent week",row.recent]]){
+        const line=el("div","","pg-week");const label=el("span",name+" — "+display(value,row.unit));
+        const bar=document.createElement("meter");bar.min=0;bar.max=max;bar.value=value;bar.setAttribute("aria-label",row.label+" "+name+" "+display(value,row.unit));line.append(label,bar);card.append(line);
+       }
+       card.append(el("small",Number.isFinite(row.changePercent)?"Change: "+(row.changePercent>0?"+":"")+number(row.changePercent)+"%":"Relative change unavailable (zero or invalid baseline)."));
+      }
+      if(row.statistic==="sum")card.append(el("small","Next 7 days at unchanged recent rate: "+display(row.repeatWeekScenario,row.unit)+" (scenario, not prediction)."));
+     }
+     if(!data.metrics.length)host.append(el("p","No verified daily project evidence is available. Verify the existing monitoring configuration.","opc-muted"));
+     $("pg-coverage").textContent="Two adjacent seven-day UTC windows from the existing 30-day daily reader. The end date is exclusive by usage day; daily buckets ending at midnight describe the preceding day. Only complete weeks are summarized; missing values are not zeros. CPU/memory use the maximum of daily P95 observations, storage uses the final aligned daily mean. Bars compare within one metric only. Repeat-week scenario assumes unchanged recent demand for additive metrics and is withheld if the window is older than 48 hours. No predictive confidence, headroom, school attribution, or quota enforcement.";
     }else if(view==="budget"){
      if(data.coverage!=="project_month_to_date_reported_cost"||data.finalInvoiceVerified!==false||!Array.isArray(data.totals))throw Error("Budget evidence unavailable");
      summary([["Monthly budget (PHP)",data.budgetPHP===null?"Not configured":money(data.budgetPHP,"PHP")],["Cost evidence",human(data.state)],["Budget comparison",human(data.comparison)]]);

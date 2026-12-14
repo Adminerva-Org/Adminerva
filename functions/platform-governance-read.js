@@ -319,6 +319,36 @@ async function readResourceReview(cloudMetrics,mode,now){
  });
  return {coverage:"project_resource_observations",mode,sourceState:validWindow?sourceState:sourceState==="available"||sourceState==="partial"?"unavailable":sourceState,windowEndAt:validWindow?end:null,metrics,tenantAllocationVerified:false,capacityLimitVerified:false};
 }
+// Compare two equal, completed UTC weeks from the fixed daily project reader.
+// A repeat-week scenario is an arithmetic baseline, not a predictive model or quota.
+async function readResourceTrends(cloudMetrics,now){
+ const {CATALOG}=require("./platform-cloud-metrics.js");
+ const day=86400000,base={coverage:"project_weekly_resource_trends",windowEndAt:null,sourceState:"unavailable",stale:null,metrics:[],scenarioDays:7,tenantAllocationVerified:false,capacityLimitVerified:false};
+ const result=await cloudMetrics(720);
+ const states=["available","partial","no_data","permission_denied","unavailable","incomplete","not_configured"];
+ const sourceState=states.includes(result?.state)?result.state:"unavailable";
+ if(!["available","partial"].includes(sourceState))return {...base,sourceState};
+ const end=result.windowEndAt;
+ if(result.scope!=="configured_project_only"||!Number.isSafeInteger(end)||end<30*day||end>now||end%day!==0||result.windowStartAt!==end-30*day||result.bucketSeconds!==86400||!Array.isArray(result.metrics))return {...base,sourceState:"incomplete"};
+ const stale=now-end>2*day;
+ const metrics=CATALOG.map(([id,label,,,unit,statistic="sum"])=>{
+  const matches=result.metrics.filter(r=>r?.id===id),row=matches.length===1?matches[0]:null;
+  const empty={id,label,unit,statistic,state:"not_observed",previous:null,recent:null,previousDays:0,recentDays:0,changePercent:null,repeatWeekScenario:null};
+  if(!row||row.unit!==unit||row.statistic!==statistic)return empty;
+  if(!["available","partial"].includes(row.state))return {...empty,state:states.includes(row.state)?row.state:"not_observed"};
+  if(!Array.isArray(row.points)||row.points.length!==30||!row.points.every((p,i)=>p?.at===end-(29-i)*day&&(p.value===null||Number.isFinite(p.value)&&p.value>=0)))return {...empty,state:"incomplete"};
+  const summarize=points=>{
+   const values=points.filter(p=>p.value!==null).map(p=>p.value);
+   if(values.length!==7)return {days:values.length,value:null};
+   const value=statistic==="sum"?values.reduce((a,b)=>a+b,0):statistic==="peak_p95"?Math.max(...values):values.at(-1);
+   return {days:7,value:Number.isFinite(value)?value:null};
+  };
+  const previous=summarize(row.points.slice(-14,-7)),recent=summarize(row.points.slice(-7));
+  const change=previous.value>0&&recent.value!==null?(recent.value-previous.value)/previous.value*100:null;
+  return {...empty,state:previous.value!==null&&recent.value!==null?"available":previous.days||recent.days?"partial":"no_data",previous:previous.value,recent:recent.value,previousDays:previous.days,recentDays:recent.days,changePercent:Number.isFinite(change)?change:null,repeatWeekScenario:!stale&&statistic==="sum"?recent.value:null};
+ });
+ return {...base,sourceState:metrics.every(r=>r.state==="available")?"available":"partial",windowEndAt:end,stale,metrics};
+}
 async function readBudgetReview(db,billingMetrics,now){
  const policy=asPolicy((await db.doc("platform_operations/monitoring_policy").get()).data());
  const today=new Date(now).toISOString().slice(0,10),monthStart=today.slice(0,7)+"-01",days=Math.round((Date.parse(today)-Date.parse(monthStart))/86400000);
@@ -349,4 +379,4 @@ async function readUsageLimitReview(db,now){
  const valid=data?.status==="returned"&&at!==null&&at<=now&&quota&&typeof quota.day==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(quota.day)&&fields.every(k=>Number.isSafeInteger(quota[k])&&quota[k]>=0)&&quota.accountsSampled<=50&&quota.accountsWithCounters<=quota.accountsSampled&&quota.accountsSampled<=quota.observedAccounts&&quota.totalCapReached<=quota.accountsWithCounters&&quota.normalCapReached<=quota.accountsWithCounters;
  return {coverage:"known_application_limits_and_recorded_quota_sample",diagnosticDailyLimit:PER_ACCOUNT_DAILY_LIMIT,attachmentSizeOptionsBytes:[...MAX_BYTES].sort((a,b)=>a-b),attachmentRetentionOptionsDays:[...RETENTION_DAYS].sort((a,b)=>a-b),quotaSample:valid?{day:quota.day,observedAt:at,...Object.fromEntries(fields.map(k=>[k,quota[k]])),olderThanHour:now-at>3600000,currentUtcDay:quota.day===new Date(now).toISOString().slice(0,10)}:null,providerQuotasVerified:false,schoolEntitlementsVerified:false};
 }
-module.exports={readPlatformAudit,readPrivilegedAccess,readSecurityEvents,inspectAccount,readFeatureControls,readSchoolRollout,readSchoolIntegrity,projectDirectoryReview,readDirectoryFindings,readRecoveryReview,storagePolicyRows,continuityReceiptRows,readRecoveryCases,readMonitoringHistory,previewMonitoringRollback,readMigrationReview,readDeploymentEvidence,readScheduledJobReview,readDependencyReview,readResourceReview,readBudgetReview,readUsageLimitReview};
+module.exports={readPlatformAudit,readPrivilegedAccess,readSecurityEvents,inspectAccount,readFeatureControls,readSchoolRollout,readSchoolIntegrity,projectDirectoryReview,readDirectoryFindings,readRecoveryReview,storagePolicyRows,continuityReceiptRows,readRecoveryCases,readMonitoringHistory,previewMonitoringRollback,readMigrationReview,readDeploymentEvidence,readScheduledJobReview,readDependencyReview,readResourceReview,readResourceTrends,readBudgetReview,readUsageLimitReview};

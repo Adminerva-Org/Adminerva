@@ -407,7 +407,8 @@ export function buildNavigationIA(ctx){
         planned("institution-usage","Institutional Usage Reports","Planned platform-only capability; no operational action is available yet."),
         needs("budget-monitoring","Budget Monitoring","platform-governance.html?view=budget","Compare reported month-to-date PHP costs with existing budget when comparable."),
         planned("license-management","License Management","Planned platform-only capability; no operational action is available yet."),
-        needs("capacity-planning","Capacity Planning","platform-governance.html?view=capacity","Review utilization evidence, not verified quota headroom or forecasts.")
+        needs("capacity-planning","Capacity Planning","platform-governance.html?view=capacity","Review utilization evidence, not verified quota headroom or forecasts."),
+        needs("resource-trends","Resource Trends & Demand","platform-governance.html?view=trends","Compare complete reported weeks and a repeat-week demand scenario; not a predictive forecast.")
       ]),
       group("AI Agency Operations",[
         planned("agency-engineering","Software Engineering","Planned platform-only capability; no operational action is available yet."),
