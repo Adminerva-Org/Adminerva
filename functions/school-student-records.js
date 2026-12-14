@@ -9,6 +9,7 @@
  */
 const {FieldValue,FieldPath}=require("firebase-admin/firestore");
 const {createHash}=require("node:crypto");
+const {missingLrnReview}=require("./school-roster-enrichment-preview.js");
 const {getSchoolContext,TenantAccessError}=require("./tenant-access.js");
 const {ACTIONS:ADMISSION_DOCUMENT_ACTIONS,admissionDocumentAction}=require("./school-admission-documents.js");
 const {ACTIONS:CREDENTIAL_ACTIONS,registrarCredentialAction,CREDENTIAL_TYPES}=require("./school-record-credentials.js");
@@ -195,6 +196,24 @@ function createSchoolStudentRecordsService({db}){
       if(partial)issues.push({code:"bounded_history",level:"review",view:"registrations",label:"Some history exceeds readiness scan limits. Review the paginated records."});
       return {personId,asOf:Date.now(),partial,issues,identityCandidates:[...candidates.values()],registrationCount:registrations.length,guardianCount:guardians.length,
         academicEvidenceChecked:false};
+    }
+    if(input.action==="preview_missing_lrn"){
+      if(ctx.platformOverride)deny("permission-denied","Actual school Registrar access is required.");
+      const lrn=normalizeLrn(input.lrn);
+      if(!lrn||typeof input.studentNumber!=="string"||!input.studentNumber.trim()||input.studentNumber!==input.studentNumber.trim()||input.studentNumber.length>80)
+        deny("invalid-argument","Enter the exact student number and source LRN.");
+      return db.runTransaction(async tx=>{
+        await requireRegistrarMembership(ref=>tx.get(ref));
+        const [claim,matches]=await Promise.all([
+          tx.get(db.doc(root+"student_lrn_claims/"+key("lrn",lrn))),
+          tx.get(db.collection(root+"people").where("studentNumber","==",input.studentNumber).limit(2))
+        ]);
+        const people=matches.docs.map(doc=>({...doc.data(),personId:doc.id}));
+        const person=people.length===1?people[0]:null;
+        const profile=person&&person.schoolId===ctx.schoolId&&person.kind==="student"?
+          await tx.get(db.doc(root+"student_registrar_profiles/"+person.personId)):null;
+        return {schoolId:ctx.schoolId,...missingLrnReview({schoolId:ctx.schoolId,studentNumber:input.studentNumber,claimExists:claim.exists,people,profile:profile?.exists?profile.data():null})};
+      });
     }
     if(input.action==="find_student_by_lrn"){
       await requireRegistrarMembership(ref=>ref.get());

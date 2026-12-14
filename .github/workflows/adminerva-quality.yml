@@ -20,6 +20,13 @@ jobs:
           node-version: "22"
       - name: Install backend dependencies for contract tests
         run: npm ci --prefix functions --no-audit --no-fund
+      - name: Verify pilot reference review and school-owned draft configuration
+        run: |
+          node --test js/core/roster-identity-review.test.mjs js/core/roster-review-preview.test.mjs js/core/schedule-source-review.test.mjs js/core/school-document-layout.test.mjs js/core/school-form-preview.test.mjs tests/school-roster-enrichment-preview.test.mjs tests/school-document-template-drafts.test.mjs tests/school-document-letterhead.test.mjs tests/school-uniform-schedule-drafts.test.mjs
+          python3 scripts/test-shs-supplement-preflight.py
+          python3 scripts/test-shs-schedule-preflight.py
+          python3 scripts/test-shs-private-review-input.py
+          for file in functions/school-profile.js functions/school-schedules.js functions/school-student-records.js js/school-admin/document-template-editor.mjs js/school-admin/uniform-draft-editor.mjs js/school-admin/roster-review-dialog.mjs js/school-admin/classes-scheduling.mjs; do node --check "$file"; done
       - name: Check Agency task authorization and revision lifecycle
         run: node --test functions/tests/platform-agency.test.js tests/agency-worker.test.mjs tests/agency-chatgpt.test.mjs
       - name: Test school announcement authorization and lifecycle
