@@ -492,9 +492,10 @@ test("platform catalog retains five workspaces, planned tools and admitted gover
  assert.equal(system.length,5);
  const items=system.flatMap(w=>w.groups.flatMap(g=>g.items));
  assert.equal(new Set(items.map(i=>i[0])).size,items.length);
- assert.equal(items.filter(i=>i[3].future).length,69);
+ assert.equal(items.filter(i=>i[3].future).length,65);
  for(const [view,label] of [["resources","Resource Allocation"],["budget","Budget Monitoring"],["capacity","Capacity Planning"],["limits","Usage Limits"],["trends","Resource Trends & Demand"]])assert.equal(nav("platform-governance.html","?view="+view,"",ctx).currentPage,label);
  assert.equal(items.length,127);
+ for(const [view,label] of [["rollback-readiness","Rollback Readiness"],["release-impact","Release Impact Analysis"],["migration-status","Migration Status"],["maintenance-mode","Maintenance Readiness"]])assert.equal(nav("platform-governance.html","?view="+view,"",ctx).currentPage,label);
  for(const [view,label] of [["environment-versions","Environment Versions"],["app-distribution","Application Distribution"],["version-compatibility","Version Compatibility"],["deployment-verification","Deployment Verification"]])assert.equal(nav("platform-governance.html","?view="+view,"",ctx).currentPage,label);
  for(const [view,label] of [["provisioning","School Provisioning Wizard"],["templates","School Configuration Templates"],["migration","School Migration"],["offboarding","School Offboarding"]]){assert.equal(nav("owner-schools.html","?view="+view,"",ctx).currentPage,label);assert.ok(!nav("owner-schools.html","?view="+view,"",{isStudent:true,verifiedRole:"student"}).workspaces.some(w=>w.id==="platform-admin"));}
  for(const [view,label] of [["readiness","Institution Readiness Scorecard"],["school-health","School Health Overview"],["module-config","Module Configuration"],["school-comparison","Institution Comparison"]])assert.equal(nav("platform-governance.html","?view="+view,"",ctx).currentPage,label);

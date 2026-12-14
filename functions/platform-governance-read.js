@@ -271,6 +271,36 @@ async function readDeploymentEvidence(fetcher,now,mode){
  }
  return base;
 }
+// Prior successful workflow source is a review candidate, never a rollback authorization.
+async function readRollbackReadiness(fetcher,now){
+ const {observeDeployments,inspectDeploymentSteps}=require("./platform-operations-deployments.js");
+ const observation=await observeDeployments({fetcher,at:now});
+ const components=await Promise.all(["frontend","backend"].map(async kind=>{
+  const runs=observation.runs.filter(r=>r.kind===kind),current=runs[0]||null,prior=runs.find(r=>current&&r.sha!==current.sha&&r.completedAt<current.completedAt)||null;
+  const evidence=prior?await inspectDeploymentSteps({fetcher,run:prior}):null;
+  return {kind,current,prior,evidence};
+ }));
+ return {coverage:"prior_distinct_workflow_candidates",sourceState:observation.state,observedAt:now,components,rollbackExecutable:false,recoveryVerified:false};
+}
+async function readReleaseImpact(fetcher,readTrends,now){
+ const {observeDeployments,correlateDeployments}=require("./platform-operations-deployments.js");
+ const [deployment,trendResult]=await Promise.all([observeDeployments({fetcher,at:now}),Promise.resolve().then(readTrends).catch(()=>null)]);
+ const t=trendResult,hour=3600000,fields=["serverReturned","serverFailures","serverWarnings","clientObserved","clientFailures"];
+ const valid=t?.scope==="bounded_global_diagnostic_trends"&&t.windowHours===24&&t.bucketHours===1&&typeof t.truncated==="boolean"&&Number.isSafeInteger(t.windowEndAt)&&Math.abs(t.windowEndAt-now)<=60000&&t.windowStartAt===t.windowEndAt-24*hour&&(!t.truncated||Number.isSafeInteger(t.oldestSampleAt)&&t.oldestSampleAt>=t.windowStartAt&&t.oldestSampleAt<=t.windowEndAt)&&Array.isArray(t.series)&&t.series.length===24&&t.series.every((b,i)=>b?.at===t.windowStartAt+i*hour&&fields.every(k=>Number.isSafeInteger(b[k])&&b[k]>=0&&b[k]<=800)&&b.clientFailures<=b.clientObserved);
+ const rows=valid?correlateDeployments(deployment,t):[];
+ return {coverage:"bounded_release_diagnostic_correlation",sourceState:deployment.state,diagnosticsState:valid?"available":"unavailable_or_invalid",windowHours:24,truncated:valid?t.truncated:null,observedAt:now,rows,causalityVerified:false,rollbackExecutable:false};
+}
+async function readMaintenanceReadiness(db){
+ const monitoring=await readFeatureControls(db);
+ return {coverage:"maintenance_prerequisite_review",monitoring,maintenanceConfigured:false,activationExecutable:false,activeWorkVerified:false,requirements:[
+  {id:"assessment",label:"Active assessments and exam sessions",state:"not_verified",detail:"Preserve in-progress attempts, submission receipts and accommodation windows."},
+  {id:"studio",label:"Unsaved Studio and classroom work",state:"not_verified",detail:"Require durable save or recovery before interruptions."},
+  {id:"grades",label:"Grade submission and evidence",state:"not_verified",detail:"Preserve locks, revisions and authoritative grade records."},
+  {id:"finance",label:"Financial transactions and receipts",state:"not_verified",detail:"Protect in-flight transactions and reconciliation."},
+  {id:"scope",label:"Maintenance scope and communications",state:"not_verified",detail:"Require approved school/service scope, notice, access exceptions and expiry."},
+  {id:"recovery",label:"Recovery and resume",state:"not_verified",detail:"Require tested recovery, authorization, and audit evidence."}
+ ]};
+}
 async function readScheduledJobReview(db,now){
  const {readJobs}=require("./platform-operations-insights.js");
  const jobs=await readJobs(db,now);
@@ -456,4 +486,4 @@ async function readUsageLimitReview(db,now){
  const valid=data?.status==="returned"&&at!==null&&at<=now&&quota&&typeof quota.day==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(quota.day)&&fields.every(k=>Number.isSafeInteger(quota[k])&&quota[k]>=0)&&quota.accountsSampled<=50&&quota.accountsWithCounters<=quota.accountsSampled&&quota.accountsSampled<=quota.observedAccounts&&quota.totalCapReached<=quota.accountsWithCounters&&quota.normalCapReached<=quota.accountsWithCounters;
  return {coverage:"known_application_limits_and_recorded_quota_sample",diagnosticDailyLimit:PER_ACCOUNT_DAILY_LIMIT,attachmentSizeOptionsBytes:[...MAX_BYTES].sort((a,b)=>a-b),attachmentRetentionOptionsDays:[...RETENTION_DAYS].sort((a,b)=>a-b),quotaSample:valid?{day:quota.day,observedAt:at,...Object.fromEntries(fields.map(k=>[k,quota[k]])),olderThanHour:now-at>3600000,currentUtcDay:quota.day===new Date(now).toISOString().slice(0,10)}:null,providerQuotasVerified:false,schoolEntitlementsVerified:false};
 }
-module.exports={readPlatformAudit,readPrivilegedAccess,readSecurityEvents,inspectAccount,readFeatureControls,readSchoolRollout,readSchoolIntegrity,projectDirectoryReview,readDirectoryFindings,readRecoveryReview,storagePolicyRows,continuityReceiptRows,readRecoveryCases,readMonitoringHistory,previewMonitoringRollback,readMigrationReview,readDeploymentEvidence,readScheduledJobReview,readDependencyReview,readResourceReview,readResourceTrends,readBudgetReview,readUsageLimitReview,readInstitutionResources,readInstitutionOverview};
+module.exports={readPlatformAudit,readPrivilegedAccess,readSecurityEvents,inspectAccount,readFeatureControls,readSchoolRollout,readSchoolIntegrity,projectDirectoryReview,readDirectoryFindings,readRecoveryReview,storagePolicyRows,continuityReceiptRows,readRecoveryCases,readMonitoringHistory,previewMonitoringRollback,readMigrationReview,readDeploymentEvidence,readScheduledJobReview,readDependencyReview,readResourceReview,readResourceTrends,readBudgetReview,readUsageLimitReview,readInstitutionResources,readInstitutionOverview,readRollbackReadiness,readReleaseImpact,readMaintenanceReadiness};

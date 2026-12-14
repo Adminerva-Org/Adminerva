@@ -7,7 +7,7 @@ const {deriveInsights,readJobs}=require("./platform-operations-insights.js");
 const {runCompiler}=require("./studio-compiler-relay.js");
 const {readMonitoring,updateMonitoring}=require("./platform-operations-monitor.js");
 const {readDirectoryMetrics}=require("./platform-directory-metrics.js");
-const {readPlatformAudit,readPrivilegedAccess,readSecurityEvents,inspectAccount,readFeatureControls,readSchoolRollout,readSchoolIntegrity,readDirectoryFindings,readRecoveryReview,readRecoveryCases,readMonitoringHistory,previewMonitoringRollback,readMigrationReview,readDeploymentEvidence,readScheduledJobReview,readDependencyReview,readResourceReview,readResourceTrends,readBudgetReview,readUsageLimitReview,readInstitutionResources,readInstitutionOverview}=require("./platform-governance-read.js");
+const {readPlatformAudit,readPrivilegedAccess,readSecurityEvents,inspectAccount,readFeatureControls,readSchoolRollout,readSchoolIntegrity,readDirectoryFindings,readRecoveryReview,readRecoveryCases,readMonitoringHistory,previewMonitoringRollback,readMigrationReview,readDeploymentEvidence,readScheduledJobReview,readDependencyReview,readResourceReview,readResourceTrends,readBudgetReview,readUsageLimitReview,readInstitutionResources,readInstitutionOverview,readRollbackReadiness,readReleaseImpact,readMaintenanceReadiness}=require("./platform-governance-read.js");
 const INCIDENTS="platform_operations_incidents";
 // Ordinary access is still audited by action, actor, scope and time. A typed note is reserved for consequential changes.
 const ROUTINE_PURPOSE="Routine platform operations review";
@@ -168,6 +168,11 @@ function createPlatformOperationsService({db,auth,diagnostics,FieldValue,fetcher
        const result=await readRecoveryReview(db,request,schoolId,input.mode,now());
        await db.collection("platform_operations_audit").add(audit({action:"governance_recovery_reviewed",uid,schoolId,resourceId:input.mode,reason}));return result;
      }
+     case "governance_migration_status":{
+       const reason=required(input.reason,"Investigation reason",12,300),schoolId=checkedSchoolId(input.schoolId);
+       const result=await readMigrationReview(db,schoolId,now());
+       await db.collection("platform_operations_audit").add(audit({action:"governance_migration_status_viewed",uid,schoolId,reason}));return {...result,mode:"migration-status"};
+     }
      case "governance_recovery_cases":
      case "governance_migration_review":{
        const reason=required(input.reason,"Investigation reason",12,300),schoolId=checkedSchoolId(input.schoolId);
@@ -204,9 +209,9 @@ function createPlatformOperationsService({db,auth,diagnostics,FieldValue,fetcher
      }
      case "governance_infrastructure_review":{
        const reason=required(input.reason,"Investigation reason",12,300),mode=input.mode;
-       if(!["deployments","release","jobs","dependencies","environment-versions","app-distribution","version-compatibility","deployment-verification"].includes(mode))fail("invalid-argument","Choose a supported infrastructure review.");
+       if(!["deployments","release","jobs","dependencies","environment-versions","app-distribution","version-compatibility","deployment-verification","rollback-readiness","release-impact","maintenance-mode"].includes(mode))fail("invalid-argument","Choose a supported infrastructure review.");
        const at=now();
-       const result=mode==="jobs"?await readScheduledJobReview(db,at):mode==="dependencies"?await readDependencyReview(db,at):await readDeploymentEvidence(fetcher,at,mode);
+       const result=mode==="jobs"?await readScheduledJobReview(db,at):mode==="dependencies"?await readDependencyReview(db,at):mode==="rollback-readiness"?await readRollbackReadiness(fetcher,at):mode==="release-impact"?await readReleaseImpact(fetcher,()=>diagnostics.service({...request,data:{action:"global_trends",reason,windowHours:24}}),at):mode==="maintenance-mode"?await readMaintenanceReadiness(db):await readDeploymentEvidence(fetcher,at,mode);
        await db.collection("platform_operations_audit").add(audit({action:"governance_infrastructure_reviewed",uid,resourceId:mode,reason}));return {...result,mode};
      }
      case "governance_pause_monitoring":{

@@ -5,7 +5,7 @@ const require=createRequire(import.meta.url);
 const {createPlatformOperationsService,vendorProbe}=require("../functions/platform-operations.js");
 const PATTERN="a".repeat(20),REASON="Investigate operational failure sample";
 const request=(action,extra={},uid="owner")=>({auth:{uid,token:{email:uid+"@example.test",email_verified:true}},data:{action,reason:REASON,...extra}});
-function fixture({unavailableSource="",cloudMetrics,billingMetrics,deploymentBody,deploymentJobs}={}){
+function fixture({unavailableSource="",cloudMetrics,billingMetrics,deploymentBody,deploymentJobs,diagnosticTrends}={}){
  const docs=new Map([["platform_admins/owner",{role:"platform_admin",status:"active"}]]);let seq=0,clock=1000000;
  const ref=path=>({path,id:path.split("/").at(-1),get:async()=>{if(unavailableSource==="health"&&path==="platform_operations/latest_probe")throw Error("Temporary probe read failure");return snap(path);}});
  const snap=path=>({id:path.split("/").at(-1),exists:docs.has(path),data:()=>docs.get(path)});
@@ -14,7 +14,7 @@ function fixture({unavailableSource="",cloudMetrics,billingMetrics,deploymentBod
  const db={doc:ref,collection:path=>({...query(path),doc:()=>ref(path+"/auto_"+(++seq)),add:async value=>docs.set(path+"/auto_"+(++seq),value),orderBy:()=>({limit:n=>({get:async()=>({docs:children(path).slice(0,n),size:Math.min(n,children(path).length)})})})}),
  runTransaction:async cb=>cb({get:async r=>typeof r.path==="string"?snap(r.path):r.get(),create:(r,v)=>{assert.equal(docs.has(r.path),false);docs.set(r.path,v);},update:(r,v)=>docs.set(r.path,{...docs.get(r.path),...v}),set:(r,v)=>docs.set(r.path,v)})};
  const reads=[];
- const diagnostics={service:async req=>{reads.push(req);if(req.data.action===unavailableSource)throw Error("Temporary diagnostic read failure");if(req.data.action==="global_impact")return {windowHours:24,eventsSampled:7,truncated:true,clusters:[{key:PATTERN,module:"studio",action:"api_failed",errorCode:"unavailable",severity:"failure",observedAccounts:3,observedEvents:5,firstAt:100,lastAt:200}]};return {eventsSampled:7};}};
+ const diagnostics={service:async req=>{reads.push(req);if(req.data.action===unavailableSource)throw Error("Temporary diagnostic read failure");if(req.data.action==="global_impact")return {windowHours:24,eventsSampled:7,truncated:true,clusters:[{key:PATTERN,module:"studio",action:"api_failed",errorCode:"unavailable",severity:"failure",observedAccounts:3,observedEvents:5,firstAt:100,lastAt:200}]};if(req.data.action==="global_trends"&&diagnosticTrends)return diagnosticTrends;return {eventsSampled:7};}};
  const auth={listUsers:async()=>({users:[]}),getUsers:async ids=>({users:ids.map(({uid})=>({uid,emailVerified:true,disabled:false,email:"private@example.test"}))})};
  const fetcher=async url=>({ok:true,json:async()=>url.includes("/jobs?")?deploymentJobs?.[url.match(/runs\/(\d+)\/jobs/)?.[1]]:url.includes("/actions/runs")?deploymentBody:url.includes("google")?[]:{status:{indicator:"none"}}});
  const api=createPlatformOperationsService({db,auth,diagnostics,FieldValue:{serverTimestamp:()=>clock},fetcher,now:()=>clock,cloudMetrics,billingMetrics});
@@ -621,4 +621,21 @@ test("release management distinguishes workflow receipts, skipped deployment ste
  deploymentJobs[2].jobs[0].head_sha=sha;r=await run("deployment-verification");assert.equal(r.deploymentSteps[1].state,"incomplete");
  deploymentJobs[2].jobs[0].head_sha=other;deploymentJobs[2].total_count=2;r=await run("deployment-verification");assert.equal(r.deploymentSteps[1].state,"incomplete");
  assert.ok([...docs.values()].some(x=>x.action==="governance_infrastructure_reviewed"&&x.resourceId==="deployment-verification"));
+});
+
+test("release impact and rollback review are bounded evidence, maintenance does not activate a gate",async()=>{
+ const hour=3600000,end=30*hour,start=end-24*hour,sha="a".repeat(40),prior="b".repeat(40);
+ const make=(kind,id,head_sha,at)=>({path:kind==="frontend"?"dynamic/pages/pages-build-deployment":".github/workflows/firebase-deploy.yml",id,head_sha,head_branch:"main",status:"completed",conclusion:"success",updated_at:new Date(at).toISOString()});
+ const diagnosticTrends={scope:"bounded_global_diagnostic_trends",windowHours:24,bucketHours:1,truncated:false,windowStartAt:start,windowEndAt:end,series:Array.from({length:24},(_,i)=>({at:start+i*hour,serverReturned:20,serverFailures:i>=13?10:0,serverWarnings:0,clientObserved:20,clientFailures:0,privateNote:"never disclose"}))};
+ const {api,docs,advance,reads}=fixture({diagnosticTrends,deploymentBody:{workflow_runs:[make("backend",1,sha,start+12.5*hour),make("backend",2,sha,start+9*hour),make("backend",3,prior,start+4*hour)]},deploymentJobs:{3:{total_count:1,jobs:[{run_id:3,head_sha:prior,steps:[{name:"Deploy Operations Center callable only",status:"completed",conclusion:"success"}]}]}}});
+ advance(end-1000000);
+ const run=(mode,uid="owner")=>api(request("governance_infrastructure_review",{mode},uid));
+ await assert.rejects(run("release-impact","teacher"),/System Administrator/);assert.equal(reads.length,0);
+ let impact=await run("release-impact");assert.equal(impact.diagnosticsState,"available");assert.equal(impact.rows[0].state,"regression_lead");assert.equal(impact.causalityVerified,false);assert.doesNotMatch(JSON.stringify(impact),/never disclose/);
+ diagnosticTrends.series[0].clientFailures=21;impact=await run("release-impact");assert.equal(impact.diagnosticsState,"unavailable_or_invalid");assert.deepEqual(impact.rows,[]);
+ const rollback=await run("rollback-readiness");assert.equal(rollback.components[1].prior.sha,prior);assert.equal(rollback.components[1].evidence.state,"deployment_step_succeeded");assert.equal(rollback.rollbackExecutable,false);assert.equal(rollback.recoveryVerified,false);
+ const before=[...docs.entries()].filter(([k])=>!k.startsWith("platform_operations_audit/"));
+ const maintenance=await run("maintenance-mode");assert.equal(maintenance.activationExecutable,false);assert.equal(maintenance.activeWorkVerified,false);assert.ok(maintenance.requirements.every(r=>r.state==="not_verified"));assert.deepEqual([...docs.entries()].filter(([k])=>!k.startsWith("platform_operations_audit/")),before);
+ docs.set("platform_schools/school-a",{state:"active",provisioningMode:"standard",compatibilityMode:"v4_only"});
+ const migration=await api(request("governance_migration_status",{schoolId:"school-a"}));assert.equal(migration.mode,"migration-status");assert.equal(migration.repairExecutable,false);
 });

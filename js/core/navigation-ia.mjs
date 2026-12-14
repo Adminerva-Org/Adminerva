@@ -379,7 +379,7 @@ export function buildNavigationIA(ctx){
         needs("config-history","Configuration History","platform-governance.html?view=history","Review recorded monitoring policy changes in the bounded audit sample."),
         needs("config-rollback","Configuration Rollback Preview","platform-governance.html?view=rollback","Revision-checked comparison with historical monitoring flags; no execution."),
         needs("usage-limits","Usage Limits","platform-governance.html?view=limits","Review known diagnostic and attachment limits; no provider quota changes."),
-        planned("maintenance-mode","Maintenance Mode","Planned platform-only capability; no operational action is available yet."),
+        needs("maintenance-mode","Maintenance Readiness","platform-governance.html?view=maintenance-mode","Review safeguards before maintenance; no access gate or activation."),
         planned("minimum-app-version","Minimum App Version","Planned platform-only capability; no operational action is available yet.")
       ]),
       group("Platform Operations",[
@@ -392,12 +392,12 @@ export function buildNavigationIA(ctx){
         needs("release-readiness","Release Evidence","platform-governance.html?view=release","Compare recent workflow observations and open published release notes; not certification."),
         needs("scheduled-jobs","Scheduled Jobs","platform-governance.html?view=jobs","Inspect existing job receipts and expected intervals; no scheduler mutations."),
         needs("environment-versions","Environment Versions","platform-governance.html?view=environment-versions","Review current site manifest, successful workflow source SHAs and official native listing."),
-        planned("migration-status","Migration Status","Planned platform-only capability; no operational action is available yet."),
+        needs("migration-status","Migration Status","platform-governance.html?view=migration-status","Review existing institution cutover and continuity evidence."),
         needs("app-distribution","Application Distribution","platform-governance.html?view=app-distribution","Review official native listing and open canonical Downloads for pilot and preview channels."),
         needs("version-compatibility","Version Compatibility","platform-governance.html?view=version-compatibility","Review version evidence and unverified compatibility boundaries; no enforcement."),
         needs("deployment-verification","Deployment Verification","platform-governance.html?view=deployment-verification","Inspect recognized deployment steps for latest successful frontend and backend workflow receipts."),
-        planned("rollback-readiness","Rollback Readiness","Planned platform-only capability; no operational action is available yet."),
-        planned("release-impact","Release Impact Analysis","Planned platform-only capability; no operational action is available yet.")
+        needs("rollback-readiness","Rollback Readiness","platform-governance.html?view=rollback-readiness","Review prior distinct source and deployment receipts; no rollback execution."),
+        needs("release-impact","Release Impact Analysis","platform-governance.html?view=release-impact","Review bounded before/after diagnostic observations; no causal certification.")
       ]),
       group("Business & Resources",[
         planned("institution-plans","Institution Plans","Planned platform-only capability; no operational action is available yet."),
