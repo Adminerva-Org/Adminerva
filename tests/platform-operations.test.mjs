@@ -451,3 +451,38 @@ test("academic review does not interpret empty or revised layouts as verified gr
  assert.equal(result.rows.find(r=>r.id==="grade_evidence").state,"not_measured");
  assert.doesNotMatch(JSON.stringify(result),/offering-a|Private grade data/);
 });
+
+test("recovery cases are scoped to the exact institution and do not expose case notes",async()=>{
+ const {api,docs}=fixture();const schoolId="school-a";docs.set("platform_schools/"+schoolId,{state:"active"});
+ docs.set("platform_operations_incidents/case-a",{schoolId,status:"investigating",severity:"high",revision:2,updatedAt:100,source:"manual",description:"Private case notes"});
+ docs.set("platform_operations_incidents/case-b",{schoolId:"school-b",status:"open",severity:"critical",revision:1,updatedAt:200,description:"Foreign case"});
+ docs.set("platform_operations_incidents/case-global",{schoolId:"",status:"open",revision:1,updatedAt:300});
+ await assert.rejects(api(request("governance_recovery_cases",{schoolId},"teacher")),/System Administrator/);
+ const result=await api(request("governance_recovery_cases",{schoolId}));
+ assert.equal(result.coverage,"recent_incident_sample");assert.deepEqual(result.cases.map(r=>r.id),["case-a"]);assert.equal(result.cases[0].status,"investigating");
+ assert.doesNotMatch(JSON.stringify(result),/Private case notes|Foreign case|case-b|case-global/);
+ assert.equal(docs.get("platform_operations_incidents/case-a").revision,2);
+});
+test("monitoring rollback is a revision-bound comparison of recorded flags only",async()=>{
+ const {api,docs}=fixture();const policyPath="platform_operations/monitoring_policy",auditPath="platform_operations_audit/old-policy";
+ docs.set(policyPath,{revision:3,automatedChecks:false,automaticIncidents:false,dailyDigest:false,monthlyBudgetPHP:400});
+ docs.set(auditPath,{action:"monitoring_policy_changed",revision:2,automatedChecks:true,automaticIncidents:true,dailyDigest:false,reason:"Private reason",createdAt:100});
+ docs.set("platform_operations_audit/bad-policy",{action:"monitoring_policy_changed",revision:1,automatedChecks:false,automaticIncidents:true,dailyDigest:false,createdAt:80});
+ docs.set("platform_operations_audit/wrong-event",{action:"incident_created",revision:1,automatedChecks:true,automaticIncidents:false,dailyDigest:false});
+ await assert.rejects(api(request("governance_config_history",{},"teacher")),/System Administrator/);
+ const history=await api(request("governance_config_history"));assert.equal(history.current.revision,3);assert.equal(history.records.find(r=>r.id==="old-policy").previewAvailable,true);assert.equal(history.records.find(r=>r.id==="bad-policy").previewAvailable,false);
+ assert.doesNotMatch(JSON.stringify(history),/Private reason/);
+ const run=(auditId,expectedRevision)=>api(request("governance_rollback_preview",{auditId,expectedRevision}));
+ await assert.rejects(run("old-policy",2),{code:"failed-precondition"});await assert.rejects(run("bad-policy",3),{code:"failed-precondition"});await assert.rejects(run("wrong-event",3),{code:"failed-precondition"});await assert.rejects(run("../old-policy",3),{code:"invalid-argument"});
+ const preview=await run("old-policy",3);assert.equal(preview.executable,false);assert.equal(preview.enablesMonitoring,true);assert.equal(preview.changes.filter(r=>r.changed).length,2);
+ assert.equal(docs.get(policyPath).revision,3);assert.equal(docs.get(policyPath).automatedChecks,false);assert.equal(docs.get(policyPath).monthlyBudgetPHP,400);
+ assert.ok([...docs.values()].some(r=>r.action==="governance_rollback_preview_viewed"&&r.resourceId==="old-policy"));
+});
+test("migration review distinguishes standard provisioning from historical attestations",async()=>{
+ const {api,docs}=fixture();docs.set("platform_schools/school-a",{state:"active",provisioningMode:"legacy_migration",compatibilityMode:"v4_only",cutoverAttestations:{migrationReconciled:true},cutoverReason:"Private migration reason"});
+ docs.set("platform_schools/school-b",{state:"active",provisioningMode:"standard",compatibilityMode:"v4_only"});
+ const run=schoolId=>api(request("governance_migration_review",{schoolId}));const a=await run("school-a"),b=await run("school-b");
+ assert.equal(a.rows.find(r=>r.id==="migrationReconciled").state,"reviewed");assert.equal(a.rows.find(r=>r.id==="migration_evidence").state,"not_measured");assert.equal(a.repairExecutable,false);
+ assert.equal(b.rows.find(r=>r.id==="legacy_scope").state,"not_applicable");assert.ok(!b.rows.some(r=>r.id==="migrationReconciled"));
+ assert.doesNotMatch(JSON.stringify(a),/Private migration reason/);assert.equal(docs.get("platform_schools/school-a").compatibilityMode,"v4_only");
+});
