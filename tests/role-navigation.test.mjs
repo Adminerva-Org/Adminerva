@@ -1,5 +1,7 @@
 import {officerSections} from "../js/student/class-tv-officer.mjs";
-import {noticeActions,publicationWindow} from "../js/class-tv/notice-manager.mjs";
+import {scopedTvSections,tvReleaseObservation} from "../js/class-tv/scope.mjs";
+import {leaseFreshness} from "../js/school-admin/class-tv-oversight.mjs";
+import {noticeActions,publicationWindow,scheduledNoticeWindow} from "../js/class-tv/notice-manager.mjs";
 import {appointmentOptions} from "../js/teacher/advisory-class-tv.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -223,6 +225,14 @@ test("the student Class TV entry accepts only verified section metadata from the
  assert.match(read("js/student/classroom.mjs"),/callTv\(schoolId,"officer_sections"\)/);
 });
 
+test("school admin TV discovery accepts the canonical bounded list while officer discovery retains its limit",()=>{
+ const rows=Array.from({length:200},(_,i)=>({schoolId:"mcs",sectionId:"s"+i,yearId:"y",name:"Section "+i}));
+ assert.equal(scopedTvSections({sections:rows},"mcs",{schoolAdmin:true}).length,200);
+ assert.deepEqual(scopedTvSections({sections:[...rows,rows[0]]},"mcs",{schoolAdmin:true}),[]);
+ assert.deepEqual(officerSections({sections:rows.slice(0,3)},"mcs"),[]);
+ assert.equal(scopedTvSections({sections:[...rows.slice(0,3),{...rows[3],schoolId:"foreign"}]},"mcs",{schoolAdmin:true}).length,3);
+});
+
 test("school admins use a hidden Class TV panel with separate read-only notice and emergency-shutdown actions",()=>{
  const read=path=>readFileSync(new URL("../"+path,import.meta.url),"utf8");
  assert.match(read("school-admin.html"),/id="adminClassTv" hidden/);
@@ -444,4 +454,38 @@ test("school assist and role preview cannot open global administration routes di
  const guard=readFileSync("js/core/auth-guard-v4-pilot.js","utf8");
  assert.match(guard,/if\(platformSchoolView&&\/.*owner-schools\|system-users\|platform-logs\|platform-operations/);
  assert.match(guard,/replacePage\(roleHome\(activeRole\)\+"\?schoolId="\+encodeURIComponent\(platformViewSchool\)\);return;/);
+});
+
+
+test("TV lease freshness distinguishes recent evidence, older evidence and unknown",()=>{
+ const now=1000000;
+ assert.deepEqual(leaseFreshness({leaseCount:3,devices:[{lastVerifiedFeedAtMs:now-1000},{lastVerifiedFeedAtMs:now-700000},{lastVerifiedFeedAtMs:now+1}]},now),{recent:1,older:1,unknown:1});
+ assert.deepEqual(leaseFreshness({leaseCount:2},now),{recent:0,older:0,unknown:2});
+ assert.equal(leaseFreshness({leaseCount:4},now),null);
+});
+
+
+test("TV release observations compare full digests, never claim installed versions",()=>{
+ const a="a".repeat(64),b="a".repeat(63)+"b";
+ assert.equal(tvReleaseObservation({lastGatewayRelease:a,lastReportedShellRelease:a}).state,"matching");
+ assert.equal(tvReleaseObservation({lastGatewayRelease:a,lastReportedShellRelease:b}).state,"different");
+ assert.equal(tvReleaseObservation({lastGatewayRelease:a}).state,"unknown");
+ assert.equal(tvReleaseObservation({lastReportedShellRelease:a}).state,"unknown");
+ assert.equal(tvReleaseObservation({lastGatewayRelease:"<script>"}).state,"unknown");
+});
+
+
+test("scheduled TV notices require exact future UTC windows within 30 days",()=>{
+ const now=Date.parse("2026-12-14T00:00:00Z");
+ assert.deepEqual(scheduledNoticeWindow("2026-12-14T08:00","2026-12-14T09:00",now),{visibleFrom:now+28800000,visibleUntil:now+32400000});
+ for(const [start,end] of [["2026-12-14T00:00","2026-12-14T09:00"],["2026-12-14T08:00","2026-12-14T08:00"],["2026-12-14T08:00","2027-01-15T08:00"],["2026-12-32T08:00","2027-01-02T09:00"],["2026-12-14T08:00Z","2026-12-14T09:00"],["",""]])assert.equal(scheduledNoticeWindow(start,end,now),null);
+});
+
+
+test("school local TV notice windows convert to exact instants and reject DST ambiguity",()=>{
+ const now=Date.parse("2026-12-14T00:00:00Z");
+ assert.deepEqual(scheduledNoticeWindow("2026-12-14T09:00","2026-12-14T10:00",now,"Asia/Manila"),{visibleFrom:now+3600000,visibleUntil:now+7200000});
+ assert.equal(scheduledNoticeWindow("2026-12-14T09:00","2026-12-14T10:00",now,"Invalid/Zone"),null);
+ assert.equal(scheduledNoticeWindow("2026-11-01T01:30","2026-11-01T03:00",Date.parse("2026-10-31T00:00:00Z"),"America/New_York"),null);
+ assert.equal(scheduledNoticeWindow("2027-03-14T02:30","2027-03-14T04:00",Date.parse("2027-03-13T00:00:00Z"),"America/New_York"),null);
 });

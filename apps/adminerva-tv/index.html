@@ -12,8 +12,8 @@
 </head>
 <body>
   <header class="display-header">
-    <div class="identity"><img src="./tv-icon-192.png" alt="" class="section-emblem">
-      <div><p class="brand">ADMINERVA TV</p>
+    <div class="identity"><img id="platform-emblem" src="./tv-icon-192.png" alt="" class="section-emblem"><img id="classroom-school-logo" alt="Official school logo" class="section-emblem" width="256" height="256" hidden>
+      <div><p class="brand">ADMINERVA TV</p><p id="classroom-school-name" class="classroom-school-name" hidden></p>
       <h1 id="display-title">Adminerva display</h1>
       <p id="current-event" class="current-event" hidden></p></div>
     </div>
@@ -87,6 +87,7 @@
     <nav id="class-actions" aria-label="Classroom actions" hidden>
       <button id="display-size" type="button" aria-pressed="false">Large text</button>
       <button id="display-layout" type="button" aria-pressed="false">Timetable focus</button>
+      <button id="display-bulletin" type="button" aria-pressed="false">Bulletin focus</button>
       <button id="display-effects" type="button" aria-pressed="false">Theme effects</button>
       <button id="school-events-action" type="button">School events</button>
       <button id="recitation" type="button">Recitation picker</button>
@@ -94,6 +95,11 @@
       <button id="before-meals" type="button">Before meals</button>
       <button id="after-meals" type="button">After meals</button>
       <button id="closing-prayer" type="button">Closing prayer</button>
+      <button id="last-period-prayer" type="button" hidden>End-of-day prayer</button>
+      <button id="lords-prayer" type="button" hidden>Lord’s Prayer</button>
+      <button id="hail-mary" type="button" hidden>Hail Mary</button>
+      <button id="angelus" type="button" hidden>Angelus</button>
+      <button id="divine-mercy" type="button" hidden>3 o’clock prayer</button>
       <a class="action-link" href="https://www.google.com/" target="_blank" rel="noopener noreferrer">Open browser</a>
     </nav>
     <button id="fullscreen" type="button" hidden>Full screen</button>

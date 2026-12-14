@@ -14,6 +14,29 @@ export function noticeActions(mode, record) {
 export function publicationWindow(choice) {
   return DURATIONS.get(choice) ?? null;
 }
+// Resolve local wall times by exact round trip. Reject nonexistent or ambiguous DST times.
+export function verifiedNoticeZone(zone){
+  if(typeof zone!=="string"||!zone||zone.length>80)return null;
+  try{new Intl.DateTimeFormat("en",{timeZone:zone}).format(0);return zone;}catch{return null;}
+}
+function wallTime(value,zone){
+  if(typeof value!=="string"||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value))return NaN;
+  const naive=Date.parse(value+":00Z");
+  if(!Number.isFinite(naive)||new Date(naive).toISOString().slice(0,16)!==value)return NaN;
+  if(zone==="UTC")return naive;
+  if(!verifiedNoticeZone(zone))return NaN;
+  const fmt=new Intl.DateTimeFormat("en-CA",{timeZone:zone,year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",hourCycle:"h23"});
+  const local=t=>{const p=Object.fromEntries(fmt.formatToParts(t).map(x=>[x.type,x.value]));return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}`;};
+  const offsets=new Set();
+  // Collect offsets on both sides of possible civil-time transitions.
+  for(let h=-36;h<=36;h+=3){const t=naive+h*3600000;offsets.add(Date.parse(local(t)+":00Z")-t);}
+  const matches=[...offsets].map(offset=>naive-offset).filter(t=>Number.isFinite(t)&&local(t)===value);
+  return matches.length===1?matches[0]:NaN;
+}
+export function scheduledNoticeWindow(start,end,now=Date.now(),zone="UTC") {
+  const visibleFrom=wallTime(start,zone),visibleUntil=wallTime(end,zone);
+  return Number.isSafeInteger(now)&&visibleFrom>now&&visibleUntil>visibleFrom&&visibleUntil<=now+30*86400000?{visibleFrom,visibleUntil}:null;
+}
 
 function node(tag, text, className) {
   const element = document.createElement(tag);
@@ -114,18 +137,35 @@ export function createClassTvNoticeManager({host, call}) {
     checkboxLabel.append(checkbox, document.createTextNode("I reviewed this exact notice. It is safe for everyone in the classroom."));
     const duration = node("select", "", FIELD);
     for (const [key, label] of [["hour","1 hour"],["day","24 hours"],["week","7 days"]]) duration.append(new Option(label, key));
+    const timing=node("select","",FIELD);
+    timing.append(new Option("Immediately","now"),new Option("Schedule a future window","scheduled"));
+    const start=node("input","",FIELD),end=node("input","",FIELD);start.type=end.type="datetime-local";
+    const schoolZone=state.schoolTimeZone||null, zone=schoolZone||"UTC";
+    const windowFields=node("div","","space-y-2");windowFields.hidden=true;
+    const preview=node("p","","text-sm text-slate-700");preview.setAttribute("role","status");
+    windowFields.append(node("p",schoolZone?"Enter the school’s configured local times ("+zone+"). Ambiguous or nonexistent clock times are rejected.":"School timezone unavailable. Enter UTC times explicitly.","text-sm"),field("Start ("+zone+")",start),field("End ("+zone+")",end),preview);
+    const immediate=field("Show immediately for",duration);
+    const update=()=>{
+      const scheduled=timing.value==="scheduled";windowFields.hidden=!scheduled;immediate.hidden=scheduled;start.required=end.required=scheduled;
+      const range=scheduledNoticeWindow(start.value,end.value,Date.now(),zone);
+      preview.textContent=range?"UTC confirmation: "+new Date(range.visibleFrom).toISOString()+" – "+new Date(range.visibleUntil).toISOString():"Choose unambiguous future start and end times within 30 days.";
+    };
+    timing.addEventListener("change",update);start.addEventListener("input",update);end.addEventListener("input",update);
     const publish = node("button", "Publish to classroom TV", BUTTON);
     publish.type = "submit";
     form.append(node("h4", "Review before publishing", "font-bold"),
       node("p", record.title, "break-words font-bold"), node("p", record.body, "break-words text-sm"),
-      field("Show immediately for", duration), checkboxLabel, publish,
+      field("Publication timing",timing), immediate,windowFields, checkboxLabel, publish,
       action("Cancel", () => {editor.replaceChildren(); status.focus();}));
     form.addEventListener("submit", event => {
       event.preventDefault();
-      const durationMs = publicationWindow(duration.value);
-      if (busy || !checkbox.checked || !durationMs) return;
+      if (busy || !checkbox.checked) return;
+      const scheduled=timing.value==="scheduled";
+      const durationMs=publicationWindow(duration.value);
+      const window=scheduled?scheduledNoticeWindow(start.value,end.value,Date.now(),zone):durationMs?{durationMs}:null;
+      if(!window){status.textContent="Choose a valid future display window within 30 days.";return;}
       void mutate("content_publish", {itemId: record.itemId, expectedRevision: record.revision,
-        screenSafe: true, durationMs}, "Notice approved for the classroom display.");
+        screenSafe: true,...window,...(scheduled&&schoolZone?{expectedSchoolTimeZone:schoolZone}:{})},scheduled?"Notice scheduled for the classroom display.":"Notice approved for the classroom display.");
     });
     editor.replaceChildren(form);
     duration.focus();
@@ -139,7 +179,11 @@ export function createClassTvNoticeManager({host, call}) {
       row.append(node("h4", record.title, "break-words font-semibold"),
         node("p", record.body, "break-words text-sm"),
         node("p", [KINDS[record.kind], labels[record.status], record.status === "published" ?
-          (record.live ? "On TV now" : "Not currently on TV") : ""].filter(Boolean).join(" · "), "text-xs text-slate-600"));
+          (record.live ? "On TV now" : "Scheduled / not currently on TV") : ""].filter(Boolean).join(" · "), "text-xs text-slate-600"));
+      if(record.status==="published"&&Number.isSafeInteger(record.visibleFrom)&&Number.isSafeInteger(record.visibleUntil)){
+        const zone=state.schoolTimeZone||"UTC",format=t=>new Date(t).toLocaleString(undefined,{timeZone:zone});
+        row.append(node("p","Display window ("+zone+"): "+format(record.visibleFrom)+" – "+format(record.visibleUntil),"text-xs text-slate-600"));
+      }
       const buttons = node("div", "", "flex flex-wrap gap-2");
       if (allowed.edit) buttons.append(action("Edit draft", () => draftEditor(record)));
       if (allowed.publish) buttons.append(action("Review for TV", () => review(record)));
@@ -163,6 +207,7 @@ export function createClassTvNoticeManager({host, call}) {
       const result = await call(scope, "content_list");
       if (turn !== generation) return;
       if (!Array.isArray(result?.items)) throw new Error();
+      state.schoolTimeZone=verifiedNoticeZone(result.schoolTimeZone);
       render(result.items);
       status.textContent = message;
     } catch {
