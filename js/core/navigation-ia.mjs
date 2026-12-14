@@ -376,8 +376,8 @@ export function buildNavigationIA(ctx){
         planned("pilot-groups","Pilot Groups","Planned platform-only capability; no operational action is available yet."),
         planned("feature-dependencies","Feature Dependencies","Planned platform-only capability; no operational action is available yet."),
         needs("kill-switch","Emergency Monitoring Pause","platform-governance.html?view=pause","Revision-checked disable-only scheduled monitoring control; not a platform shutdown."),
-        planned("config-history","Configuration History","Planned platform-only capability; no operational action is available yet."),
-        planned("config-rollback","Configuration Rollback","Planned platform-only capability; no operational action is available yet."),
+        needs("config-history","Configuration History","platform-governance.html?view=history","Review recorded monitoring policy changes in the bounded audit sample."),
+        needs("config-rollback","Configuration Rollback Preview","platform-governance.html?view=rollback","Revision-checked comparison with historical monitoring flags; no execution."),
         planned("usage-limits","Usage Limits","Planned platform-only capability; no operational action is available yet."),
         planned("maintenance-mode","Maintenance Mode","Planned platform-only capability; no operational action is available yet."),
         planned("minimum-app-version","Minimum App Version","Planned platform-only capability; no operational action is available yet.")
@@ -474,12 +474,12 @@ export function buildNavigationIA(ctx){
         needs("duplicate-identities","Duplicate Identity Review","platform-governance.html?view=identity","Review repeated current account links and role conflicts; no identity merging."),
         needs("enrollment-integrity","Enrollment Integrity","platform-governance.html?view=enrollment","Review canonical registration and course relationship findings."),
         needs("academic-reconciliation","Academic Record Review","platform-governance.html?view=academic","Bounded Class Record policy and layout revision checks; no score or evidence reconciliation."),
-        planned("database-migrations","Database Migration Manager","Planned platform-only capability; no operational action is available yet."),
+        needs("database-migrations","Database Migration Review","platform-governance.html?view=migration","Review recorded provisioning, continuity and cutover attestations; no migration."),
         needs("schema-inspector","Data Schema Review","platform-governance.html?view=schema","Review known file policy, export receipt and cutover decision contracts."),
         needs("storage-inspector","Storage Policy Review","platform-governance.html?view=storage","Inspect school file policy metadata; object inventory remains planned."),
         planned("storage","Storage / Backup","Planned platform-only capability; no operational action is available yet."),
         needs("backup-management","Backup Receipt Review","platform-governance.html?view=backup","Inspect continuity receipt metadata; no backup artifact or restore verification."),
-        planned("recovery-center","Recovery Center","Planned platform-only capability; no operational action is available yet."),
+        needs("recovery-center","Recovery Center","platform-governance.html?view=cases","Review recent school-scoped incidents through the existing case lifecycle."),
         needs("dry-run-repair","Repair Review Preview","platform-governance.html?view=repair","Read-only categorized review guidance; executable repair simulation remains planned.")
       ])
     ]),
