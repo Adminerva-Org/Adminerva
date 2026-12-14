@@ -474,3 +474,42 @@ test("Android dependency diagnostics preserve failed admission and expose only f
  assert.equal((await createNativeClientHandoffService(base)(req)).state,"authorized");
  assert.equal(issued,1);
 });
+
+test("password signer explicitly selects only the configured service account, with no fallback after failure",async()=>{
+ const {createNativePasswordTokenIssuer}=require("../functions/native-client-handoff.js");
+ const uid="student-uid",claims={adminerva_native_password:1},signerId="123456789012-compute@developer.gserviceaccount.com";
+ const events=[];
+ const defaultAuth={createCustomToken:async(u,c)=>{events.push(["default",u,c]);return "default-grant";}};
+ const resolveSignerAuth=id=>{events.push(["resolve",id]);return {createCustomToken:async(u,c)=>{events.push(["explicit",u,c]);return "explicit-grant";}};};
+ assert.equal(await createNativePasswordTokenIssuer({signerId,defaultAuth,resolveSignerAuth})(uid,claims),"explicit-grant");
+ assert.deepEqual(events,[["resolve",signerId],["explicit",uid,claims]]);
+ events.length=0;
+ assert.equal(await createNativePasswordTokenIssuer({defaultAuth,resolveSignerAuth})(uid,claims),"default-grant");
+ assert.deepEqual(events,[["default",uid,claims]]);
+ events.length=0;
+ await assert.rejects(createNativePasswordTokenIssuer({signerId:"not-an-account",defaultAuth,resolveSignerAuth})(uid,claims),{code:"auth/invalid-argument"});
+ await assert.rejects(createNativePasswordTokenIssuer({signerId,defaultAuth,resolveSignerAuth:()=>({createCustomToken:async()=>{throw Error("unavailable");}})})(uid,claims),/unavailable/);
+ assert.deepEqual(events,[]);
+});
+
+test("password-only signer runs after authorization and preserves exact claims; diagnostics never reveal provider details",async t=>{
+ const db=fakeDb(),uid="student-uid",time=1700000000000;
+ const req={data:{action:"password_sign_in",clientKind:"android",expectedUid:uid},auth:{uid,token:{email_verified:true,email:"student@example.edu",auth_time:time/1000,firebase:{sign_in_provider:"password"}}}};
+ const events=[],issues=[];t.mock.method(console,"error",(...args)=>events.push(args));
+ let allowed=false,signingError;
+ const h=createNativeClientHandoffService({db,Timestamp,now:()=>time,passwordEnabled:()=>true,passwordAccountAllowed:async()=>allowed,limiter:async()=>true,
+  auth:{getUser:async()=>({uid,email:"student@example.edu",emailVerified:true,disabled:false,providerData:[{providerId:"password"}]}),createCustomToken:async()=>{throw Error("default signer must not run");}},
+  issuePasswordToken:async(u,claims)=>{issues.push([u,claims]);if(signingError)throw signingError;return "private-grant";}
+ });
+ await assert.rejects(h(req),{code:"permission-denied"});
+ assert.deepEqual(issues,[]);
+ allowed=true;
+ assert.deepEqual(await h(req),{state:"authorized",uid,customToken:"private-grant"});
+ assert.deepEqual(issues,[[uid,{adminerva_native_handoff:1,adminerva_native_kind:"android",adminerva_native_password:1,adminerva_native_password_at:time/1000}]]);
+ for(const [message,reason] of [["Permission iam.serviceAccounts.signBlob denied for private-identity","sign-blob-permission"],["ACCESS_TOKEN_SCOPE_INSUFFICIENT private-token","access-token-scope"],["SERVICE_DISABLED private-resource","signing-api-disabled"],["Failed to determine service account private-account","signer-discovery"],["private unknown exception","unspecified"]]){
+  signingError=Object.assign(Error(message),{code:"auth/insufficient-permission"});
+  await assert.rejects(h(req),{code:"unavailable",message:"Native workspace grant could not be issued."});
+  assert.deepEqual(events.pop(),["Native password grant signing failed",{code:"auth/insufficient-permission",stage:"custom-token-issuance",reason}]);
+ }
+ assert.deepEqual(events,[]);
+});

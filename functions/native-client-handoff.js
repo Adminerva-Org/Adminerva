@@ -45,7 +45,28 @@ function reportPasswordDependencyFailure(stage,error){
  const code=typeof raw==="number"?(grpc[raw]||"unknown"):known.includes(raw)?raw:"unknown";
  console.error("Native password dependency failed",{stage,code});
 }
-function createNativeClientHandoffService({db,auth,Timestamp,now=()=>Date.now(),enabled=()=>false,limiter,pilotAccountAllowed=()=>false,nativeAccountAllowed=pilotAccountAllowed,clientKindEnabled=kind=>kind==="desktop",passwordEnabled=()=>false,passwordAccountAllowed=()=>false}){
+// Password issuance can use a deployment-pinned signer without changing the
+// default Admin app, account lookups or other native pairing flows.
+function createNativePasswordTokenIssuer({signerId,defaultAuth,resolveSignerAuth}){
+ return async(uid,claims)=>{
+  if(signerId===undefined||signerId==="")return defaultAuth.createCustomToken(uid,claims);
+  if(typeof signerId!=="string"||! /^[a-z0-9][a-z0-9.-]{0,127}@(?:[a-z0-9-]+\.iam|developer)\.gserviceaccount\.com$/.test(signerId))
+   throw Object.assign(Error("Invalid native token signer configuration."),{code:"auth/invalid-argument"});
+  const signer=resolveSignerAuth(signerId);
+  return signer.createCustomToken(uid,claims);
+ };
+}
+function passwordSigningFailureReason(error){
+ // Firebase can wrap different IAM failures in the same Auth error code.
+ // Never return the provider's raw message, identity, token or resource name.
+ const message=typeof error?.message==="string"?error.message:"";
+ if(/ACCESS_TOKEN_SCOPE_INSUFFICIENT|insufficient authentication scopes/i.test(message))return "access-token-scope";
+ if(/SERVICE_DISABLED|API has not been used|API is disabled/i.test(message))return "signing-api-disabled";
+ if(/iam\.serviceAccounts\.signBlob/i.test(message))return "sign-blob-permission";
+ if(/Failed to determine service account/i.test(message))return "signer-discovery";
+ return "unspecified";
+}
+function createNativeClientHandoffService({db,auth,Timestamp,now=()=>Date.now(),enabled=()=>false,limiter,pilotAccountAllowed=()=>false,nativeAccountAllowed=pilotAccountAllowed,clientKindEnabled=kind=>kind==="desktop",passwordEnabled=()=>false,passwordAccountAllowed=()=>false,issuePasswordToken=(uid,claims)=>auth.createCustomToken(uid,claims)}){
  if(!db||!auth||!Timestamp)throw new Error("Native handoff requires verified server dependencies.");
  async function passwordSession(request,issue){
   // The callable's verified Firebase Auth context is the sole identity source.
@@ -96,11 +117,11 @@ function createNativeClientHandoffService({db,auth,Timestamp,now=()=>Date.now(),
   if(!issue)return {state:"valid"};
   let customToken;
   try{
-   customToken=await auth.createCustomToken(uid,{adminerva_native_handoff:1,adminerva_native_kind:"android",adminerva_native_password:1,adminerva_native_password_at:original});
+   customToken=await issuePasswordToken(uid,{adminerva_native_handoff:1,adminerva_native_kind:"android",adminerva_native_password:1,adminerva_native_password_at:original});
   }catch(error){
    // Only fixed categories are logged; never log account IDs, claims, tokens or raw errors.
    const code=["auth/insufficient-permission","auth/internal-error","auth/invalid-credential","auth/invalid-argument"].includes(error?.code)?error.code:"unknown";
-   console.error("Native password grant signing failed",{code,stage:"custom-token-issuance"});
+   console.error("Native password grant signing failed",{code,stage:"custom-token-issuance",reason:passwordSigningFailureReason(error)});
    refuse("unavailable","Native workspace grant could not be issued.");
   }
   return {state:"authorized",uid,customToken};
@@ -292,4 +313,4 @@ function createNativeClientHandoffService({db,auth,Timestamp,now=()=>Date.now(),
   return {state:"authorized",uid:outcome,customToken};
  };
 }
-module.exports={createNativeClientHandoffService,NativeHandoffError,HANDOFF_TTL_MS};
+module.exports={createNativeClientHandoffService,createNativePasswordTokenIssuer,NativeHandoffError,HANDOFF_TTL_MS};

@@ -143,6 +143,10 @@ test("Class TV workflow keeps manual rollback and changed-path releases scoped",
     const ownerPassword="ADMINERVA_NATIVE_ANDROID_PASSWORD_ENABLED=true\nADMINERVA_NATIVE_ANDROID_OWNER_PASSWORD_PILOT_ENABLED=true\nADMINERVA_NATIVE_ANDROID_SCHOOL_PASSWORD_ENABLED=true";
     assert.equal(select({event:"push",paths:[envPath,...nativePaths],beforeEnv:enabled,afterEnv:enabled+"\n"+ownerPassword}).output,nativeOnly);
     assert.equal(select({event:"push",paths:[envPath],beforeEnv:enabled,afterEnv:enabled+"\n"+ownerPassword}).output,nativeOnly);
+    const signer="ADMINERVA_NATIVE_PASSWORD_TOKEN_SIGNER=123456789012-compute@developer.gserviceaccount.com";
+    assert.equal(select({event:"push",paths:[envPath,...nativePaths],beforeEnv:enabled,afterEnv:enabled+"\n"+signer}).output,nativeOnly);
+    assert.equal(select({event:"push",paths:[envPath],beforeEnv:enabled,afterEnv:enabled+"\n"+signer+"\nOTHER_SETTING=yes"}).output,broad);
+    assert.equal(select({event:"push",paths:[envPath],beforeEnv:enabled,afterEnv:enabled+"\nADMINERVA_NATIVE_PASSWORD_TOKEN_SIGNER=invalid"}).output,broad);
     assert.equal(select({event:"push",paths:[envPath,...nativePaths],beforeEnv:enabled,afterEnv:enabled+"\n"+ownerPassword+"\nOTHER_SETTING=yes"}).output,broad);
     assert.equal(select({event:"push",paths:[envPath],beforeEnv:ownerPassword+"\n"+enabled,afterEnv:ownerPassword+"\n"+enabled+"\nADMINERVA_TV_LOBBY_ENABLED=true"}).output,narrow);
     assert.equal(select({event:"push",paths:[envPath],afterEnv:enabled}).output,narrow);

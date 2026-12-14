@@ -71,7 +71,7 @@ jobs:
               [[ "$(grep -Ev "$pattern" <<< "$old" || true)" == "$(grep -Ev "$pattern" <<< "$new" || true)" ]]
             }
             native_env_only() {
-              scoped_env_only '^(# Owner acceptance only:.*|[[:space:]]*|ADMINERVA_NATIVE_ANDROID_(PASSWORD_ENABLED|OWNER_PASSWORD_PILOT_ENABLED|SCHOOL_PASSWORD_ENABLED)=(true|false))$'
+              scoped_env_only '^(# Owner acceptance only:.*|[[:space:]]*|ADMINERVA_NATIVE_ANDROID_(PASSWORD_ENABLED|OWNER_PASSWORD_PILOT_ENABLED|SCHOOL_PASSWORD_ENABLED)=(true|false)|ADMINERVA_NATIVE_PASSWORD_TOKEN_SIGNER=[a-z0-9][a-z0-9.-]{0,127}@([a-z0-9-]+\.iam|developer)\.gserviceaccount\.com)$'
             }
             tv_env_only() {
               scoped_env_only '^(#.*|[[:space:]]*|ADMINERVA_CLASS_TV_ENABLED=(true|false)|ADMINERVA_TV_ALPHANUMERIC_CODES_ENABLED=(true|false)|ADMINERVA_TV_LOBBY_ENABLED=(true|false)|ADMINERVA_TV_DEPARTMENT_INFORMATION_ENABLED=(true|false)|ADMINERVA_TV_QUEUE_ENABLED=(true|false)|ADMINERVA_CLASS_TV_DISPLAY_ORIGIN=https://[a-z0-9.-]+)$'
