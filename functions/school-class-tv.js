@@ -70,7 +70,8 @@ async function loadActiveClassTvScope({db, tx, scope, now}) {
       (year.endDate != null && today > year.endDate) ||
       section?.schoolId !== schoolId || section?.status !== "active" ||
       (section.yearId && section.yearId !== yearId)) throw disabled();
-  return {school, section};
+  const schoolTimeZone=profile?.schoolId===schoolId&&typeof profile.timezone==="string"&&profile.timezone.length<=80&&schoolDate(now,profile.timezone)?profile.timezone:null;
+  return {school, section, schoolTimeZone};
 }
 
 function isCurrentClassTvAdviser(row, scope, teacherUid) {
@@ -82,7 +83,7 @@ async function loadClassTvContext({db, tx, scope, uid, now, resolveRoster}) {
   const {schoolId, yearId, sectionId} = scope;
   const prefix = "schools/" + schoolId + "/";
   const read = async path => (await tx.get(db.doc(path))).data();
-  const [{school, section}, member] = await Promise.all([
+  const [{school, section, schoolTimeZone}, member] = await Promise.all([
     loadActiveClassTvScope({db, tx, scope, now}),
     read(prefix + "memberships/" + uid)
   ]);
@@ -119,7 +120,7 @@ async function loadClassTvContext({db, tx, scope, uid, now, resolveRoster}) {
   }
   const adviser = adviserRevision !== null;
   if (!schoolAdmin && !adviser && !officer) throw disabled();
-  return {permissions: {schoolAdmin, adviser, officer}, adviserRevision, enrollmentMode, sectionName: section.name};
+  return {permissions: {schoolAdmin, adviser, officer}, adviserRevision, enrollmentMode, sectionName: section.name, schoolTimeZone};
 }
 
 function validOfficerGrant(row, scope, appointmentId) {
@@ -292,7 +293,7 @@ function createSchoolClassTvService({
         // even when the same account also advises this exact section.
         const permissions = {schoolAdmin: true, adviser: false, officer: false};
         const scopeId = canonicalKey(scope.yearId, scope.sectionId);
-        if (input.action === "admin_notices") return listClassTvContent({db, tx, scope, uid, input, now: time, permissions, scopeId});
+        if (input.action === "admin_notices") return listClassTvContent({db, tx, scope, uid, input, now: time, permissions, scopeId, schoolTimeZone:context.schoolTimeZone});
         const args = {db, tx, scope, scopeId, uid, now: time, context: {...context, permissions}, secret: null};
         if (input.action === "admin_display_disable") {
           return manageDisplayConfig({...args, input: {...input, action: "display_disable"}});
@@ -307,7 +308,7 @@ function createSchoolClassTvService({
           secret: ["display_rotate_pin","display_access_code","display_rotate_code"].includes(input.action) ? pairingSecret() : null});
       }
       const content = {db, tx, scope, uid, input, now: time, permissions: context.permissions,
-        scopeId: canonicalKey(scope.yearId, scope.sectionId)};
+        scopeId: canonicalKey(scope.yearId, scope.sectionId),schoolTimeZone:context.schoolTimeZone};
       return input.action === "content_list" ? listClassTvContent(content) : changeClassTvContent(content);
     });
   };

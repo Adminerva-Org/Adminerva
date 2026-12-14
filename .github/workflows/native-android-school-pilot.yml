@@ -1,13 +1,12 @@
 name: Signed Adminerva Android release (approval required)
 on:
-  # Pilot-first 0.2.2: validate the shared Firebase SDK with the installed pilot identity.
-  # An explicit change to this release workflow queues the signed build on main.
-  # The existing protected signing environment remains authoritative.
-  push:
-    branches: [main]
-    paths: [".github/workflows/native-android-school-pilot.yml"]
+  # Acceptance-only candidate. Never sign on merge or publish automatically.
   workflow_dispatch:
     inputs:
+      expected_source_commit:
+        description: Exact validated main commit SHA (40 lowercase hex characters)
+        type: string
+        required: true
       enable_in_app_updates:
         description: Include the independently trusted native updater
         type: boolean
@@ -23,6 +22,13 @@ jobs:
     environment: android-school-pilot
     steps:
       - uses: actions/checkout@v4
+      - name: Require exact reviewed source before signing
+        env:
+          EXPECTED_SOURCE: ${{ inputs.expected_source_commit }}
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_SOURCE" =~ ^[a-f0-9]{40}$ && "$EXPECTED_SOURCE" == "$GITHUB_SHA" ]]
+          [[ "$(git rev-parse HEAD)" == "$EXPECTED_SOURCE" ]]
       - name: Check required signing configuration before building
         env:
           ANDROID_PILOT_CERT_SHA256: ${{ secrets.ANDROID_PILOT_CERT_SHA256 != '' }}
@@ -122,6 +128,7 @@ jobs:
           out="$RUNNER_TEMP/adminerva-signed-pilot"
           mkdir -p "$out"
           version="$(node -p "require('$RUNNER_TEMP/adminerva-school-android/package.json').version")"
+          [[ "$version" == "0.2.3" ]] || { echo "Unexpected pilot acceptance version"; exit 1; }
           apk="$out/Adminerva-School-Pilot-$version-android.apk"
           "$signer" sign --ks "$keydir/publisher.p12" --ks-type PKCS12 --ks-key-alias "$KEY_ALIAS" --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEY_PASSWORD --out "$apk" "$keydir/aligned.apk"
           "$signer" verify "$apk"

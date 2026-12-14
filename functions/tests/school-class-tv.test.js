@@ -1491,3 +1491,22 @@ test("classroom branding uses only the canonical school-owned public logo and id
  current.rows[branding]={schoolId:scope.schoolId,revision:3,logo:null};
  assert.equal((await current.feed(device)).schoolLogo,undefined);
 });
+
+
+test("scheduled notice timezone is scoped to the verified school and checked on approval",async()=>{
+ const current=setup();const path=prefix+"configuration/profile";
+ current.rows[path]={schoolId:scope.schoolId,timezone:"Asia/Manila",privateContact:"not projected"};
+ await current.access("officer",contentDraft);
+ const list=await current.access("teacher",{action:"content_list"});
+ assert.equal(list.schoolTimeZone,"Asia/Manila");assert.equal(list.privateContact,undefined);
+ const scheduled={...publish,visibleFrom:start+1000,expectedSchoolTimeZone:"Asia/Manila"};
+ current.rows[path].timezone="Asia/Tokyo";
+ const before=current.writes.length;
+ await assert.rejects(current.access("teacher",scheduled),{code:"failed-precondition"});
+ assert.equal(current.writes.length,before);
+ current.rows[path].schoolId="other";
+ assert.equal((await current.access("teacher",{action:"content_list"})).schoolTimeZone,undefined);
+ await assert.rejects(current.access("teacher",scheduled),{code:"failed-precondition"});
+ current.rows[path]={schoolId:scope.schoolId,timezone:"Asia/Manila"};
+ assert.equal((await current.access("teacher",scheduled)).status,"published");
+});

@@ -506,3 +506,11 @@ test("platform catalog retains five workspaces, planned tools and admitted gover
   assert.equal(nav("future-workspace.html",query,"",{isStudent:true,verifiedRole:"student"}).plannedFeature,null);
  }
 });
+
+test("school local TV notice windows convert to exact instants and reject DST ambiguity",()=>{
+ const now=Date.parse("2026-12-14T00:00:00Z");
+ assert.deepEqual(scheduledNoticeWindow("2026-12-14T09:00","2026-12-14T10:00",now,"Asia/Manila"),{visibleFrom:now+3600000,visibleUntil:now+7200000});
+ assert.equal(scheduledNoticeWindow("2026-12-14T09:00","2026-12-14T10:00",now,"Invalid/Zone"),null);
+ assert.equal(scheduledNoticeWindow("2026-11-01T01:30","2026-11-01T03:00",Date.parse("2026-10-31T00:00:00Z"),"America/New_York"),null);
+ assert.equal(scheduledNoticeWindow("2027-03-14T02:30","2027-03-14T04:00",Date.parse("2027-03-13T00:00:00Z"),"America/New_York"),null);
+});

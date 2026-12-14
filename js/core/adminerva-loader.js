@@ -51,7 +51,11 @@ function updateLoadingStatus() {
   const jobs = [...loadingJobs.values()];
   const messages=[...new Set(jobs.map(job=>job.message).filter(Boolean))];
   if(legacyLoading&&!messages.includes(legacyLoading))messages.push(legacyLoading);
-  const message=messages.length===1?messages[0]:messages.length>1?`In progress: ${messages.join(" · ")}`:null;
+  const taskMessage=messages.length===1?messages[0]:messages.length>1?`In progress: ${messages.join(" · ")}`:null;
+  // Browser connectivity is advisory only. Never resolve a job, retry a
+  // request, mark a save successful, or infer server/school policy from it.
+  const message=taskMessage&&typeof navigator!=="undefined"&&navigator.onLine===false?
+    taskMessage+" · Device reports offline; confirmation may be delayed.":taskMessage;
   loader.hidden = !message;
   loader.classList.toggle("hidden", !message);
   loader.style.display = message ? "flex" : "none";
@@ -68,6 +72,10 @@ function updateLoadingStatus() {
   const label=document.getElementById("subtleLoaderText");
   if(label&&label.textContent!==(message||"Ready"))label.textContent=message||"Ready";
 }
+// Refresh only the existing status text, including native resume. No polling,
+// new requests, persistent cache, or automatic submission/reload.
+for(const event of ["online","offline","adminerva-native-workspace-foreground"])
+  window.addEventListener(event,updateLoadingStatus);
 /** Wrap explicit user work so feedback begins before the first await and always ends. */
 const processingControls = new WeakSet();
 window.withLoading = async function(message, action, {button=null, region=null}={}) {
@@ -262,7 +270,7 @@ document.addEventListener("DOMContentLoaded", () => {
     skip.href = "#" + content.id; skip.textContent = "Skip to main content";
     document.body.prepend(skip);
   }
-  import("../help/page-help.mjs?v=bab7223428c6").then(module => module.mountHelp()).catch(() => {});
+  import("../help/page-help.mjs?v=9f72b85385fb").then(module => module.mountHelp()).catch(() => {});
   bindBugReporterLogic();
 });
 
