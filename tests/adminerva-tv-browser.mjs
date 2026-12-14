@@ -330,7 +330,9 @@ try {
     assert.equal(await page.locator("#classroom-school-name").isHidden(),true);
     assert.equal(await page.locator("#classroom-school-logo").getAttribute("src"),null);
     await page.getByText("Fixture institution",{exact:true}).waitFor();
-    await page.getByText("Visitor notice",{exact:true}).waitFor();
+    await page.locator("#lobby-items").getByText("Visitor notice",{exact:true}).waitFor();
+    await page.locator("#lobby-headlines").waitFor({state:"visible"});
+    assert.equal(await page.locator("#lobby-headline").textContent(),"Visitor notice");
     await page.getByText("Welcome to our school.",{exact:true}).waitFor();
     await page.locator("#lobby-service-status").getByText("Reported open",{exact:true}).waitFor();
     assert.match(await page.locator("#lobby-items").textContent(),/Event ·/);
@@ -350,6 +352,8 @@ try {
     assert.equal(await page.locator("#lobby-school-name").textContent(),"");
     assert.equal(await page.locator("#lobby-school-short-name").textContent(),"");
     assert.equal(await page.locator("#lobby-items").textContent(),"");
+    assert.equal(await page.locator("#lobby-headline").textContent(),"");
+    assert.equal(await page.locator("#lobby-headlines").isHidden(),true);
     assert.equal(await page.locator("#lobby-school-logo").getAttribute("src"),null);
     assert.equal(await page.locator("#lobby-service-status").textContent(),"");
     assert.equal(await page.locator("#lobby-service").isHidden(),true);
@@ -360,6 +364,8 @@ try {
     assert.equal(await page.locator("#lobby-board").isHidden(),true);
     assert.equal(await page.locator("#lobby-school-name").textContent(),"");
     assert.equal(await page.locator("#lobby-items").textContent(),"");
+    assert.equal(await page.locator("#lobby-headline").textContent(),"");
+    assert.equal(await page.locator("#lobby-headlines").isHidden(),true);
     await pressStart("k7m4-x9p2");
     await page.getByRole("heading",{name:"Fixture classroom"}).waitFor();
     assert.equal(await page.locator("#lobby-board").isHidden(),true);

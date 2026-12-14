@@ -710,3 +710,17 @@ test("optional classroom poster projection is bounded and fetch checks exact byt
  assert.equal(await fetchClassroomPoster(poster,{crypto:webcrypto,fetch:async()=>new Response(bytes,{headers:{...headers,"X-Adminerva-TV-Media-Ttl-Ms":"30001"}})}),null);
  const controller=new AbortController();controller.abort();assert.equal(await fetchClassroomPoster(poster,{signal:controller.signal,fetch:()=>{throw Error("must not fetch")}}),null);
 });
+
+
+test("Info TV headlines reuse approved notice expiry and existing rotation settings",async()=>{
+ const {lobbyHeadline}=await import("../apps/adminerva-tv/protocol.mjs");
+ const rows=[{title:"First",visibleUntil:30000},{title:"Second",visibleUntil:60000}];
+ const settings={rotationSeconds:10};
+ const first=lobbyHeadline(rows,settings,0);assert.equal(first.title,"First");
+ assert.equal(lobbyHeadline(rows,settings,10000).title,"Second");
+ assert.equal(lobbyHeadline(rows,settings,10000,first).title,"First");
+ assert.equal(lobbyHeadline(rows,settings,30000,first).title,"Second");
+ assert.equal(lobbyHeadline([rows[1]],settings,10000,first).title,"Second");
+ assert.equal(lobbyHeadline(rows,settings,60000),null);
+ assert.equal(lobbyHeadline([{title:"Invalid",visibleUntil:undefined}],settings,0),null);
+});
