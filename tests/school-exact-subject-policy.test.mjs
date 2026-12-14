@@ -65,5 +65,22 @@ async function exactSubjectChecks({subjectPolicyOperation,digest},assert){
  records.set(handoffPath+"/revisions/2",{...receipt2,policy:{...receipt2.policy,source:"Tampered reference"}});
  await assert.rejects(()=>call(),{code:"data-loss"});
  assert.equal(writes,6);
+ records.set(handoffPath+"/revisions/2",receipt2);
+ const reviewer={...ctx,uid:"reviewer"};
+ records.set(prefix+"memberships/reviewer",{...active,roles:["school_admin"],personId:"reviewstaff"});
+ records.set(prefix+"people/reviewstaff",{...active,kind:"staff",authUid:"reviewer"});
+ const own=await call();assert.equal(own.canAuthorize,false);
+ const authReview=await call({}, {ctx:reviewer});assert.equal(authReview.canAuthorize,true);assert.equal(authReview.proposedAssignmentRevision,2);
+ const auth={action:"authorize_exact_subject_grading_policy",expectedHandoffRevision:2,expectedImpactDigest:authReview.impactDigest,expectedAuthorizationDigest:authReview.authorizationDigest,confirmReviewed:true,reason:"Independent migration authorization"};
+ await assert.rejects(()=>call(auth),{code:"failed-precondition"});
+ await assert.rejects(()=>call({...auth,expectedAuthorizationDigest:"stale"},{ctx:reviewer}),{code:"failed-precondition"});
+ offerings.push({id:"class2",value:offering});await assert.rejects(()=>call(auth,{ctx:reviewer}),{code:"failed-precondition"});offerings.pop();
+ const approved=await call(auth,{ctx:reviewer});assert.equal(approved.state,"authorized_inactive");assert.equal(approved.assignable,false);assert.equal(writes,8);assert.equal(records.get(assignmentPath),activeBefore);
+ assert.equal((await call()).authorizedCurrent,true);
+ await assert.rejects(()=>call(auth,{ctx:reviewer}),{code:"failed-precondition"});
+ const authPath=handoffPath+"/authorizations/2",saved=records.get(authPath);assert.equal(saved.proposedAssignmentRevision,2);
+ records.set(authPath,{...saved,authorizedByPersonId:"staff"});await assert.rejects(()=>call(),{code:"data-loss"});records.set(authPath,saved);
+ offerings.push({id:"class2",value:offering});assert.equal((await call()).authorizedCurrent,false);offerings.pop();
+ assert.equal(writes,8);
 }
 test("approved exact candidate subject impact is scoped, revision-bound and read-only",()=>exactSubjectChecks({subjectPolicyOperation,digest},assert));
