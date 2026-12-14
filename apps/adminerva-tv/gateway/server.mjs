@@ -261,8 +261,8 @@ export function createGateway({
         }
         const type=upstream.headers.get("content-type"),digest=upstream.headers.get("x-adminerva-tv-media-digest");
         const ttl=upstream.headers.get("x-adminerva-tv-media-ttl-ms"),length=upstream.headers.get("content-length");
-        if(type?.toLowerCase()!=="image/jpeg"||digest!==posterRequest.assetId||!/^\\d{1,5}$/.test(ttl??"")||Number(ttl)<1||Number(ttl)>30000||
-           !/^\\d{1,6}$/.test(length??"")||Number(length)<4||Number(length)>MAX_MEDIA_BYTES||!upstream.body||upstream.headers.has("content-encoding")){
+        if(type?.toLowerCase()!=="image/jpeg"||digest!==posterRequest.assetId||!/^\d{1,5}$/.test(ttl??"")||Number(ttl)<1||Number(ttl)>30000||
+           !/^\d{1,6}$/.test(length??"")||Number(length)<4||Number(length)>MAX_MEDIA_BYTES||!upstream.body||upstream.headers.has("content-encoding")){
           await upstream.body?.cancel().catch(()=>{});return failure(response,503);
         }
         const bytes=await readBounded(upstream.body,MAX_MEDIA_BYTES);
