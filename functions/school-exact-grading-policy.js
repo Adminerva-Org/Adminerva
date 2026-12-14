@@ -1,7 +1,6 @@
 "use strict";
 // Inactive exact-table candidate revisions belong to an existing grading scheme.
 // No candidate is eligible for ordinary policy resolution or subject assignment.
-const {createHash}=require("node:crypto");
 const {FieldValue}=require("firebase-admin/firestore");
 const {TenantAccessError}=require("./tenant-access.js");
 const {normalizeAcademicTable}=require("./school-academic-transmutation.js");
@@ -18,8 +17,7 @@ function normalizeCandidate(input,scheme,cleanSettings){
  if(!weights.length||weights.reduce((sum,row)=>sum+Math.round(row.weight*1000),0)!==100000)deny("failed-precondition","The base scheme must have complete category weights.");
  return {source,academicTable,categoryWeights:weights,baseComputation:settings.gradeComputation,applicability:scheme.applicability||{}};
 }
-function canonical(value){return Array.isArray(value)?value.map(canonical):value&&typeof value==="object"?Object.fromEntries(Object.keys(value).sort().map(k=>[k,canonical(value[k])])):value;}
-const digest=(scope,revision,policy)=>createHash("sha256").update(JSON.stringify(canonical([scope,revision,policy]))).digest("hex");
+const {canonical,candidateDigest:digest}=require("./school-exact-computation-receipt.js");
 function validHead(row,scope){
  return !!row&&Object.keys(scope).every(k=>row[k]===scope[k])&&positive(row.revision)&&positive(row.draftRevision)&&row.draftRevision<=row.revision&&(row.approvedRevision===null||positive(row.approvedRevision)&&row.approvedRevision<=row.draftRevision);
 }
