@@ -52,6 +52,19 @@ function exactFinalizationRecordsMatch(header,grades){
     return header.exactGradeSetDigest===gradeSetDigest(grades);
   }catch{return false;}
 }
+function exactSubmissionEvidenceMatches({head,header,grades,offering,schoolId,offeringId,revision,sheetRevision,sourceDigest}){
+  if(!exactFinalizationRecordsMatch(header,grades)||!exactFinalizationRecordsMatch(head,grades)||
+    header.schoolId!==schoolId||header.offeringId!==offeringId||header.revision!==revision||header.sheetRevision!==sheetRevision||header.sourceDigest!==sourceDigest||
+    ["yearId","programId","termId","sectionId","subjectId"].some(k=>offering?.[k]!==header[k]))return false;
+  return ["revision","sheetRevision","sourceDigest","exactAssignmentDigest","exactGradeSetDigest","studentCount"].every(k=>head[k]===header[k])&&head.computationEvidence.digest===header.computationEvidence.digest;
+}
+function exactSubmissionBinding(header){
+  return header?.gradeComputation==="exact_table_v1"?{computationEvidenceVersion:2,exactAssignmentDigest:header.exactAssignmentDigest,exactGradeSetDigest:header.exactGradeSetDigest}:{};
+}
+function submissionBindingMatches(row,header){
+  const keys=["computationEvidenceVersion","exactAssignmentDigest","exactGradeSetDigest"],binding=exactSubmissionBinding(header);
+  return keys.every(k=>row?.[k]===binding[k]);
+}
 // Caller must have transactionally verified first-finalization, primary teacher, active assignment,
 // current layout, canonical sources and all existing grade document absence. Only create, never overwrite.
 function writeExactFinalization({db,tx,prefix,header,grades,auditRef}){
@@ -64,4 +77,4 @@ function writeExactFinalization({db,tx,prefix,header,grades,auditRef}){
   }
   tx.create(auditRef,{schoolId:header.schoolId,offeringId:header.offeringId,actorUid:header.finalizedByUid,action:"class_record_period_finalized",revision:1,sheetRevision:header.sheetRevision,sourceDigest:header.sourceDigest,computationEvidenceDigest:header.computationEvidence.digest,exactAssignmentDigest:header.exactAssignmentDigest,studentCount:header.studentCount,createdAt:header.finalizedAt});
 }
-module.exports={exactOfficialFinalizationEnabled,buildExactFinalization,exactFinalizationRecordsMatch,writeExactFinalization};
+module.exports={exactOfficialFinalizationEnabled,buildExactFinalization,exactFinalizationRecordsMatch,exactSubmissionEvidenceMatches,exactSubmissionBinding,submissionBindingMatches,writeExactFinalization};
