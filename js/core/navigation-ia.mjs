@@ -378,7 +378,7 @@ export function buildNavigationIA(ctx){
         needs("kill-switch","Emergency Monitoring Pause","platform-governance.html?view=pause","Revision-checked disable-only scheduled monitoring control; not a platform shutdown."),
         needs("config-history","Configuration History","platform-governance.html?view=history","Review recorded monitoring policy changes in the bounded audit sample."),
         needs("config-rollback","Configuration Rollback Preview","platform-governance.html?view=rollback","Revision-checked comparison with historical monitoring flags; no execution."),
-        planned("usage-limits","Usage Limits","Planned platform-only capability; no operational action is available yet."),
+        needs("usage-limits","Usage Limits","platform-governance.html?view=limits","Review known diagnostic and attachment limits; no provider quota changes."),
         planned("maintenance-mode","Maintenance Mode","Planned platform-only capability; no operational action is available yet."),
         planned("minimum-app-version","Minimum App Version","Planned platform-only capability; no operational action is available yet.")
       ]),
@@ -402,12 +402,12 @@ export function buildNavigationIA(ctx){
       group("Business & Resources",[
         planned("institution-plans","Institution Plans","Planned platform-only capability; no operational action is available yet."),
         planned("subscriptions","Subscription Management","Planned platform-only capability; no operational action is available yet."),
-        planned("resource-allocation","Resource Allocation","Planned platform-only capability; no operational action is available yet."),
+        needs("resource-allocation","Resource Allocation","platform-governance.html?view=resources","Review existing project-scoped resource observations; not tenant allocation."),
         planned("cost-allocation","Cost Allocation","Planned platform-only capability; no operational action is available yet."),
         planned("institution-usage","Institutional Usage Reports","Planned platform-only capability; no operational action is available yet."),
-        planned("budget-monitoring","Budget Monitoring","Planned platform-only capability; no operational action is available yet."),
+        needs("budget-monitoring","Budget Monitoring","platform-governance.html?view=budget","Compare reported month-to-date PHP costs with existing budget when comparable."),
         planned("license-management","License Management","Planned platform-only capability; no operational action is available yet."),
-        planned("capacity-planning","Capacity Planning","Planned platform-only capability; no operational action is available yet.")
+        needs("capacity-planning","Capacity Planning","platform-governance.html?view=capacity","Review utilization evidence, not verified quota headroom or forecasts.")
       ]),
       group("AI Agency Operations",[
         planned("agency-engineering","Software Engineering","Planned platform-only capability; no operational action is available yet."),
