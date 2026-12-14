@@ -7,7 +7,7 @@ const {deriveInsights,readJobs}=require("./platform-operations-insights.js");
 const {runCompiler}=require("./studio-compiler-relay.js");
 const {readMonitoring,updateMonitoring}=require("./platform-operations-monitor.js");
 const {readDirectoryMetrics}=require("./platform-directory-metrics.js");
-const {readPlatformAudit,readPrivilegedAccess,readSecurityEvents,inspectAccount,readFeatureControls,readSchoolRollout,readSchoolIntegrity,readDirectoryFindings,readRecoveryReview}=require("./platform-governance-read.js");
+const {readPlatformAudit,readPrivilegedAccess,readSecurityEvents,inspectAccount,readFeatureControls,readSchoolRollout,readSchoolIntegrity,readDirectoryFindings,readRecoveryReview,readRecoveryCases,readMonitoringHistory,previewMonitoringRollback,readMigrationReview}=require("./platform-governance-read.js");
 const INCIDENTS="platform_operations_incidents";
 // Ordinary access is still audited by action, actor, scope and time. A typed note is reserved for consequential changes.
 const ROUTINE_PURPOSE="Routine platform operations review";
@@ -167,6 +167,18 @@ function createPlatformOperationsService({db,auth,diagnostics,FieldValue,fetcher
        if(!["academic","schema","storage","backup"].includes(input.mode))fail("invalid-argument","Choose a supported recovery review.");
        const result=await readRecoveryReview(db,request,schoolId,input.mode,now());
        await db.collection("platform_operations_audit").add(audit({action:"governance_recovery_reviewed",uid,schoolId,resourceId:input.mode,reason}));return result;
+     }
+     case "governance_recovery_cases":
+     case "governance_migration_review":{
+       const reason=required(input.reason,"Investigation reason",12,300),schoolId=checkedSchoolId(input.schoolId);
+       const result=input.action==="governance_recovery_cases"?await readRecoveryCases(db,schoolId):await readMigrationReview(db,schoolId,now());
+       await db.collection("platform_operations_audit").add(audit({action:input.action+"_viewed",uid,schoolId,reason}));return result;
+     }
+     case "governance_config_history":
+     case "governance_rollback_preview":{
+       const reason=required(input.reason,"Investigation reason",12,300);
+       const result=input.action==="governance_config_history"?await readMonitoringHistory(db):await previewMonitoringRollback(db,input);
+       await db.collection("platform_operations_audit").add(audit({action:input.action+"_viewed",uid,resourceId:result.auditId||"monitoring_policy",reason}));return result;
      }
      case "governance_pause_monitoring":{
        const purpose=required(input.reason,"Emergency pause reason",12,300);
