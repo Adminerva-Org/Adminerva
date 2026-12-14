@@ -21,7 +21,7 @@ jobs:
           java-version: "17"
       - name: Install existing test dependencies
         run: |
-          npm ci --prefix functions --no-audit --no-fund
+          # Use one Admin SDK/Firestore instance, as in the canonical emulator job.
           npm install --no-audit --no-fund --no-save @firebase/rules-unit-testing@4 firebase@11 firebase-tools@14 firebase-admin@13
       - name: Validate objective scoring and recovery
         run: |
