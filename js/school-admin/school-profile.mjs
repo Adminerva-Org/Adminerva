@@ -2,6 +2,7 @@ import {app,auth} from "../core/firebase-core.js?v=1.3.0";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs?v=20261120";
 import {createExamPolicyDraftEditor} from "./exam-policy-draft-editor.mjs?v=20261204-observation-proposal1";
+import {createDisplayMediaManager} from "./display-media-manager.mjs?v=20261214-media1";
 
 const el=id=>document.getElementById(id);
 const api=httpsCallable(getFunctions(app,"asia-southeast1"),"schoolProfile");
@@ -22,6 +23,8 @@ function scoped(action,details={}){
   return api({schoolId:lease.schoolId,action,...platformModePayload(),...details})
     .then(response=>{picker.scope.assertLease(lease);return response.data;});
 }
+const mediaManager=createDisplayMediaManager({panel:el("sp-display-media"),host:el("sp-display-media-host"),
+  call:scoped,lease:()=>picker.scope.lease(),assertLease:lease=>picker.scope.assertLease(lease)});
 const examEditor=createExamPolicyDraftEditor({
   panel:el("sp-exam-policy"),form:el("sp-exam-policy-form"),
   status:el("sp-exam-policy-status"),reload:el("sp-exam-policy-reload"),approve:el("sp-exam-notice-approve"),withdraw:el("sp-exam-notice-withdraw"),
@@ -246,20 +249,20 @@ lifecycleForm.addEventListener("submit",event=>{
 picker=createTenantSchoolPicker({
   host:el("sp-school-picker"),status,
   onBeforeChange:async()=>{
-    if(busy||examEditor.busy)throw new Error("Finish the current school settings operation before switching schools.");
+    if(busy||examEditor.busy||mediaManager.busy)throw new Error("Finish the current school settings operation before switching schools.");
     if(!examEditor.canDiscard())throw new Error("Keep the current school open to finish the unsaved examination policy.");
     if(!discardProfile())throw new Error("Keep the current school open to finish the unsaved profile.");
     if(campusDialog.open&&!discardCampus())throw new Error("Keep the current school open to finish the unsaved campus.");
-    examEditor.reset();
+    examEditor.reset();mediaManager.reset();
     ++loadRun;profileDirty=false;campusDirty=false;editingCampus=null;lifecycleChange=null;
     if(campusDialog.open)campusDialog.close();if(lifecycleDialog.open)lifecycleDialog.close();
     model={profile:null,campuses:[]};renderBranding(null,"");el("sp-branding").hidden=true;profileForm.reset();el("sp-campus-list").replaceChildren();workspace.hidden=true;
   },
   onReady:scope=>{
     if(!scope.current?.roles.includes("school_admin")){
-      examEditor.reset();renderBranding(null,"");el("sp-branding").hidden=true;workspace.hidden=true;say("School Administrator access is required to manage the school profile.");return;
+      examEditor.reset();mediaManager.reset();renderBranding(null,"");el("sp-branding").hidden=true;workspace.hidden=true;say("School Administrator access is required to manage the school profile.");return;
     }
-    workspace.hidden=false;examEditor.show(scope.current.schoolId);void load();
+    workspace.hidden=false;examEditor.show(scope.current.schoolId);mediaManager.show(scope.current.schoolId);void load();
   }
 });
 try{
