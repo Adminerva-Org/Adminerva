@@ -26,6 +26,8 @@ let leaseExpiry = 0, activeChannel="classroom";
 const lobbyScope={schoolId:scope.schoolId,channelId:"a".repeat(32),channelType:"lobby",displayMode:"information_tv"};
 const lobbyCode="R8T3W6N5";
 let releaseCalls = 0, originOffline = false, failRelease = false, feedCalls = 0;
+const posterBytes=Buffer.from("/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAoHBwgHBgoICAgLCgoLDhgQDg0NDh0VFhEYIx8lJCIfIiEmKzcvJik0KSEiMEExNDk7Pj4+JS5ESUM8SDc9Pjv/2wBDAQoLCw4NDhwQEBw7KCIoOzs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozv/wAARCAAgACADASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAb/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAAAAX/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCJAUk0AAAAAB//2Q==","base64"),posterDigest=createHash("sha256").update(posterBytes).digest("hex");
+let posterEnabled=true,posterDenied=false,posterDelay=0,mediaCalls=0;
 try {
   execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes",
     "-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1",
@@ -50,7 +52,7 @@ try {
   });
   const origin = "https://127.0.0.1:" + server.address().port;
   const config = gatewayConfig({
-    ADMINERVA_TV_GATEWAY_ENABLED:"true", ADMINERVA_TV_GATEWAY_ORIGIN:origin,
+    ADMINERVA_TV_GATEWAY_ENABLED:"true", ADMINERVA_TV_GATEWAY_MEDIA_ENABLED:"true", ADMINERVA_TV_GATEWAY_ORIGIN:origin,
     ADMINERVA_TV_DISPLAY_UPSTREAM:upstream,
     ADMINERVA_CLASS_TV_PROXY_TOKEN:Buffer.alloc(32, 1).toString("base64url"),
     ADMINERVA_TV_SOURCE_HMAC_KEY:Buffer.alloc(32, 2).toString("base64url"),
@@ -75,6 +77,11 @@ try {
       active = false;
       return json({released:true});
     }
+    if(action==="media"){
+      mediaCalls++;if(posterDelay)await new Promise(resolve=>setTimeout(resolve,posterDelay));
+      if(posterDenied||!posterEnabled||activeChannel!=="classroom"||input.itemId!=="fixture-poster"||input.revision!==2||input.assetId!==posterDigest)return json({},404);
+      return new Response(posterBytes,{headers:{"Content-Type":"image/jpeg","Content-Length":String(posterBytes.length),"X-Adminerva-TV-Media-Digest":posterDigest,"X-Adminerva-TV-Media-Ttl-Ms":"20000"}});
+    }
     assert.equal(action,"feed");
     feedCalls++;
     if (failNextFeed) return json({},503);
@@ -83,6 +90,7 @@ try {
     if(activeChannel==="lobby")return json({channelType:"lobby",displayMode:"information_tv",label:"Fixture lobby",schoolName:"Fixture institution",schoolShortName:"FI",schoolLogo:{mime:"image/jpeg",base64:"/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAoHBwgHBgoICAgLCgoLDhgQDg0NDh0VFhEYIx8lJCIfIiEmKzcvJik0KSEiMEExNDk7Pj4+JS5ESUM8SDc9Pjv/2wBDAQoLCw4NDhwQEBw7KCIoOzs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozv/wAARCAAgACADASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAb/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAAAAX/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCJAUk0AAAAAB//2Q=="},date:"2026-12-10",timeZone:"Asia/Manila",serverNow,validUntil,leaseExpiresAtMs:leaseExpiry,itemState:"ready",serviceInfo:{hours:"Weekdays, 8 AM–4 PM",instructions:"Ask at the reception desk.",status:"open",statusUntil:validUntil},items:[{title:"Visitor notice",body:"Welcome to our school.",visibleUntil:validUntil,event:{startsAt:serverNow+3600000,endsAt:serverNow+7200000}}]});
     return json({label:"Fixture classroom",schoolName:"Fixture school",schoolLogo:{mime:"image/jpeg",base64:"/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAoHBwgHBgoICAgLCgoLDhgQDg0NDh0VFhEYIx8lJCIfIiEmKzcvJik0KSEiMEExNDk7Pj4+JS5ESUM8SDc9Pjv/2wBDAQoLCw4NDhwQEBw7KCIoOzs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozv/wAARCAAgACADASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAb/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAAAAX/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCJAUk0AAAAAB//2Q=="},date:"2026-12-10",timeZone:"Asia/Manila",
       serverNow,validUntil,leaseExpiresAtMs:leaseExpiry,scheduleState:"ready",itemState:"ready",
+      ...(posterEnabled?{poster:{itemId:"fixture-poster",revision:2,assetId:posterDigest,title:"Fixture approved poster",byteLength:posterBytes.length,width:32,height:32,visibleUntil:validUntil}}:{}),
       attendance:closedDay?{state:"closed"}:{state:"provisional",total:3,present:2,late:0,absent:1,excused:0,unmarked:0},
       prayers:{opening:{title:"Fixture opening prayer",text:"Read together.\nAmen."}},
        classroomTheme:"forest",schoolNoticeState:"ready",schoolNotices:[{title:"School event fixture",body:"Public event",visibleUntil:validUntil,event:{startsAt:serverNow+60000,endsAt:serverNow+120000}}],
@@ -116,6 +124,26 @@ try {
     await pressStart("k7m4-x9p2");
     await page.getByRole("heading",{name:"Fixture classroom"}).waitFor();
     await page.locator("#classroom-school-logo").waitFor({state:"visible"});
+    await page.locator("#class-poster").waitFor({state:"visible"});
+    assert.equal(await page.locator("#class-poster-image").evaluate(el=>el.naturalWidth),32);
+    assert.equal(await page.locator("#class-poster-title").textContent(),"Fixture approved poster");
+    if(width===320){
+      const beforeMedia=mediaCalls;posterDelay=1200;
+      try{
+        const nextResponse=page.waitForResponse(response=>response.url().endsWith("/api/class-tv/media")&&response.status()===200,{timeout:22000});
+        await new Promise((resolve,reject)=>{const deadline=Date.now()+18000;const timer=setInterval(()=>{if(mediaCalls>beforeMedia){clearInterval(timer);resolve();}else if(Date.now()>deadline){clearInterval(timer);reject(Error("No poster reauthorization"));}},50);});
+        assert.equal(await page.locator("#class-poster").isVisible(),true);
+        await nextResponse;
+      }finally{posterDelay=0;}
+      posterDenied=true;
+      try{
+        await page.locator("#class-poster").waitFor({state:"hidden",timeout:20000});
+        assert.equal(await page.locator("#class-poster-image").getAttribute("src"),null);
+        assert.equal(await board.isVisible(),true);
+      }finally{posterDenied=false;}
+      await page.locator("#class-poster").waitFor({state:"visible",timeout:20000});
+    }
+    await fits();
     assert.equal(await page.locator("#classroom-school-name").textContent(),"Fixture school");
     assert.equal(await page.locator("#platform-emblem").isHidden(),true);
     await page.locator('[data-schedule="now"]').getByText("Fixture programming",{exact:false}).waitFor();
@@ -235,6 +263,7 @@ try {
     assert.equal(await board.getAttribute("data-reading"),null,"Offline state resets the local reading preference");
     assert.equal(await page.locator("#attendance-counts").isHidden(),true);
     assert.equal(await board.getByText(literalNotice,{exact:true}).count(),0,"Offline notices must leave the DOM");
+    assert.equal(await page.locator("#class-poster-image").getAttribute("src"),null);
     assert.equal(await board.locator(".schedule-marker").count(),0,"Offline schedule markers must leave the DOM");
     assert.equal(await page.locator("#announcement-text").textContent(),"");
     assert.equal(await page.locator("#announcement-copy").textContent(),"");
@@ -249,6 +278,7 @@ try {
     failNextFeed = true;
     await board.waitFor({state:"hidden",timeout:5000});
     assert.equal(await board.getByText(literalNotice,{exact:true}).count(),0,"Expired content is removed, not just hidden");
+    assert.equal(await page.locator("#class-poster-image").getAttribute("src"),null);
     assert.equal(await board.locator(".schedule-marker").count(),0,"Expired markers are removed with their timetable");
     assert.equal(await page.locator("#announcement-text").textContent(),"");
     assert.equal(await page.locator("#announcement-copy").textContent(),"");
@@ -295,6 +325,7 @@ try {
 
     await pressStart("r8t3-w6n5");
     await page.getByRole("heading",{name:"Fixture lobby"}).waitFor();
+    assert.equal(await page.locator("#class-poster-image").getAttribute("src"),null);
     assert.equal(await page.locator("#classroom-school-logo").isHidden(),true);
     assert.equal(await page.locator("#classroom-school-name").isHidden(),true);
     assert.equal(await page.locator("#classroom-school-logo").getAttribute("src"),null);
