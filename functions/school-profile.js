@@ -3,6 +3,7 @@
 const {FieldValue}=require("firebase-admin/firestore");
 const {getSchoolContext,TenantAccessError}=require("./tenant-access.js");
 const {schoolLogo,brandingProjection}=require("./school-branding.js");
+const {MEDIA_ACTIONS,manageSchoolDisplayMedia}=require("./school-display-media.js");
 
 function deny(code,message){throw new TenantAccessError(code,message)}
 function requiredText(value,label,max=160){
@@ -135,6 +136,15 @@ function createSchoolProfileService({db}){
          !member.exists||member.data().schoolId!==ctx.schoolId||member.data().status!=="active"||
          !Array.isArray(member.data().roles)||!member.data().roles.includes("school_admin"))
         deny("permission-denied","School administration access changed. Refresh before saving.");
+    }
+
+    if(MEDIA_ACTIONS.has(input.action)){
+      if(ctx.platformOverride||process.env.ADMINERVA_TV_MEDIA_ENABLED!=="true")
+        deny("permission-denied","School display media is not enabled for this administrator.");
+      return db.runTransaction(async tx=>{
+        await requireCurrentAdmin(tx);
+        return manageSchoolDisplayMedia({db,tx,schoolId:ctx.schoolId,uid:ctx.uid,input,now:Date.now()});
+      });
     }
 
     if(input.action==="get_branding"||input.action==="save_branding"){
