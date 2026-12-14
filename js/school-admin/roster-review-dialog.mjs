@@ -102,7 +102,8 @@ export function mountRosterReview({anchor,getScope,getUid,canOpen,read,getCatalo
      if(placementLabels[d.placementState])card.append(el("p",placementLabels[d.placementState],"text-sm font-bold"));
      if(!d.placements.length)card.append(el("p","No active registration returned.","sr-muted"));
      for(const placement of d.placements)card.append(el("p",[placement.year,placement.term,placement.section].filter(Boolean).join(" · "),"sr-muted"));
-     const open=btn("Open current student file");open.addEventListener("click",()=>{if(current(expected,runId)){const personId=d.personId;clear();onOpenStudent(personId);}});card.append(open);
+     const missing=row.state==="missing_lrn_review"&&Boolean(d.lrnPreview);
+     const open=btn(missing?"Review official LRN profile":"Open current student file");open.addEventListener("click",()=>{if(current(expected,runId)){const personId=d.personId;clear();onOpenStudent(personId,missing?{view:"profile"}:{});}});card.append(open);
     }
     results.append(card);
    }

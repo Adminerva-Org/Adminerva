@@ -1,7 +1,7 @@
 import {app,auth} from "../core/firebase-core.js?v=1.3.0";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs?v=4.0.1";
-import {reviewScheduleCandidates} from "../core/schedule-source-review.mjs?v=20261214-canonical-days";
+import {reviewScheduleCandidates,compareScheduleSourceSides} from "../core/schedule-source-review.mjs?v=20261214-source-pairs1";
 import {mountUniformDraftEditor} from "./uniform-draft-editor.mjs?v=20261214-term-recovery";
 
 const el=id=>document.getElementById(id);
@@ -593,7 +593,7 @@ el("csScheduleAdd").addEventListener("click",()=>{
   scheduleDirty=true;el("csScheduleRoom").value="";renderScheduleEditor();say("Meeting added locally. Save the official schedule to commit it.");
 });
 function clearSourceReview(item=selected()){
-  el("csSourceRows").value="";el("csSourceReviewed").checked=false;el("csSourceResults").replaceChildren();el("csSourceStatus").textContent="";
+  el("csSourceRows").value="";el("csSourceTeacherRows").value="";el("csSourceReviewed").checked=false;el("csSourceResults").replaceChildren();el("csSourceStatus").textContent="";
   el("csSourceReview").open=false;const teacher=el("csSourceTeacher");teacher.replaceChildren(new Option("Choose an assigned teacher",""));
   const people=teacherMap();for(const uid of item?.teacherUids||[])teacher.add(new Option(people.get(uid)?.name||uid,uid));
 }
@@ -603,11 +603,15 @@ function compareRecoveredMeetings(){
   if(!item||!scope||scope.uid!==auth.currentUser?.uid||scope.platformOverride||!scope.roles.includes("school_admin")||busy||!overviewReady||!scheduleAvailable||!roster||scheduleDirty){status.textContent="Refresh verified official schedules and finish unsaved changes first.";return;}
   if(!el("csSourceReviewed").checked||!el("csSourceTeacher").value){status.textContent="Confirm the source mapping and select an assigned teacher.";return;}
   try{
-    const lines=el("csSourceRows").value.trim().split(/\r?\n/).filter(s=>s.trim());if(!lines.length||lines.length>18)throw Error("Review 1–18 meeting rows for this class.");
-    const rows=lines.map((line,i)=>{
+    const parseRows=value=>{
+      const lines=value.trim().split(/\r?\n/).filter(s=>s.trim());if(!lines.length||lines.length>18)throw Error("Review 1–18 meeting rows for each supplied source.");
+      return lines.map((line,i)=>{
       const cells=line.split("\t").map(s=>s.trim());if(cells.length<3||cells.length>4)throw Error("Check tab-separated row "+(i+1)+".");
       return {kind:"instruction",offeringId:item.offeringId,sectionId:item.sectionId,subjectId:item.subjectId,teacherUid:el("csSourceTeacher").value,aliasReviewed:true,timeReviewed:true,day:cells[0].toLowerCase(),startTime:cells[1],endTime:cells[2],room:cells[3]||""};
-    });
+      });
+    };
+    const rows=parseRows(el("csSourceRows").value),teacherSource=el("csSourceTeacherRows").value.trim();
+    const paired=teacherSource?compareScheduleSourceSides(rows,parseRows(teacherSource)):null;
     const scopedOfferings=model.offerings.filter(o=>o.yearId===item.yearId&&o.termId===item.termId);
     if(scopedOfferings.some(o=>o.invalidGrantCount>0))throw Error("Review inconsistent teacher assignments first.");
     const offerings=scopedOfferings.map(o=>({...o,schoolId:scope.schoolId,status:"active"}));
@@ -615,11 +619,16 @@ function compareRecoveredMeetings(){
     const value=reviewScheduleCandidates({schoolId:scope.schoolId,yearId:item.yearId,termId:item.termId,offerings,existing,rows});
     const labels={already_present:"Already present",candidate_needs_official_review:"Candidate — official review required",review_required:"Conflict or mapping review"};
     for(const r of value.rows){const line=rows[r.rowIndex-1];results.append(make("li","border-b pb-1",[line.day,line.startTime+"–"+line.endTime,labels[r.state],r.issues.join(", ").replaceAll("_"," ")].filter(Boolean).join(" · ")));}
-    status.textContent="Compared "+value.rows.length+" rows using the loaded official snapshot. No schedule changed; server checks still apply.";
+    if(paired){
+      const sourceLabels={both_sources:"Both sources",class_only:"Class source only",teacher_only:"Teacher source only",duplicate_source:"Duplicate source entries"};
+      results.append(make("li","font-bold mt-2","Class / teacher source cross-check (not an official schedule):"));
+      for(const row of paired.rows)results.append(make("li","border-b pb-1",[row.day,row.startTime+"–"+row.endTime,row.room||"Room unspecified",sourceLabels[row.state]].join(" · ")));
+    }
+    status.textContent="Compared "+value.rows.length+" class rows using the loaded official snapshot. "+(paired?paired.counts.both_sources+" matching source slots, "+paired.counts.class_only+" class-only, "+paired.counts.teacher_only+" teacher-only, "+paired.counts.duplicate_source+" duplicate groups. ":"Teacher source not supplied. ")+"No schedule changed; server checks still apply.";
   }catch(e){status.textContent=e.message||"Source review unavailable.";}
 }
 el("csSourceCompare").addEventListener("click",compareRecoveredMeetings);
-for(const id of ["csSourceRows","csSourceTeacher","csSourceReviewed"])el(id).addEventListener("input",()=>{el("csSourceResults").replaceChildren();el("csSourceStatus").textContent="";});
+for(const id of ["csSourceRows","csSourceTeacherRows","csSourceTeacher","csSourceReviewed"])el(id).addEventListener("input",()=>{if(id!=="csSourceReviewed")el("csSourceReviewed").checked=false;el("csSourceResults").replaceChildren();el("csSourceStatus").textContent="";});
 auth.onAuthStateChanged(()=>clearSourceReview());
 
 el("csScheduleForm").addEventListener("submit",event=>{
