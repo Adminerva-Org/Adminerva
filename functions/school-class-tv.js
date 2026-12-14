@@ -2,7 +2,8 @@
 
 const {createHash} = require("node:crypto");
 const {activeRoles, TenantAccessError, verifiedUid} = require("./tenant-access.js");
-const {changeClassTvContent, listClassTvContent} = require("./school-class-tv-content.js");
+const {changeClassTvContent, listClassTvContent, previewClassTvMedia} = require("./school-class-tv-content.js");
+const {mediaPublicationEnabled}=require("./school-display-media.js");
 const {manageDisplayConfig} = require("./school-class-tv-display-admin.js");
 const {ACTIONS:CHANNEL_ACTIONS,manageDisplayChannels}=require("./school-display-channels.js");
 const {FORMATS}=require("./school-class-tv-access-code.js");
@@ -11,7 +12,7 @@ const {pilotScopes, sameScope, CANONICAL_SCOPE_MODE, requestedTvScope} = require
 const ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 const DISPLAY_ACTIONS = new Set(["display_settings", "display_rotate_pin", "display_access_code", "display_rotate_code", "display_disable",
   "display_device_list", "display_device_revoke", "display_classroom_theme"]);
-const CONTENT_ACTIONS = new Set(["content_list", "content_draft", "content_publish", "content_withdraw"]);
+const CONTENT_ACTIONS = new Set(["content_list", "content_draft", "content_publish", "content_withdraw", "content_media_preview"]);
 const ADMIN_ACTIONS = new Set(["admin_notices", "admin_display_view", "admin_display_disable"]);
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const disabled = () => new TenantAccessError("permission-denied", "Class TV is not available for this account or section.");
@@ -308,7 +309,8 @@ function createSchoolClassTvService({
           secret: ["display_rotate_pin","display_access_code","display_rotate_code"].includes(input.action) ? pairingSecret() : null});
       }
       const content = {db, tx, scope, uid, input, now: time, permissions: context.permissions,
-        scopeId: canonicalKey(scope.yearId, scope.sectionId),schoolTimeZone:context.schoolTimeZone};
+        scopeId: canonicalKey(scope.yearId, scope.sectionId),schoolTimeZone:context.schoolTimeZone,mediaEnabled:mediaPublicationEnabled()};
+      if(input.action==="content_media_preview")return previewClassTvMedia(content);
       return input.action === "content_list" ? listClassTvContent(content) : changeClassTvContent(content);
     });
   };

@@ -19,10 +19,18 @@ const ASSETS = new Map([
   ["/tv-icon-192.png", ["tv-icon-192.png", "image/png"]],
   ["/tv-icon-512.png", ["tv-icon-512.png", "image/png"]]
 ]);
-const API = new Set(["/api/class-tv/pair", "/api/class-tv/feed", "/api/class-tv/release"]);
+const API = new Set(["/api/class-tv/pair", "/api/class-tv/feed", "/api/class-tv/release", "/api/class-tv/media"]);
 const KEY = /^[A-Za-z0-9_-]{43}$/;
 const LIMIT = 1024;
 const MAX_RESPONSE_BYTES = 96 * 1024;
+const MAX_MEDIA_BYTES=128*1024;
+const MEDIA_ITEM=/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/;
+const MEDIA_DIGEST=/^[a-f0-9]{64}$/;
+function mediaRequest(value){
+  return value&&Object.getPrototypeOf(value)===Object.prototype&&Object.keys(value).length===3&&
+    typeof value.itemId==="string"&&MEDIA_ITEM.test(value.itemId)&&Number.isSafeInteger(value.revision)&&value.revision>0&&
+    typeof value.assetId==="string"&&MEDIA_DIGEST.test(value.assetId)?{itemId:value.itemId,revision:value.revision,assetId:value.assetId}:null;
+}
 const DISALLOWED_SEC_FETCH = new Set(["cross-site", "same-site"]);
 // Both the legacy service URL and deterministic Cloud Run service URL are supported.
 const RUN_HOST = /^[a-z0-9-]+(?:\.[a-z0-9-]+)?\.run\.app$/;
@@ -53,7 +61,7 @@ export function gatewayConfig(env) {
       (transport === "load-balancer" && RUN_HOST.test(origin.hostname)) ||
       upstream.port || proxy.equals(sourceKey) || sessionKey.equals(proxy) || sessionKey.equals(sourceKey)) return null;
   return {origin:origin.origin, host:origin.host, upstream:upstream.origin, proxyToken:env.ADMINERVA_CLASS_TV_PROXY_TOKEN, sourceKey, sessionKey,
-    transport, criticalUpdate:env.ADMINERVA_TV_CRITICAL_UPDATE === "true"};
+    transport, criticalUpdate:env.ADMINERVA_TV_CRITICAL_UPDATE === "true",mediaEnabled:env.ADMINERVA_TV_GATEWAY_MEDIA_ENABLED==="true"};
 }
 
 export function getIdToken(audience, request = fetch, now = Date.now) {
@@ -133,6 +141,21 @@ export function createGateway({
     pairCount++;
     return true;
   }
+  // Fixed-size, process-local admission budget; not a distributed edge limiter.
+  // Charge all attempts after cookie validation, including upstream denials.
+  // Never evict an active bucket to make room for a new device in the window.
+  let mediaWindow=-1,mediaCount=0,mediaInFlight=0;
+  const mediaDevices=new Map();
+  function admitMedia(session){
+    const window=Math.floor(now()/60000);
+    if(window>mediaWindow){mediaWindow=window;mediaCount=0;mediaDevices.clear();}
+    if(window!==mediaWindow||mediaCount>=120||mediaInFlight>=4)return false;
+    const key=createHmac("sha256",config.sourceKey).update(JSON.stringify([session.schoolId,session.yearId,session.sectionId,session.deviceId])).digest("base64url");
+    const count=mediaDevices.get(key)??0;
+    if(count>=12||(!count&&mediaDevices.size>=120))return false;
+    mediaDevices.set(key,count+1);mediaCount++;mediaInFlight++;
+    return true;
+  }
   function releaseId() {
     if (!release) release = (async () => {
       const hash = createHash("sha256");
@@ -175,6 +198,9 @@ export function createGateway({
       return failure(response,400);
     }
     const pairing=path==="/api/class-tv/pair";
+    const media=path==="/api/class-tv/media";
+    if(media&&config.mediaEnabled!==true)return failure(response,404);
+    let admittedMedia=false,posterRequest=null,mediaStart=0;
     const releasing=path==="/api/class-tv/release";
     const cleared={"Set-Cookie":clearDeviceCookie};
     let stage="request";
@@ -191,19 +217,27 @@ export function createGateway({
           else {const {schoolId,sectionId,yearId}=input; pairingScope={schoolId,sectionId,yearId};}
         } catch {return failure(response,400);}
       } else {
-        if (body.toString("utf8")!=="{}") return failure(response,400);
-        if (!current) return failure(response,403,cleared);
+        if(media){
+          try{posterRequest=mediaRequest(JSON.parse(body.toString("utf8")));}catch{return failure(response,400);}
+          if(!posterRequest)return failure(response,400);
+        }else if (body.toString("utf8")!=="{}") return failure(response,400);
+        if (!current) return failure(response,403,media?{}:cleared);
+        if(media&&informationScope(current))return failure(response,404);
         const {expiresAtMs:_expiresAtMs,channelType:_channelType,displayMode:_displayMode,...credential}=current;
         const {expiresAtMs:_expiry,...typedCredential}=current;
-        body=Buffer.from(JSON.stringify(informationScope(current)?typedCredential:credential));
+        body=Buffer.from(JSON.stringify(media?{...credential,...posterRequest}:informationScope(current)?typedCredential:credential));
       }
       if (direct && pairing && !admitPair()) return failure(response,429,{"Retry-After":"60"});
+      if(media){
+        if(!admitMedia(current))return failure(response,429,{"Retry-After":"60"});
+        admittedMedia=true;mediaStart=performance.now();
+      }
       stage="identity";
       const identityToken=await invokeToken();
       // Only classroom feeds carry an optional release observation. The gateway
       // digest is server-generated; the loaded shell digest is a browser claim.
       const releaseHeaders={};
-      if(!pairing&&!releasing&&!informationScope(current)){
+      if(!pairing&&!releasing&&!media&&!informationScope(current)){
         const serving=await releaseId().catch(()=>null);
         const loaded=oneHeader(request,"x-adminerva-tv-loaded-release");
         if(serving){
@@ -217,7 +251,26 @@ export function createGateway({
         headers:{"Authorization":"Bearer " + identityToken,"Content-Type":"application/json",
           "Origin":config.origin,"X-Adminerva-TV-Proxy":config.proxyToken,"X-Adminerva-TV-Source":identity,...releaseHeaders}
       });
-      const extra=!pairing&&upstream.status===403?cleared:{};
+      // A media denial may be a disabled feature rather than revoked pairing.
+      // Only the ordinary feed/release path may clear a valid browser cookie.
+      const extra=!pairing&&!media&&upstream.status===403?cleared:{};
+      if(media){
+        if(upstream.status!==200){
+          await upstream.body?.cancel().catch(()=>{});
+          return failure(response,[400,403,404,503].includes(upstream.status)?upstream.status:503);
+        }
+        const type=upstream.headers.get("content-type"),digest=upstream.headers.get("x-adminerva-tv-media-digest");
+        const ttl=upstream.headers.get("x-adminerva-tv-media-ttl-ms"),length=upstream.headers.get("content-length");
+        if(type?.toLowerCase()!=="image/jpeg"||digest!==posterRequest.assetId||!/^\d{1,5}$/.test(ttl??"")||Number(ttl)<1||Number(ttl)>30000||
+           !/^\d{1,6}$/.test(length??"")||Number(length)<4||Number(length)>MAX_MEDIA_BYTES||!upstream.body||upstream.headers.has("content-encoding")){
+          await upstream.body?.cancel().catch(()=>{});return failure(response,503);
+        }
+        const bytes=await readBounded(upstream.body,MAX_MEDIA_BYTES);
+        const remaining=Math.min(Number(ttl)-Math.ceil(performance.now()-mediaStart),current.expiresAtMs-now());
+        if(bytes.length!==Number(length)||bytes[0]!==255||bytes[1]!==216||bytes.at(-2)!==255||bytes.at(-1)!==217||
+           createHash("sha256").update(bytes).digest("hex")!==digest||!Number.isSafeInteger(remaining)||remaining<=0)return failure(response,503);
+        return respond(response,200,"image/jpeg",bytes,{"Content-Length":String(bytes.length),"X-Adminerva-TV-Media-Digest":digest,"X-Adminerva-TV-Media-Ttl-Ms":String(remaining)});
+      }
       if (![200,400,403,404,503].includes(upstream.status) || !upstream.body ||
           !upstream.headers.get("content-type")?.startsWith("application/json")) {
         console.warn("class-tv upstream transport failure",{operation:path.split("/").at(-1),status:upstream.status});
@@ -246,6 +299,7 @@ export function createGateway({
       if(lobby?(!isInformationChannel(data)||data.channelType!==current.channelType):!isClassroomChannel(data))return failure(response,503);
       const {leaseExpiresAtMs,...rawDisplay}=data;
       let display=rawDisplay;
+      if(!lobby&&config.mediaEnabled!==true){const {poster:_poster,...textDisplay}=rawDisplay;display=textDisplay;}
       if(lobby){
         const projected=receivedLobbyFeed(rawDisplay,0);
         if(!projected)return failure(response,503);
@@ -268,7 +322,7 @@ export function createGateway({
       const reason = ["TimeoutError","AbortError"].includes(error?.name) ? "timeout" : "failure";
       console.warn("class-tv gateway failure",{stage,operation:path.split("/").at(-1),reason});
       return failure(response,503);
-    }
+    } finally {if(admittedMedia)mediaInFlight--;}
   };
 }
 
