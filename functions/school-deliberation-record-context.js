@@ -2,6 +2,7 @@
 // Registrar working context from immutable closed-session references. No official
 // form, award issuance, conduct publication or duplicated grade computation.
 const {createHash}=require("node:crypto");
+const {releasedComputationEvidenceMatches}=require("./school-grade-computation-evidence.js");
 const {TenantAccessError}=require("./tenant-access.js");
 const {readPinnedPolicy,equal,countBasedEnabled}=require("./school-conduct-policy.js");
 const {readFullPeriodPlacement,attendanceEvidence,validAttendanceEvidence}=require("./school-conduct-attendance-evidence.js");
@@ -45,7 +46,7 @@ async function readDeliberationRecordContext({db,ctx,personId,registrations,envi
    if(!binding){rows.push({...base,state:"closed_evidence_unavailable"});continue;}
    const review=await get(path+"/student_reviews/"+personId+"/revisions/"+binding.reviewRevision);
    if(!review||Object.keys(scope).some(k=>review[k]!==scope[k])||review.sessionId!==sessionId||review.personId!==personId||review.revision!==binding.reviewRevision||review.contextDigest!==binding.contextDigest||review.evidenceDigest!==closure.evidenceDigest||review.conductRevision!==binding.conductRevision){rows.push({...base,state:"closed_evidence_unavailable"});continue;}
-   const matches=await Promise.all(binding.gradeBindings.map(async g=>{const [head,grade]=await Promise.all([get("class_record_finalizations/"+g.offeringId),get("class_record_period_grades/"+hash(g.offeringId,personId)+"/revisions/"+g.revision)]);return releaseMatches(head,grade,g,scope,personId);}));
+   const matches=await Promise.all(binding.gradeBindings.map(async g=>{const [head,grade,header]=await Promise.all([get("class_record_finalizations/"+g.offeringId),get("class_record_period_grades/"+hash(g.offeringId,personId)+"/revisions/"+g.revision),get("class_record_finalizations/"+g.offeringId+"/revisions/"+g.revision)]);return releaseMatches(head,grade,g,scope,personId)&&header?.schoolId===scope.schoolId&&header.offeringId===g.offeringId&&header.revision===g.revision&&header.sourceDigest===g.sourceDigest&&header.status==="finalized"&&["yearId","termId","sectionId"].every(k=>header[k]===scope[k])&&header.subjectId===g.subjectId&&Array.isArray(header.personIds)&&header.personIds.filter(id=>id===personId).length===1&&releasedComputationEvidenceMatches(header,grade,head)&&head.officialRecording?.computationEvidenceDigest===header.computationEvidence?.digest;}));
    if(matches.some(m=>!m)){rows.push({...base,state:"grade_release_or_reconciliation_required",closedRevision:session.closedRevision});continue;}
    let conduct=null;
    if(positive(binding.conductRevision)){
