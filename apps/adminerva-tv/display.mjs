@@ -228,22 +228,34 @@ function applyClassroomBranding(feed){
   if(feed.schoolLogo){const src="data:image/jpeg;base64,"+feed.schoolLogo.base64;if(logo.getAttribute("src")!==src)logo.src=src;logo.hidden=false;byId("platform-emblem").hidden=true;}
   else{logo.hidden=true;logo.removeAttribute("src");byId("platform-emblem").hidden=false;}
 }
-// Every new verified feed replaces poster authorization. Old or delayed
-// responses cannot restore a cleared screen; image failure leaves text intact.
-let posterVersion=0,posterController=null,posterTimer=0,posterExpiry=null;
-function clearPoster(){
+// Retain identical, still-authorized content only while a fresh request is
+// in flight. Never extend its old deadline until the new bytes are verified.
+let posterVersion=0,posterController=null,posterTimer=0,posterExpiry=null,posterKey=null;
+const descriptorKey=descriptor=>descriptor?JSON.stringify(descriptor):null;
+function cancelPosterRequest(){
   posterVersion++;posterController?.abort();posterController=null;
-  clearTimeout(posterTimer);posterExpiry=null;
+}
+function hidePoster(){
+  clearTimeout(posterTimer);posterExpiry=null;posterKey=null;
   byId("class-poster").hidden=true;byId("class-poster-image").removeAttribute("src");byId("class-poster-image").alt="";
   byId("class-poster-title").textContent="";
 }
+function clearPoster(){cancelPosterRequest();hidePoster();}
 function expirePoster(){
-  if(posterExpiry&&(document.hidden||navigator.onLine===false||Date.now()>=posterExpiry.wall||performance.now()>=posterExpiry.monotonic))clearPoster();
+  if(document.hidden||navigator.onLine===false){clearPoster();return;}
+  if(posterExpiry&&(Date.now()>=posterExpiry.wall||performance.now()>=posterExpiry.monotonic))hidePoster();
+}
+function boundVisiblePoster(remaining){
+  clearTimeout(posterTimer);
+  if(!(remaining>0)){hidePoster();return;}
+  posterExpiry={wall:Date.now()+remaining,monotonic:performance.now()+remaining};
+  posterTimer=setTimeout(hidePoster,remaining);
 }
 async function showPoster(descriptor){
   if(!descriptor||document.hidden||navigator.onLine===false||board.hidden||!expiresAt)return;
   const version=posterVersion,controller=new AbortController();posterController=controller;
   const began=performance.now(),wall=Date.now(),timeout=setTimeout(()=>controller.abort(),8000);
+  let accepted=false;
   try{
     const media=await fetchClassroomPoster(descriptor,{signal:controller.signal});
     if(!media||version!==posterVersion||controller.signal.aborted)return;
@@ -253,15 +265,23 @@ async function showPoster(descriptor){
     const remaining=Math.min(expiresAt.wall-Date.now(),expiresAt.monotonic-performance.now(),
       media.ttlMs-(performance.now()-began),media.ttlMs-(Date.now()-wall));
     if(!(remaining>0))return;
-    const image=byId("class-poster-image");image.alt=descriptor.title;image.src=media.src;
+    const image=byId("class-poster-image");
+    if(image.getAttribute("src")!==media.src)image.src=media.src;
+    image.alt=descriptor.title;
     byId("class-poster-title").textContent=descriptor.title;byId("class-poster").hidden=false;
-    posterExpiry={wall:Date.now()+remaining,monotonic:performance.now()+remaining};
-    posterTimer=setTimeout(clearPoster,remaining);
+    posterKey=descriptorKey(descriptor);
+    boundVisiblePoster(remaining);accepted=true;
   }catch{/* Optional image unavailable: keep the verified notice text. */}
-  finally{clearTimeout(timeout);if(version===posterVersion)posterController=null;}
+  finally{
+    clearTimeout(timeout);
+    if(version===posterVersion){posterController=null;if(!accepted)hidePoster();}
+  }
 }
-function clearBoard(preserveRotation = false) {
-  clearPoster();
+function clearBoard(preserveRotation = false, nextPoster = null) {
+  const keep=preserveRotation&&nextPoster&&posterKey===descriptorKey(nextPoster)&&posterExpiry&&expiresAt&&
+    !document.hidden&&navigator.onLine!==false&&Math.min(posterExpiry.wall-Date.now(),posterExpiry.monotonic-performance.now(),
+      expiresAt.wall-Date.now(),expiresAt.monotonic-performance.now())>0;
+  if(keep)cancelPosterRequest();else clearPoster();
   clearTimeout(expiryTimer);
   expiresAt = null;
   timeZone = "";
@@ -396,7 +416,7 @@ function showLobby(feed){
 }
 function show(feed) {
   if(isInformationChannel(feed))return showLobby(feed);
-  clearBoard(!board.hidden);
+  clearBoard(!board.hidden,feed.poster);
   byId("display-title").textContent = feed.label;
   applyClassroomBranding(feed);
   byId("school-date").textContent = feed.date;
@@ -424,6 +444,7 @@ function show(feed) {
     feed.itemState === "ready" ? "No approved notices right now." : "Notices are temporarily unavailable.";
   expiresAt = {wall: Date.now() + feed.ttlMs, monotonic: performance.now() + feed.ttlMs};
   board.hidden = false;
+  if(posterExpiry)boundVisiblePoster(Math.min(posterExpiry.wall-Date.now(),posterExpiry.monotonic-performance.now(),expiresAt.wall-Date.now(),expiresAt.monotonic-performance.now()));
   if(feed.poster)void showPoster(feed.poster);
   byId("class-actions").hidden=false;
   byId("school-feature").hidden=false;

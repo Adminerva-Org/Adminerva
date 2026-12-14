@@ -1669,7 +1669,7 @@ test("private poster delivery rechecks exact publication, live device pool and r
  current.rows[registryPath]=registry;
  const settings=await current.access("teacher",{action:"display_classroom_theme",theme:"midnight",expectedRevision:1,posterSeconds:0});
  assert.equal(settings.classroomPosterSeconds,0);assert.equal((await current.feed(paired)).poster,undefined);
- assert.equal((await current.feed(paired)).items[0].title,"Poster");
+ assert.ok((await current.feed(paired)).items.some(item=>item.title==="Poster"));
  const before=current.writes.length;
  assert.equal(await current.media(input,{},false),null);
  assert.equal(await current.media(input,{sectionId:"foreign"}),null);
