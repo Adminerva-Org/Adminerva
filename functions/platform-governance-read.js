@@ -196,4 +196,65 @@ async function readRecoveryReview(db,request,schoolId,mode,now=Date.now()){
  }
  return {schoolId,mode,coverage:"bounded_recovery_metadata_review",rows,repairExecutable:false};
 }
-module.exports={readPlatformAudit,readPrivilegedAccess,readSecurityEvents,inspectAccount,readFeatureControls,readSchoolRollout,readSchoolIntegrity,projectDirectoryReview,readDirectoryFindings,readRecoveryReview,storagePolicyRows,continuityReceiptRows};
+// Recovery cases reuse existing incident records; no parallel case lifecycle.
+async function readRecoveryCases(db,schoolId){
+ checkedSchoolId(schoolId);
+ if(!(await db.doc("platform_schools/"+schoolId).get()).exists)throw new TenantAccessError("not-found","School is not registered.");
+ const snap=await db.collection("platform_operations_incidents").orderBy("updatedAt","desc").limit(51).get();
+ if(!Array.isArray(snap.docs))throw new TenantAccessError("unavailable","Incident records unavailable.");
+ const docs=snap.docs.slice(0,50),cases=docs.filter(d=>d.data()?.schoolId===schoolId).map(d=>{
+  const row=d.data()||{};
+  return {id:identifier(d.id),status:["open","acknowledged","investigating","resolved"].includes(row.status)?row.status:"unknown",severity:["critical","high","medium","low"].includes(row.severity)?row.severity:"unknown",revision:Number.isSafeInteger(row.revision)&&row.revision>0?row.revision:null,updatedAt:time(row.updatedAt),source:row.source==="manual"||row.source==="automated"?row.source:"unknown"};
+ }).filter(row=>row.id);
+ return {schoolId,coverage:"recent_incident_sample",scanned:docs.length,truncated:snap.docs.length>50,cases};
+}
+const monitoringFlags=["automatedChecks","automaticIncidents","dailyDigest"];
+function monitoringSnapshot(row){
+ if(!row||!Number.isSafeInteger(row.revision)||row.revision<1||monitoringFlags.some(k=>typeof row[k]!=="boolean")||(!row.automatedChecks&&(row.automaticIncidents||row.dailyDigest)))return null;
+ return {revision:row.revision,...Object.fromEntries(monitoringFlags.map(k=>[k,row[k]]))};
+}
+async function readMonitoringHistory(db){
+ const current=await readFeatureControls(db);
+ const snap=await db.collection("platform_operations_audit").orderBy("createdAt","desc").limit(101).get();
+ if(!Array.isArray(snap.docs))throw new TenantAccessError("unavailable","Configuration audit unavailable.");
+ const sample=snap.docs.slice(0,100),records=[];
+ for(const doc of sample){
+  const row=doc.data()||{};
+  if(row.action!=="monitoring_policy_changed")continue;
+  const flags=monitoringSnapshot(row),id=identifier(doc.id);
+  records.push({id,at:time(row.createdAt),revision:Number.isSafeInteger(row.revision)?row.revision:null,flags,previewAvailable:Boolean(id&&flags&&flags.revision<current.revision)});
+ }
+ return {coverage:"monitoring_audit_sample",current,records,scanned:sample.length,truncated:snap.docs.length>100};
+}
+async function previewMonitoringRollback(db,{auditId,expectedRevision}){
+ if(!identifier(auditId)||auditId==="."||auditId===".."||!Number.isSafeInteger(expectedRevision)||expectedRevision<1)
+  throw new TenantAccessError("invalid-argument","Select a historical monitoring revision and current revision.");
+ const [doc,current]=await Promise.all([db.doc("platform_operations_audit/"+auditId).get(),readFeatureControls(db)]);
+ if(current.revision!==expectedRevision)throw new TenantAccessError("failed-precondition","Monitoring configuration changed. Reload history.");
+ const row=doc.exists?doc.data():null,previous=row?.action==="monitoring_policy_changed"?monitoringSnapshot(row):null;
+ if(!previous||previous.revision>=current.revision)throw new TenantAccessError("failed-precondition","Selected audit record is not a valid earlier monitoring configuration.");
+ return {coverage:"monitoring_rollback_preview",auditId,currentRevision:current.revision,historicalRevision:previous.revision,changes:monitoringFlags.map(key=>({key,current:current[key],proposed:previous[key],changed:current[key]!==previous[key]})),enablesMonitoring:monitoringFlags.some(key=>!current[key]&&previous[key]),executable:false};
+}
+async function readMigrationReview(db,schoolId,now=Date.now()){
+ checkedSchoolId(schoolId);
+ const school=await db.doc("platform_schools/"+schoolId).get();
+ if(!school.exists)throw new TenantAccessError("not-found","School is not registered.");
+ const data=school.data()||{},mode=data.provisioningMode|| (data.compatibilityMode==="v4_only"?"standard":"legacy_migration");
+ const rows=[recoveryRow("provisioning","Provisioning mode",["standard","legacy_migration"].includes(mode)?"reviewed":"attention",["standard","legacy_migration"].includes(mode)?mode:"Unrecognized provisioning mode."),
+ recoveryRow("compatibility","Compatibility mode",["legacy_allowed","v4_only"].includes(data.compatibilityMode)?"reviewed":"not_verified",["legacy_allowed","v4_only"].includes(data.compatibilityMode)?data.compatibilityMode:"No recognized compatibility mode recorded.")];
+ if(mode==="legacy_migration"){
+  const receipt=await db.doc("schools/"+schoolId+"/private_config/continuity_export").get();
+  rows.push(...continuityReceiptRows(schoolId,receipt.exists?receipt.data():null,now));
+  const {evaluateCutoverDecisionRecord}=require("./school-cutover-policy.js");
+  const decision=await db.doc("platform_schools/"+schoolId+"/private_config/cutover_decisions").get();
+  const check=evaluateCutoverDecisionRecord(decision.exists?decision.data():null,{schoolId,firstAdminUid:data.firstAdminUid||null});
+  rows.push(recoveryRow("decisions","Institutional cutover decision record",check.ok?"reviewed":"attention",check.ok?"Required institutional decision metadata recorded.":"Decision record or bindings require review."));
+  for(const [key,label] of [["continuityBackupCaptured","Backup captured"],["migrationReconciled","Migration reconciled"],["rollbackReviewed","Rollback reviewed"],["v4RoutesValidated","V4 routes validated"]]){
+   const recorded=data.cutoverAttestations?.[key]===true;
+   rows.push(recoveryRow(key,label,recorded?"reviewed":"not_recorded",recorded?"Historical cutover attestation recorded; independent evidence not checked.":"No affirmative cutover attestation recorded."));
+  }
+ }else rows.push(recoveryRow("legacy_scope","Legacy cutover",mode==="standard"?"not_applicable":"not_verified",mode==="standard"?"Standard provisioning does not require legacy migration attestations.":"Verify provisioning before reviewing a legacy cutover."));
+ rows.push(recoveryRow("migration_evidence","Source/destination migration evidence","not_measured","Migration ledger, artifact availability, pilot-specific package requirements, and live cutover readiness are not validated here. Use the existing institution cutover workflow."));
+ return {schoolId,mode:"migration",coverage:"bounded_recovery_metadata_review",rows,repairExecutable:false};
+}
+module.exports={readPlatformAudit,readPrivilegedAccess,readSecurityEvents,inspectAccount,readFeatureControls,readSchoolRollout,readSchoolIntegrity,projectDirectoryReview,readDirectoryFindings,readRecoveryReview,storagePolicyRows,continuityReceiptRows,readRecoveryCases,readMonitoringHistory,previewMonitoringRollback,readMigrationReview};
