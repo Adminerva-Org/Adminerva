@@ -19,7 +19,7 @@ async function exactSubjectChecks({subjectPolicyOperation,digest},assert){
  let offerings=[{id:"class",value:offering}],writes=0;
  const doc=(id,value)=>({id,exists:value!==undefined,data:()=>value});
  const ref=path=>({path,collection:name=>({doc:id=>ref(path+"/"+name+"/"+id)})});
- const db={doc:ref,collection:path=>{const q={path,query:true,where:()=>q,limit:()=>q,doc:()=>ref(path+"/audit")};return q;},runTransaction:fn=>fn({get:async r=>{if(!r.query)return doc(r.path,records.get(r.path));const rows=r.path.endsWith("course_offerings")?offerings:[{id:"scheme",value:scheme}];return {size:rows.length,docs:rows.map(x=>doc(x.id,x.value))};},create:()=>{writes++;throw Error("Unexpected write");}})};
+ const db={doc:ref,collection:path=>{const q={path,query:true,where:()=>q,limit:()=>q,doc:()=>ref(path+"/audit"+writes)};return q;},runTransaction:async fn=>{const pending=[];const result=await fn({get:async r=>{if(!r.query)return doc(r.path,records.get(r.path));const rows=r.path.endsWith("course_offerings")?offerings:[{id:"scheme",value:scheme}];return {size:rows.length,docs:rows.map(x=>doc(x.id,x.value))};},create:(r,v)=>{if(records.has(r.path)||pending.some(x=>x[0]===r.path))throw Error("Duplicate immutable revision");pending.push([r.path,v]);},set:(r,v)=>pending.push([r.path,v])});for(const [path,v] of pending){records.set(path,v);writes++;}return result;}};
  const input={action:"preview_exact_subject_grading_policy",subjectId:"subject",termId:"term",schemeId:"scheme",expectedSchemeRevision:2,expectedCandidateRevision:1,expectedCandidateDigest:d};
  const opts={db,ctx,prefix,environment,cleanSettings:v=>v,settingsCoreKey:v=>JSON.stringify([v.gradeComputation,v.categoryWeights,v.academicTable]),resolveSchoolGradingPolicy:async()=>({settings:{...settings,appliedSchemeId:"scheme",appliedSchemeRevision:2}})};
  const call=(patch={},overrides={})=>subjectPolicyOperation({...opts,input:{...input,...patch},...overrides});
@@ -44,5 +44,23 @@ async function exactSubjectChecks({subjectPolicyOperation,digest},assert){
  offerings=[];assert.ok((await call()).blockers.includes("no_class_offerings"));
  offerings=[{id:"class",value:{...offering,schoolId:"other"}}];await assert.rejects(()=>call(),{code:"data-loss"});
  assert.equal(writes,0);
+ offerings=[{id:"class",value:offering}];records.delete(prefix+"class_record_finalizations/class");
+ const handoffPath=assignmentPath+"/exact_handoff/current",activeBefore=records.get(assignmentPath);
+ const review=await call();assert.equal(review.stageable,true);assert.equal(review.expectedHandoffRevision,0);
+ const stage={action:"stage_exact_subject_grading_policy",expectedHandoffRevision:0,expectedImpactDigest:review.impactDigest,confirmReviewed:true,reason:"Reviewed inactive migration"};
+ await assert.rejects(()=>call({...stage,confirmReviewed:false}),{code:"failed-precondition"});
+ await assert.rejects(()=>call({...stage,expectedImpactDigest:"stale"}),{code:"failed-precondition"});
+ records.set(prefix+"class_record_finalizations/class",{...offering,offeringId:"class",revision:1,sourceDigest:"frozen",...settings,appliedSchemeId:"scheme",appliedSchemeRevision:2});
+ await assert.rejects(()=>call(stage),{code:"failed-precondition"});records.delete(prefix+"class_record_finalizations/class");
+ assert.equal(writes,0);
+ const staged=await call(stage);assert.equal(staged.handoffRevision,1);assert.equal(staged.assignable,false);assert.equal(staged.state,"staged_inactive");assert.equal(writes,3);
+ assert.equal(records.get(assignmentPath),activeBefore);assert.equal(records.get(handoffPath+"/revisions/1").candidateDigest,d);assert.equal(records.get(handoffPath+"/revisions/1").policy.academicTable.version,1);
+ await assert.rejects(()=>call(stage),{code:"failed-precondition"});
+ const next=await call();assert.equal(next.expectedHandoffRevision,1);assert.notEqual(next.impactDigest,review.impactDigest);
+ const second=await call({...stage,expectedHandoffRevision:1,expectedImpactDigest:next.impactDigest});
+ assert.equal(second.handoffRevision,2);assert.equal(records.get(handoffPath+"/revisions/1").revision,1);assert.equal(records.get(assignmentPath),activeBefore);
+ const receipt2=records.get(handoffPath+"/revisions/2");records.set(handoffPath+"/revisions/2",{...receipt2,candidateDigest:"tampered"});
+ await assert.rejects(()=>call(),{code:"data-loss"});
+ assert.equal(writes,6);
 }
 test("approved exact candidate subject impact is scoped, revision-bound and read-only",()=>exactSubjectChecks({subjectPolicyOperation,digest},assert));
