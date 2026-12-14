@@ -42,11 +42,11 @@ export function mountReflectionNarrative({doc,panel,summary,isCurrent}){
  const el=(tag,text="",cls="")=>{const n=doc.createElement(tag);n.textContent=text;n.className=cls;return n;};
  const button=(text,cls="rounded-lg border px-3 py-2 text-sm font-bold")=>{const n=el("button",text,cls);n.type="button";return n;};
  const launch=button("Prepare reflective report draft","mt-3 rounded-lg border px-3 py-2 text-sm font-bold");
- const dialog=el("dialog","","w-[calc(100%-1rem)] max-w-xl max-h-[90dvh] overflow-y-auto rounded-xl p-4 text-slate-900");
+ const dialog=el("dialog","","w-11/12 max-w-xl max-h-[90dvh] overflow-y-auto rounded-xl p-4 text-slate-900");
  dialog.setAttribute("aria-label","Post-assessment reflective report working draft");
  const form=el("form","","grid gap-3");form.autocomplete="off";
  const heading=el("h3","Reflective report · working draft","text-lg font-bold");
- const notice=el("p","Temporary working text only. Nothing is saved to Adminerva. Do not include learner names, identifiers, health or confidential case details. Copy the prepared text to an authorized school document before closing.","text-xs");
+ const notice=el("p","Temporary working text only. Nothing is saved to Adminerva; closing, changing context or reloading clears this text. Do not include learner names, identifiers, health or confidential case details. Copy the prepared text to an authorized school document before closing.","text-xs");
  form.append(heading,notice);
  const controls={};
  for(const [key,label,max] of fields){
