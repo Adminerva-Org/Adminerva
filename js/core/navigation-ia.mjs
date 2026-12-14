@@ -359,14 +359,14 @@ export function buildNavigationIA(ctx){
       group("Institutions & Access",[
         live("system-schools","School Registry","owner-schools.html","Provision, activate, suspend, recover and assist verified school tenants."),
         live("system-users","Platform Users","system-users.html","Complete global login directory with audited account and Platform Administrator lifecycle controls."),
-        planned("school-provisioning","School Provisioning Wizard","Planned platform-only capability; no operational action is available yet."),
+        needs("school-provisioning","School Provisioning Wizard","owner-schools.html?view=provisioning","Open existing neutral draft onboarding and resume standard setup."),
         needs("school-readiness","Institution Readiness Scorecard","platform-governance.html?view=readiness","Review existing bounded required setup checks, not release certification."),
         needs("school-health","School Health Overview","platform-governance.html?view=school-health","Review setup evidence and a bounded incident sample, not live school health."),
         needs("school-module-config","Module Configuration","platform-governance.html?view=module-config","Review recorded registry flags and support attachment policy without activation."),
         needs("school-quotas","Institutional Quotas","platform-governance.html?view=institution-quotas","Review selected school’s existing attachment policy and display media limits; no provider enforcement."),
-        planned("school-templates","School Configuration Templates","Planned platform-only capability; no operational action is available yet."),
-        planned("school-migration","School Migration","Planned platform-only capability; no operational action is available yet."),
-        planned("school-offboarding","School Offboarding","Planned platform-only capability; no operational action is available yet."),
+        needs("school-templates","School Configuration Templates","owner-schools.html?view=templates","Preview the neutral standard draft; no copying or applying another school policy."),
+        needs("school-migration","School Migration","owner-schools.html?view=migration","Select an institution and open its existing legacy cutover or standard setup controls."),
+        needs("school-offboarding","School Offboarding","owner-schools.html?view=offboarding","Select an institution and review existing suspension, retirement and recovery controls."),
         planned("school-assist","School Assistance","Planned platform-only capability; no operational action is available yet."),
         needs("school-comparison","Institution Comparison","platform-governance.html?view=school-comparison","Compare two exact school setup checklists without ranking.")
       ]),
@@ -657,7 +657,7 @@ export function buildNavigationIA(ctx){
   const allItems=workspaces.flatMap(w=>w.groups.flatMap(g=>g.items));
   const matchingItems=groups.flatMap(g=>g.items).filter(itemMatches);
   const hash=location.hash||"";
-  const currentItem=route==="future-workspace.html"?(reservedFeature||null):matchingItems.find(item=>hash&&String(item[2]).endsWith(hash))||
+  const currentItem=route==="future-workspace.html"?(reservedFeature||null):(route==="owner-schools.html"?matchingItems.find(item=>String(item[2]).startsWith("owner-schools.html?view=")):null)||matchingItems.find(item=>hash&&String(item[2]).endsWith(hash))||
     matchingItems.find(item=>!String(item[2]).includes("#"))||matchingItems[0]||allItems.find(itemMatches)||null;
   // Decorate only after route ownership is resolved. An explicit verified school
   // is a navigation hint, never a grant; private pages still validate access.
