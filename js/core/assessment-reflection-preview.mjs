@@ -38,3 +38,29 @@ export function summarizeAssessmentReflection({taskId,submissionReceipt,gradeRec
   basis:"matching_published_result_and_current_submission_version",rosterCoverageVerified:false,
   competencyMasteryVerified:false,gradeMutationAuthorized:false,remediationAuthorized:false});
 }
+
+/** Aggregate-only preview inside the existing Results view. No storage or grade writes. */
+export function renderAssessmentReflection(doc,summary){
+ if(!doc||typeof doc.createElement!=="function"||summary?.basis!=="matching_published_result_and_current_submission_version"||summary.gradeMutationAuthorized!==false||summary.remediationAuthorized!==false)
+  throw Error("Read-only assessment summary required.");
+ const el=(tag,text="",className="")=>{const node=doc.createElement(tag);node.textContent=text;node.className=className;return node;};
+ const panel=el("details","","rounded-lg border border-slate-200 bg-white p-3 text-sm");
+ panel.dataset.assessmentReflection="true";
+ panel.append(el("summary","Post-assessment reflective report · preview","cursor-pointer font-bold"),
+  el("p","DRAFT PREVIEW — Not a class-wide average, official report, competency mastery score or remediation decision.","mt-2 text-xs font-bold"),
+  el("p","Based only on the loaded assessment result and submission snapshots. Refresh before review; the complete class roster is not established here.","mt-1 text-xs text-slate-600"));
+ const list=el("dl","","grid grid-cols-2 gap-2 mt-3");
+ const values=[
+  ["Submission rows",summary.submissionRows],["Grade rows",summary.gradeRows],
+  ["Matching published results",summary.matchedPublished],["Draft results",summary.draft],
+  ["Submission rows without result",summary.ungradedEvidence],["Published results not matched",summary.unverifiedPublished],
+  ["Other grade states",summary.otherGradeState],
+  ["Mean of matching published percentages",summary.meanPublishedPercentage===null?"Unavailable":summary.meanPublishedPercentage.toFixed(2)+"%"]
+ ];
+ for(const [label,value] of values){
+  const cell=el("div","","rounded border p-2 min-w-0 break-words");
+  cell.append(el("dt",label,"text-xs text-slate-600"),el("dd",String(value),"font-semibold"));list.append(cell);
+ }
+ panel.append(list,el("p","Overall analysis: review excluded and missing results before drawing conclusions. Competency-based analysis and reflective action require teacher-reviewed evidence and approved school criteria; they are not generated automatically.","mt-3 text-xs text-slate-600"));
+ return panel;
+}
