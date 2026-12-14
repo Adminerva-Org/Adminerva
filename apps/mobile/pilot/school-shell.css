@@ -1,0 +1,90 @@
+/* Local native school shell. No remote fonts/assets or role/admission logic. */
+:root {
+  color-scheme: light dark;
+  --mobile-bg: #eef3fa;
+  --mobile-surface: #ffffff;
+  --mobile-text: #14243b;
+  --mobile-muted: #485b72;
+  --mobile-border: #c9d5e3;
+  --mobile-accent: #244db3;
+  --mobile-focus: #08768b;
+  --mobile-code: #eaf1ff;
+  --mobile-radius: 20px;
+  --mobile-gap: .75rem;
+  --mobile-target: 48px;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body.mobile-school-shell {
+  margin: 0;
+  min-height: 100vh;
+  min-height: 100dvh;
+  padding: max(1rem, env(safe-area-inset-top)) max(1rem, env(safe-area-inset-right)) max(1rem, env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left));
+  color: var(--mobile-text);
+  background: var(--mobile-bg);
+  font: 16px/1.5 system-ui, sans-serif;
+}
+.mobile-school-main { max-width: 460px; margin: clamp(.5rem, 5vh, 2rem) auto; display: grid; gap: var(--mobile-gap); min-width: 0; }
+.mobile-school-brand {
+  display: flex; align-items: center; gap: .85rem; padding: 1rem;
+  border-radius: var(--mobile-radius); background: linear-gradient(145deg,#10263d,#244db3); color: #fff;
+}
+.mobile-school-brand img { flex: 0 0 auto; object-fit: contain; width: 60px; height: 60px; }
+.mobile-school-brand > div { min-width: 0; }
+.mobile-school-label { margin: 0; font-size: .78rem; font-weight: 600; }
+.mobile-school-brand h1 { font-size: clamp(1.45rem,5vw,1.85rem); line-height: 1.15; margin: .2rem 0 0; }
+.mobile-school-card { background: var(--mobile-surface); border: 1px solid var(--mobile-border); border-radius: var(--mobile-radius); padding: clamp(.85rem,4vw,1.4rem); }
+.mobile-school-card h2 { font-size: 1.35rem; line-height: 1.25; margin: 0 0 .4rem; }
+.mobile-school-shell p { overflow-wrap: anywhere; }
+.mobile-school-shell #notice, .mobile-school-shell [role="status"] { font-size: .875rem; color: var(--mobile-muted); margin: .5rem 0; }
+.mobile-school-shell [role="status"]:empty { margin: 0; }
+.mobile-school-shell button {
+  min-height: var(--mobile-target) !important; max-width: 100%; width: 100%; font: inherit; font-weight: 650;
+  padding: .65rem .8rem; border: 1px solid var(--mobile-border); border-radius: 12px;
+  background: var(--mobile-surface); color: var(--mobile-text); white-space: normal; overflow-wrap: anywhere;
+}
+.mobile-school-shell button:focus-visible { outline: 3px solid var(--mobile-focus); outline-offset: 2px; }
+.mobile-school-shell button:disabled { opacity: .6; }
+.mobile-school-shell #school-signin > button:first-child,
+.mobile-school-shell #school-signin section:only-child [data-start] {
+  background: var(--mobile-accent); color: #fff; border-color: transparent;
+}
+.mobile-school-shell #school-signin > button:first-child { margin-top: .75rem !important; }
+.mobile-school-shell #school-signin > section { margin-top: .8rem; }
+.mobile-school-shell #school-signin > button ~ section { border-top: 1px solid var(--mobile-border); padding-top: .9rem; }
+.mobile-signin-heading { font-size: 1rem; line-height: 1.35; margin: 0; }
+.mobile-signin-actions { display: grid; gap: .5rem; }
+.mobile-signin-code { background: var(--mobile-code); border-radius: 12px; padding: .75rem; margin: .65rem 0; text-align: center; }
+.mobile-signin-code p { margin: 0; font-size: .8rem; color: var(--mobile-muted); }
+.mobile-signin-code output { display: block; font-size: clamp(1.25rem,6vw,1.75rem); letter-spacing: .13em; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.mobile-school-tools { display: grid; gap: .45rem; }
+.mobile-school-tools:not(:has(button:not([hidden]), [role="status"]:not(:empty))) { display: none; }
+.mobile-school-tools button { min-height: 48px; font-size: .875rem; }
+@media (prefers-color-scheme: dark) {
+  :root { --mobile-bg:#0d1929; --mobile-surface:#17283c; --mobile-text:#f0f5ff; --mobile-muted:#b6c7dc; --mobile-border:#4c6077; --mobile-accent:#315ac1; --mobile-focus:#72d0e0; --mobile-code:#233955; }
+}
+@media (max-width: 350px) { .mobile-school-brand { gap: .65rem; padding: .85rem; } .mobile-school-brand img { width: 48px; height: 48px; } }
+@media (max-height: 500px) { .mobile-school-main { margin-block: 0; } }
+@media (forced-colors: active) { .mobile-school-brand { border: 1px solid CanvasText; } .mobile-school-shell button:focus-visible { outline-color: Highlight; } }
+
+/* Tablet and landscape: use available horizontal room without changing sign-in
+   ordering, hiding controls, or trapping the on-screen keyboard. */
+@media (min-width:700px) and (min-height:441px) {
+  .mobile-school-main { max-width:860px; grid-template-columns:minmax(220px,.85fr) minmax(0,1.15fr); align-items:start; gap:1rem; }
+  .mobile-school-brand { grid-row:1 / span 2; min-height:220px; flex-direction:column; justify-content:center; text-align:center; }
+  .mobile-school-brand img { width:92px; height:92px; }
+  .mobile-school-card,.mobile-school-tools { grid-column:2; min-width:0; }
+}
+
+.mobile-school-build { font-size:.75rem; color:var(--mobile-muted); margin:0 0 .25rem; font-variant-numeric:tabular-nums; }
+
+/* System appearance applies only to this neutral local shell. */
+@media(prefers-color-scheme:dark){
+ .mobile-school-card,.mobile-school-tools{color-scheme:dark}
+ .mobile-school-shell button:not(:disabled):active{border-color:var(--mobile-focus)}
+ .mobile-signin-code output{color:var(--mobile-text)}
+}
+@media(forced-colors:active){
+ .mobile-school-shell button{border:1px solid ButtonText}
+ .mobile-signin-code{border:1px solid CanvasText}
+}
