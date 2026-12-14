@@ -314,6 +314,16 @@ test("objective lifecycle freezes keys, rejects out-of-scope or stale answers, c
   const idRetry=await respond(req(student,"submit",{taskId:idTask,answers:otherAnswer,expectedDraftRevision:idSaved.revision}));
   assert.equal(idRetry.alreadyExisted,true);
   assert.equal((await db.collection(p+"assessment_submissions/"+idReceipt.submissionId+"/versions").get()).size,1);
+  const idVersionRef=db.doc(p+"assessment_submissions/"+idReceipt.submissionId+"/versions/1");
+  const idSavedVersion=(await idVersionRef.get()).data();
+  await idVersionRef.set({...idSavedVersion,payload:{answers:[]}});
+  await assert.rejects(respond(req(student,"submit",{taskId:idTask,answers:otherAnswer,expectedDraftRevision:idSaved.revision})),{code:"data-loss"});
+  await idVersionRef.delete();
+  await assert.rejects(respond(req(student,"submit",{taskId:idTask,answers:otherAnswer,expectedDraftRevision:idSaved.revision})),{code:"data-loss"});
+  await idVersionRef.set(idSavedVersion);
+  await freezeRef.set({...freeze,officialRecording:{}});
+  assert.equal((await respond(req(student,"submit",{taskId:idTask,answers:otherAnswer,expectedDraftRevision:idSaved.revision}))).alreadyExisted,true);
+  await freezeRef.delete();
   // New coursework uses the same canonical response head and immutable versions.
   const coursework=await create(req(teacher,"create",{blueprint:{title:"Practice quiz format",assessmentType:"Formative",defaultSubmissionSource:"multiple_choice",multipleChoiceQuestions:[second]}}));
   const practice=await assign(req(teacher,"deploy",{blueprintId:coursework.id,offeringId,requestKey:"practice-request",submissionSource:"multiple_choice",opensAt:new Date(Date.now()-60000).toISOString(),dueAt:new Date(Date.now()+600000).toISOString()}));
