@@ -1,5 +1,6 @@
 import {issueDeviceCookie,readDeviceCookie} from "../apps/adminerva-tv/gateway/device-session.mjs";
 import {createServer,request as httpRequest} from "node:http";
+import {createHash} from "node:crypto";
 import {createGateway,gatewayConfig,getIdToken} from "../apps/adminerva-tv/gateway/server.mjs";
 import vm from "node:vm";
 import {verifyDisplayOrigin,checkDisplayOrigin,configureDisplayPwa,checkDisplayRelease,shouldApplyDisplayUpdate,displayReloadGuard} from "../apps/adminerva-tv/pwa.mjs";
@@ -646,4 +647,47 @@ test("optional classroom branding is raster-only and defaults to neutral identit
  assert.equal(approved.schoolName,"FS");assert.deepEqual(approved.schoolLogo,logo);
  const bad=receivedFeed({...base,schoolName:"x".repeat(61),schoolLogo:{url:"https://example.invalid"}},0);
  assert.equal(bad.schoolName,"");assert.equal(bad.schoolLogo,null);
+});
+
+
+test("gateway media is separately gated and only forwards exact cookie-bound requests and bounded verified JPEG",async()=>{
+ const config=gatewayConfig({...gatewayEnv,ADMINERVA_TV_GATEWAY_MEDIA_ENABLED:"true"});
+ assert.equal(gatewayConfig(gatewayEnv).mediaEnabled,false);assert.equal(config.mediaEnabled,true);
+ const scope={schoolId:"fixture",sectionId:"anselm",yearId:"year-a"};
+ const cookie=issueDeviceCookie({...scope,...deviceFixture},config,start).split(";")[0];
+ const infoCookie=issueDeviceCookie({schoolId:"fixture",channelId:"a".repeat(32),channelType:"lobby",displayMode:"information_tv",...deviceFixture},config,start).split(";")[0];
+ const bytes=Buffer.from([255,216,1,2,255,217]),assetId=createHash("sha256").update(bytes).digest("hex");
+ const value={itemId:"notice",revision:2,assetId};let time=start,forwarded=[],variant="ok";
+ const server=createServer(createGateway({config,now:()=>time,invokeToken:async()=>"fixture.id.token",requestUpstream:async(url,options)=>{
+  forwarded.push({url,body:JSON.parse(options.body.toString()),headers:options.headers});
+  const headers={"Content-Type":"image/jpeg","Content-Length":String(bytes.length),"X-Adminerva-TV-Media-Digest":assetId,"X-Adminerva-TV-Media-Ttl-Ms":"20000","Set-Cookie":"ignored=1"};
+  if(variant==="denied")return Response.json({error:"Unavailable"},{status:403});
+  if(variant==="missing")return Response.json({error:"Unavailable"},{status:404});
+  if(variant==="digest")headers["X-Adminerva-TV-Media-Digest"]="a".repeat(64);
+  if(variant==="length")headers["Content-Length"]="999999";
+  if(variant==="ttl")headers["X-Adminerva-TV-Media-Ttl-Ms"]="30001";
+  return new Response(variant==="corrupt"?Buffer.from([255,216,3,4,255,217]):bytes,{headers});
+ }}));
+ await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
+ const send=(data=value,session=cookie,extra={})=>new Promise((resolve,reject)=>{
+  const body=JSON.stringify(data),headers={Host:config.host,"X-Adminerva-TV-Client-IP":"192.0.2.8",Origin:config.origin,"Content-Type":"application/json","Content-Length":String(Buffer.byteLength(body)),...(session?{Cookie:session}:{}),...extra};
+  const req=httpRequest({host:"127.0.0.1",port:server.address().port,path:"/api/class-tv/media",method:"POST",headers},res=>{
+   const chunks=[];res.on("data",c=>chunks.push(c));res.on("end",()=>resolve({status:res.statusCode,headers:res.headers,bytes:Buffer.concat(chunks)}));
+  });req.on("error",reject);req.end(body);
+ });
+ try{
+  assert.equal((await send(value,null)).status,403);
+  assert.equal((await send(value,infoCookie)).status,404);
+  for(const data of [{...value,schoolId:"foreign"},{...value,token:"fake"},{...value,revision:0},{...value,assetId:"bad"},{...value,url:"https://example.invalid"}])assert.equal((await send(data)).status,400);
+  assert.equal((await send(value,cookie,{Origin:"https://foreign.invalid"})).status,400);assert.equal(forwarded.length,0);
+  const good=await send();assert.equal(good.status,200);assert.deepEqual(good.bytes,bytes);
+  assert.equal(good.headers["cache-control"],"no-store");assert.equal(good.headers["set-cookie"],undefined);
+  assert.equal(good.headers["x-adminerva-tv-media-digest"],assetId);assert.ok(Number(good.headers["x-adminerva-tv-media-ttl-ms"])<=20000);
+  assert.deepEqual(forwarded[0].body,{...scope,deviceId:deviceFixture.deviceId,token:deviceFixture.token,...value});
+  assert.equal(forwarded[0].headers.Cookie,undefined);assert.equal(forwarded[0].headers["X-Adminerva-TV-Gateway-Release"],undefined);
+  for(const bad of ["digest","length","ttl","corrupt","denied","missing"]){variant=bad;const result=await send();assert.equal(result.status,bad==="denied"?403:bad==="missing"?404:503);assert.equal(result.headers["set-cookie"],undefined);}
+  variant="ok";for(let i=0;i<5;i++)assert.equal((await send()).status,200);
+  assert.equal(forwarded.length,12);assert.equal((await send()).status,429);assert.equal(forwarded.length,12);
+  time+=60000;assert.equal((await send()).status,200);
+ }finally{await new Promise(resolve=>server.close(resolve));}
 });
