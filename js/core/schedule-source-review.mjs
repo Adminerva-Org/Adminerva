@@ -58,3 +58,28 @@ export function reviewScheduleCandidates({schoolId,yearId,termId,offerings,exist
  for(const r of results){r.issues=[...new Set(r.issues)];if(r.issues.length)r.state="review_required";}
  return {schoolId,yearId,termId,rows:results,productionWrites:false,applyAuthorized:false};
 }
+
+// Compare two independently reviewed source extracts for the same selected class and teacher.
+// This is a literal meeting comparison, not evidence of complete timetables or approved schedules.
+export function compareScheduleSourceSides(classRows,teacherRows){
+ const index=rows=>{
+  if(!Array.isArray(rows)||rows.length<1||rows.length>18||!rows.every(meeting))
+   throw Error("Both source extracts must contain 1–18 valid meeting rows.");
+  const map=new Map();
+  for(const row of rows){
+   const key=JSON.stringify([row.day,row.startTime,row.endTime,norm(row.room)]);
+   const entry=map.get(key)||{day:row.day,startTime:row.startTime,endTime:row.endTime,room:row.room,classCount:0};
+   entry.classCount++;map.set(key,entry);
+  }
+  return map;
+ };
+ const a=index(classRows),b=index(teacherRows),rows=[];
+ for(const key of new Set([...a.keys(),...b.keys()])){
+  const left=a.get(key),right=b.get(key),classCount=left?.classCount||0,teacherCount=right?.classCount||0;
+  const {day,startTime,endTime,room}=left||right;
+  const state=classCount>1||teacherCount>1?"duplicate_source":classCount&&teacherCount?"both_sources":classCount?"class_only":"teacher_only";
+  rows.push({day,startTime,endTime,room,classCount,teacherCount,state});
+ }
+ const counts=Object.fromEntries(["both_sources","class_only","teacher_only","duplicate_source"].map(state=>[state,rows.filter(row=>row.state===state).length]));
+ return {rows,counts,applyAuthorized:false};
+}
