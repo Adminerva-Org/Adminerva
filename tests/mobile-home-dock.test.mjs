@@ -63,7 +63,13 @@ test("phone workspace sheet and School Administration reuse verified controls",(
  assert.match(css,/inset:auto 0 0!important/);
  assert.match(css,/prefers-reduced-motion:reduce/);
  assert.match(admin,/home-layout\.css\?v=20261214-phone-home6/);
- assert.match(admin,/adminerva-nav\.js\?v=20261214-phone-home6/);
+ // Release tooling rotates shared asset cache keys together. Verify the
+ // actual shared navigation revision rather than one historical literal.
+ const revision=(page,asset)=>{const match=page.match(new RegExp(asset.replaceAll(".","\\.")+"\\?v=([^\\\"'&\\s]+)"));assert.ok(match,"Missing versioned "+asset);return match[1];};
+ const navRevision=revision(admin,"adminerva-nav.js");
+ assert.match(navRevision,/^(?:20261214-phone-home6|[a-f0-9]{12})$/);
+ if(navRevision!=="20261214-phone-home6")assert.equal(navRevision,revision(admin,"adminerva-ui.css"));
+ for(const page of ["student-home.html","teacher-home.html"])assert.equal(revision(read(page),"adminerva-nav.js"),navRevision);
 });
 
 test("native launch branding and credential form keep existing security controls",()=>{
