@@ -1,3 +1,5 @@
+const MEDIA_ID=/^[a-f0-9]{64}$/;
+const validMedia=a=>a&&typeof a.assetId==="string"&&MEDIA_ID.test(a.assetId)&&typeof a.title==="string"&&a.title.length<=100&&a.status==="reviewed"&&Number.isSafeInteger(a.width)&&a.width>0&&a.width<=1920&&Number.isSafeInteger(a.height)&&a.height>0&&a.height<=1920&&a.width*a.height<=2073600;
 const KINDS = {announcement: "Announcement", reminder: "Reminder", event: "Event"};
 const DURATIONS = new Map([["hour", 3_600_000], ["day", 86_400_000], ["week", 604_800_000]]);
 const BUTTON = "min-h-[44px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-bold focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 disabled:opacity-50";
@@ -106,9 +108,17 @@ export function createClassTvNoticeManager({host, call}) {
     const save = node("button", "Save draft", BUTTON);
     save.type = "submit";
     const itemId = record?.itemId ?? crypto.randomUUID();
+    const media=state.mode==="adviser"&&Array.isArray(state.mediaCatalog)?node("select","",FIELD):null;
+    if(media){
+      media.append(new Option("No poster",""));
+      for(const asset of state.mediaCatalog)media.append(new Option(asset.title,asset.assetId));
+      if(record?.mediaAssetId&&!state.mediaCatalog.some(a=>a.assetId===record.mediaAssetId))media.append(new Option("Unavailable poster — remove or replace",record.mediaAssetId));
+      media.value=record?.mediaAssetId??"";
+    }
     form.append(node("h4", record ? "Edit draft" : "Write a classroom draft", "font-bold"),
       node("p", "Do not include names, grades, attendance, contact information or private feedback.", "text-sm text-slate-700"),
       field("Notice type", kind), field("Title", title), field("Message (optional)", body),
+      ...(media?[field("Reviewed school poster (optional)",media),node("p","Poster attachment only; TV image playback is not yet available.","text-xs text-slate-600")]:[]),
       save, action("Cancel", () => {editor.replaceChildren(); status.focus();}));
     form.addEventListener("submit", event => {
       event.preventDefault();
@@ -121,7 +131,7 @@ export function createClassTvNoticeManager({host, call}) {
         return;
       }
       void mutate("content_draft", {itemId, expectedRevision: record?.revision ?? 0,
-        kind: kind.value, title: title.value.trim(), body: text}, "Draft saved. It is not on the TV.", save);
+        kind: kind.value, title: title.value.trim(), body: text,...(media?{mediaAssetId:media.value||null}:{})}, "Draft saved. It is not on the TV.", save);
     });
     editor.replaceChildren(form);
     title.focus();
@@ -153,19 +163,39 @@ export function createClassTvNoticeManager({host, call}) {
     timing.addEventListener("change",update);start.addEventListener("input",update);end.addEventListener("input",update);
     const publish = node("button", "Publish to classroom TV", BUTTON);
     publish.type = "submit";
+    let reviewedMedia=false;
+    const poster=node("div","","space-y-2");
+    if(record.mediaAssetId){
+      poster.append(node("p","Attached poster: review the exact stored image. This release publishes the notice text only; image playback remains disabled.","text-sm font-bold"));
+      const loadPoster=action("View reviewed poster",async()=>{
+        if(busy||!form.isConnected)return;
+        const turn=generation;reviewedMedia=false;checkbox.checked=false;setBusy(true);
+        try{
+          const reply=await call(state.scope,"content_media_preview",{mediaAssetId:record.mediaAssetId});
+          if(turn!==generation||!form.isConnected)return;
+          if(reply?.schoolId!==state.scope.schoolId||!validMedia(reply.asset)||reply.asset.assetId!==record.mediaAssetId||reply.image?.mime!=="image/jpeg"||typeof reply.image.base64!=="string"||reply.image.base64.length>174764||!/^[A-Za-z0-9+/]+={0,2}$/.test(reply.image.base64))throw Error("Unavailable");
+          const img=node("img");img.alt=reply.asset.title;img.className="max-w-full max-h-80 object-contain rounded border";img.src="data:image/jpeg;base64,"+reply.image.base64;
+          await img.decode();if(turn!==generation||!form.isConnected)return;
+          if(img.naturalWidth!==reply.asset.width||img.naturalHeight!==reply.asset.height)throw Error("Invalid image");
+          poster.replaceChildren(node("p",reply.asset.title,"font-bold break-words"),img,node("p","Exact image loaded for review. Image playback is not enabled.","text-xs"));reviewedMedia=true;
+        }catch{if(turn===generation&&form.isConnected)status.textContent="Poster unavailable. Refresh or remove the attachment before publishing.";}
+        finally{if(turn===generation)setBusy(false);}
+      });poster.append(loadPoster);
+    }
     form.append(node("h4", "Review before publishing", "font-bold"),
       node("p", record.title, "break-words font-bold"), node("p", record.body, "break-words text-sm"),
-      field("Publication timing",timing), immediate,windowFields, checkboxLabel, publish,
+      poster,field("Publication timing",timing), immediate,windowFields, checkboxLabel, publish,
       action("Cancel", () => {editor.replaceChildren(); status.focus();}));
     form.addEventListener("submit", event => {
       event.preventDefault();
       if (busy || !checkbox.checked) return;
+      if(record.mediaAssetId&&!reviewedMedia){status.textContent="View and review the exact poster first.";return;}
       const scheduled=timing.value==="scheduled";
       const durationMs=publicationWindow(duration.value);
       const window=scheduled?scheduledNoticeWindow(start.value,end.value,Date.now(),zone):durationMs?{durationMs}:null;
       if(!window){status.textContent="Choose a valid future display window within 30 days.";return;}
       void mutate("content_publish", {itemId: record.itemId, expectedRevision: record.revision,
-        screenSafe: true,...window,...(scheduled&&schoolZone?{expectedSchoolTimeZone:schoolZone}:{})},scheduled?"Notice scheduled for the classroom display.":"Notice approved for the classroom display.");
+        screenSafe: true,...window,...(record.mediaAssetId?{expectedMediaAssetId:record.mediaAssetId}:{}),...(scheduled&&schoolZone?{expectedSchoolTimeZone:schoolZone}:{})},scheduled?"Notice scheduled for the classroom display.":"Notice approved for the classroom display.");
     });
     editor.replaceChildren(form);
     duration.focus();
@@ -184,6 +214,7 @@ export function createClassTvNoticeManager({host, call}) {
         const zone=state.schoolTimeZone||"UTC",format=t=>new Date(t).toLocaleString(undefined,{timeZone:zone});
         row.append(node("p","Display window ("+zone+"): "+format(record.visibleFrom)+" – "+format(record.visibleUntil),"text-xs text-slate-600"));
       }
+      if(record.mediaAssetId)row.append(node("p","Poster attached · TV image playback pending","text-xs font-semibold"));
       const buttons = node("div", "", "flex flex-wrap gap-2");
       if (allowed.edit) buttons.append(action("Edit draft", () => draftEditor(record)));
       if (allowed.publish) buttons.append(action("Review for TV", () => review(record)));
@@ -208,6 +239,7 @@ export function createClassTvNoticeManager({host, call}) {
       if (turn !== generation) return;
       if (!Array.isArray(result?.items)) throw new Error();
       state.schoolTimeZone=verifiedNoticeZone(result.schoolTimeZone);
+      state.mediaCatalog=Array.isArray(result.mediaCatalog)&&result.mediaCatalog.length<=30&&result.mediaCatalog.every(validMedia)?result.mediaCatalog:null;
       render(result.items);
       status.textContent = message;
     } catch {

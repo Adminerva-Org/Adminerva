@@ -2,6 +2,8 @@
 
 const {TenantAccessError} = require("./tenant-access.js");
 const {sameScope} = require("./school-class-tv-policy.js");
+const {reviewedMediaCatalog,reviewedMediaAsset}=require("./school-display-media.js");
+const MEDIA_ID=/^[a-f0-9]{64}$/;
 
 const ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/;
 const TYPES = new Set(["announcement", "event", "reminder"]);
@@ -15,7 +17,7 @@ function requireScreenText(value, max, required) {
   return value.trim();
 }
 
-async function changeClassTvContent({db, tx, scope, uid, input, now, permissions, scopeId, schoolTimeZone}) {
+async function changeClassTvContent({db, tx, scope, uid, input, now, permissions, scopeId, schoolTimeZone, mediaEnabled=false}) {
   const publish = input.action === "content_publish";
   const withdraw = input.action === "content_withdraw";
   const draft = input.action === "content_draft";
@@ -46,7 +48,13 @@ async function changeClassTvContent({db, tx, scope, uid, input, now, permissions
       deny("permission-denied", "Only the writer can edit their unpublished draft.");
     }
     if (!TYPES.has(input.kind)) deny("invalid-argument", "Choose an announcement, reminder or event.");
-    next = {...base, kind: input.kind, authorUid: uid, status: "draft",
+    const mediaAssetId=input.mediaAssetId===undefined?current?.mediaAssetId??null:input.mediaAssetId;
+    if(input.mediaAssetId!==undefined&&(!permissions.adviser||!mediaEnabled))deny("permission-denied","Poster attachments are not available.");
+    if(mediaAssetId!==null){
+      if(!permissions.adviser||!mediaEnabled)deny("failed-precondition","Remove or review the poster attachment first.");
+      await reviewedMediaAsset({db,tx,schoolId:scope.schoolId,assetId:mediaAssetId});
+    }
+    next = {...base,...(mediaAssetId?{mediaAssetId}:{}), kind: input.kind, authorUid: uid, status: "draft",
       title: requireScreenText(input.title, 100, true), body: requireScreenText(input.body ?? "", 300, false)};
   } else if (publish) {
     if (!current || current.status !== "draft" || !TYPES.has(current.kind)) {
@@ -66,18 +74,23 @@ async function changeClassTvContent({db, tx, scope, uid, input, now, permissions
         visibleUntil <= visibleFrom || visibleUntil > now + MS_30_DAYS) {
       deny("invalid-argument", "Confirm the item is safe for the classroom and choose a valid display window.");
     }
-    next = {...base, kind: current.kind, authorUid: current.authorUid, status: "published",
+    if(current.mediaAssetId!==undefined){
+      if(!mediaEnabled||input.expectedMediaAssetId!==current.mediaAssetId)deny("failed-precondition","Review the exact poster attachment before publication.");
+      await reviewedMediaAsset({db,tx,schoolId:scope.schoolId,assetId:current.mediaAssetId});
+    }else if(input.expectedMediaAssetId!==undefined)deny("failed-precondition","The poster attachment changed.");
+    next = {...base,...(current.mediaAssetId?{mediaAssetId:current.mediaAssetId}:{}), kind: current.kind, authorUid: current.authorUid, status: "published",
       title: requireScreenText(current.title, 100, true), body: requireScreenText(current.body ?? "", 300, false),
       audience: "class-display", visibleFrom, visibleUntil};
   } else {
     if (!current || current.status !== "published") deny("failed-precondition", "Only published TV items can be withdrawn.");
-    next = {...base, kind: current.kind, authorUid: current.authorUid, status: "withdrawn",
+    next = {...base,...(typeof current.mediaAssetId==="string"&&MEDIA_ID.test(current.mediaAssetId)?{mediaAssetId:current.mediaAssetId}:{}), kind: current.kind, authorUid: current.authorUid, status: "withdrawn",
       title: current.title, body: current.body};
   }
   tx.set(ref, next);
   tx.create(db.collection(prefix + "class_tv_audit").doc(), {
     ...scope, itemId, action: publish ? "content_published" : withdraw ? "content_withdrawn" : "content_draft_saved",
-    actorUid: uid, previousRevision: revision, revision: next.revision, createdAtMs: now
+    actorUid: uid, previousRevision: revision, revision: next.revision, createdAtMs: now,
+    ...(next.mediaAssetId?{mediaAssetId:next.mediaAssetId}:{}),...(current?.mediaAssetId&&current.mediaAssetId!==next.mediaAssetId?{previousMediaAssetId:current.mediaAssetId}:{})
   });
   return {itemId, status: next.status, revision: next.revision};
 }
@@ -87,7 +100,7 @@ function currentClassTvPublications(scopedCollection, now) {
     .where("audience", "==", "class-display").where("visibleUntil", ">", now);
 }
 
-async function listClassTvContent({db, tx, scope, uid, now, permissions, scopeId, schoolTimeZone}) {
+async function listClassTvContent({db, tx, scope, uid, now, permissions, scopeId, schoolTimeZone, mediaEnabled=false}) {
   const prefix = "schools/" + scope.schoolId + "/";
   const mode = permissions.adviser ? "adviser" : permissions.officer ? "officer" :
     permissions.schoolAdmin ? "school_admin" : null;
@@ -120,13 +133,15 @@ async function listClassTvContent({db, tx, scope, uid, now, permissions, scopeId
       itemId: row.itemId, kind: row.kind, status: row.status, title,
       body: safeListedText(row.body, 300), revision: row.revision, updatedAtMs: row.updatedAtMs,
       ...(row.status === "published" ? {visibleFrom: row.visibleFrom, visibleUntil: row.visibleUntil, live} : {}),
+      ...(mode!=="officer"&&typeof row.mediaAssetId==="string"&&MEDIA_ID.test(row.mediaAssetId)?{mediaAssetId:row.mediaAssetId}:{}),
       canEdit: row.status === "draft" && row.authorUid === uid && mode !== "school_admin",
       canPublish: row.status === "draft" && mode === "adviser",
       canWithdraw: row.status === "published" && mode === "adviser"
     });
   }
   items.sort((a, b) => b.updatedAtMs - a.updatedAtMs || a.itemId.localeCompare(b.itemId));
-  return {items,...(schoolTimeZone?{schoolTimeZone}:{})};
+  const catalog=mode==="adviser"&&mediaEnabled?await reviewedMediaCatalog({db,tx,schoolId:scope.schoolId}):null;
+  return {items,...(schoolTimeZone?{schoolTimeZone}:{}),...(catalog?{mediaCatalog:catalog}:{})};
 }
 
 function safeListedText(value, max) {
@@ -134,4 +149,9 @@ function safeListedText(value, max) {
     value.trim() : "";
 }
 
-module.exports = {changeClassTvContent, currentClassTvPublications, listClassTvContent};
+async function previewClassTvMedia({db,tx,scope,input,permissions,mediaEnabled=false}){
+ if(!permissions.adviser||!mediaEnabled)deny("permission-denied","Poster previews are not available.");
+ const result=await reviewedMediaAsset({db,tx,schoolId:scope.schoolId,assetId:input.mediaAssetId});
+ return {schoolId:scope.schoolId,...result};
+}
+module.exports = {changeClassTvContent, currentClassTvPublications, listClassTvContent, previewClassTvMedia};

@@ -1577,3 +1577,47 @@ test("trusted poster sanitizer decodes and re-encodes bounded images and rejects
  const bad={mime:"image/jpeg",base64:truncated.toString("base64")};
  assert.ok(posterImage(bad));assert.equal(await sanitizePoster(bad),null);
 });
+
+
+test("reviewed poster attachments use exact school asset and notice revision without exposing bytes to TV",async()=>{
+ const {sanitizePoster,mediaPublicationEnabled}=require("../school-display-media.js"),jpeg=require("jpeg-js");
+ const env={ADMINERVA_TV_MEDIA_ENABLED:"true",ADMINERVA_TV_MEDIA_PUBLICATION_ENABLED:"true"};
+ assert.equal(mediaPublicationEnabled({}),false);assert.equal(mediaPublicationEnabled({ADMINERVA_TV_MEDIA_ENABLED:"true"}),false);
+ const parsed=await sanitizePoster({mime:"image/jpeg",base64:jpeg.encode({width:32,height:32,data:Buffer.alloc(32*32*4,128)},85).data.toString("base64")});
+ assert.ok(parsed);
+ const {assetId,byteLength,width,height}=parsed;
+ const asset={assetId,title:"School poster",status:"reviewed",byteLength,width,height};
+ const registryPath=prefix+"configuration/display_media",blobPath=prefix+"display_media_bytes/"+assetId;
+ const current=setup({overrides:{...canonicalFeedRows(),[registryPath]:{schoolId:scope.schoolId,revision:1,assets:[asset]},[blobPath]:{schoolId:scope.schoolId,assetId,sanitizer:"jpeg-js-0.4.4-v1",image:{mime:parsed.mime,base64:parsed.base64}}}});
+ const old=Object.fromEntries(Object.keys(env).map(k=>[k,process.env[k]]));
+ try{
+   delete process.env.ADMINERVA_TV_MEDIA_ENABLED;delete process.env.ADMINERVA_TV_MEDIA_PUBLICATION_ENABLED;
+   await assert.rejects(current.access("teacher",{...contentDraft,mediaAssetId:assetId}),denied);
+   Object.assign(process.env,env);
+   const catalog=await current.access("teacher",{action:"content_list"});
+   assert.deepEqual(catalog.mediaCatalog,[asset]);assert.equal(catalog.mediaCatalog[0].image,undefined);
+   assert.equal((await current.access("officer",{action:"content_list"})).mediaCatalog,undefined);
+   await assert.rejects(current.access("officer",{action:"content_media_preview",mediaAssetId:assetId}),denied);
+   await assert.rejects(current.access("officer",{...contentDraft,mediaAssetId:assetId}),denied);
+   const preview=await current.access("teacher",{action:"content_media_preview",mediaAssetId:assetId});
+   assert.equal(preview.image.base64,parsed.base64);
+   const blob=current.rows[blobPath];current.rows[blobPath]={...blob,schoolId:"foreign"};
+   await assert.rejects(current.access("teacher",{...contentDraft,mediaAssetId:assetId}),{code:"failed-precondition"});
+   current.rows[blobPath]=blob;
+   await current.access("teacher",{...contentDraft,mediaAssetId:assetId});
+   await assert.rejects(current.access("teacher",publish),{code:"failed-precondition"});
+   await assert.rejects(current.access("teacher",{...publish,expectedMediaAssetId:"a".repeat(64)}),{code:"failed-precondition"});
+   current.rows[registryPath]={schoolId:scope.schoolId,revision:2,assets:[{...asset,status:"retired"}]};
+   await assert.rejects(current.access("teacher",{...publish,expectedMediaAssetId:assetId}),{code:"failed-precondition"});
+   current.rows[registryPath]={schoolId:scope.schoolId,revision:1,assets:[asset]};
+   await current.access("teacher",{...publish,expectedMediaAssetId:assetId});
+   const {pin}=await rotate(current),device=await current.pair(pin);
+   const feed=await current.feed(device);
+   assert.ok(feed.items.some(row=>row.title===contentDraft.title));
+   assert.ok(!JSON.stringify(feed).includes(assetId));assert.ok(!JSON.stringify(feed).includes(parsed.base64));
+   await current.access("teacher",{action:"content_withdraw",itemId:contentDraft.itemId,expectedRevision:2});
+   const record=Object.values(current.rows).find(x=>x.itemId===contentDraft.itemId&&x.status==="withdrawn");
+   assert.equal(record.mediaAssetId,assetId);
+   assert.ok(!(await current.feed(device)).items.some(row=>row.title===contentDraft.title));
+ }finally{for(const [k,v] of Object.entries(old)){if(v===undefined)delete process.env[k];else process.env[k]=v;}}
+});
