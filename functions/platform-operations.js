@@ -7,7 +7,7 @@ const {deriveInsights,readJobs}=require("./platform-operations-insights.js");
 const {runCompiler}=require("./studio-compiler-relay.js");
 const {readMonitoring,updateMonitoring}=require("./platform-operations-monitor.js");
 const {readDirectoryMetrics}=require("./platform-directory-metrics.js");
-const {readPlatformAudit,readPrivilegedAccess,readSecurityEvents,inspectAccount,readFeatureControls,readSchoolRollout,readSchoolIntegrity,readDirectoryFindings,readRecoveryReview,readRecoveryCases,readMonitoringHistory,previewMonitoringRollback,readMigrationReview}=require("./platform-governance-read.js");
+const {readPlatformAudit,readPrivilegedAccess,readSecurityEvents,inspectAccount,readFeatureControls,readSchoolRollout,readSchoolIntegrity,readDirectoryFindings,readRecoveryReview,readRecoveryCases,readMonitoringHistory,previewMonitoringRollback,readMigrationReview,readDeploymentEvidence,readScheduledJobReview,readDependencyReview}=require("./platform-governance-read.js");
 const INCIDENTS="platform_operations_incidents";
 // Ordinary access is still audited by action, actor, scope and time. A typed note is reserved for consequential changes.
 const ROUTINE_PURPOSE="Routine platform operations review";
@@ -179,6 +179,13 @@ function createPlatformOperationsService({db,auth,diagnostics,FieldValue,fetcher
        const reason=required(input.reason,"Investigation reason",12,300);
        const result=input.action==="governance_config_history"?await readMonitoringHistory(db):await previewMonitoringRollback(db,input);
        await db.collection("platform_operations_audit").add(audit({action:input.action+"_viewed",uid,resourceId:result.auditId||"monitoring_policy",reason}));return result;
+     }
+     case "governance_infrastructure_review":{
+       const reason=required(input.reason,"Investigation reason",12,300),mode=input.mode;
+       if(!["deployments","release","jobs","dependencies"].includes(mode))fail("invalid-argument","Choose a supported infrastructure review.");
+       const at=now();
+       const result=mode==="jobs"?await readScheduledJobReview(db,at):mode==="dependencies"?await readDependencyReview(db,at):await readDeploymentEvidence(fetcher,at,mode);
+       await db.collection("platform_operations_audit").add(audit({action:"governance_infrastructure_reviewed",uid,resourceId:mode,reason}));return {...result,mode};
      }
      case "governance_pause_monitoring":{
        const purpose=required(input.reason,"Emergency pause reason",12,300);
