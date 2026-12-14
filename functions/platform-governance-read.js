@@ -372,6 +372,45 @@ async function readBudgetReview(db,billingMetrics,now){
 }
 // Institution usage is limited to an existing bounded, school-owned manifest.
 // This is logical registered payload size, never object inventory or billable bytes.
+// Administrative overview reuses setup, registry and incident evidence, not a second readiness authority.
+async function readInstitutionOverview(db,schoolId,mode,comparisonSchoolId){
+ checkedSchoolId(schoolId);
+ if(!["readiness","school-health","module-config","school-comparison"].includes(mode))throw new TenantAccessError("invalid-argument","Choose a supported institution overview.");
+ if(mode==="school-comparison"){
+  checkedSchoolId(comparisonSchoolId);
+  if(schoolId===comparisonSchoolId)throw new TenantAccessError("invalid-argument","Choose two different schools.");
+ }
+ const overview=async id=>{
+  const registry=await readSchoolRollout(db,id);
+  let setup;
+  try{
+   const report=await readSchoolIntegrity(db,id);
+   if(report.schoolId!==id)throw new TenantAccessError("failed-precondition","Institution setup scope requires review.");
+   setup={state:"recorded",progress:report.progress,steps:report.steps};
+  }catch(e){
+   if(e?.code!=="resource-exhausted")throw e;
+   setup={state:"bounded_review_exceeded",progress:null,steps:[]};
+  }
+  return {schoolId:id,registry,setup};
+ };
+ const base={schoolId,mode,coverage:"institution_registry_and_bounded_setup",activationChanged:false,operationalHealthVerified:false};
+ if(mode==="module-config"){
+  const registry=await readSchoolRollout(db,schoolId);
+  const doc=await db.doc("schools/"+schoolId+"/private_config/file_policy").get(),p=doc.exists?doc.data():null;
+  const rows=storagePolicyRows(schoolId,registry,p),valid=rows.find(r=>r.id==="file_policy_schema").state==="reviewed";
+  return {...base,coverage:"institution_recorded_configuration",registry,attachmentPolicy:{state:rows.find(r=>r.id==="file_policy_schema").state,registryAgreement:rows.find(r=>r.id==="storage_registry").state,enabled:valid?p.enabled:null,supportAttachmentsEnabled:valid?p.supportAttachmentsEnabled:null},otherModulesState:"not_evaluated"};
+ }
+ if(mode==="school-comparison"){
+  const schools=await Promise.all([overview(schoolId),overview(comparisonSchoolId)]);
+  return {...base,comparisonSchoolId,schools,rankingAvailable:false};
+ }
+ const institution=await overview(schoolId);
+ if(mode==="readiness")return {...base,institution};
+ const cases=await readRecoveryCases(db,schoolId);
+ const counts={open:0,investigating:0,acknowledged:0,resolved:0,unknown:0};
+ for(const row of cases.cases)counts[Object.hasOwn(counts,row.status)?row.status:"unknown"]++;
+ return {...base,institution,incidentSample:{counts,scanned:cases.scanned,truncated:cases.truncated,scope:"recent_global_sample_filtered_to_school"}};
+}
 async function readInstitutionResources(db,schoolId,mode){
  checkedSchoolId(schoolId);
  const {manageSchoolDisplayMedia,MAX_ASSETS,MAX_BYTES:MEDIA_BYTES}=require("./school-display-media.js");
@@ -412,4 +451,4 @@ async function readUsageLimitReview(db,now){
  const valid=data?.status==="returned"&&at!==null&&at<=now&&quota&&typeof quota.day==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(quota.day)&&fields.every(k=>Number.isSafeInteger(quota[k])&&quota[k]>=0)&&quota.accountsSampled<=50&&quota.accountsWithCounters<=quota.accountsSampled&&quota.accountsSampled<=quota.observedAccounts&&quota.totalCapReached<=quota.accountsWithCounters&&quota.normalCapReached<=quota.accountsWithCounters;
  return {coverage:"known_application_limits_and_recorded_quota_sample",diagnosticDailyLimit:PER_ACCOUNT_DAILY_LIMIT,attachmentSizeOptionsBytes:[...MAX_BYTES].sort((a,b)=>a-b),attachmentRetentionOptionsDays:[...RETENTION_DAYS].sort((a,b)=>a-b),quotaSample:valid?{day:quota.day,observedAt:at,...Object.fromEntries(fields.map(k=>[k,quota[k]])),olderThanHour:now-at>3600000,currentUtcDay:quota.day===new Date(now).toISOString().slice(0,10)}:null,providerQuotasVerified:false,schoolEntitlementsVerified:false};
 }
-module.exports={readPlatformAudit,readPrivilegedAccess,readSecurityEvents,inspectAccount,readFeatureControls,readSchoolRollout,readSchoolIntegrity,projectDirectoryReview,readDirectoryFindings,readRecoveryReview,storagePolicyRows,continuityReceiptRows,readRecoveryCases,readMonitoringHistory,previewMonitoringRollback,readMigrationReview,readDeploymentEvidence,readScheduledJobReview,readDependencyReview,readResourceReview,readResourceTrends,readBudgetReview,readUsageLimitReview,readInstitutionResources};
+module.exports={readPlatformAudit,readPrivilegedAccess,readSecurityEvents,inspectAccount,readFeatureControls,readSchoolRollout,readSchoolIntegrity,projectDirectoryReview,readDirectoryFindings,readRecoveryReview,storagePolicyRows,continuityReceiptRows,readRecoveryCases,readMonitoringHistory,previewMonitoringRollback,readMigrationReview,readDeploymentEvidence,readScheduledJobReview,readDependencyReview,readResourceReview,readResourceTrends,readBudgetReview,readUsageLimitReview,readInstitutionResources,readInstitutionOverview};

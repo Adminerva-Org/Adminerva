@@ -492,9 +492,10 @@ test("platform catalog retains five workspaces, planned tools and admitted gover
  assert.equal(system.length,5);
  const items=system.flatMap(w=>w.groups.flatMap(g=>g.items));
  assert.equal(new Set(items.map(i=>i[0])).size,items.length);
- assert.equal(items.filter(i=>i[3].future).length,81);
+ assert.equal(items.filter(i=>i[3].future).length,77);
  for(const [view,label] of [["resources","Resource Allocation"],["budget","Budget Monitoring"],["capacity","Capacity Planning"],["limits","Usage Limits"],["trends","Resource Trends & Demand"]])assert.equal(nav("platform-governance.html","?view="+view,"",ctx).currentPage,label);
  assert.equal(items.length,127);
+ for(const [view,label] of [["readiness","Institution Readiness Scorecard"],["school-health","School Health Overview"],["module-config","Module Configuration"],["school-comparison","Institution Comparison"]])assert.equal(nav("platform-governance.html","?view="+view,"",ctx).currentPage,label);
  for(const [view,label] of [["institution-usage","Institutional Usage Reports"],["institution-quotas","Institutional Quotas"],["usage-warnings","Usage Warnings"]])assert.equal(nav("platform-governance.html","?view="+view,"",ctx).currentPage,label);
  for(const [view,label] of [["deployments","Deployment History"],["release","Release Evidence"],["jobs","Scheduled Jobs"],["dependencies","Service Dependencies"]])assert.equal(nav("platform-governance.html","?view="+view,"",ctx).currentPage,label);
  for(const [view,label] of [["cases","Recovery Center"],["history","Configuration History"],["rollback","Configuration Rollback Preview"],["migration","Database Migration Review"]])assert.equal(nav("platform-governance.html","?view="+view,"",ctx).currentPage,label);

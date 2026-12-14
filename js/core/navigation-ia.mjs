@@ -360,15 +360,15 @@ export function buildNavigationIA(ctx){
         live("system-schools","School Registry","owner-schools.html","Provision, activate, suspend, recover and assist verified school tenants."),
         live("system-users","Platform Users","system-users.html","Complete global login directory with audited account and Platform Administrator lifecycle controls."),
         planned("school-provisioning","School Provisioning Wizard","Planned platform-only capability; no operational action is available yet."),
-        planned("school-readiness","Institution Readiness Scorecard","Planned platform-only capability; no operational action is available yet."),
-        planned("school-health","School Health Overview","Planned platform-only capability; no operational action is available yet."),
-        planned("school-module-config","Module Configuration","Planned platform-only capability; no operational action is available yet."),
+        needs("school-readiness","Institution Readiness Scorecard","platform-governance.html?view=readiness","Review existing bounded required setup checks, not release certification."),
+        needs("school-health","School Health Overview","platform-governance.html?view=school-health","Review setup evidence and a bounded incident sample, not live school health."),
+        needs("school-module-config","Module Configuration","platform-governance.html?view=module-config","Review recorded registry flags and support attachment policy without activation."),
         needs("school-quotas","Institutional Quotas","platform-governance.html?view=institution-quotas","Review selected school’s existing attachment policy and display media limits; no provider enforcement."),
         planned("school-templates","School Configuration Templates","Planned platform-only capability; no operational action is available yet."),
         planned("school-migration","School Migration","Planned platform-only capability; no operational action is available yet."),
         planned("school-offboarding","School Offboarding","Planned platform-only capability; no operational action is available yet."),
         planned("school-assist","School Assistance","Planned platform-only capability; no operational action is available yet."),
-        planned("school-comparison","Institution Comparison","Planned platform-only capability; no operational action is available yet.")
+        needs("school-comparison","Institution Comparison","platform-governance.html?view=school-comparison","Compare two exact school setup checklists without ranking.")
       ]),
       group("Feature Management & Configuration",[
         needs("feature-flags","Feature Controls","platform-governance.html?view=controls","Review existing operational monitoring configuration; broader flags remain planned."),

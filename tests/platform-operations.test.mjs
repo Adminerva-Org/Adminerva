@@ -577,3 +577,32 @@ test("institution resource reviews aggregate only the exact school media registr
  docs.set(manifest,{schoolId:"school-b",revision:5,assets:[asset(0)]});docs.set(policy,{...docs.get(policy),schoolId:"school-b"});
  result=await run();assert.equal(result.media.state,"invalid");assert.equal(result.media.registeredBytes,null);assert.equal(result.filePolicy.maxBytes,null);assert.equal(result.warnings.length,2);
 });
+
+test("institution overview reuses bounded setup and registry evidence without exposing private fields",async()=>{
+ const {api,docs}=fixture();
+ const a="school-a",b="school-b";
+ docs.set("platform_schools/"+a,{state:"active",storageEnabled:true,aiEnabled:true,productionAuthorized:true,displayName:"Private institution name",readiness:{institutionalDataAuthority:true,provenanceVerified:true,calendarConfigured:true,privacyPolicyApproved:true}});
+ docs.set("platform_schools/"+b,{state:"pilot",storageEnabled:false,aiEnabled:false});
+ docs.set("schools/"+a+"/memberships/admin-a",{schoolId:a,status:"active",roles:["school_admin"],email:"private@example.test"});
+ docs.set("schools/"+a+"/memberships/foreign",{schoolId:b,status:"active",roles:["teacher"]});
+ docs.set("schools/"+b+"/memberships/admin-b",{schoolId:b,status:"active",roles:["school_admin"]});
+ docs.set("schools/"+a+"/private_config/ai",{enabled:true,apiKey:"never expose key"});
+ docs.set("schools/"+a+"/private_config/file_policy",{schoolId:a,schema:"adminerva-school-file-policy-v1",revision:1,enabled:true,supportAttachmentsEnabled:true,maxBytes:1048576,retentionDays:30});
+ docs.set("platform_operations_incidents/case-a",{schoolId:a,status:"open",severity:"high",updatedAt:100,description:"private incident note"});
+ docs.set("platform_operations_incidents/case-b",{schoolId:b,status:"resolved",severity:"high",updatedAt:100});
+ const run=(mode,extra={},uid="owner")=>api(request("governance_institution_overview",{mode,schoolId:a,...extra},uid));
+ await assert.rejects(run("readiness",{},"teacher"),/System Administrator/);
+ await assert.rejects(run("activate"),/supported institution overview/);
+ await assert.rejects(run("school-comparison",{comparisonSchoolId:a}),{code:"invalid-argument"});
+ await assert.rejects(run("school-comparison",{comparisonSchoolId:"missing"}),{code:"not-found"});
+ const before=[...docs.entries()].filter(([k])=>!k.startsWith("platform_operations_audit/"));
+ const ready=await run("readiness");assert.equal(ready.institution.setup.progress.completedRequired,2);assert.equal(ready.institution.setup.progress.totalRequired,9);assert.equal(ready.operationalHealthVerified,false);
+ const health=await run("school-health");assert.equal(health.incidentSample.counts.open,1);assert.equal(health.incidentSample.counts.resolved,0);
+ const comparison=await run("school-comparison",{comparisonSchoolId:b});assert.deepEqual(comparison.schools.map(s=>s.schoolId),[a,b]);assert.equal(comparison.schools[1].setup.progress.completedRequired,1);assert.equal(comparison.rankingAvailable,false);
+ const modules=await run("module-config");assert.equal(modules.registry.aiEnabled,true);assert.equal(modules.attachmentPolicy.registryAgreement,"reviewed");assert.equal(modules.otherModulesState,"not_evaluated");assert.equal(modules.activationChanged,false);
+ assert.doesNotMatch(JSON.stringify([ready,health,comparison,modules]),/private@example|never expose key|Private institution name|private incident note|case-a|admin-a|admin-b/);
+ assert.ok([...docs.values()].some(r=>r.action==="governance_institution_overview_reviewed"&&r.schoolId===b&&r.resourceId==="school-comparison"));
+ assert.deepEqual([...docs.entries()].filter(([k])=>!k.startsWith("platform_operations_audit/")),before);
+ for(let i=0;i<1001;i++)docs.set("schools/"+a+"/people/"+i,{schoolId:a,status:"active"});
+ const limited=await run("readiness");assert.equal(limited.institution.setup.state,"bounded_review_exceeded");assert.equal(limited.institution.setup.progress,null);
+});
