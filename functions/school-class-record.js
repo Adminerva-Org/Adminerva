@@ -736,6 +736,7 @@ function assertGradeUnlocked(head){
 function officialRecordingMatches(head,schoolId,offeringId){
   const o=head?.officialRecording;
   return Boolean(o&&head.schoolId===schoolId&&head.offeringId===offeringId&&o.schoolId===schoolId&&o.offeringId===offeringId&&
+    head.gradeComputation!=="exact_table_v1"&&(!Object.hasOwn(head,"computationEvidence")||storedComputationEvidenceMatches(head))&&o.computationEvidenceDigest===head.computationEvidence?.digest&&
     o.finalizationRevision===head.revision&&o.sourceDigest===head.sourceDigest&&Number.isSafeInteger(o.policyRevision)&&o.policyRevision>0&&
     o.submissionId===hash(offeringId,head.revision)&&approvalId(o.recordedByPersonId));
 }
