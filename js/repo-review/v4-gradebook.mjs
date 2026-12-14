@@ -1,3 +1,4 @@
+import {summarizeAssessmentReflection,renderAssessmentReflection} from "../core/assessment-reflection-preview.mjs?v=20261214-1";
 import {renderAssessmentContent} from "../assessment/question-content.mjs?v=20261212-question-content";
 import {queueMatches,nextUngradedRow,gradeFormFingerprint,initialAssessmentTask,assessmentClassLabel} from "./services/review-queue.mjs?v=20261130-cross-section";
 import {observedAcademicCallable} from "../core/academic-callable-diagnostics.mjs?v=20261128-academic-trace";
@@ -644,6 +645,14 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
       let manualOptions=new Map(),manualLoadError="";
       if(historicalGithub){try{manualOptions=await historicalManualOptions(currentTask,rows);}catch(error){manualLoadError=error?.message||"Manual score availability could not be loaded.";}}
       if(token!==generation)return;
+      if(view==="results"&&!task.legacyCompatibility&&!picker.scope.current?.platformOverride&&picker.scope.current?.uid===auth.currentUser?.uid&&auth.currentUser){
+        try{
+          const summary=summarizeAssessmentReflection({taskId:task.taskId,source:task.submissionSource,submissionReceipt:result,gradeReceipt:resultData});
+          inbox.append(renderAssessmentReflection(document,summary));
+        }catch{
+          inbox.append(make("p","rounded border border-amber-200 p-2 text-xs","Reflective report preview unavailable: reconcile the assessment result and submission records first."));
+        }
+      }
       const gradeMap=new Map(historical?
         rows.filter(item=>item.gradeStatus).map(item=>[item.studentUid,{
           studentUid:item.studentUid,status:item.gradeStatus,awarded:item.awarded,
@@ -1745,7 +1754,11 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
     }finally{setBusy(false);}
   })());
 
+  const clearReflection=()=>inbox.querySelectorAll("[data-assessment-reflection]").forEach(node=>node.remove());
+  window.addEventListener("pagehide",clearReflection);
   await auth.authStateReady();
+  const reflectionOwner=auth.currentUser?.uid;
+  auth.onAuthStateChanged(user=>{if(user?.uid!==reflectionOwner){generation++;clearReflection();}});
   if(auth.currentUser){
     picker=createTenantSchoolPicker({
       host:document.getElementById("gbV4SchoolSwitcher"),status:null,
