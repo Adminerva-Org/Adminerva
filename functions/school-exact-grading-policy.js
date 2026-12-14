@@ -77,4 +77,19 @@ async function exactSchemeOperation({db,ctx,prefix,input,cleanSettings,environme
   return {...scope,revision,policyRevision,state:action,assignable:false};
  });
 }
-module.exports={actions,normalizeCandidate,digest,validHead,validDraft,validApproval,exactSchemeOperation};
+// Re-read immutable approval and current base scheme in the caller's transaction.
+// This is a read-only handoff; neither the candidate nor the active assignment is changed.
+async function readApprovedExactCandidate({db,tx,prefix,schoolId,schemeId,scheme,expectedCandidateRevision,expectedCandidateDigest,cleanSettings}){
+ if(prefix!=="schools/"+schoolId+"/"||!id(schemeId)||scheme?.schoolId!==schoolId||scheme.status!=="active"||!positive(scheme.revision)||!positive(expectedCandidateRevision)||typeof expectedCandidateDigest!=="string"||!expectedCandidateDigest)deny("invalid-argument","Review an exact approved school scheme candidate.");
+ const scope={schoolId,schemeId},ref=db.doc(prefix+"grading_schemes/"+schemeId).collection("exact_table_candidate").doc("current");
+ const head=(await tx.get(ref)).data();
+ if(!validHead(head,scope)||head.approvedRevision!==expectedCandidateRevision)deny("failed-precondition","The approved candidate changed or is unavailable.");
+ const [draftDoc,approvalDoc]=await Promise.all([tx.get(ref.collection("revisions").doc(String(expectedCandidateRevision))),tx.get(ref.collection("approvals").doc(String(expectedCandidateRevision)))]);
+ const row=draftDoc.data(),receipt=approvalDoc.data();
+ if(!validDraft(row,scope,expectedCandidateRevision)||!validApproval(receipt,row,scope)||receipt.approvalRevision>head.revision)deny("data-loss","Approved candidate evidence requires reconciliation.");
+ if(row.baseSchemeRevision!==scheme.revision||row.digest!==expectedCandidateDigest)deny("failed-precondition","The candidate or its base scheme changed. Review the current approved version.");
+ const policy=normalizeCandidate(row.policy,scheme,cleanSettings);
+ if(digest({...scope,baseSchemeRevision:scheme.revision},row.revision,policy)!==row.digest)deny("data-loss","Base grading policy evidence changed.");
+ return {revision:row.revision,approvalRevision:receipt.approvalRevision,digest:row.digest,baseSchemeRevision:scheme.revision,policy};
+}
+module.exports={actions,normalizeCandidate,digest,validHead,validDraft,validApproval,exactSchemeOperation,readApprovedExactCandidate};
