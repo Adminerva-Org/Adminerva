@@ -34,7 +34,7 @@ function exactComputationReceipt({scope,settings,candidate,assignmentRevision,ha
   const receipt={version:2,kind:finalizationRevision===null?"exact_preview":"exact_finalization_contract",...exactScope,
     schemeId:settings.appliedSchemeId,schemeRevision:settings.appliedSchemeRevision,assignmentRevision,handoffRevision,
     candidateRevision:candidate.revision,approvalRevision:candidate.approvalRevision,candidateDigest:candidate.digest,
-    policy:canonical(policy),settingsDigest:hash(settingsCoreKey(settings)),sheetRevision,sourceDigest,finalizationRevision};
+    policy:canonical(policy),settingsDigest:hash(settingsCoreKey({...settings,academicTable:normalizeAcademicTable(settings.academicTable)})),sheetRevision,sourceDigest,finalizationRevision};
   return {...receipt,digest:hash(receipt)};
 }
 function exactComputationReceiptMatches(receipt){
