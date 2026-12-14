@@ -78,3 +78,16 @@ body[data-workspace-experience-role="admin"] .av-workspace-landmark-row{gap:.65r
   html[data-adminerva-experience="full"] body[data-workspace-experience-role="admin"] [data-workspace-landmark]{padding-inline-end:0!important}
   html[data-adminerva-experience="full"] body[data-workspace-experience-role="admin"] [data-workspace-landmark]::after{display:none!important}
 }
+
+/* Teacher classroom phone layout, scoped by its existing offering selector. */
+@media(max-width:767px){
+ body[data-workspace-experience-role="teacher"]:has(#teacherClassroomOffering)>main{padding:.75rem;min-width:0}
+ body[data-workspace-experience-role="teacher"]:has(#teacherClassroomOffering)>main>*+*{margin-block-start:.75rem}
+ body[data-workspace-experience-role="teacher"]:has(#teacherClassroomOffering) :is(#teacherClassroomOffering,#teacherClassroomSearch,#teacherClassroomFilter,#teacherClassroomForm input:not([type="checkbox"]),#teacherClassroomForm select,#teacherClassroomForm textarea,#teacherClassroomParticipation){min-width:0;max-width:100%;font-size:16px}
+ body[data-workspace-experience-role="teacher"]:has(#teacherClassroomOffering) :is(#teacherClassroomRefresh,#teacherClassroomPublish,#teacherClassroomCancelEdit,#teacherClassroomOlder,#teacherClassroomParticipationSave){min-height:44px}
+ #teacherClassroomClassworkSummary{grid-template-columns:repeat(2,minmax(0,1fr))}
+ #teacherClassroomClassworkSummary>*{min-width:0;overflow-wrap:anywhere}
+ #teacherClassroomForm{padding:.85rem}
+ #teacherClassroomPosts article :is(button,summary){min-height:44px;max-width:100%;white-space:normal}
+ :is(#teacherClassroomStatus,#teacherClassroomDraftStatus,#teacherClassroomParticipationStatus){overflow-wrap:anywhere}
+}

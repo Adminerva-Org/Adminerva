@@ -465,6 +465,56 @@ const initializeNavigation = () => {
     }else mobile.hidden=true;
   }
 
+  // Shared phone Home dock: forward to the existing role-aware controls.
+  // No parallel workspace catalog, notification listener or authorization path.
+  const phoneHome=document.querySelector('main[data-home-stable]:is([data-home-experience="student"],[data-home-experience="teacher"],[data-home-experience="admin"])');
+  if(phoneHome&&root.dataset.verifiedRole&&root.dataset.verifiedAccountUid){
+    const dock=document.createElement("nav");dock.className="av-phone-dock";dock.setAttribute("aria-label","Mobile Home shortcuts");
+    const icon=paths=>'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">'+paths+'</svg>';
+    const item=(label,shape,action,center=false)=>{
+      const button=document.createElement("button");button.type="button";button.className=center?"av-phone-dock-center":"";
+      button.innerHTML=icon(shape)+'<span>'+label+'</span>';
+      button.addEventListener("click",event=>{event.stopPropagation();action();});dock.append(button);return button;
+    };
+    const reveal=selector=>{
+      const trigger=root.querySelector(selector);if(!trigger)return;
+      root.scrollIntoView({block:"start",behavior:"instant"});
+      trigger.click();trigger.focus({preventScroll:true});
+    };
+    const home=item("Home",'<path d="m3 10 9-7 9 7v10h-6v-6H9v6H3z"/>',()=>{root.scrollIntoView({block:"start",behavior:"instant"});});
+    if(activeWorkspaceId==="home")home.setAttribute("aria-current","page");
+    item("Tools",'<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',()=>{
+      const target=phoneHome.querySelector("#areasHeading,#teacherWorkflowHeading,#adminWorkflowHeading");
+      if(target){target.setAttribute("tabindex","-1");target.focus({preventScroll:true});target.scrollIntoView({block:"start",behavior:"instant"});}
+    });
+    const workspaceButton=item("Workspaces",'<path d="M4 8h16M16 4l4 4-4 4M20 16H4m4-4-4 4 4 4"/>',()=>reveal(".av-module-switcher>summary"),true);
+    const switcher=root.querySelector(".av-module-switcher"),panel=switcher?.querySelector(".av-workspace-menu");
+    if(panel){
+      const summary=switcher.querySelector("summary");
+      const close=document.createElement("button");
+      close.type="button";close.className="av-phone-workspace-close";close.textContent="Close";
+      close.setAttribute("aria-label","Close workspace selector");
+      panel.prepend(close);
+      panel.id="av-phone-workspace-panel";
+      workspaceButton.setAttribute("aria-controls",panel.id);
+      const sync=()=>workspaceButton.setAttribute("aria-expanded",String(switcher.open));
+      switcher.addEventListener("toggle",sync);sync();
+      workspaceButton.addEventListener("click",()=>{
+        if(switcher.open&&close.getClientRects().length)close.focus({preventScroll:true});
+      });
+      close.addEventListener("click",event=>{
+        event.stopPropagation();
+        // The canonical summary stays visible when the dock is hidden.
+        // Move focus out of the closing subtree before hiding it.
+        summary?.focus({preventScroll:true});
+        switcher.open=false;
+      });
+    }
+    item("Alerts",'<path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/>',()=>reveal("#av-alert-toggle"));
+    item("Account",'<circle cx="12" cy="8" r="4"/><path d="M4 21v-2a8 8 0 0 1 16 0v2"/>',()=>reveal(".av-account-menu>summary"));
+    root.append(dock);
+  }
+
   const workspaceFilter=root.querySelector("#av-workspace-filter");
   if(workspaceFilter){
     const status=root.querySelector(".av-workspace-filter-status");
