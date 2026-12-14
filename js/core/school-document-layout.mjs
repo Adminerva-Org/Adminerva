@@ -1,7 +1,7 @@
 /** Validates a school-owned layout projection. This is not authorization or issuance. */
 const sizes=Object.freeze({a4:[210,297],letter:[215.9,279.4],legal:[215.9,355.6]});
 const validId=value=>typeof value==='string'&&/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(value);
-const mm=(value,min,max)=>typeof value==='number'&&Number.isFinite(value)&&value>=min&&value<=max&&Math.round(value*10)===value*10;
+const mm=(value,min,max)=>typeof value==='number'&&Number.isFinite(value)&&value>=min&&value<=max&&Math.abs(Math.round(value*10)-value*10)<1e-8;
 export function normalizeSchoolDocumentLayout(input,{schoolId,templateId,revision}={}){
  if(!input||!validId(schoolId)||!validId(templateId)||!Number.isSafeInteger(revision)||revision<1||input.schoolId!==schoolId||input.templateId!==templateId||input.revision!==revision)throw Error('Document layout scope or revision mismatch.');
  const {paperSize,orientation,margins}=input;

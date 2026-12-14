@@ -2,6 +2,7 @@ import {app,auth} from "../core/firebase-core.js?v=1.3.0";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs?v=20261120";
 import {createExamPolicyDraftEditor} from "./exam-policy-draft-editor.mjs?v=20261204-observation-proposal1";
+import {mountDocumentTemplateEditor} from "./document-template-editor.mjs?v=20261214-1";
 
 const el=id=>document.getElementById(id);
 const api=httpsCallable(getFunctions(app,"asia-southeast1"),"schoolProfile");
@@ -243,19 +244,24 @@ lifecycleForm.addEventListener("submit",event=>{
   })();
 });
 
+const templateEditor=mountDocumentTemplateEditor({anchor:el("sp-branding"),getScope:()=>picker?.scope,getUid:()=>auth.currentUser?.uid,
+  canOpen:()=>!platformModePayload().platformMode,read:scoped,getSchoolName:()=>model.profile?.officialName,getBranding:()=>branding});
+auth.onAuthStateChanged(()=>templateEditor.refresh());
 picker=createTenantSchoolPicker({
   host:el("sp-school-picker"),status,
   onBeforeChange:async()=>{
-    if(busy||examEditor.busy)throw new Error("Finish the current school settings operation before switching schools.");
+    if(busy||examEditor.busy||templateEditor.busy)throw new Error("Finish the current school settings operation before switching schools.");
     if(!examEditor.canDiscard())throw new Error("Keep the current school open to finish the unsaved examination policy.");
     if(!discardProfile())throw new Error("Keep the current school open to finish the unsaved profile.");
     if(campusDialog.open&&!discardCampus())throw new Error("Keep the current school open to finish the unsaved campus.");
-    examEditor.reset();
+    if(!templateEditor.canDiscard())throw new Error("Keep the current school open to finish the document template.");
+    templateEditor.reset();examEditor.reset();
     ++loadRun;profileDirty=false;campusDirty=false;editingCampus=null;lifecycleChange=null;
     if(campusDialog.open)campusDialog.close();if(lifecycleDialog.open)lifecycleDialog.close();
     model={profile:null,campuses:[]};renderBranding(null,"");el("sp-branding").hidden=true;profileForm.reset();el("sp-campus-list").replaceChildren();workspace.hidden=true;
   },
   onReady:scope=>{
+    templateEditor.refresh();
     if(!scope.current?.roles.includes("school_admin")){
       examEditor.reset();renderBranding(null,"");el("sp-branding").hidden=true;workspace.hidden=true;say("School Administrator access is required to manage the school profile.");return;
     }
