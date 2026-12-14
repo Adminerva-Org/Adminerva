@@ -1,7 +1,7 @@
 "use strict";
 const {TenantAccessError}=require("./tenant-access.js");
 const {FieldValue}=require("firebase-admin/firestore");
-const {readApprovedExactCandidate}=require("./school-exact-grading-policy.js");
+const {readApprovedExactCandidate,digest:exactCandidateDigest}=require("./school-exact-grading-policy.js");
 const deny=(code,message)=>{throw new TenantAccessError(code,message);};
 const id=v=>typeof v==="string"&&/^[A-Za-z0-9_-]{1,128}$/.test(v)&&!/^__.*__$/.test(v);
 const positive=v=>Number.isSafeInteger(v)&&v>0;
@@ -110,7 +110,7 @@ async function subjectPolicyOperation({db,ctx,prefix,input,cleanSettings,resolve
       if(handoff&&(!positive(handoff.revision)||handoff.state!=="staged_inactive"||Object.keys(scope).some(k=>handoff[k]!==scope[k])))deny("data-loss","Exact policy handoff requires reconciliation.");
       if(handoff){
         const frozen=(await tx.get(db.doc(handoffRef.path+"/revisions/"+handoff.revision))).data();
-        if(!frozen||frozen.revision!==handoff.revision||frozen.state!==handoff.state||Object.keys(scope).some(k=>frozen[k]!==scope[k])||frozen.impactDigest!==handoff.impactDigest||frozen.candidateDigest!==handoff.candidateDigest||frozen.schemeId!==handoff.schemeId||frozen.candidateRevision!==handoff.candidateRevision||frozen.baseSchemeRevision!==handoff.baseSchemeRevision||frozen.approvalRevision!==handoff.approvalRevision)deny("data-loss","Exact policy handoff receipt requires reconciliation.");
+        if(!frozen||frozen.revision!==handoff.revision||frozen.state!==handoff.state||Object.keys(scope).some(k=>frozen[k]!==scope[k])||frozen.impactDigest!==handoff.impactDigest||frozen.candidateDigest!==handoff.candidateDigest||frozen.schemeId!==handoff.schemeId||frozen.candidateRevision!==handoff.candidateRevision||frozen.baseSchemeRevision!==handoff.baseSchemeRevision||frozen.approvalRevision!==handoff.approvalRevision||!frozen.policy||exactCandidateDigest({schoolId:ctx.schoolId,schemeId:frozen.schemeId,baseSchemeRevision:frozen.baseSchemeRevision},frozen.candidateRevision,frozen.policy)!==frozen.candidateDigest)deny("data-loss","Exact policy handoff receipt requires reconciliation.");
       }
       const stageable=!impact.finalizedCount&&!affected.some(x=>x.status==="archived")&&affected.length>0;
       const candidateImpactDigest=require("node:crypto").createHash("sha256").update(JSON.stringify([impactDigest,candidate.revision,candidate.approvalRevision,candidate.digest,prior.exists?[prior.data().revision,prior.data().schemeId,prior.data().schemeRevision,settingsCoreKey(prior.data().settings)]:null,affected.map(x=>[x.offeringId,x.status]),blockers,handoff?.revision||0])).digest("hex");
