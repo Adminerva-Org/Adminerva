@@ -31,10 +31,10 @@ function normalizeDraft(id,input){
  const margins={};
  for(const side of ["top","right","bottom","left"]){if(!mm(input.margins[side],5,40))throw Error("Invalid margin.");margins[side]=input.margins[side];}
  if(w-margins.left-margins.right<50||h-margins.top-margins.bottom<50)throw Error("Insufficient printable area.");
- if(typeof input.useSchoolLogo!=="boolean")throw Error("Choose logo preference.");
+ if(typeof input.useSchoolLogo!=="boolean"||(input.useSchoolLetterhead!==undefined&&typeof input.useSchoolLetterhead!=="boolean")||(input.useSchoolLogo&&input.useSchoolLetterhead))throw Error("Choose one header preference.");
  return {title:text(input.title,120),department:text(input.department??"",120,true),paperSize,orientation:input.orientation,margins,
   ...(paperSize==="custom"?{widthMm:dimensions[0],heightMm:dimensions[1]}:{}),
-  labels:labels(input.labels??{},form.fields),signatureLabels:labels(input.signatureLabels??{},form.signatures),useSchoolLogo:input.useSchoolLogo};
+  labels:labels(input.labels??{},form.fields),signatureLabels:labels(input.signatureLabels??{},form.signatures),useSchoolLogo:input.useSchoolLogo,useSchoolLetterhead:input.useSchoolLetterhead===true};
 }
 function projectDraft(row,schoolId,id){
  templateId(id);
