@@ -7,6 +7,7 @@ import assessments from "../functions/school-assessments.js";
 import submissions from "../functions/school-assessment-submissions.js";
 import gradebook from "../functions/school-gradebook.js";
 import academics from "../functions/school-academics.js";
+import publishedScores from "../functions/published-assessment-score.js";
 import {readFileSync} from "node:fs";
 import {initializeTestEnvironment,assertFails} from "@firebase/rules-unit-testing";
 import {doc,getDoc,setDoc,deleteDoc} from "firebase/firestore";
@@ -468,7 +469,7 @@ test("objective lifecycle freezes keys, rejects out-of-scope or stale answers, c
   assert.equal(matchingLedger.size,1);
   const matchingRecord=matchingLedger.docs[0].data();
   assert.equal(matchingRecord.personId,personId);assert.equal(matchingRecord.offeringId,offeringId);
-  const {projectPublishedSchoolGrades,linkedAssessmentScore}=require("../functions/published-assessment-score.js");
+  const {projectPublishedSchoolGrades,linkedAssessmentScore}=publishedScores;
   const matchingScope={schoolId,offeringId,taskIds:new Set([matchingTask]),personIds:new Set([personId])};
   const matchingProjection=projectPublishedSchoolGrades([matchingRecord],matchingScope);
   assert.equal(matchingProjection.length,1);assert.equal(linkedAssessmentScore(matchingProjection[0],3),3);
