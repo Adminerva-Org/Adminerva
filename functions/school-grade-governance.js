@@ -113,7 +113,11 @@ async function subjectPolicyOperation({db,ctx,prefix,input,cleanSettings,resolve
         if(!frozen||frozen.revision!==handoff.revision||frozen.state!==handoff.state||Object.keys(scope).some(k=>frozen[k]!==scope[k])||frozen.impactDigest!==handoff.impactDigest||frozen.candidateDigest!==handoff.candidateDigest||frozen.schemeId!==handoff.schemeId||frozen.candidateRevision!==handoff.candidateRevision||frozen.baseSchemeRevision!==handoff.baseSchemeRevision||frozen.approvalRevision!==handoff.approvalRevision||!frozen.policy||exactCandidateDigest({schoolId:ctx.schoolId,schemeId:frozen.schemeId,baseSchemeRevision:frozen.baseSchemeRevision},frozen.candidateRevision,frozen.policy)!==frozen.candidateDigest)deny("data-loss","Exact policy handoff receipt requires reconciliation.");
       }
       const stageable=!impact.finalizedCount&&!affected.some(x=>x.status==="archived")&&affected.length>0;
-      const candidateImpactDigest=require("node:crypto").createHash("sha256").update(JSON.stringify([impactDigest,candidate.revision,candidate.approvalRevision,candidate.digest,prior.exists?[prior.data().revision,prior.data().schemeId,prior.data().schemeRevision,settingsCoreKey(prior.data().settings)]:null,affected.map(x=>[x.offeringId,x.status]),blockers,handoff?.revision||0])).digest("hex");
+      const reviewBasis=[impactDigest,candidate.revision,candidate.approvalRevision,candidate.digest,prior.exists?[prior.data().revision,prior.data().schemeId,prior.data().schemeRevision,settingsCoreKey(prior.data().settings)]:null,affected.map(x=>[x.offeringId,x.status]),blockers];
+      const candidateImpactDigest=require("node:crypto").createHash("sha256").update(JSON.stringify([...reviewBasis,handoff?.revision||0])).digest("hex");
+      // Compare against the exact basis reviewed before the last staging write.
+      const stagedReviewDigest=handoff?require("node:crypto").createHash("sha256").update(JSON.stringify([...reviewBasis,handoff.revision-1])).digest("hex"):null;
+      const stagedCurrent=Boolean(handoff&&stageable&&handoff.schemeId===input.schemeId&&handoff.baseSchemeRevision===candidate.baseSchemeRevision&&handoff.candidateRevision===candidate.revision&&handoff.approvalRevision===candidate.approvalRevision&&handoff.candidateDigest===candidate.digest&&handoff.impactDigest===stagedReviewDigest);
       if(exactStage){
         if(!stageable||input.confirmReviewed!==true||input.expectedHandoffRevision!==(handoff?.revision||0)||input.expectedImpactDigest!==candidateImpactDigest)deny("failed-precondition","Review current impact; finalized, archived or absent classes cannot be staged.");
         const revision=(handoff?.revision||0)+1,now=FieldValue.serverTimestamp();
@@ -123,7 +127,7 @@ async function subjectPolicyOperation({db,ctx,prefix,input,cleanSettings,resolve
         tx.create(db.collection(prefix+"grading_scheme_audit").doc(),{...scope,revision,action:"exact_subject_policy_staged",schemeId:record.schemeId,candidateRevision:record.candidateRevision,candidateDigest:record.candidateDigest,impactDigest:record.impactDigest,actorUid:ctx.uid,actorPersonId:member.personId,reason,createdAt:now});
         return {...scope,handoffRevision:revision,state:record.state,assignable:false};
       }
-      return {...scope,impact,impactDigest:candidateImpactDigest,candidateRevision:candidate.revision,approvalRevision:candidate.approvalRevision,candidateDigest:candidate.digest,baseSchemeRevision:candidate.baseSchemeRevision,assignable:false,stageable,expectedHandoffRevision:handoff?.revision||0,blockers,archivedCount:affected.filter(x=>x.status==="archived").length,existingAssignment:prior.exists};
+      return {...scope,impact,impactDigest:candidateImpactDigest,candidateRevision:candidate.revision,approvalRevision:candidate.approvalRevision,candidateDigest:candidate.digest,baseSchemeRevision:candidate.baseSchemeRevision,assignable:false,stageable,stagedCurrent,stagedState:!handoff?"not_staged":stagedCurrent?"review_current_inactive":"restaging_required",expectedHandoffRevision:handoff?.revision||0,blockers,archivedCount:affected.filter(x=>x.status==="archived").length,existingAssignment:prior.exists};
     }
     if(preview)return {...scope,impact,impactDigest};
     if(input.expectedImpactDigest!==impactDigest)deny("failed-precondition","Subject policy impact changed. Review the current migration preview.");
