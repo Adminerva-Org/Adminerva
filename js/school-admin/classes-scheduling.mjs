@@ -2,7 +2,7 @@ import {app,auth} from "../core/firebase-core.js?v=1.3.0";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs?v=4.0.1";
 import {reviewScheduleCandidates} from "../core/schedule-source-review.mjs?v=20261214-canonical-days";
-import {mountUniformDraftEditor} from "./uniform-draft-editor.mjs";
+import {mountUniformDraftEditor} from "./uniform-draft-editor.mjs?v=20261214-term-recovery";
 
 const el=id=>document.getElementById(id);
 const functions=getFunctions(app,"asia-southeast1");

@@ -26,3 +26,16 @@ test("foreign or activated records cannot become a draft",()=>{
  assert.throws(()=>uniform.projectUniformDraft({...row,schoolId:"b"},scope));
  assert.throws(()=>uniform.projectUniformDraft({...row,state:"approved"},scope));
 });
+
+test("shortened or undated term permits correction of saved exceptions, not resaving them",()=>{
+ const row={schoolId,yearId,termId,sectionId,revision:3,state:"draft",settings};
+ for(const changed of [{...scope,endDate:"2026-12-01"},{...scope,startDate:null}]){
+  const prior=uniform.projectUniformDraft(row,changed);
+  assert.equal(prior.revision,3);
+  assert.deepEqual(prior.outOfBoundsDates,["2026-12-14"]);
+  assert.equal(prior.settings.overrides.length,1);
+  assert.throws(()=>uniform.normalizeUniformDraft(prior.settings,changed));
+  assert.deepEqual(uniform.normalizeUniformDraft({...prior.settings,overrides:[]},changed).overrides,[]);
+ }
+ assert.throws(()=>uniform.projectUniformDraft({...row,settings:{...settings,overrides:[{...settings.overrides[0],date:"2026-02-30"}]}},scope));
+});

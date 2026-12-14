@@ -33,7 +33,7 @@ export function mountUniformDraftEditor({anchor,getScope,getUid,getClass,canOpen
  async function load(){
   if(busy||!permitted())return;const item=getClass(),l=getScope().lease(),g=++generation;lease=l;scope={yearId:item.yearId,termId:item.termId,sectionId:item.sectionId};revision=null;busy=true;sync();
   context.textContent=[item.sectionName,item.termName,item.yearName].filter(Boolean).join(" · ");status.textContent="Loading section draft…";
-  try{const value=await read("get_uniform_schedule_draft",scope);if(!current(l,g))return;if(!validReceipt(value,l))throw Error("Unverified draft response.");bounds={startDate:value.startDate,endDate:value.endDate};revision=value.revision;populate(value);status.textContent=revision?"Saved draft revision "+revision:"No saved uniform draft. Enter reviewed guidance.";}
+  try{const value=await read("get_uniform_schedule_draft",scope);if(!current(l,g))return;if(!validReceipt(value,l))throw Error("Unverified draft response.");bounds={startDate:value.startDate,endDate:value.endDate};revision=value.revision;populate(value);status.textContent=value.outOfBoundsDates?.length?"Term dates changed. Correct or remove "+value.outOfBoundsDates.length+" exception(s) outside the current term before saving.":revision?"Saved draft revision "+revision:"No saved uniform draft. Enter reviewed guidance.";}
   catch{if(current(l,g)){revision=null;status.textContent="Uniform draft unavailable. Verify the selected section and academic period, then reload.";}}
   finally{if(g===generation){busy=false;sync();}}
  }
@@ -41,6 +41,7 @@ export function mountUniformDraftEditor({anchor,getScope,getUid,getClass,canOpen
   if(!lease||revision===null||busy||!permitted())return;const l=lease,g=++generation,expected=revision,settings=payload(),why=reason.value.trim();
   if(why.length<8){status.textContent="Record a change reason.";return;}
   if(settings.overrides.some(x=>!x.date||!x.label||!x.reason)){status.textContent="Complete every dated exception.";return;}
+  if(settings.overrides.some(x=>!bounds?.startDate||!bounds?.endDate||x.date<bounds.startDate||x.date>bounds.endDate)){status.textContent="Correct or remove exceptions outside the current term dates.";return;}
   busy=true;sync();status.textContent="Saving draft…";
   try{const value=await read("save_uniform_schedule_draft",{...scope,expectedRevision:expected,settings,reason:why});if(!current(l,g))return;if(!validReceipt(value,l)||value.revision!==expected+1)throw Error("Save not verified.");revision=value.revision;bounds={startDate:value.startDate,endDate:value.endDate};populate(value);status.textContent="Saved draft revision "+revision+". Not published.";}
   catch{if(current(l,g)){revision=null;status.textContent="Save not confirmed. Reload before retrying; review the term dates and exceptions.";}}

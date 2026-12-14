@@ -16,14 +16,15 @@ function verifyUniformScope({schoolId,yearId,termId,sectionId,year,term,section,
   throw Error("Academic scope is not verified.");
  return {schoolId,yearId,termId,sectionId,startDate:term.startDate||null,endDate:term.endDate||null};
 }
-function normalizeUniformDraft(input,scope){
+function withinTerm(date,scope){return validDate(scope.startDate)&&validDate(scope.endDate)&&date>=scope.startDate&&date<=scope.endDate;}
+function normalizeUniformDraft(input,scope,{allowHistoricalBounds=false}={}){
  if(!input||typeof input!=="object"||Array.isArray(input)||!input.weekdays||typeof input.weekdays!=="object"||Array.isArray(input.weekdays)||!Array.isArray(input.overrides)||input.overrides.length>60)
   throw Error("Invalid uniform schedule.");
  if(Object.keys(input.weekdays).some(k=>!DAYS.includes(k)))throw Error("Invalid weekday.");
  const weekdays={};for(const day of DAYS){const value=label(input.weekdays[day]??"",120,true);if(value)weekdays[day]=value;}
  const seen=new Set();
  const overrides=input.overrides.map(o=>{
-  if(!o||!validDate(o.date)||!validDate(scope.startDate)||!validDate(scope.endDate)||o.date<scope.startDate||o.date>scope.endDate||seen.has(o.date))
+  if(!o||!validDate(o.date)||(!allowHistoricalBounds&&!withinTerm(o.date,scope))||seen.has(o.date))
    throw Error("Override date must be unique and within the verified term dates.");
   seen.add(o.date);return {date:o.date,label:label(o.label,120),reason:label(o.reason,240)};
  }).sort((a,b)=>a.date.localeCompare(b.date));
@@ -31,9 +32,10 @@ function normalizeUniformDraft(input,scope){
 }
 function projectUniformDraft(row,scope){
  const {schoolId,yearId,termId,sectionId}=scope;
- if(!row)return {schoolId,yearId,termId,sectionId,revision:0,state:"draft",settings:null};
+ if(!row)return {schoolId,yearId,termId,sectionId,revision:0,state:"draft",settings:null,outOfBoundsDates:[]};
  if(row.schoolId!==schoolId||row.yearId!==yearId||row.termId!==termId||row.sectionId!==sectionId||row.state!=="draft"||!Number.isSafeInteger(row.revision)||row.revision<1)
   throw Error("Uniform draft ownership or revision mismatch.");
- return {schoolId,yearId,termId,sectionId,revision:row.revision,state:"draft",settings:normalizeUniformDraft(row.settings,scope)};
+ const settings=normalizeUniformDraft(row.settings,scope,{allowHistoricalBounds:true});
+ return {schoolId,yearId,termId,sectionId,revision:row.revision,state:"draft",settings,outOfBoundsDates:settings.overrides.filter(o=>!withinTerm(o.date,scope)).map(o=>o.date)};
 }
 module.exports={verifyUniformScope,normalizeUniformDraft,projectUniformDraft};
