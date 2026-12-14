@@ -304,6 +304,17 @@ function createSchoolAssessmentSubmissionService({db}){
         if(prior.schoolId!==ctx.schoolId||prior.taskId!==taskId||prior.offeringId!==offeringId||
            prior.personId!==personId||prior.submissionSource!==source||!studentRecordUidAllowed(person.data(),ctx.uid,prior.studentUid))
          deny("permission-denied","Stored response does not belong to this student.");
+        // Confirm the immutable version, not merely the mutable submission head.
+        // Recovery is read-only and remains available after a class grade freeze.
+        if(!Number.isSafeInteger(prior.currentVersion)||prior.currentVersion<1)
+         deny("data-loss","The confirmed submission version requires reconciliation.");
+        const versionDoc=await tx.get(submissionRef.collection("versions").doc(String(prior.currentVersion)));
+        const saved=versionDoc.data();
+        if(!versionDoc.exists||!saved||saved.schoolId!==ctx.schoolId||saved.taskId!==taskId||
+           saved.offeringId!==offeringId||saved.personId!==personId||saved.studentUid!==prior.studentUid||
+           saved.submissionSource!==source||saved.version!==prior.currentVersion||
+           saved.submissionDigest!==digest||!saved.payload||digestSubmission(source,saved.payload)!==digest)
+         deny("data-loss","The immutable response could not be verified. Contact your teacher; no new submission was created.");
         receipt={submissionId,version:prior.currentVersion,status:prior.status,alreadyExisted:true};return;
        }
        if(assessment.choiceResultsReleasedAt)deny("failed-precondition","Results were released. This assessment is final.");
