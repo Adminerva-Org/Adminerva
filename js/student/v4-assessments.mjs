@@ -614,6 +614,9 @@ if(panel&&list&&status&&schoolHost){
     recoveryChoices.replaceChildren(button);
   }
   function offerDraftConflict(session,deviceDraft,cloudPayload){
+    // Pause every automatic writer until the learner explicitly chooses a copy.
+    session.conflict=true;
+    clearTimeout(session.timer);session.timer=null;
     setDraftInputsEnabled(false);
     showDraftStatus(session,"Different unfinished drafts exist on this device and in school cloud. Choose which to continue. Neither copy will be discarded silently.");
     const localButton=node("button","rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-950",
@@ -629,13 +632,11 @@ if(panel&&list&&status&&schoolHost){
         showDraftStatus(session,"The device cannot hold a recovery backup. Free space or copy both drafts before choosing.");
         return;
       }
+      try{applyGeneralPayload(session.context.source,deviceDraft.payload);}
+      catch{showDraftStatus(session,"The device response no longer matches the verified questions. No draft was replaced.");return;}
+      retainRestoredDraft(session,deviceDraft.payload,true);
       session.conflict=false;
-      applyGeneralPayload(session.context.source,deviceDraft.payload);
       setDraftInputsEnabled(true);
-      writeDeviceAssessmentDraft(deviceDraftStorage,session.context,{
-        payload:deviceDraft.payload,pending:true,
-        revision:session.revision,submissionVersion:session.submissionVersion
-      });
       recoveryChoices.replaceChildren();
       showDraftStatus(session,"Device draft restored. School copy retained in device recovery history; syncing selected changes.");
       scheduleGeneralCloudDraft(session,100);
@@ -645,17 +646,20 @@ if(panel&&list&&status&&schoolHost){
         showDraftStatus(session,"The device cannot hold a recovery backup. Free space or copy both drafts before choosing.");
         return;
       }
+      try{applyGeneralPayload(session.context.source,cloudPayload);}
+      catch{showDraftStatus(session,"The school response no longer matches the verified questions. No draft was replaced.");return;}
+      retainRestoredDraft(session,cloudPayload,false);
       session.conflict=false;
-      applyGeneralPayload(session.context.source,cloudPayload);
       setDraftInputsEnabled(true);
-      writeDeviceAssessmentDraft(deviceDraftStorage,session.context,{
-        payload:cloudPayload,pending:false,revision:session.revision,
-        submissionVersion:session.submissionVersion
-      });
       recoveryChoices.replaceChildren();
       showDraftStatus(session,"School draft restored. The previous device copy is retained in local recovery history.");
     });
     recoveryChoices.replaceChildren(localButton,cloudButton);
+  }
+  function retainRestoredDraft(session,payload,pending){
+    const row={payload:draftPayload(session.context.source,payload),pending,revision:session.revision,submissionVersion:session.submissionVersion};
+    const stored=writeDeviceAssessmentDraft(deviceDraftStorage,session.context,row);
+    session.memoryDraft=stored?null:row;
   }
   async function restoreGeneralCloudDraft(session,submittedResponse){
     const local=session.memoryDraft||readDeviceAssessmentDraft(deviceDraftStorage,session.context);
@@ -676,6 +680,7 @@ if(panel&&list&&status&&schoolHost){
       session.submissionVersion=local?.submissionVersion||session.submissionVersion;
       session.remoteVerified=false;
       setDraftInputsEnabled(true);
+      generalSubmitButton.disabled=true;
       showDraftStatus(session,"School cloud could not be reached. Device draft restored if available; editing is local-only until cloud verification succeeds.");
       return;
     }
@@ -702,10 +707,7 @@ if(panel&&list&&status&&schoolHost){
       if(!cloud?.payload&&local.submissionVersion===session.submissionVersion){
         applyGeneralPayload(session.context.source,local.payload);
         setDraftInputsEnabled(true);
-        writeDeviceAssessmentDraft(deviceDraftStorage,session.context,{
-          payload:local.payload,pending:true,revision:session.revision,
-          submissionVersion:session.submissionVersion
-        });
+        retainRestoredDraft(session,local.payload,true);
         showDraftStatus(session,"Unsynced device draft restored · saving it to school cloud.");
         scheduleGeneralCloudDraft(session,100);
       }else offerDraftConflict(session,local,cloudPayload);
@@ -713,14 +715,21 @@ if(panel&&list&&status&&schoolHost){
     }
     applyGeneralPayload(session.context.source,cloudPayload);
     setDraftInputsEnabled(true);
-    writeDeviceAssessmentDraft(deviceDraftStorage,session.context,{
-      payload:cloudPayload,pending:false,revision:session.revision,
-      submissionVersion:session.submissionVersion
-    });
+    retainRestoredDraft(session,cloudPayload,false);
     showDraftStatus(session,cloud?.payload?
       "Unsubmitted school draft restored · revision "+session.revision+".":
       "No unfinished school draft yet. Your response will save as you type.");
     offerArchivedDraftRecovery(session);
+  }
+  async function restoreGeneralCloudDraftSafely(session,submittedResponse){
+    try{await restoreGeneralCloudDraft(session,submittedResponse);}
+    catch{
+      if(generalDraft!==session)return;
+      session.loading=false;session.conflict=true;session.remoteVerified=false;
+      clearTimeout(session.timer);session.timer=null;
+      setDraftInputsEnabled(false);
+      showDraftStatus(session,"The saved response could not be matched to the verified assessment. Your saved copies are unchanged. Close and refresh before retrying, or contact your teacher.");
+    }
   }
   // Try to synchronize when students move away from the form. If the
   // browser's storage is blocked and the only copy lives in memory, warn
@@ -740,12 +749,12 @@ if(panel&&list&&status&&schoolHost){
   });
   window.addEventListener("online",()=>{
     const session=generalDraft;
-    if(!session||session.loading||session.submitted||!generalDialog.open)return;
+    if(!session||session.loading||session.submitted||session.conflict||!generalDialog.open)return;
     if(session.remoteVerified)scheduleGeneralCloudDraft(session,100);
     else{
       session.loading=true;
       setDraftInputsEnabled(false);
-      void restoreGeneralCloudDraft(session,
+      void restoreGeneralCloudDraftSafely(session,
         currentGeneralPayload(session.context.source));
     }
   });
@@ -792,7 +801,7 @@ if(panel&&list&&status&&schoolHost){
     setDraftInputsEnabled(false);
     generalDialog.showModal();
     generalStatus.textContent="Checking school cloud for an unfinished response draft…";
-    void restoreGeneralCloudDraft(session,current?.payload||{});
+    void restoreGeneralCloudDraftSafely(session,current?.payload||{});
   }
   function mayCloseGeneralSubmission(){
     const session=generalDraft;
