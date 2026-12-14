@@ -301,4 +301,52 @@ async function readDependencyReview(db,now){
  });
  return {coverage:"registered_service_probe_receipt",sourceState,probeAt:valid?at:null,olderThanHour:valid?now-at>3600000:null,services,liveTopologyVerified:false};
 }
-module.exports={readPlatformAudit,readPrivilegedAccess,readSecurityEvents,inspectAccount,readFeatureControls,readSchoolRollout,readSchoolIntegrity,projectDirectoryReview,readDirectoryFindings,readRecoveryReview,storagePolicyRows,continuityReceiptRows,readRecoveryCases,readMonitoringHistory,previewMonitoringRollback,readMigrationReview,readDeploymentEvidence,readScheduledJobReview,readDependencyReview};
+// Resource/cost review is an explicit projection of the existing project-scoped readers.
+async function readResourceReview(cloudMetrics,mode,now){
+ const {CATALOG}=require("./platform-cloud-metrics.js");
+ const result=await cloudMetrics(24);
+ const states=["available","partial","no_data","permission_denied","unavailable","incomplete","not_configured"];
+ const sourceState=states.includes(result?.state)?result.state:"unavailable";
+ const validScope=result?.scope==="configured_project_only",end=time(result?.windowEndAt);
+ const validWindow=validScope&&end!==null&&end<=now&&result.windowStartAt===end-86400000;
+ const metrics=CATALOG.filter(([id])=>mode!=="capacity"||["cpu","memory","requests","storage"].includes(id)).map(([id,label,,,unit,statistic="sum"])=>{
+  const matches=validWindow&&Array.isArray(result.metrics)?result.metrics.filter(m=>m?.id===id):[];
+  const row=matches.length===1?matches[0]:null;
+  const state=row&&states.includes(row.state)?row.state:"not_observed";
+  const value=row?.summaryValue??row?.total;
+  const observed=["available","partial"].includes(state)&&Number.isFinite(value)&&value>=0&&row.unit===unit&&row.statistic===statistic;
+  return {id,label,unit,statistic,state:observed?state:state==="available"||state==="partial"?"not_observed":state,value:observed?value:null,summaryAt:observed?time(row.summaryAt):null,observedIntervals:observed&&Array.isArray(row.points)?row.points.filter(p=>Number.isFinite(p?.value)&&p.value>=0).length:null,expectedIntervals:observed&&Array.isArray(row.points)?row.points.length:null};
+ });
+ return {coverage:"project_resource_observations",mode,sourceState:validWindow?sourceState:sourceState==="available"||sourceState==="partial"?"unavailable":sourceState,windowEndAt:validWindow?end:null,metrics,tenantAllocationVerified:false,capacityLimitVerified:false};
+}
+async function readBudgetReview(db,billingMetrics,now){
+ const policy=asPolicy((await db.doc("platform_operations/monitoring_policy").get()).data());
+ const today=new Date(now).toISOString().slice(0,10),monthStart=today.slice(0,7)+"-01",days=Math.round((Date.parse(today)-Date.parse(monthStart))/86400000);
+ const base={coverage:"project_month_to_date_reported_cost",budgetPHP:policy.monthlyBudgetPHP,policyRevision:policy.revision,monthStart,endExclusive:today,expectedDays:days,reportedDays:0,totals:[],comparison:"not_comparable",finalInvoiceVerified:false};
+ if(days===0)return {...base,state:"no_completed_days"};
+ const result=await billingMetrics(720);
+ if(result?.state!=="reported")return {...base,state:["not_configured","no_data","permission_denied","incomplete","unavailable"].includes(result?.state)?result.state:"unavailable"};
+ if(result.scope!=="configured_project_usage_cost"||result.endExclusive!==today||typeof result.start!=="string"||result.start>monthStart||!Array.isArray(result.series))return {...base,state:"incomplete"};
+ const seen=new Set(),byCurrency=new Map();
+ for(const row of result.series){
+  if(typeof row?.day!=="string"||row.day<monthStart||row.day>=today)continue;
+  const key=row.day+" "+row.currency;
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(row.day)||!Number.isFinite(Date.parse(row.day))||new Date(Date.parse(row.day)).toISOString().slice(0,10)!==row.day||!(/^[A-Z]{3}$/).test(row.currency)||!Number.isFinite(row.gross)||!Number.isFinite(row.credits)||seen.has(key))return {...base,state:"incomplete"};
+  seen.add(key);const item=byCurrency.get(row.currency)||{currency:row.currency,gross:0,credits:0,net:0,days:0};
+  item.gross+=row.gross;item.credits+=row.credits;item.net+=row.gross+row.credits;item.days++;byCurrency.set(row.currency,item);
+ }
+ const totals=[...byCurrency.values()];
+ if(!totals.length)return {...base,state:"no_data"};
+ const php=byCurrency.get("PHP"),comparable=totals.length===1&&php?.days===days&&policy.monthlyBudgetPHP!==null;
+ return {...base,state:totals.every(r=>r.days===days)?"reported":"partial",totals,reportedDays:php?.days??0,comparison:comparable?(php.net>=policy.monthlyBudgetPHP?"reported_at_or_above_budget":"reported_below_budget"):"not_comparable",reportedBudgetPercent:comparable?php.net/policy.monthlyBudgetPHP*100:null};
+}
+async function readUsageLimitReview(db,now){
+ const {PER_ACCOUNT_DAILY_LIMIT}=require("./platform-account-diagnostics.js");
+ const {MAX_BYTES,RETENTION_DAYS}=require("./school-file-policy.js");
+ const snap=await db.doc("platform_operations/latest_monitoring").get(),data=snap.exists?snap.data():null;
+ const quota=data?.insights?.collection?.quotaCoverage,at=time(data?.finishedAt);
+ const fields=["accountsSampled","accountsWithCounters","observedAccounts","totalCapReached","normalCapReached"];
+ const valid=data?.status==="returned"&&at!==null&&at<=now&&quota&&typeof quota.day==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(quota.day)&&fields.every(k=>Number.isSafeInteger(quota[k])&&quota[k]>=0)&&quota.accountsSampled<=50&&quota.accountsWithCounters<=quota.accountsSampled&&quota.accountsSampled<=quota.observedAccounts&&quota.totalCapReached<=quota.accountsWithCounters&&quota.normalCapReached<=quota.accountsWithCounters;
+ return {coverage:"known_application_limits_and_recorded_quota_sample",diagnosticDailyLimit:PER_ACCOUNT_DAILY_LIMIT,attachmentSizeOptionsBytes:[...MAX_BYTES].sort((a,b)=>a-b),attachmentRetentionOptionsDays:[...RETENTION_DAYS].sort((a,b)=>a-b),quotaSample:valid?{day:quota.day,observedAt:at,...Object.fromEntries(fields.map(k=>[k,quota[k]])),olderThanHour:now-at>3600000,currentUtcDay:quota.day===new Date(now).toISOString().slice(0,10)}:null,providerQuotasVerified:false,schoolEntitlementsVerified:false};
+}
+module.exports={readPlatformAudit,readPrivilegedAccess,readSecurityEvents,inspectAccount,readFeatureControls,readSchoolRollout,readSchoolIntegrity,projectDirectoryReview,readDirectoryFindings,readRecoveryReview,storagePolicyRows,continuityReceiptRows,readRecoveryCases,readMonitoringHistory,previewMonitoringRollback,readMigrationReview,readDeploymentEvidence,readScheduledJobReview,readDependencyReview,readResourceReview,readBudgetReview,readUsageLimitReview};
