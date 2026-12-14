@@ -31,7 +31,12 @@ export function rosterPlacementCatalog(catalog,schoolId){
   id:t.id,yearId:t.yearId,programId:t.programId,label:[years.get(t.yearId).name,programs.get(t.programId).name,t.name].map(v=>safeText(v)).filter(Boolean).join(" · ")||t.id
  }));
  const sectionOptions=[...sections.values()].filter(s=>programs.has(s.programId)).map(s=>({id:s.id,programId:s.programId,label:safeText(s.name)||s.id}));
- return {schoolId,terms:termOptions,sections:sectionOptions};
+ // Disambiguate identical human-readable labels without inferring canonical identity.
+ const distinctLabels=rows=>{
+  const counts=new Map();for(const row of rows)counts.set(row.label,(counts.get(row.label)||0)+1);
+  return rows.map(row=>counts.get(row.label)>1?{...row,label:row.label+" ("+row.id+")"}:row);
+ };
+ return {schoolId,terms:distinctLabels(termOptions),sections:distinctLabels(sectionOptions)};
 }
 export function resolveRosterPlacementTarget(catalog,termId,sectionId){
  if(!termId&&!sectionId)return null;
