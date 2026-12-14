@@ -1434,13 +1434,14 @@ test("configuring adviser can change classroom appearance without rotating devic
   const current=setup({overrides:canonicalFeedRows()});
   const {pin}=await rotate(current);
   const device=await current.pair(pin);
-  const action={action:"display_classroom_theme",expectedRevision:1,theme:"forest",layout:"timetable",effects:true,readingSize:"large",showAttendance:false};
+  const action={action:"display_classroom_theme",expectedRevision:1,theme:"forest",layout:"timetable",effects:true,readingSize:"large",showAttendance:false,posterSeconds:45};
   for(const uid of ["admin","officer","teacher-other"])await assert.rejects(current.access(uid,action),denied);
   await assert.rejects(current.access("teacher",{...action,theme:"<script>"}),{code:"invalid-argument"});
   await assert.rejects(current.access("teacher",{...action,layout:"arbitrary"}),{code:"invalid-argument"});
   await assert.rejects(current.access("teacher",{...action,effects:"true"}),{code:"invalid-argument"});
   await assert.rejects(current.access("teacher",{...action,readingSize:"arbitrary"}),{code:"invalid-argument"});
   await assert.rejects(current.access("teacher",{...action,showAttendance:"false"}),{code:"invalid-argument"});
+  for(const posterSeconds of [1,61,"30",null])await assert.rejects(current.access("teacher",{...action,posterSeconds}),{code:"invalid-argument"});
   await assert.rejects(current.access("teacher",{...action,expectedRevision:0}),{code:"failed-precondition"});
   const result=await current.access("teacher",action);
   assert.equal(result.classroomTheme,"forest");assert.equal(result.revision,2);
@@ -1449,18 +1450,20 @@ test("configuring adviser can change classroom appearance without rotating devic
   const feed=await current.feed(device);
   assert.equal(feed.classroomTheme,"forest");assert.equal(feed.leaseExpiresAtMs,device.expiresAtMs);
   assert.equal(feed.classroomLayout,"timetable");assert.equal(feed.classroomEffects,true);assert.equal(feed.classroomReadingSize,"large");
-  assert.equal(feed.classroomShowAttendance,false);
+  assert.equal(feed.classroomShowAttendance,false);assert.equal(feed.classroomPosterSeconds,45);
   assert.ok(["closed","unavailable"].includes(feed.attendance.state));
   assert.deepEqual(Object.keys(feed.attendance),["state"]);
   assert.equal((await current.pair(pin)).paired,true);
   assert.equal((await current.access("admin",{action:"admin_display_view"})).classroomTheme,"forest");
-  const bulletin=await current.access("teacher",{...action,expectedRevision:2,layout:"bulletin"});
+  const {posterSeconds:_oldClient,...olderAction}=action;
+  const bulletin=await current.access("teacher",{...olderAction,expectedRevision:2,layout:"bulletin"});
+  assert.equal(bulletin.classroomPosterSeconds,45);
   assert.equal(bulletin.classroomLayout,"bulletin");assert.equal(bulletin.revision,3);
   assert.equal((await current.feed(device)).classroomLayout,"bulletin");
   assert.equal((await rotate(current,3)).revision,4);
   assert.equal(await current.feed(device),null);
   const retained=await current.access("teacher",{action:"display_settings"});
-  assert.equal(retained.classroomTheme,"forest");assert.equal(retained.classroomLayout,"bulletin");assert.equal(retained.classroomEffects,true);assert.equal(retained.classroomReadingSize,"large");assert.equal(retained.classroomShowAttendance,false);
+  assert.equal(retained.classroomTheme,"forest");assert.equal(retained.classroomLayout,"bulletin");assert.equal(retained.classroomEffects,true);assert.equal(retained.classroomReadingSize,"large");assert.equal(retained.classroomShowAttendance,false);assert.equal(retained.classroomPosterSeconds,45);
 });
 
 
@@ -1664,6 +1667,9 @@ test("private poster delivery rechecks exact publication, live device pool and r
  current.rows[registryPath]={...registry,assets:[{...asset,status:"retired"}]};
  assert.equal((await current.feed(paired)).poster,undefined);
  current.rows[registryPath]=registry;
+ const settings=await current.access("teacher",{action:"display_classroom_theme",theme:"midnight",expectedRevision:1,posterSeconds:0});
+ assert.equal(settings.classroomPosterSeconds,0);assert.equal((await current.feed(paired)).poster,undefined);
+ assert.equal((await current.feed(paired)).items[0].title,"Poster");
  const before=current.writes.length;
  assert.equal(await current.media(input,{},false),null);
  assert.equal(await current.media(input,{sectionId:"foreign"}),null);

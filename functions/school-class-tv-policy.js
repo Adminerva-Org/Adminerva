@@ -7,6 +7,9 @@ const ID = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/;
 const CLOCK = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 const KINDS = new Set(["announcement", "reminder", "event"]);
 const MAX_ITEMS = 20;
+// 0 is text-only; older configurations retain the original 15-second cadence.
+const POSTER_ROTATION_SECONDS=Object.freeze([0,15,30,45,60]);
+const posterRotationSeconds=value=>POSTER_ROTATION_SECONDS.includes(value)?value:15;
 
 function pilotScope(value) {
   if (typeof value !== "string") return null;
@@ -68,7 +71,7 @@ function text(value, max) {
 
 // Call only with server-loaded canonical scope, schedule rows, and the
 // screen-publication collection. Consumer must display returned strings as text.
-function displayProjection({scope, pilot, section, schedule = [], publications = [], mediaCatalog=[], mediaRows=[], now}) {
+function displayProjection({scope, pilot, section, schedule = [], publications = [], mediaCatalog=[], mediaRows=[], posterSeconds=15, now}) {
   if (!Array.isArray(pilot) || pilot.length > 2 || !pilot.some(entry => sameScope(scope, entry)) || !sameScope(section, scope) || section.status !== "active" ||
       !Number.isSafeInteger(now) || now < 0 || !Number.isSafeInteger(now + 30_000)) return null;
   const label = text(section.displayName, 100);
@@ -103,8 +106,9 @@ function displayProjection({scope, pilot, section, schedule = [], publications =
   const validUntil = Math.min(now + 30_000, ...items.map(row => row.visibleUntil));
   // Stable ordering; select one poster at each verified feed, no extra polling.
   posters.sort((a,b)=>a.itemId.localeCompare(b.itemId));
-  const poster=posters.length?posters[Math.floor(now/15000)%posters.length]:null;
+  const seconds=posterRotationSeconds(posterSeconds);
+  const poster=seconds&&posters.length?posters[Math.floor(now/(seconds*1000))%posters.length]:null;
   return {label, validUntil, schedule: slots, items,...(poster?{poster}:{})};
 }
 
-module.exports = {pilotScope, pilotScopes, sameScope, displayProjection, CANONICAL_SCOPE_MODE, requestedTvScope, CLASSROOM_CHANNEL, isClassroomChannel, sameDisplayScope, lobbyRuntimeEnabled, departmentRuntimeEnabled, queueRuntimeEnabled};
+module.exports = {POSTER_ROTATION_SECONDS,posterRotationSeconds,pilotScope, pilotScopes, sameScope, displayProjection, CANONICAL_SCOPE_MODE, requestedTvScope, CLASSROOM_CHANNEL, isClassroomChannel, sameDisplayScope, lobbyRuntimeEnabled, departmentRuntimeEnabled, queueRuntimeEnabled};

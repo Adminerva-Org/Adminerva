@@ -209,12 +209,12 @@ function createClassTvFeedService({
       // Keep the original text projection compatible with legacy notice records.
       const textRows=itemState==="ready"?publications.docs.map(doc=>doc.data()).filter(row=>row.scopeId===scopeId):[];
       let mediaCatalog=[];
-      if(mediaEnabled()===true&&rows.some(row=>typeof row.mediaAssetId==="string"&&row.visibleFrom<=serverNow&&row.visibleUntil>serverNow)){
+      if(mediaEnabled()===true&&lease.classroomPosterSeconds!==0&&rows.some(row=>typeof row.mediaAssetId==="string"&&row.visibleFrom<=serverNow&&row.visibleUntil>serverNow)){
         try{mediaCatalog=await reviewedMediaCatalog({db,tx,schoolId:scope.schoolId});}catch{mediaCatalog=[];}
       }
       const projected = displayProjection({scope, pilot: allowedPilot, now: serverNow,
         section: {...scope, status: "active", displayName: sectionRow.name},
-        schedule: schedule.rows, publications:textRows, mediaCatalog, mediaRows:rows
+        schedule: schedule.rows, publications:textRows, mediaCatalog, mediaRows:rows,posterSeconds:lease.classroomPosterSeconds
       });
       if (!projected) return null;
       lease.apply();
