@@ -1,4 +1,5 @@
 "use strict";
+const {projectPublishedSchoolGrades}=require("./published-assessment-score.js");
 /**
  * School-scoped Class Record.
  *
@@ -1462,13 +1463,11 @@ function createSchoolClassRecordService({db,resolveUsers=null}){
       const schoolTaskIds=new Set(columns.filter(column=>column.kind==="assessment"&&
         (column.assessmentSource||SCHOOL_SOURCE)===SCHOOL_SOURCE).map(column=>column.taskId));
       const personIds=new Set(roster.map(row=>row.personId));
-      const schoolGrades=gradeSnap.docs.map(doc=>doc.data()).filter(data=>
-        data.schoolId===ctx.schoolId&&data.status==="published"&&
-        schoolTaskIds.has(data.taskId)&&personIds.has(data.personId)
-      ).map(data=>({
+      const schoolGrades=projectPublishedSchoolGrades(gradeSnap.docs.map(doc=>doc.data()),{
+        schoolId:ctx.schoolId,offeringId,taskIds:schoolTaskIds,personIds
+      }).map(data=>({
         sourceType:SCHOOL_SOURCE,taskId:data.taskId,personId:data.personId,
-        awarded:typeof data.awarded==="number"&&Number.isFinite(data.awarded)?data.awarded:null,total:typeof data.total==="number"&&Number.isFinite(data.total)?data.total:null,
-        revision:Number(data.revision)||1,publishedAt:millis(data.publishedAt)
+        awarded:data.awarded,total:data.total,revision:data.revision,publishedAt:millis(data.publishedAt)
       }));
       const historicalGradeDiagnostics=[];
       // This exception is limited to the verified legacy migration school

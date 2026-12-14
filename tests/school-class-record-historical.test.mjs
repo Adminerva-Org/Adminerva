@@ -1023,3 +1023,16 @@ test("subject migration requires current scope, compatible finalizations and a r
   const {cleanSettings}=require("../functions/school-class-record.js");
   assert.equal(await subjectMigrationFixture({subjectPolicyOperation,cleanSettings}),14);
 });
+
+test("canonical published Gradebook projection preserves a real zero and rejects invalid or ambiguous evidence",()=>{
+ const {projectPublishedSchoolGrades,linkedAssessmentScore}=require("../functions/published-assessment-score.js");
+ const row={schoolId:"school",offeringId:"offering",taskId:"task",personId:"person",status:"published",awarded:0,total:10,pending:0,revision:1};
+ const scope={schoolId:row.schoolId,offeringId:row.offeringId,taskIds:new Set([row.taskId]),personIds:new Set([row.personId])};
+ assert.deepEqual(projectPublishedSchoolGrades([row],scope),[row]);
+ assert.equal(linkedAssessmentScore(row,10),0);
+ assert.equal(linkedAssessmentScore(row,9),null);
+ for(const patch of [{awarded:null},{awarded:"0"},{awarded:11},{pending:1},{revision:0},{status:"draft"},{offeringId:"other"},{schoolId:"other"}]){
+  assert.equal(projectPublishedSchoolGrades([{...row,...patch}],scope).length,0);
+ }
+ assert.equal(projectPublishedSchoolGrades([row,{...row,revision:2}],scope).length,0);
+});
