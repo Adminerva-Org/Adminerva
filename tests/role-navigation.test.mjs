@@ -491,7 +491,8 @@ test("platform catalog retains five workspaces, planned tools and admitted gover
  assert.equal(system.length,5);
  const items=system.flatMap(w=>w.groups.flatMap(g=>g.items));
  assert.equal(new Set(items.map(i=>i[0])).size,items.length);
- assert.equal(items.filter(i=>i[3].future).length,87);
+ assert.equal(items.filter(i=>i[3].future).length,83);
+ for(const [view,label] of [["resources","Resource Allocation"],["budget","Budget Monitoring"],["capacity","Capacity Planning"],["limits","Usage Limits"]])assert.equal(nav("platform-governance.html","?view="+view,"",ctx).currentPage,label);
  assert.equal(items.length,125);
  for(const [view,label] of [["deployments","Deployment History"],["release","Release Evidence"],["jobs","Scheduled Jobs"],["dependencies","Service Dependencies"]])assert.equal(nav("platform-governance.html","?view="+view,"",ctx).currentPage,label);
  for(const [view,label] of [["cases","Recovery Center"],["history","Configuration History"],["rollback","Configuration Rollback Preview"],["migration","Database Migration Review"]])assert.equal(nav("platform-governance.html","?view="+view,"",ctx).currentPage,label);
