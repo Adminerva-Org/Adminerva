@@ -491,7 +491,8 @@ test("platform catalog retains five workspaces, planned tools and admitted gover
  assert.equal(system.length,5);
  const items=system.flatMap(w=>w.groups.flatMap(g=>g.items));
  assert.equal(new Set(items.map(i=>i[0])).size,items.length);
- assert.equal(items.filter(i=>i[3].future).length,94);
+ assert.equal(items.filter(i=>i[3].future).length,90);
+ for(const [view,label] of [["cases","Recovery Center"],["history","Configuration History"],["rollback","Configuration Rollback Preview"],["migration","Database Migration Review"]])assert.equal(nav("platform-governance.html","?view="+view,"",ctx).currentPage,label);
  for(const [view,label] of [["academic","Academic Record Review"],["schema","Data Schema Review"],["storage","Storage Policy Review"],["backup","Backup Receipt Review"]])assert.equal(nav("platform-governance.html","?view="+view,"",ctx).currentPage,label);
  for(const [view,label] of [["orphan","Orphan Record Inspector"],["identity","Duplicate Identity Review"],["enrollment","Enrollment Integrity"],["repair","Repair Review Preview"]])assert.equal(nav("platform-governance.html","?view="+view,"",ctx).currentPage,label);
  for(const [view,label] of [["controls","Feature Controls"],["rollout","School Rollouts"],["pause","Emergency Monitoring Pause"],["integrity","Data Integrity Review"]])assert.equal(nav("platform-governance.html","?view="+view,"",ctx).currentPage,label);
