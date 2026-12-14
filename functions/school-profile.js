@@ -2,7 +2,7 @@
 
 const {FieldValue}=require("firebase-admin/firestore");
 const {getSchoolContext,TenantAccessError}=require("./tenant-access.js");
-const {schoolLogo,brandingProjection}=require("./school-branding.js");
+const {schoolLogo,brandingProjection,schoolLetterhead,letterheadProjection}=require("./school-branding.js");
 const documentTemplates=require("./school-document-template-drafts.js");
 
 function deny(code,message){throw new TenantAccessError(code,message)}
@@ -136,6 +136,28 @@ function createSchoolProfileService({db}){
          !member.exists||member.data().schoolId!==ctx.schoolId||member.data().status!=="active"||
          !Array.isArray(member.data().roles)||!member.data().roles.includes("school_admin"))
         deny("permission-denied","School administration access changed. Refresh before saving.");
+    }
+
+    if(["get_document_letterhead","save_document_letterhead"].includes(input.action)){
+      if(ctx.platformOverride)deny("permission-denied","Actual school administration is required.");
+      const ref=db.doc(root+"configuration/document_letterhead");
+      return db.runTransaction(async tx=>{
+        await requireCurrentAdmin(tx);
+        const snap=await tx.get(ref),previous=letterheadProjection(snap.exists?snap.data():null,ctx.schoolId);
+        if(!previous)deny("data-loss","Document letterhead requires institutional review.");
+        if(input.action==="get_document_letterhead")return previous;
+        if(!Number.isSafeInteger(input.expectedRevision)||input.expectedRevision!==previous.revision||previous.revision===Number.MAX_SAFE_INTEGER)
+          deny("failed-precondition","Letterhead changed. Reload before saving.");
+        const image=input.image===null?null:schoolLetterhead(input.image);
+        if(input.image!==null&&!image)deny("invalid-argument","Choose a compressed JPEG banner, 1600 × 600 maximum, at least 2:1 aspect, 128 KiB maximum.");
+        const reason=requiredText(input.reason,"Letterhead change reason",500);
+        if(reason.length<8)deny("invalid-argument","Record a letterhead change reason.");
+        const now=FieldValue.serverTimestamp(),next={schoolId:ctx.schoolId,revision:previous.revision+1,image};
+        if(snap.exists)tx.create(ref.collection("revisions").doc(String(previous.revision)),{...snap.data(),archivedRevisionAt:now});
+        tx.set(ref,{...next,updatedAt:now,updatedByUid:ctx.uid});
+        tx.create(db.collection(root+"directory_audit").doc(),{schoolId:ctx.schoolId,actorUid:ctx.uid,action:image?"document_letterhead_saved":"document_letterhead_removed",revision:next.revision,reason,createdAt:now});
+        return next;
+      });
     }
 
     if(["get_document_template_draft","save_document_template_draft"].includes(input.action)){

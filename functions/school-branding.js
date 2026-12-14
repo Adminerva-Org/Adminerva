@@ -3,11 +3,11 @@
 // Bounded raster-only institutional logo. Public display assets are separate
 // from the private profile; the server never fetches user-supplied URLs.
 const MAX_LOGO_BYTES=16*1024;
-function schoolLogo(value){
+function boundedSchoolJpeg(value,{maxBytes,maxWidth,maxHeight,minAspect=0}){
  if(!value||typeof value!=="object"||Array.isArray(value)||Object.keys(value).sort().join(",")!=="base64,mime"||value.mime!=="image/jpeg"||
-    typeof value.base64!=="string"||value.base64.length>Math.ceil(MAX_LOGO_BYTES/3)*4||! /^[A-Za-z0-9+/]+={0,2}$/.test(value.base64))return null;
+    typeof value.base64!=="string"||value.base64.length>Math.ceil(maxBytes/3)*4||! /^[A-Za-z0-9+/]+={0,2}$/.test(value.base64))return null;
  const bytes=Buffer.from(value.base64,"base64");
- if(bytes.length<16||bytes.length>MAX_LOGO_BYTES||bytes.toString("base64")!==value.base64||bytes[0]!==255||bytes[1]!==216||bytes.at(-2)!==255||bytes.at(-1)!==217)return null;
+ if(bytes.length<16||bytes.length>maxBytes||bytes.toString("base64")!==value.base64||bytes[0]!==255||bytes[1]!==216||bytes.at(-2)!==255||bytes.at(-1)!==217)return null;
  let offset=2,width=0,height=0,scan=false;
  while(offset+4<=bytes.length){
    if(bytes[offset++]!==255)return null;
@@ -26,8 +26,17 @@ function schoolLogo(value){
    if(marker===218){scan=true;break;}
    offset+=length;
  }
- if(!scan||width<1||height<1||width>256||height>256)return null;
+ if(!scan||width<1||height<1||width>maxWidth||height>maxHeight||width/height<minAspect)return null;
  return {mime:"image/jpeg",base64:value.base64};
+}
+function schoolLogo(value){return boundedSchoolJpeg(value,{maxBytes:MAX_LOGO_BYTES,maxWidth:256,maxHeight:256});}
+const MAX_LETTERHEAD_BYTES=128*1024;
+function schoolLetterhead(value){return boundedSchoolJpeg(value,{maxBytes:MAX_LETTERHEAD_BYTES,maxWidth:1600,maxHeight:600,minAspect:2});}
+function letterheadProjection(row,schoolId){
+ if(!row)return {schoolId,revision:0,image:null};
+ if(row.schoolId!==schoolId||!Number.isSafeInteger(row.revision)||row.revision<1)return null;
+ if(row.image===null)return {schoolId,revision:row.revision,image:null};
+ const image=schoolLetterhead(row.image);return image?{schoolId,revision:row.revision,image}:null;
 }
 function brandingProjection(row,schoolId){
  if(!row)return {revision:0,logo:null};
@@ -36,4 +45,4 @@ function brandingProjection(row,schoolId){
  const logo=schoolLogo(row.logo);
  return logo?{revision:row.revision,logo}:null;
 }
-module.exports={schoolLogo,brandingProjection,MAX_LOGO_BYTES};
+module.exports={schoolLogo,brandingProjection,MAX_LOGO_BYTES,schoolLetterhead,letterheadProjection,MAX_LETTERHEAD_BYTES};
