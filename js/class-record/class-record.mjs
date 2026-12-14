@@ -1739,6 +1739,40 @@ function mountGradeCorrectionRequest(preview){
     }catch(e){if(current()){status.textContent=e?.message||"Official revision unavailable.";open.disabled=false;}}
   });
 }
+// Exact candidate results remain separate from the ordinary finalization controls.
+function mountExactGradeComparison(preview){
+  el("cr-exact-comparison")?.remove();
+  if(!preview.canSubmitGrades||!settings.appliedSchemeId||!preview.sourceDigest||!preview.sheetRevision)return;
+  const panel=make("section","mt-4 border-t border-slate-200 pt-3");panel.id="cr-exact-comparison";
+  panel.append(make("h3","font-extrabold text-slate-900","Compare approved exact grading table"),make("p","cr-muted","Read-only comparison of saved scores. Does not change the applied policy, finalized grades or student release."));
+  const button=make("button","cr-button mt-2","Calculate comparison");button.type="button";
+  const info=make("p","cr-muted mt-2");info.setAttribute("role","status");
+  const results=make("div","overflow-auto max-h-[35dvh] mt-2");panel.append(button,info,results);
+  finalizePreview.after(panel);
+  const offeringId=currentOfferingId;
+  const current=()=>panel.isConnected&&finalizeDialog.open&&currentOfferingId===offeringId&&finalizationPreview===preview;
+  button.addEventListener("click",async()=>{
+    if(!current()||dirtyColumns.size)return;
+    button.disabled=true;results.replaceChildren();info.textContent="Checking current approved policy and saved scores…";
+    try{
+      const response=await scoped(classRecordApi,"exact_grade_preview",{offeringId,expectedSheetRevision:preview.sheetRevision,expectedSourceDigest:preview.sourceDigest});
+      if(!current())return;
+      if(response.offeringId!==offeringId||response.sheetRevision!==preview.sheetRevision||response.sourceDigest!==preview.sourceDigest||response.previewOnly!==true||response.ready!==false)throw Error("Comparison scope could not be verified.");
+      info.textContent="Candidate revision "+response.candidateRevision+" · Approval "+response.approvalRevision+" · Preview only. "+(response.previewComplete?"Compare current calculated grades with the candidate.":"Incomplete evidence: "+response.blockerCount+" issue(s).");
+      if(!response.previewComplete){for(const b of response.blockers||[])results.append(make("p","text-sm text-amber-900",b.message));return;}
+      const table=make("table","cr-finalize-table"),thead=document.createElement("thead"),head=document.createElement("tr"),tbody=document.createElement("tbody");
+      for(const label of ["Student","Initial grade","Table input","Table grade","Candidate final","Current calculated"]){const th=make("th","text-xs text-slate-500",label);th.scope="col";head.append(th);}
+      thead.append(head);table.append(thead,tbody);
+      for(const row of response.grades||[]){
+        const t=row.exactTransmutation,tr=document.createElement("tr");
+        for(const value of [row.name,gradeText(row.initialGrade),(t.initialTicks/10**t.precision).toFixed(t.precision),String(t.tableGrade),String(row.candidateFinalGrade),row.currentFinalGrade==null?"—":String(row.currentFinalGrade)])tr.append(make("td","text-sm",value));
+        tbody.append(tr);
+      }
+      results.append(table);
+    }catch(error){if(current())info.textContent=(error?.message||"Comparison unavailable.")+" Reload the grade review if the saved evidence changed.";}
+    finally{if(current())button.disabled=false;}
+  });
+}
 function renderFinalizationPreview(preview){
   finalizationPreview=preview;
   syncFinalGradeReleaseControls(preview);
@@ -1803,6 +1837,7 @@ function renderFinalizationPreview(preview){
   }
   if(existing?.submissionLocked&&!existing.officiallyRecorded){finalizeConfirm.disabled=true;finalizeConfirm.textContent="Submitted grades locked";}
   if(existing?.officiallyRecorded){finalizeConfirm.disabled=true;finalizeConfirm.textContent="Official grade locked";mountGradeCorrectionRequest(preview);}
+  mountExactGradeComparison(preview);
 }
 async function openFinalize(){
   if(dirtyColumns.size){
@@ -1810,6 +1845,7 @@ async function openFinalize(){
     return;
   }
   finalizationPreview=null;
+  el("cr-exact-comparison")?.remove();
   finalizeState.className="cr-readiness mt-4";
   finalizeState.textContent="Recalculating period grades from saved and published sources…";
   finalizeBlockers.replaceChildren();finalizePreview.replaceChildren();finalizeHistory.replaceChildren();
