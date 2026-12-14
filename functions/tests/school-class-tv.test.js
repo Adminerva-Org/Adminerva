@@ -3,7 +3,7 @@
 const {test} = require("node:test");
 const assert = require("node:assert/strict");
 const {createHash} = require("node:crypto");
-const {createClassTvPairingService, authorizeClassTvDevice, createClassTvReleaseService} = require("../school-class-tv-display.js");
+const {createClassTvPairingService, authorizeClassTvDevice, createClassTvReleaseService, createClassTvMediaService, mediaDeliveryEnabled} = require("../school-class-tv-display.js");
 const {createClassTvFeedService, attendanceSummary, publishedPrayers} = require("../school-class-tv-feed.js");
 const {dayId} = require("../school-attendance.js");
 const {createSchoolClassTvService, readClassTvDocuments} = require("../school-class-tv.js");
@@ -75,6 +75,7 @@ function setup({overrides = {}, roster = [{personId: "person-a", name: "Fixture 
     lobbyRelease: input=>createClassTvReleaseService({db,configuredPilot:()=>pilot,pairingSecret:()=>secret,lobbyEnabled:()=>lobbyDeviceEnabled,departmentEnabled:()=>departmentDeviceEnabled,now:()=>time})(input),
     release: (input, extra = {}) => createClassTvReleaseService({db, configuredPilot: () => pilot, pairingSecret: () => secret, now: () => time})({...scope, ...input, ...extra}),
     feed: (input, extra = {}, observation) => createClassTvFeedService({db, configuredPilot: () => pilot, pairingSecret: () => secret, now: () => time})({...scope, ...input, ...extra},observation),
+    media: (input, extra={}, enabled=true) => createClassTvMediaService({db,configuredPilot:()=>pilot,pairingSecret:()=>secret,deliveryEnabled:()=>enabled,now:()=>time})({...scope,...input,...extra}),
     pairCode: (code, source = "a".repeat(43)) => pair({code},source),
     pair: (pin, extra = {}, trustedSource = "a".repeat(43)) => pair({...scope, pin, ...extra}, trustedSource),
     authorize: (input, eligible = [scope]) => authorizeClassTvDevice({db, tx, scope, input, allowedPilot: eligible, secret, now: time}),
@@ -675,12 +676,13 @@ test("display HTTP requires a trusted proxy and exact origin, and rejects unexpe
   const observations=[];
   const feed = async (data, observation) => {observations.push(observation);return null;};
   const release = async () => ({released:true});
-  const http = createClassTvHttpHandler({pair, feed, release, configuredOrigin: () => origin, proxySecret: () => proof});
+  const media=async data=>({available:true,bytes:Buffer.from([255,216,255,217]),assetId:data.assetId,serverNow:100,validUntil:200});
+  const http = createClassTvHttpHandler({pair, feed, release, media, configuredOrigin: () => origin, proxySecret: () => proof});
   async function send({path="/api/class-tv/pair",url=path, method="POST", headers={}, data={...scope,pin:"0000000000"}} = {}) {
     const req = {path,url,method,rawBody:Buffer.from(JSON.stringify(data)), get: name =>
       ({origin,"content-type":"application/json", "x-adminerva-tv-proxy":proof, "x-adminerva-tv-source":source, ...headers})[name]};
     const reply = {headers:{},set(name,value){this.headers[name]=value;return this;},status(code){this.code=code;return this;},
-      json(body){this.body=body;return this;}};
+      json(body){this.body=body;return this;},send(body){this.body=body;return this;}};
     await http(req,reply);
     assert.equal(reply.headers["Cache-Control"], "no-store");
     return reply;
@@ -703,6 +705,11 @@ test("display HTTP requires a trusted proxy and exact origin, and rejects unexpe
   assert.equal((await send({path:"/api/class-tv/feed",data:credential,headers:{...headers,"x-adminerva-tv-proxy":"b".repeat(43)}})).code,404);
   assert.deepEqual(observations,[undefined,{gatewayRelease:"a".repeat(64),shellRelease:"b".repeat(64)},{gatewayRelease:"a".repeat(64),shellRelease:null}]);
   assert.deepEqual((await send({path:"/api/class-tv/release",data:credential})).body,{released:true});
+  const request={path:"/api/class-tv/media",data:{...credential,itemId:"notice",revision:2,assetId:"a".repeat(64)}};
+  assert.equal((await send({...request,headers:{"x-adminerva-tv-proxy":"b".repeat(43)}})).code,404);
+  assert.equal((await send({...request,data:{...request.data,url:"https://example.invalid"}})).code,400);
+  assert.equal((await send({...request,data:{...request.data,revision:0}})).code,400);
+  const poster=await send(request);assert.equal(poster.code,200);assert.equal(poster.headers["Content-Type"],"image/jpeg");assert.equal(poster.headers["X-Adminerva-TV-Media-Ttl-Ms"],"100");assert.ok(Buffer.isBuffer(poster.body));
 });
 
 test("a paired display can release only its own slot and leave other devices running", async () => {
@@ -1633,4 +1640,39 @@ test("reviewed poster attachments use exact school asset and notice revision wit
    assert.equal(record.mediaAssetId,assetId);
    assert.ok(!(await current.feed(device)).items.some(row=>row.title===contentDraft.title));
  }finally{for(const [k,v] of Object.entries(old)){if(v===undefined)delete process.env[k];else process.env[k]=v;}}
+});
+
+
+test("private poster delivery rechecks exact publication, live device pool and reviewed bytes without writes",async()=>{
+ const {sanitizePoster}=require("../school-display-media.js"),jpeg=require("jpeg-js");
+ const flags={ADMINERVA_TV_MEDIA_ENABLED:"true",ADMINERVA_TV_MEDIA_PUBLICATION_ENABLED:"true",ADMINERVA_TV_MEDIA_DELIVERY_ENABLED:"true"};
+ assert.equal(mediaDeliveryEnabled({}),false);assert.equal(mediaDeliveryEnabled({...flags,ADMINERVA_TV_MEDIA_DELIVERY_ENABLED:"false"}),false);assert.equal(mediaDeliveryEnabled(flags),true);
+ const image=await sanitizePoster({mime:"image/jpeg",base64:jpeg.encode({width:32,height:32,data:Buffer.alloc(32*32*4,128)},85).data.toString("base64")});
+ assert.ok(image);const {assetId,byteLength,width,height}=image;
+ const asset={assetId,title:"Fixture poster",status:"reviewed",byteLength,width,height};
+ const registryPath=prefix+"configuration/display_media",blobPath=prefix+"display_media_bytes/"+assetId;
+ const scopeId=createHash("sha256").update(JSON.stringify([scope.yearId,scope.sectionId])).digest("hex");
+ const itemId="poster",publicationPath=prefix+"class_tv_publications/"+scopeId+"_"+itemId,time=Date.UTC(2026,11,10);
+ const row={...scope,scopeId,itemId,revision:2,kind:"announcement",status:"published",audience:"class-display",title:"Poster",mediaAssetId:assetId,visibleFrom:time-1000,visibleUntil:time+20000};
+ const registry={schoolId:scope.schoolId,revision:1,assets:[asset]},blob={schoolId:scope.schoolId,assetId,sanitizer:"jpeg-js-0.4.4-v1",image:{mime:image.mime,base64:image.base64}};
+ const current=setup({overrides:{...canonicalFeedRows(),[registryPath]:registry,[blobPath]:blob,[publicationPath]:row}});
+ const {pin}=await rotate(current),paired=await current.pair(pin);
+ const input={deviceId:paired.deviceId,token:paired.token,itemId,revision:2,assetId};
+ const before=current.writes.length;
+ assert.equal(await current.media(input,{},false),null);
+ assert.equal(await current.media(input,{sectionId:"foreign"}),null);
+ assert.equal(await current.media(input,{token:"a".repeat(43)}),null);
+ for(const changed of [{revision:3},{assetId:"a".repeat(64)},{itemId:"missing"}])assert.deepEqual(await current.media(input,changed),{available:false});
+ for(const changed of [{status:"withdrawn"},{status:"draft"},{visibleFrom:time+1},{visibleUntil:time},{schoolId:"foreign"},{scopeId:"foreign"}]){
+   current.rows[publicationPath]={...row,...changed};assert.deepEqual(await current.media(input),{available:false});
+ }
+ current.rows[publicationPath]=row;
+ current.rows[registryPath]={...registry,assets:[{...asset,status:"retired"}]};assert.deepEqual(await current.media(input),{available:false});
+ current.rows[registryPath]=registry;current.rows[blobPath]={...blob,schoolId:"foreign"};assert.deepEqual(await current.media(input),{available:false});
+ current.rows[blobPath]=blob;
+ const reply=await current.media(input);assert.equal(reply.available,true);assert.equal(reply.assetId,assetId);assert.deepEqual(reply.bytes,Buffer.from(image.base64,"base64"));assert.equal(reply.validUntil,time+20000);
+ assert.equal(current.writes.length,before);
+ current.advanceBy(20000);assert.deepEqual(await current.media(input),{available:false});
+ current.rows[publicationPath]={...row,visibleUntil:time+60000};
+ await current.release(paired);assert.equal(await current.media(input),null);
 });
