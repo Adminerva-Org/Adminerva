@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {createRequire} from "node:module";
 const require=createRequire(import.meta.url);
-const {subjectPolicyOperation}=require("../functions/school-grade-governance.js");
+const {subjectPolicyOperation,prepareExactAssignment,readExactAssignmentEvidence,assignmentDigest}=require("../functions/school-grade-governance.js");
 const {digest}=require("../functions/school-exact-grading-policy.js");
-async function exactSubjectChecks({subjectPolicyOperation,digest},assert){
+async function exactSubjectChecks({subjectPolicyOperation,digest,prepareExactAssignment,readExactAssignmentEvidence,assignmentDigest},assert){
  const schoolId="s",prefix="schools/s/",ctx={schoolId,uid:"admin",roles:["school_admin"]},environment={ADMINERVA_ENABLE_EXACT_SCHEME_CANDIDATES:"true"};
  const settings={gradeComputation:"raw_weighted",categoryWeights:[{category:"Written",weight:100}]};
  const active={schoolId,status:"active"},offering={...active,subjectId:"subject",termId:"term",yearId:"year",programId:"program"};
@@ -76,7 +76,25 @@ async function exactSubjectChecks({subjectPolicyOperation,digest},assert){
  await assert.rejects(()=>call({...auth,expectedAuthorizationDigest:"stale"},{ctx:reviewer}),{code:"failed-precondition"});
  offerings.push({id:"class2",value:offering});await assert.rejects(()=>call(auth,{ctx:reviewer}),{code:"failed-precondition"});offerings.pop();
  const approved=await call(auth,{ctx:reviewer});assert.equal(approved.state,"authorized_inactive");assert.equal(approved.assignable,false);assert.equal(writes,8);assert.equal(records.get(assignmentPath),activeBefore);
- assert.equal((await call()).authorizedCurrent,true);
+ const prepared=await call();assert.equal(prepared.authorizedCurrent,true);assert.equal(prepared.activationPreparation.state,"prepared_inactive");assert.equal(prepared.activationPreparation.assignmentRevision,2);assert.equal(prepared.activationPreparation.activationEnabled,false);
+ const previous={...activeBefore,assignmentDigest:assignmentDigest(activeBefore)};
+ const frozen=records.get(handoffPath+"/revisions/2"),authorization=records.get(handoffPath+"/authorizations/2");
+ const planArgs={scope:{schoolId,subjectId:"subject",termId:"term",yearId:"year"},period:{programId:"program",periodType:"quarter"},scheme,candidate:{revision:1,approvalRevision:2,baseSchemeRevision:2,digest:d,policy},frozen,authorization,prior:previous,affected:[{offeringId:"class",status:"active",head:null}]};
+ const proposal=prepareExactAssignment(planArgs);
+ assert.equal(proposal.assignmentDigest,prepared.activationPreparation.assignmentDigest);assert.equal(proposal.settings.gradeComputation,"exact_table_v1");
+ assert.throws(()=>prepareExactAssignment({...planArgs,affected:[{offeringId:"class",status:"active",head:{revision:1}}]}));
+ assert.throws(()=>prepareExactAssignment({...planArgs,prior:{...previous,schemeRevision:3}}));
+ assert.throws(()=>prepareExactAssignment({...planArgs,authorization:{...authorization,authorizedByPersonId:"staff"}}));
+ // Synthetic immutable evidence only: no actual assignment is activated.
+ records.set(assignmentPath+"/revisions/1",previous);records.set(assignmentPath+"/revisions/2",proposal);
+ const history=patch=>readExactAssignmentEvidence({db,tx:{get:async r=>doc(r.path,records.get(r.path))},prefix,schoolId,row:proposal,offering:{...offering,offeringId:"class"},...patch});
+ const historical=await history();assert.equal(historical.previewOnly,true);assert.equal(historical.assignmentRevision,2);assert.equal(historical.candidate.digest,d);
+ records.set(prefix+"grading_schemes/scheme",{...scheme,revision:3});assert.equal((await history()).settings.appliedSchemeRevision,2);records.set(prefix+"grading_schemes/scheme",scheme);
+ await assert.rejects(()=>history({offering:{...offering,offeringId:"other"}}),{code:"data-loss"});
+ records.delete(assignmentPath+"/revisions/2");await assert.rejects(()=>history(),{code:"data-loss"});records.set(assignmentPath+"/revisions/2",proposal);
+ records.delete(candidateRoot+"/approvals/1");await assert.rejects(()=>history(),{code:"data-loss"});records.set(candidateRoot+"/approvals/1",receipt);
+ records.delete(assignmentPath+"/revisions/1");await assert.rejects(()=>history(),{code:"data-loss"});records.delete(assignmentPath+"/revisions/2");
+ assert.equal(records.get(assignmentPath),activeBefore);
  await assert.rejects(()=>call(auth,{ctx:reviewer}),{code:"failed-precondition"});
  const authPath=handoffPath+"/authorizations/2",saved=records.get(authPath);assert.equal(saved.proposedAssignmentRevision,2);
  records.set(authPath,{...saved,authorizedByPersonId:"staff"});await assert.rejects(()=>call(),{code:"data-loss"});records.set(authPath,saved);
@@ -84,4 +102,4 @@ async function exactSubjectChecks({subjectPolicyOperation,digest},assert){
  offerings.push({id:"class2",value:offering});assert.equal((await call()).authorizedCurrent,false);offerings.pop();
  assert.equal(writes,8);
 }
-test("approved exact candidate subject impact is scoped, revision-bound and read-only",()=>exactSubjectChecks({subjectPolicyOperation,digest},assert));
+test("approved exact candidate subject impact is scoped, revision-bound and read-only",()=>exactSubjectChecks({subjectPolicyOperation,digest,prepareExactAssignment,readExactAssignmentEvidence,assignmentDigest},assert));
