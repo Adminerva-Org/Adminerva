@@ -14,7 +14,7 @@ test("platform guidance recognizes desktop, Android, iOS and iPadOS",()=>{
  assert.match(getInstallHint("windows",{installPrompt:true}),/Install web app/);
  assert.match(getInstallHint("windows",{standalone:true}),/already open/);
 });
-const signedAndroidUrl="https://github.com/Adminerva-Org/Adminerva/releases/download/android-pilot-v0.2.2/Adminerva-Pilot-0.2.2-android-universal.apk";
+const signedAndroidUrl="https://github.com/Adminerva-Org/Adminerva/releases/download/android-pilot-v0.2.3/Adminerva-Pilot-0.2.3-android-universal.apk";
 test("public downloads page is navigable and never fabricates native release links",()=>{
  const html=readFileSync(new URL("../downloads.html",import.meta.url),"utf8");
  const shell=readFileSync(new URL("../js/core/public-shell.mjs",import.meta.url),"utf8");
@@ -61,9 +61,9 @@ test("Android directly downloads the published signed APK without Actions or acc
  assert.match(android,/Download Adminerva for Android/);
  assert.ok(android.includes('href="'+signedAndroidUrl+'"'));
  assert.match(android,/No GitHub account required/);
- assert.match(android,/Version 0\.2\.2/);
+ assert.match(android,/Version 0\.2\.3/);
  assert.match(android,/Signed Android pilot APK/);
- assert.ok(android.includes("https://github.com/Adminerva-Org/Adminerva/releases/download/android-pilot-v0.2.2/SHA256SUMS.txt"));
+ assert.ok(android.includes("https://github.com/Adminerva-Org/Adminerva/releases/download/android-pilot-v0.2.3/SHA256SUMS.txt"));
  assert.doesNotMatch(android,/android-install-v0\.2\.1/);
  assert.match(android,/without uninstalling it/);
  assert.match(android,/School sign-in readiness is not yet verified/);
