@@ -56,7 +56,8 @@ async function exactSubjectChecks({subjectPolicyOperation,digest},assert){
  const staged=await call(stage);assert.equal(staged.handoffRevision,1);assert.equal(staged.assignable,false);assert.equal(staged.state,"staged_inactive");assert.equal(writes,3);
  assert.equal(records.get(assignmentPath),activeBefore);assert.equal(records.get(handoffPath+"/revisions/1").candidateDigest,d);assert.equal(records.get(handoffPath+"/revisions/1").policy.academicTable.version,1);
  await assert.rejects(()=>call(stage),{code:"failed-precondition"});
- const next=await call();assert.equal(next.expectedHandoffRevision,1);assert.notEqual(next.impactDigest,review.impactDigest);
+ const next=await call();assert.equal(next.expectedHandoffRevision,1);assert.notEqual(next.impactDigest,review.impactDigest);assert.equal(next.stagedCurrent,true);assert.equal(next.stagedState,"review_current_inactive");
+ offerings=[{id:"class",value:offering},{id:"class2",value:offering}];const changed=await call();assert.equal(changed.stagedCurrent,false);assert.equal(changed.stagedState,"restaging_required");offerings=[{id:"class",value:offering}];
  const second=await call({...stage,expectedHandoffRevision:1,expectedImpactDigest:next.impactDigest});
  assert.equal(second.handoffRevision,2);assert.equal(records.get(handoffPath+"/revisions/1").revision,1);assert.equal(records.get(assignmentPath),activeBefore);
  const receipt2=records.get(handoffPath+"/revisions/2");records.set(handoffPath+"/revisions/2",{...receipt2,candidateDigest:"tampered"});
