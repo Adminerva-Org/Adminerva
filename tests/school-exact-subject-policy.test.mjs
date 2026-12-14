@@ -61,6 +61,8 @@ async function exactSubjectChecks({subjectPolicyOperation,digest},assert){
  assert.equal(second.handoffRevision,2);assert.equal(records.get(handoffPath+"/revisions/1").revision,1);assert.equal(records.get(assignmentPath),activeBefore);
  const receipt2=records.get(handoffPath+"/revisions/2");records.set(handoffPath+"/revisions/2",{...receipt2,candidateDigest:"tampered"});
  await assert.rejects(()=>call(),{code:"data-loss"});
+ records.set(handoffPath+"/revisions/2",{...receipt2,policy:{...receipt2.policy,source:"Tampered reference"}});
+ await assert.rejects(()=>call(),{code:"data-loss"});
  assert.equal(writes,6);
 }
 test("approved exact candidate subject impact is scoped, revision-bound and read-only",()=>exactSubjectChecks({subjectPolicyOperation,digest},assert));
