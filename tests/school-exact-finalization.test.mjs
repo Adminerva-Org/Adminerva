@@ -1,0 +1,32 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {createRequire} from "node:module";
+const require=createRequire(import.meta.url);
+const helpers={...require("../functions/school-academic-transmutation.js"),...require("../functions/school-exact-computation-receipt.js"),...require("../functions/school-exact-finalization.js")};
+function checks({candidateDigest,exactGradeEvidence,buildExactFinalization:build,exactFinalizationRecordsMatch:verify,writeExactFinalization:write,exactOfficialFinalizationEnabled},assert){
+ const scope={schoolId:"school",offeringId:"class",yearId:"year",programId:"program",termId:"term",sectionId:"section",subjectId:"subject",periodType:"quarter"};
+ const academicTable={version:1,precision:2,inputRounding:"floor",gradeFloor:70,bands:[{from:0,to:5999,grade:60},{from:6000,to:10000,grade:75}]};
+ const categoryWeights=[{category:"Written",weight:100}],policy={source:"Synthetic reference only",academicTable,categoryWeights,baseComputation:"raw_weighted",applicability:{subjectId:"subject",programId:"program",periodTypes:["quarter"]}};
+ const settings={gradeComputation:"exact_table_v1",academicTable,categoryWeights,appliedSchemeId:"scheme",appliedSchemeRevision:2,appliedSchemeName:"Reviewed scheme"};
+ const candidate={revision:3,approvalRevision:4,baseSchemeRevision:2,policy,digest:candidateDigest({schoolId:"school",schemeId:"scheme",baseSchemeRevision:2},3,policy)};
+ const assignment={settings,candidate,assignmentRevision:2,handoffRevision:1,previewOnly:true},assignmentDigest="a".repeat(64),sourceDigest="b".repeat(64);
+ const roster=[{personId:"one"},{personId:"two"}],columns=[{columnId:"quiz",kind:"manual",maxPoints:100}];
+ const grades=roster.map((p,i)=>({...p,name:"Student",...exactGradeEvidence(academicTable,i?60n:599999n,i?1n:10000n),categoryScores:[{category:"Written",earned:i?60:59.9999}],cellStatuses:[]}));
+ const snapshot={ready:false,previewOnly:true,previewComplete:true,blockerCount:0,sourceDigest,activeColumnCount:1,grades};
+ const args={scope,assignment,assignmentDigest,snapshot,roster,columns,sheetRevision:5,expectedSourceDigest:sourceDigest,expectedAssignmentDigest:assignmentDigest,expectedAssignmentRevision:2,actorUid:"teacher",now:123,offeringSnapshot:{periodType:"quarter"}};
+ const records=build(args),{header,grades:rows}=records;
+ assert.equal(header.revision,1);assert.equal(header.studentCount,2);assert.equal(header.status,"finalized");assert.equal(header.computationEvidence.kind,"exact_finalization_contract");assert.equal(rows[0].finalGrade,70);assert.equal(rows[1].finalGrade,75);assert.equal(verify(header,rows),true);assert.equal(verify(header,[...rows].reverse()),true);
+ assert.equal(verify(header,[rows[0]]),false);assert.equal(verify(header,[rows[0],rows[0]]),false);
+ assert.equal(verify(header,[{...rows[0],finalGrade:75},rows[1]]),false);
+ assert.equal(verify(header,[{...rows[0],schoolId:"foreign"},rows[1]]),false);
+ assert.equal(verify(header,[{...rows[0],categoryScores:[]},rows[1]]),false);
+ assert.equal(verify({...header,studentCount:3},rows),false);assert.equal(verify({...header,sourceDigest:"c".repeat(64)},rows),false);assert.equal(verify({...header,gradeComputation:"raw_weighted"},rows),false);
+ assert.throws(()=>build({...args,expectedAssignmentRevision:3}));assert.throws(()=>build({...args,expectedAssignmentDigest:"c".repeat(64)}));assert.throws(()=>build({...args,expectedSourceDigest:"c".repeat(64)}));assert.throws(()=>build({...args,snapshot:{...snapshot,previewComplete:false}}));assert.throws(()=>build({...args,roster:[roster[0],roster[0]]}));assert.throws(()=>build({...args,columns:[]}));assert.throws(()=>build({...args,snapshot:{...snapshot,grades:[{...grades[0],finalGrade:75},grades[1]]}}));
+ assert.equal(exactOfficialFinalizationEnabled({ADMINERVA_ENABLE_EXACT_OFFICIAL_GRADES:"true"}),false);
+ const prefix="schools/school/",db={doc:path=>({path})},auditRef=db.doc(prefix+"class_record_audit/audit");
+ const stored=new Map();const commit=(recordSet,p=prefix)=>{const staged=new Map();write({db,tx:{create(ref,value){if(stored.has(ref.path)||staged.has(ref.path))throw Error("Duplicate immutable or current record");staged.set(ref.path,value);}},prefix:p,...recordSet,auditRef});for(const [k,v] of staged)stored.set(k,v);};
+ commit(records);assert.equal(stored.size,7);assert.equal(stored.get(prefix+"class_record_finalizations/class").exactGradeSetDigest,header.exactGradeSetDigest);assert.equal(stored.get(prefix+"class_record_finalizations/class/revisions/1").computationEvidence.digest,header.computationEvidence.digest);
+ assert.equal([...stored.keys()].filter(k=>k.includes("class_record_period_grades/")).length,4);assert.throws(()=>commit(records));assert.equal(stored.size,7);
+ assert.throws(()=>commit(records,"schools/foreign/"));assert.throws(()=>commit({header,grades:[rows[0]]}));assert.equal(stored.size,7);
+}
+test("exact initial finalization prepares complete reproducible grade evidence and create-only canonical writes",()=>checks(helpers,assert));
