@@ -1,11 +1,12 @@
 import {app,auth} from "../core/firebase-core.js?v=1.3.0";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs";
-import {mountRosterReview} from "./roster-review-dialog.mjs?v=20261214-2";
+import {mountRosterReview} from "./roster-review-dialog.mjs?v=20261214-3";
 import {captureSchoolDocumentExport,admissionDocumentBlob,saveSchoolDocument,schoolDocumentStatus} from "../core/native-document-export.mjs?v=20261207-school-bound-export1";
 
 const get=id=>document.getElementById(id);
 const api=httpsCallable(getFunctions(app,"asia-southeast1"),"schoolStudentRecords");
+const enrollmentApi=httpsCallable(getFunctions(app,"asia-southeast1"),"schoolEnrollment");
 const status=get("sr-status"),workspace=get("sr-workspace"),fileHost=get("sr-file");
 const requestedSchoolId=(()=>{try{return new URL(location.href).searchParams.get("schoolId")||"";}catch{return "";}})();
 let requestedPersonId=(()=>{try{
@@ -835,7 +836,7 @@ get("sr-search").addEventListener("input",()=>{get("sr-more").hidden=String(get(
 get("sr-search").addEventListener("keydown",event=>{if(event.key==="Enter"){event.preventDefault();void searchStudents();}});
 
 const rosterReview=mountRosterReview({anchor:get("sr-lrn-find"),getScope:()=>picker?.scope,getUid:()=>auth.currentUser?.uid,
-  canOpen:()=>!saving&&!assistMode(),read:async payload=>(await api(payload)).data,onOpenStudent:personId=>void openStudent(personId)});
+  canOpen:()=>!saving&&!assistMode(),read:async payload=>(await api(payload)).data,getCatalog:async schoolId=>(await enrollmentApi({schoolId,action:"catalog"})).data,onOpenStudent:personId=>void openStudent(personId)});
 auth.onAuthStateChanged(()=>rosterReview.refresh());
 picker=createTenantSchoolPicker({
   host:get("sr-school-picker"),status,
