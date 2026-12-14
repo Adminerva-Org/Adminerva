@@ -11,7 +11,8 @@ test("a legacy hide or completed job cannot dismiss another active operation", (
   }
   const document = {createElement:element, documentElement:{append(){}}, getElementById:id=>elements.get(id), querySelectorAll:()=>[], addEventListener(){}, readyState:"loading", scripts:[{src:"https://example.test/js/core/release-footer.js?v=test"}]};
   const window = {addEventListener:(type,callback)=>events.set(type,callback)};
-  vm.runInNewContext(readFileSync("js/core/adminerva-loader.js","utf8"),{document,window});
+  const navigator={onLine:true};
+  vm.runInNewContext(readFileSync("js/core/adminerva-loader.js","utf8"),{document,window,navigator});
   const status = elements.get("subtleLoader"), region = element();
   assert.equal(events.has("load"),false,"No artificial page-opening loading job");
   assert.equal(status.hidden,true);
@@ -20,6 +21,11 @@ test("a legacy hide or completed job cannot dismiss another active operation", (
   assert.equal(elements.get("subtleLoaderText").textContent,"In progress: First · Second · Legacy");
   window.hideSubtleLoader();
   assert.equal(status.hidden,false);assert.equal(elements.get("subtleLoaderText").textContent,"In progress: First · Second");
+  navigator.onLine=false;events.get("offline")();
+  assert.match(elements.get("subtleLoaderText").textContent,/Device reports offline/);
+  assert.equal(region.attributes.get("aria-busy"),"true");
+  navigator.onLine=true;events.get("adminerva-native-workspace-foreground")();
+  assert.equal(elements.get("subtleLoaderText").textContent,"In progress: First · Second");
   first();first();assert.equal(status.hidden,false);assert.equal(elements.get("subtleLoaderText").textContent,"Second");assert.equal(region.attributes.get("aria-busy"),"true");
   second();assert.equal(status.hidden,true);assert.equal(region.attributes.has("aria-busy"),false);
 });

@@ -144,7 +144,7 @@ test("restricted Android candidate has a separate local bundle and is not the en
   execFileSync(process.execPath,[fileURLToPath(new URL("../apps/mobile/pilot/prepare-native-pilot.mjs",import.meta.url)),output,"school-android"]);
   const cfg=JSON.parse(readFileSync(join(output,"capacitor.config.json"),"utf8"));
   assert.equal(cfg.appId,"io.adminerva.mobile.schoolpilot");
-  assert.equal(JSON.parse(readFileSync(join(output,"package.json"),"utf8")).version,"0.2.2");
+  assert.equal(JSON.parse(readFileSync(join(output,"package.json"),"utf8")).version,"0.2.3");
   assert.equal(cfg.appName,"Adminerva");
   assert.match(readFileSync(join(output,"www/index.html"),"utf8"),/<title>Adminerva<\/title>/);
   assert.equal(cfg.server,undefined);
@@ -247,7 +247,17 @@ test("Android update is native, school-pilot-only and guarded by an OS installer
  assert.match(wire,/if\(spki\)/);
  assert.match(wire,/android:exported="false"/);
  assert.match(wire,/REQUEST_INSTALL_PACKAGES/);
- assert.match(entry,/root.inert=blocked\|\|running/);
+ // The combined gate must remain locked for either updater state or password work.
+ assert.match(entry,/root.inert=passwordBusy\|\|updateBusy\|\|updateBlocked/);
+ assert.match(entry,/updateBlocked=blocked;updateBusy=running;syncShell\(\)/);
+ const sync=entry.match(/const syncShell=\(\)=>\{([^}]+)\}/)?.[1];
+ assert.ok(sync);
+ const root={inert:false};
+ const apply=new Function("root","passwordBusy","updateBusy","updateBlocked",sync);
+ for(const passwordBusy of [false,true])for(const updateBusy of [false,true])for(const updateBlocked of [false,true]){
+  apply(root,passwordBusy,updateBusy,updateBlocked);
+  assert.equal(root.inert,passwordBusy||updateBusy||updateBlocked);
+ }
  assert.doesNotMatch(source,/clearApplicationUserData|deleteData|ACTION_DELETE|pm install/);
 });
 
@@ -647,4 +657,39 @@ test("production Android staging keeps the permanent registered package separate
   const registration=JSON.parse(readFileSync(new URL("../apps/mobile/pilot/firebase-android-apps.json",import.meta.url),"utf8"));
   assert.equal(registration.projectId,"reporeview-e7ca4");assert.notEqual(registration.clients[cfg.appId],registration.clients["io.adminerva.mobile.schoolpilot"]);
  }finally{rmSync(temp,{recursive:true,force:true});}
+});
+
+test("interrupted Android password work cannot replay or overlap across Activity recreation",()=>{
+ const owner=readFileSync(new URL("../apps/mobile/pilot/SchoolSessionOwner.java",import.meta.url),"utf8");
+ const entry=readFileSync(new URL("../apps/mobile/pilot/school-entry.mjs",import.meta.url),"utf8");
+ assert.match(owner,/static final java\.util\.concurrent\.atomic\.AtomicBoolean PASSWORD_WORK_PENDING/);
+ assert.match(owner,/PASSWORD_WORK_PENDING\.compareAndSet\(false, true\)/);
+ assert.match(owner,/if \(PASSWORD_WORK_PENDING\.get\(\)\) \{ resolve\(call, "sign-in-finishing", false\)/);
+ assert.match(owner,/if \(!visible && passwordAttempt && !active\) \{ close\("interrupted"\)/);
+ assert.match(owner,/ui\.postDelayed\(passwordDeadline, 45000\)/);
+ assert.match(owner,/synchronized \(SchoolSessionOwner.class\) \{\s*if \(generation != attempt\)/);
+ assert.match(owner,/finally \{ auth.signOut\(\); \}/);
+ assert.match(owner,/finally \{\s*PASSWORD_WORK_PENDING\.set\(false\);/);
+ const close=owner.slice(owner.indexOf("private void close(String state, String reason)"));
+ assert.match(close,/\+\+generation;\s*passwordAttempt = false;\s*finishPasswordProgress\(\)/);
+ assert.doesNotMatch(close,/PASSWORD_WORK_PENDING\.set\(false\)/);
+ assert.match(owner,/if \(disposed \|\| generation != attempt \|\| pending != call \|\| !foreground\) return;/);
+ assert.match(entry,/root.inert=passwordBusy\|\|updateBusy\|\|updateBlocked/);
+ assert.match(entry,/if\(generation!==refreshGeneration\)return/);
+ assert.match(entry,/if\(running\|\|passwordBusy\|\|!idle\(\)\)/);
+ assert.match(entry,/"request-timeout"/);assert.match(entry,/"sign-in-finishing"/);assert.match(entry,/"workspace-unavailable"/);
+});
+
+test("new pilot acceptance candidate is explicitly signed from reviewed main and never auto-published",()=>{
+ const signing=readFileSync(new URL("../.github/workflows/native-android-school-pilot.yml",import.meta.url),"utf8");
+ const publishing=readFileSync(new URL("../.github/workflows/native-android-direct-download.yml",import.meta.url),"utf8");
+ assert.doesNotMatch(signing,/^  push:/m);
+ assert.match(signing,/expected_source_commit:/);
+ assert.match(signing,/"\$EXPECTED_SOURCE" == "\$GITHUB_SHA"/);
+ assert.match(signing,/"\$version" == "0\.2\.3"/);
+ assert.match(signing,/environment: android-school-pilot/);
+ assert.match(signing,/Adminerva-Android-Signed-Release-PENDING-ACCEPTANCE/);
+ assert.doesNotMatch(publishing,/^  workflow_run:/m);
+ assert.match(publishing,/TAG: android-pilot-v0\.2\.3/);
+ assert.match(publishing,/cmp "\$dir\/Adminerva-Pilot-\$VERSION-android-universal\.apk"/);
 });
