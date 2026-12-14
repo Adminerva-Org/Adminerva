@@ -51,4 +51,24 @@ function exactWeightedPercentage(categories){
   if(total!==100000)throw new RangeError("Weights must total exactly 100 percent.");
   return {numerator,denominator};
 }
-module.exports={normalizeAcademicTable,lookupAcademicTable,exactWeightedPercentage};
+// Persist exact rational evidence as bounded canonical decimal strings, never BigInt fields.
+function exactGradeEvidence(table,numerator,denominator){
+  const result=lookupAcademicTable(table,numerator,denominator);
+  const gcd=(a,b)=>{while(b!==0n){const r=a%b;a=b;b=r;}return a;};
+  const divisor=gcd(numerator,denominator),n=(numerator/divisor).toString(),d=(denominator/divisor).toString();
+  if(n.length>320||d.length>320)throw new RangeError("Exact grade evidence exceeds supported bounds.");
+  const scaled=numerator*100n;
+  const initialGrade=Number(scaled/denominator+(2n*(scaled%denominator)>=denominator?1n:0n))/100;
+  return {initialGrade,periodGrade:result.finalGrade,finalGrade:result.finalGrade,exactTransmutation:result,exactInitial:{version:1,numerator:n,denominator:d}};
+}
+function exactGradeEvidenceMatches(table,grade){
+  try{
+    const p=grade?.exactInitial;
+    if(!p||p.version!==1||Object.keys(p).length!==3||typeof p.numerator!=="string"||typeof p.denominator!=="string"||!/^(0|[1-9][0-9]{0,319})$/.test(p.numerator)||!/^[1-9][0-9]{0,319}$/.test(p.denominator))return false;
+    const expected=exactGradeEvidence(table,BigInt(p.numerator),BigInt(p.denominator));
+    return ["initialGrade","periodGrade","finalGrade"].every(k=>grade[k]===expected[k])&&
+      Object.keys(p).every(k=>p[k]===expected.exactInitial[k])&&
+      grade.exactTransmutation&&Object.keys(grade.exactTransmutation).length===Object.keys(expected.exactTransmutation).length&&Object.keys(expected.exactTransmutation).every(k=>grade.exactTransmutation[k]===expected.exactTransmutation[k]);
+  }catch{return false;}
+}
+module.exports={normalizeAcademicTable,lookupAcademicTable,exactWeightedPercentage,exactGradeEvidence,exactGradeEvidenceMatches};
