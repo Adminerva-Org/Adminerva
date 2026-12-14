@@ -1,0 +1,24 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {reviewScheduleCandidates as review} from "./schedule-source-review.mjs";
+const scope={schoolId:"school-a",yearId:"year-a",termId:"term-a"};
+const o={...scope,status:"active",offeringId:"off-a",sectionId:"sec-a",subjectId:"sub-a",teacherUids:["teacher-a"]};
+const row={kind:"instruction",offeringId:o.offeringId,sectionId:o.sectionId,subjectId:o.subjectId,teacherUid:"teacher-a",aliasReviewed:true,timeReviewed:true,day:"monday",startTime:"08:00",endTime:"09:00",room:"101"};
+const args={...scope,offerings:[o],existing:[],rows:[row]};
+test("review only; missing alias or time review blocks",()=>{
+ assert.equal(review(args).rows[0].state,"candidate_needs_official_review");
+ assert.equal(review({...args,rows:[{...row,timeReviewed:false}]}).rows[0].state,"review_required");
+ assert.equal(review({...args,rows:[{...row,startTime:"8:00"}]}).rows[0].state,"review_required");
+ assert.equal(review(args).applyAuthorized,false);
+});
+test("candidate conflicts and current exact match",()=>{
+ assert.ok(review({...args,rows:[row,row]}).rows.every(r=>r.issues.includes("candidate_section_conflict")));
+ const existing=[{...o,revision:2,meetings:[row]}];
+ assert.equal(review({...args,existing}).rows[0].state,"already_present");
+ assert.equal(review({...args,existing}).rows[0].expectedRevision,2);
+ assert.ok(review({...args,existing,rows:[{...row,startTime:"08:30",endTime:"09:30"}]}).rows[0].issues.includes("current_teacher_conflict"));
+});
+test("foreign snapshots and noninstruction fail closed",()=>{
+ assert.throws(()=>review({...args,offerings:[{...o,schoolId:"school-b"}]}),/scope/);
+ assert.equal(review({...args,rows:[{...row,kind:"assembly"}]}).rows[0].state,"review_required");
+});
