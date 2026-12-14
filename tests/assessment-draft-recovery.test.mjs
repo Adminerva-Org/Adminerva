@@ -144,3 +144,22 @@ test("matching drafts retain partial selected IDs under existing school and logi
  clearDeviceAssessmentDraft(db,scope);
  assert.deepEqual(readRecoveryAssessmentDraft(db,scope).payload,stored.payload);
 });
+
+test("explicit device/cloud choice pauses autosave and keeps the chosen response when storage fills",()=>{
+ const source=readFileSync("js/student/v4-assessments.mjs","utf8");
+ const start=source.indexOf("  function offerDraftConflict("),end=source.indexOf("  async function restoreGeneralCloudDraft(",start);
+ assert.ok(start>=0&&end>start);
+ const scope={...context,source:"matching"},device={answers:[{questionId:"p1",optionId:"a"}]},cloud={answers:[{questionId:"p1",optionId:"b"}]};
+ const callbacks=[],backups=[],scheduled=[],enabled=[],messages=[],applied=[],cancelled=[];
+ const node=()=>({addEventListener(event,cb){callbacks.push(cb);}});
+ const conflict=new Function("setDraftInputsEnabled","showDraftStatus","node","preserveRecoveryAssessmentDraft","deviceDraftStorage","applyGeneralPayload","draftPayload","writeDeviceAssessmentDraft","recoveryChoices","scheduleGeneralCloudDraft","clearTimeout",source.slice(start,end)+";return offerDraftConflict;")(
+ value=>enabled.push(value),(session,msg)=>messages.push(msg),node,(db,ctx,row)=>{backups.push(row);return true;},{},(type,payload)=>applied.push(payload),draftPayload,()=>false,{replaceChildren(){}},session=>scheduled.push(session.memoryDraft),id=>cancelled.push(id));
+ const session={context:scope,revision:3,submissionVersion:0,timer:7,conflict:false,remoteVerified:true,memoryDraft:{payload:device,pending:true}};
+ conflict(session,{payload:device,pending:true},cloud);
+ assert.equal(session.conflict,true);assert.equal(session.timer,null);assert.deepEqual(cancelled,[7]);assert.deepEqual(enabled,[false]);assert.equal(scheduled.length,0);
+ callbacks[1]();
+ assert.equal(session.conflict,false);assert.deepEqual(applied.at(-1),cloud);assert.deepEqual(backups.at(-1).payload,device);assert.equal(session.memoryDraft.pending,false);assert.deepEqual(session.memoryDraft.payload,cloud);assert.equal(scheduled.length,0);
+ conflict(session,{payload:device,pending:true},cloud);
+ callbacks[2]();
+ assert.equal(session.conflict,false);assert.equal(session.memoryDraft.pending,true);assert.deepEqual(session.memoryDraft.payload,device);assert.deepEqual(backups.at(-1).payload,cloud);assert.equal(scheduled.length,1);
+});
