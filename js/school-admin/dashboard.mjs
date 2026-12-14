@@ -2,8 +2,8 @@ import {app,auth} from "../core/firebase-core.js?v=1.3.0";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs?v=4.0.1";
 
-import {createClassTvOversight} from "./class-tv-oversight.mjs?v=20261211-1";
-import {createDisplayChannelManager} from "../class-tv/display-channel-manager.mjs?v=20261213-operator1";
+import {createClassTvOversight} from "./class-tv-oversight.mjs?v=20261214-poster1";
+import {createDisplayChannelManager} from "../class-tv/display-channel-manager.mjs?v=20261214-delegation2";
 
 const get=id=>document.getElementById(id);
 const functions=getFunctions(app,"asia-southeast1");

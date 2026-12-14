@@ -7,6 +7,7 @@ import {chromium} from "playwright";
 
 const source = await readFile(new URL("../js/class-tv/notice-manager.mjs", import.meta.url));
 const advisorySource = await readFile(new URL("../js/teacher/advisory-class-tv.mjs", import.meta.url));
+const scopeSource = await readFile(new URL("../js/class-tv/scope.mjs", import.meta.url));
 const advisoryFixture = '<!doctype html><html lang="en"><meta charset="utf-8"><title>Class TV advisory fixture</title><p id="availability" role="status"></p><section id="host" hidden><button id="launch">Manage Class TV</button></section><dialog id="dialog"><p id="status"></p><output id="pin" tabindex="-1" hidden></output><div id="body"></div><div id="notice"></div><button id="close">Close fixture</button></dialog><script type="module" src="/advisory-fixture.mjs"></script></html>';
 const advisoryHarness = [
   'import {createAdvisoryClassTv} from "/teacher/advisory-class-tv.mjs";',
@@ -30,7 +31,7 @@ const harness = [
   ' const host = document.createElement("section"); host.id = role; document.querySelector("main").append(host);',
   ' const manager = createClassTvNoticeManager({host,call:async (received,action,data) => {',
   '   audit.push({role,received,action,data});',
-  '   if (action === "content_list") return {items:record && record.status !== "withdrawn" &&',
+  '   if (action === "content_list") return {schoolTimeZone:window.fixtureSchoolTimeZone,items:record && record.status !== "withdrawn" &&',
   '    (role !== "school_admin" || record.status === "published") ? [record] : []};',
   '   if ((action === "content_publish" || action === "content_withdraw" || (action === "content_draft" && data.expectedRevision)) && data.expectedRevision !== record?.revision) {',
   '     throw Object.assign(Error("Changed"),{code:"functions/failed-precondition"});',
@@ -38,7 +39,7 @@ const harness = [
   '   if (action === "content_draft") {',
   '     record = {...data, revision:data.expectedRevision+1, status:"draft", canEdit:true, canPublish:true};',
   '   } else if (action === "content_publish") {',
-  '     record = {...record, revision:data.expectedRevision+1, status:"published", live:true, canWithdraw:true};',
+  '     record = {...record, revision:data.expectedRevision+1, status:"published", live:data.visibleFrom===undefined, canWithdraw:true,visibleFrom:data.visibleFrom,visibleUntil:data.visibleUntil};',
   '   } else if (action === "content_withdraw") { record = {...record, revision:3, status:"withdrawn"}; }',
   '   else throw Error("unexpected action");',
   '   return record;',
@@ -126,6 +127,7 @@ const assets = new Map([
   ["/advisory", ["text/html; charset=utf-8",advisoryFixture]],
   ["/advisory-fixture.mjs", ["text/javascript; charset=utf-8",advisoryHarness]],
   ["/teacher/advisory-class-tv.mjs", ["text/javascript; charset=utf-8",advisorySource]],
+  ["/class-tv/scope.mjs", ["text/javascript; charset=utf-8",scopeSource]],
   ["/class-tv/notice-manager.mjs", ["text/javascript; charset=utf-8",source]],
   ["/notice-manager.mjs", ["text/javascript; charset=utf-8",source]],
   ["/fixture.mjs", ["text/javascript; charset=utf-8",harness]]
@@ -209,9 +211,24 @@ try {
   await adviser.getByRole("button",{name:"Publish to classroom TV"}).click();
   await adviser.getByText("This notice changed before publication.",{exact:false}).waitFor();
   assert.equal(await adviser.getByRole("button",{name:"Publish to classroom TV"}).count(),0);
+  await page.evaluate(()=>{window.fixtureSchoolTimeZone="Asia/Manila";});
+  await adviser.getByRole("button",{name:"Refresh notices"}).click();
   await adviser.getByRole("button",{name:"Review for TV"}).click();
   await adviser.locator("form").getByText("Current reviewed title",{exact:true}).waitFor();
   assert.equal(await adviser.getByRole("checkbox",{name:/I reviewed this exact notice/}).evaluate(x=>x.checked),false);
+  await adviser.getByLabel("Publication timing").selectOption("scheduled");
+  const windowStart=new Date(Date.now()+9*3600000).toISOString().slice(0,16),windowEnd=new Date(Date.now()+10*3600000).toISOString().slice(0,16);
+  await adviser.getByLabel("Start (Asia/Manila)").fill(windowStart);
+  await adviser.getByLabel("End (Asia/Manila)").fill(windowEnd);
+  await adviser.getByRole("checkbox",{name:/I reviewed this exact notice/}).check();
+  await adviser.getByRole("button",{name:"Publish to classroom TV"}).click();
+  await adviser.getByText("Notice scheduled for the classroom display.").waitFor();
+  await adviser.getByText("Scheduled / not currently on TV",{exact:false}).waitFor();
+  const scheduledCall=await page.evaluate(()=>window.fixtureCalls.filter(x=>x.action==="content_publish").at(-1));
+  assert.equal(scheduledCall.data.visibleFrom,Date.parse(windowStart+":00+08:00"));
+  assert.equal(scheduledCall.data.visibleUntil,Date.parse(windowEnd+":00+08:00"));
+  assert.equal(scheduledCall.data.durationMs,undefined);
+  assert.equal(scheduledCall.data.expectedSchoolTimeZone,"Asia/Manila");
   await page.addInitScript(() => {
     window.fixtureClipboard = [];
     window.fixtureDenyClipboard = false;
@@ -230,6 +247,14 @@ try {
   await page.getByRole("button",{name:"Manage Class TV"}).click();
   await page.getByRole("button",{name:"Enable classroom TV"}).click();
   await page.getByText("K7M4-X9P2",{exact:true}).waitFor();
+  const preview=page.getByRole("region",{name:"Sample display layout preview"});
+  await preview.waitFor({state:"visible"});
+  await page.getByLabel("Default layout").selectOption("bulletin");
+  await page.getByLabel("Attendance panel and recitation picker").selectOption("hide");
+  assert.equal(await preview.getByText("Attendance",{exact:true}).count(),0);
+  await preview.getByText("Attendance and picker hidden.",{exact:false}).waitFor();
+  await page.getByLabel("Attendance panel and recitation picker").selectOption("show");
+  await preview.getByText("Attendance",{exact:true}).waitFor();
   assert.equal(await page.getByLabel("Class locator").count(),0);
   await page.getByRole("button",{name:"Copy access code"}).click();
   await page.getByText("Access code copied.",{exact:true}).waitFor();

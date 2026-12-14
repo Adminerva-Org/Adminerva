@@ -2,7 +2,7 @@ import {app,auth} from "./firebase-core.js?v=1.3.0";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 import {onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
 import {createTenantSchoolPicker} from "./tenant-school-picker.mjs?v=20261120";
-import {createDisplayChannelManager} from "../class-tv/display-channel-manager.mjs?v=20261213-operator1";
+import {createDisplayChannelManager} from "../class-tv/display-channel-manager.mjs?v=20261214-delegation2";
 const el=id=>document.getElementById("sa-"+id);
 const platform=location.pathname.endsWith("/platform-announcements.html");
 const api=httpsCallable(getFunctions(app,"asia-southeast1"),platform?"platformAnnouncements":"schoolAnnouncements");
@@ -40,7 +40,7 @@ async function discoverDisplayOperations(){
 function say(message){status.textContent=message;}
 function selectedAudiences(){return platform?["all"]:[...form.querySelectorAll('input[name="audiences"]:checked')].map(input=>input.value);}
 function setAudiences(values){if(platform)return;for(const input of form.querySelectorAll('input[name="audiences"]'))input.checked=values.includes(input.value);}
-const displayLabels={all:"All public displays",lobby:"Lobby",faculty:"Faculty Room",registrar:"Registrar",finance:"Finance",canteen:"Canteen",library:"Library",school_store:"School Store",school_admin:"School Administration"};
+const displayLabels={all:"All public information displays",classroom:"Classroom TVs",lobby:"Lobby",faculty:"Faculty Room",registrar:"Registrar",finance:"Finance",canteen:"Canteen",library:"Library",school_store:"School Store",school_admin:"School Administration"};
 function displayTargets(){return [...form.querySelectorAll('input[name="displayTargets"]:checked')].map(input=>input.value);}
 function syncPublicDisplay(){
   if(platform)return;

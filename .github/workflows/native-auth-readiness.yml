@@ -1,0 +1,269 @@
+name: Native Android sign-in readiness
+on:
+  push:
+    branches: [main]
+    paths: [".github/workflows/native-auth-readiness.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  readiness:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Probe live native sign-in without creating a handoff
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Invalid action is rejected before any database mutation even when enabled.
+          # The gate is checked first; do not submit credentials or a valid challenge.
+          body="$(mktemp)"
+          trap 'rm -f "$body"' EXIT
+          code="$(curl --silent --show-error --max-time 20 --output "$body" --write-out '%{http_code}' -H 'Content-Type: application/json' --data '{"data":{"action":"readiness-probe"}}' https://asia-southeast1-reporeview-e7ca4.cloudfunctions.net/nativeClientHandoff)"
+          echo "Callable HTTP status: $code"
+          jq -r 'if .error.message == "Native application sign-in is not enabled." then "RESULT: native global rollout gate is closed" elif .error.message == "Unsupported native sign-in action." then "RESULT: global rollout gate open; platform and account not verified" else "RESULT: unexpected callable response; inspect infrastructure" end' "$body"
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm ci --prefix functions
+      - name: Verify actual published APK network permission and native Firebase route
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          dir="$(mktemp -d)"
+          trap 'rm -rf "$dir"' EXIT
+          gh release download android-pilot-v0.2.2 --repo "$GITHUB_REPOSITORY" --pattern 'Adminerva-Pilot-0.2.2-android-universal.apk' --dir "$dir"
+          aapt="$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -1)"
+          "$aapt" dump permissions "$dir/Adminerva-Pilot-0.2.2-android-universal.apk" | grep -F 'android.permission.INTERNET'
+          echo "Published APK declares INTERNET."
+          node --input-type=module <<'NODE'
+          import {firebaseConfig} from './js/core/firebase-config.mjs';
+          for(const [label,headers] of [["native",{}],["website",{Referer:"https://adminerva-org.github.io/Adminerva/"}]]){
+            const response=await fetch("https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key="+encodeURIComponent(firebaseConfig.apiKey),{method:"POST",headers:{"Content-Type":"application/json",...headers},body:JSON.stringify({returnSecureToken:true})});
+            const body=await response.json();
+            const reasons=(body.error?.details||[]).map(d=>d.reason).filter(r=>typeof r==="string"&&/^[A-Z_]{1,100}$/.test(r));
+            const raw=body.error?.message||"";
+            const category=/^[A-Z_]{1,100}$/.test(raw)?raw:"OTHER";
+            console.log(JSON.stringify({route:label,http:response.status,category,reasons}));
+          }
+          NODE
+      - name: Check Firebase password protection and Android registration (read only)
+        working-directory: functions
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_REPOREVIEW_E7CA4 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const {GoogleAuth}=require("google-auth-library");
+          (async()=>{
+            const auth=new GoogleAuth({credentials:JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT),scopes:["https://www.googleapis.com/auth/cloud-platform"]});
+            const client=await auth.getClient(),project="reporeview-e7ca4";
+            try{
+              const {data}=await client.request({url:"https://identitytoolkit.googleapis.com/admin/v2/projects/"+project+"/config"});
+              console.log(JSON.stringify({passwordEnabled:data.signIn?.email?.enabled===true,passwordRequired:data.signIn?.email?.passwordRequired===true,recaptchaEmailPasswordEnforcement:data.recaptchaConfig?.emailPasswordEnforcementState||"unspecified",mfaState:data.mfa?.state||"unspecified"}));
+            }catch(e){console.log("Firebase protection config unavailable (HTTP "+(e.response?.status||"unknown")+").");}
+            try{
+              const {data}=await client.request({url:"https://firebase.googleapis.com/v1beta1/projects/"+project+"/androidApps",params:{pageSize:100}});
+              console.log(JSON.stringify({schoolAndroidRegistered:(data.apps||[]).some(a=>a.packageName==="io.adminerva.mobile.schoolpilot"&&a.state!=="DELETED"),more:Boolean(data.nextPageToken)}));
+            }catch(e){console.log("Firebase Android registration check unavailable (HTTP "+(e.response?.status||"unknown")+").");}
+          })().catch(()=>{console.log("Firebase configuration check unavailable.");});
+          NODE
+      - name: Aggregate recent native callable HTTP outcomes (no request data)
+        working-directory: functions
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_REPOREVIEW_E7CA4 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const {GoogleAuth}=require("google-auth-library");
+          (async()=>{
+            const auth=new GoogleAuth({credentials:JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT),scopes:["https://www.googleapis.com/auth/cloud-platform"]});
+            const client=await auth.getClient(),project="reporeview-e7ca4";
+            const since=new Date(Date.now()-24*60*60*1000).toISOString();
+            try{
+              const {data}=await client.request({url:"https://logging.googleapis.com/v2/entries:list",method:"POST",data:{resourceNames:["projects/"+project],filter:'resource.type="cloud_run_revision" AND resource.labels.service_name="nativeclienthandoff" AND timestamp>="'+since+'" AND httpRequest.status:*',pageSize:500,orderBy:"timestamp desc"}});
+              const counts={};
+              for(const entry of data.entries||[]){const n=entry.httpRequest?.status;if(Number.isInteger(n))counts[n]=(counts[n]||0)+1;}
+              console.log(JSON.stringify({nativeHttpStatusCounts:counts,more:Boolean(data.nextPageToken),windowHours:24}));
+            }catch(e){console.log("Native HTTP aggregate unavailable (HTTP "+(e.response?.status||"unknown")+").");}
+          })().catch(()=>{console.log("Native HTTP aggregate unavailable.");});
+          NODE
+      - name: Diagnose workspace grant issuance (aggregate and IAM read only)
+        working-directory: functions
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_REPOREVIEW_E7CA4 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const {GoogleAuth}=require("google-auth-library");
+          (async()=>{
+            const client=await new GoogleAuth({credentials:JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT),scopes:["https://www.googleapis.com/auth/cloud-platform"]}).getClient();
+            const project="reporeview-e7ca4";
+            const {data:fn}=await client.request({url:"https://cloudfunctions.googleapis.com/v2/projects/"+project+"/locations/asia-southeast1/functions/nativeClientHandoff"});
+            const runtime=fn.serviceConfig?.serviceAccountEmail;
+            const since=new Date(Date.now()-30*60*1000).toISOString();
+            const counts={http:{},errors:{},signBlobPermission:0,signingApiDisabled:0,deadline:0};
+            try{
+              const {data}=await client.request({url:"https://logging.googleapis.com/v2/entries:list",method:"POST",data:{resourceNames:["projects/"+project],filter:'resource.type="cloud_run_revision" AND resource.labels.service_name="nativeclienthandoff" AND timestamp>="'+since+'"',pageSize:500,orderBy:"timestamp desc"}});
+              for(const entry of data.entries||[]){
+                const status=entry.httpRequest?.status;
+                if(Number.isInteger(status))counts.http[status]=(counts.http[status]||0)+1;
+                const raw=JSON.stringify([entry.textPayload,entry.jsonPayload]);
+                for(const category of ["auth/insufficient-permission","auth/internal-error","auth/invalid-credential","auth/user-not-found","auth/invalid-argument","PERMISSION_DENIED","DEADLINE_EXCEEDED","RESOURCE_EXHAUSTED"]){
+                  if(raw.includes(category))counts.errors[category]=(counts.errors[category]||0)+1;
+                }
+                if(/iam\.serviceAccounts\.signBlob|Permission.*signBlob/i.test(raw))counts.signBlobPermission++;
+                if(/iamcredentials.*(?:disabled|not been used)|SERVICE_DISABLED/i.test(raw))counts.signingApiDisabled++;
+                if(/deadline exceeded|DEADLINE_EXCEEDED/i.test(raw))counts.deadline++;
+              }
+              console.log(JSON.stringify({workspaceGrantDiagnostics:counts,more:Boolean(data.nextPageToken),windowMinutes:30}));
+            }catch(e){console.log("Workspace error aggregate unavailable (HTTP "+(e.response?.status||"unknown")+").");}
+            if(!runtime||!runtime.endsWith(".gserviceaccount.com"))throw Error("Runtime identity missing");
+            const roles=["roles/iam.serviceAccountTokenCreator","roles/iam.serviceAccountKeyAdmin"];
+            for(const [label,url,body] of [
+              ["runtimeAccount","https://iam.googleapis.com/v1/projects/-/serviceAccounts/"+encodeURIComponent(runtime)+":getIamPolicy",{}],
+              ["project","https://cloudresourcemanager.googleapis.com/v1/projects/"+project+":getIamPolicy",{}]
+            ]){
+              try{
+                const {data}=await client.request({url,method:"POST",data:body});
+                const matches=(data.bindings||[]).filter(b=>roles.includes(b.role)&&(b.members||[]).includes("serviceAccount:"+runtime));
+                console.log(JSON.stringify({scope:label,runtimeSelfTokenCreator:matches.some(b=>b.role===roles[0]&&!b.condition),conditionalTokenCreator:matches.some(b=>b.role===roles[0]&&b.condition)}));
+              }catch(e){console.log(label+" IAM policy inspection unavailable (HTTP "+(e.response?.status||"unknown")+").");}
+            }
+          })().catch(e=>{console.log("Workspace grant diagnostics unavailable (HTTP "+(e.response?.status||"unknown")+").");process.exitCode=1;});
+          NODE
+      - name: Read deployed flags without exposing values or credentials
+        working-directory: functions
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_REPOREVIEW_E7CA4 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const {GoogleAuth}=require("google-auth-library");
+          (async()=>{
+            const auth=new GoogleAuth({credentials:JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT),scopes:["https://www.googleapis.com/auth/cloud-platform"]});
+            const client=await auth.getClient();
+            const {data}=await client.request({url:"https://cloudfunctions.googleapis.com/v2/projects/reporeview-e7ca4/locations/asia-southeast1/functions/nativeClientHandoff"});
+            const c=data.serviceConfig||{},e=c.environmentVariables||{},s=c.secretEnvironmentVariables||[];
+            const yes=k=>e[k]==="true";
+            const present=k=>typeof e[k]==="string"&&e[k].trim().length>0;
+            const key="ADMINERVA_NATIVE_HANDOFF_RATE_SECRET";
+            console.log(JSON.stringify({
+              functionState:data.state,
+              ingress:c.ingressSettings||"unspecified",
+              globalHandoffEnabled:yes("ADMINERVA_NATIVE_AUTH_HANDOFF_ENABLED"),
+              edgeControlsDeclaredVerified:yes("ADMINERVA_NATIVE_EDGE_CONTROLS_VERIFIED"),
+              rateSecretConfigured:Buffer.byteLength(e[key]||"","utf8")>=32||s.some(row=>row.key===key),
+              androidPasswordEnabled:yes("ADMINERVA_NATIVE_ANDROID_PASSWORD_ENABLED"),
+              androidOwnerPasswordEnabled:yes("ADMINERVA_NATIVE_ANDROID_OWNER_PASSWORD_PILOT_ENABLED"),
+              androidSchoolPasswordEnabled:yes("ADMINERVA_NATIVE_ANDROID_SCHOOL_PASSWORD_ENABLED"),
+              androidReleaseEnabled:yes("ADMINERVA_NATIVE_ANDROID_RELEASE_ENABLED"),
+              androidReleaseSchoolsConfigured:present("ADMINERVA_NATIVE_ANDROID_RELEASE_SCHOOLS"),
+              androidOwnerPilotEnabled:yes("ADMINERVA_NATIVE_ANDROID_PILOT_ENABLED"),
+              ownerAllowlistConfigured:present("ADMINERVA_NATIVE_PILOT_UIDS")
+            },null,2));
+          })().catch(error=>{console.error("Unable to inspect deployed configuration; HTTP status:",error.response?.status||"unavailable");process.exitCode=1;});
+          NODE
+
+      - name: Check designated test-student membership eligibility (aggregate only)
+        working-directory: functions
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_REPOREVIEW_E7CA4 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const {initializeApp,cert,deleteApp}=require("firebase-admin/app");
+          const {getFirestore}=require("firebase-admin/firestore");
+          const {getAuth}=require("firebase-admin/auth");
+          const {listVerifiedSchools}=require("./tenant-access");
+          (async()=>{
+            const app=initializeApp({credential:cert(JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT)),projectId:"reporeview-e7ca4"});
+            const db=getFirestore(app),auth=getAuth(app);
+            const snapshot=await db.collection("platform_test_accounts").where("status","==","active").limit(50).get();
+            const counts={designatedStudents:0,verifiedPasswordAccounts:0,noDiscoveredSchool:0,pilotOnly:0,productionEligible:0,otherSchoolState:0,accountUnavailable:0,lookupUnavailable:0};
+            for(const doc of snapshot.docs){
+              if(doc.data().kind!=="student")continue;
+              counts.designatedStudents++;
+              let user;
+              try{user=await auth.getUser(doc.id);}catch(e){counts.accountUnavailable++;continue;}
+              if(!user.emailVerified||user.disabled||!user.providerData.some(p=>p.providerId==="password"))continue;
+              counts.verifiedPasswordAccounts++;
+              try{
+                const schools=await listVerifiedSchools({db,request:{auth:{uid:user.uid,token:{email:user.email,email_verified:true}}}});
+                const memberships=schools.filter(s=>!s.platformOverride&&s.roles.includes("student"));
+                if(!memberships.length)counts.noDiscoveredSchool++;
+                else if(memberships.some(s=>s.schoolState==="active"&&s.productionAuthorized))counts.productionEligible++;
+                else if(memberships.some(s=>s.schoolState==="pilot"))counts.pilotOnly++;
+                else counts.otherSchoolState++;
+              }catch(e){counts.lookupUnavailable++;}
+            }
+            console.log(JSON.stringify({testStudentAdmission:counts,possiblyTruncated:snapshot.size===50}));
+            await deleteApp(app);
+          })().catch(()=>{console.log("Test-student eligibility aggregate unavailable.");process.exitCode=1;});
+          NODE
+      - name: Check rate secret metadata (no value access)
+        working-directory: functions
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_REPOREVIEW_E7CA4 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const {GoogleAuth}=require("google-auth-library");
+          (async()=>{
+            const auth=new GoogleAuth({credentials:JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT),scopes:["https://www.googleapis.com/auth/cloud-platform"]});
+            const client=await auth.getClient();
+            const url="https://secretmanager.googleapis.com/v1/projects/reporeview-e7ca4/secrets/ADMINERVA_NATIVE_HANDOFF_RATE_SECRET";
+            try{
+              await client.request({url});
+              const {data}=await client.request({url:url+"/versions",params:{filter:"state:ENABLED",pageSize:1}});
+              console.log("Rate secret enabled version present: "+Boolean((data.versions||[]).some(v=>v.state==="ENABLED")));
+            }catch(e){
+              console.log("Rate secret metadata unavailable (HTTP "+(e.response?.status||"unknown")+"); authorized operator must check.");
+            }
+          })().catch(e=>{console.error("Secret metadata check unavailable");process.exitCode=1;});
+          NODE
+      - name: Inspect existing network and retention prerequisites
+        working-directory: functions
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_REPOREVIEW_E7CA4 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const {GoogleAuth}=require("google-auth-library");
+          (async()=>{
+            const auth=new GoogleAuth({credentials:JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT),scopes:["https://www.googleapis.com/auth/cloud-platform"]});
+            const client=await auth.getClient(), project="reporeview-e7ca4";
+            const queries=[
+              ["globalBackendServices","https://compute.googleapis.com/compute/v1/projects/"+project+"/global/backendServices"],
+              ["globalSecurityPolicies","https://compute.googleapis.com/compute/v1/projects/"+project+"/global/securityPolicies"],
+              ["regionalBackendServices","https://compute.googleapis.com/compute/v1/projects/"+project+"/regions/asia-southeast1/backendServices"],
+              ["regionalSecurityPolicies","https://compute.googleapis.com/compute/v1/projects/"+project+"/regions/asia-southeast1/securityPolicies"]
+            ];
+            for(const [name,url] of queries){
+              try{
+                const {data}=await client.request({url});
+                const items=data.items||[];
+                console.log(name+": "+items.length+" visible on first page; more="+Boolean(data.nextPageToken));
+                if(name.endsWith("BackendServices"))console.log(name+" with a policy: "+items.filter(v=>Boolean(v.securityPolicy||v.edgeSecurityPolicy)).length);
+              }catch(e){console.log(name+": inspection unavailable (HTTP "+(e.response?.status||"unknown")+")");}
+            }
+            for(const group of ["native_client_handoffs","native_client_handoff_rate_limits"]){
+              try{
+                const {data}=await client.request({url:"https://firestore.googleapis.com/v1/projects/"+project+"/databases/(default)/collectionGroups/"+group+"/fields/expiresAt"});
+                console.log(group+" TTL state: "+(data.ttlConfig?.state||"not configured"));
+              }catch(e){console.log(group+" TTL inspection unavailable (HTTP "+(e.response?.status||"unknown")+")");}
+            }
+            console.log("Inventory is not proof of edge coverage. No admission flags or ingress changed.");
+          })().catch(e=>{console.error("Infrastructure inspection failed; HTTP status:",e.response?.status||"unavailable");process.exitCode=1;});
+          NODE

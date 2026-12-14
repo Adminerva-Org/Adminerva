@@ -71,7 +71,7 @@ async function renderOfficialDownloads(){
    }
    slot.replaceChildren(...children);
   }
-  status.textContent=Object.keys(releases).length?"Official downloads are listed above where available.":"No official native releases are listed yet.";
+  status.textContent=Object.keys(releases).length?"Official downloads are listed above where available.":"The signed Android APK is available above. Other official native releases are not yet listed.";
  }catch{
   status.textContent="Official download status is temporarily unavailable. Use the web version or try again later.";
  }

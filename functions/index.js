@@ -1,6 +1,6 @@
 /** Cloud Functions v2 notifications and opt-in monitoring maintenance. Production main pushes deploy the Firebase backend through GitHub Actions. */
 // Firebase Cloud Functions v2. Requires separate Firebase deployment.
-const {initializeApp}=require("firebase-admin/app");
+const {initializeApp,getApp}=require("firebase-admin/app");
 const {getFirestore,FieldValue,Timestamp}=require("firebase-admin/firestore");
 const {getAuth}=require("firebase-admin/auth");
 const {getMessaging}=require("firebase-admin/messaging");
@@ -156,7 +156,7 @@ exports.schoolAcademics=onCall(callOptions,safeCallable(createSchoolAcademicsSer
 const {createSchoolAttendanceService}=require("./school-attendance.js");
 exports.schoolAttendance=onCall(callOptions,safeCallable(createSchoolAttendanceService({db}),{diagnosticsService:"schoolAttendance"}));
 const {createSchoolClassTvService}=require("./school-class-tv.js");
-const {createClassTvPairingService,createClassTvReleaseService}=require("./school-class-tv-display.js");
+const {createClassTvPairingService,createClassTvReleaseService,createClassTvMediaService}=require("./school-class-tv-display.js");
 const {createClassTvFeedService}=require("./school-class-tv-feed.js");
 const {createClassTvHttpHandler}=require("./school-class-tv-http.js");
 const {resolveAdvisoryRoster}=require("./school-academics.js");
@@ -174,7 +174,7 @@ exports.schoolClassTvDisplay=onRequest({
   secrets:[classTvPepper,classTvProxy]
 },createClassTvHttpHandler({
   pair:createClassTvPairingService(classTvCore),feed:createClassTvFeedService(classTvCore),
-  release:createClassTvReleaseService(classTvCore),
+  release:createClassTvReleaseService(classTvCore),media:createClassTvMediaService(classTvCore),
   configuredOrigin:()=>classTvEnabled()?process.env.ADMINERVA_CLASS_TV_DISPLAY_ORIGIN:"",
   proxySecret:()=>classTvProxy.value()
 }));
@@ -185,14 +185,16 @@ exports.schoolAssessments=onCall(callOptions,safeCallable(createSchoolAssessment
 const {createNativeClientHandoffService}=require("./native-client-handoff.js");
 const {createNativeHandoffLimiter}=require("./native-handoff-rate-limit.js");
 const {nativePilotConfiguration}=require("./native-pilot-configuration.js");
-const nativePilot=nativePilotConfiguration();
+const nativePilot=nativePilotConfiguration(process.env,{db});
 exports.nativeClientHandoff=onCall(
- {...callOptions,maxInstances:1,concurrency:5,timeoutSeconds:20},
+ {...callOptions,cors:[...callOptions.cors,"https://localhost","capacitor://localhost"],secrets:[defineSecret("ADMINERVA_NATIVE_HANDOFF_RATE_SECRET")],maxInstances:1,concurrency:5,timeoutSeconds:20},
  safeCallable(createNativeClientHandoffService({
   db,auth:getAuth(),Timestamp,
   enabled:nativePilot.enabled,
   clientKindEnabled:nativePilot.clientKindEnabled,
-  pilotAccountAllowed:nativePilot.pilotAccountAllowed,
+  nativeAccountAllowed:nativePilot.nativeAccountAllowed,
+  passwordEnabled:nativePilot.passwordEnabled,
+  passwordAccountAllowed:nativePilot.passwordAccountAllowed,
   limiter:createNativeHandoffLimiter({
    db,Timestamp,secret:nativePilot.rateSecret
   })
@@ -288,7 +290,11 @@ exports.platformUsers=onCall(callOptions,safeCallable(createPlatformUserService(
 // Platform-only timeline reads; individual users may append bounded, code-free diagnostics.
 exports.platformAccountDiagnostics=onCall(callOptions,safeCallable(platformAccountDiagnostics.service));
 const {createPlatformOperationsService}=require("./platform-operations.js");
-exports.platformOperations=onCall(callOptions,safeCallable(createPlatformOperationsService({db,auth:getAuth(),diagnostics:platformAccountDiagnostics,FieldValue})));
+const {createCloudMetricsReader}=require("./platform-cloud-metrics.js");
+const cloudMetrics=createCloudMetricsReader({enabled:process.env.ADMINERVA_CLOUD_METRICS_ENABLED==="true",projectId:process.env.GCLOUD_PROJECT||process.env.GOOGLE_CLOUD_PROJECT||"",getToken:async()=>(await getApp().options.credential.getAccessToken()).access_token});
+const {createBillingReader}=require("./platform-billing-metrics.js");
+const billingMetrics=createBillingReader({enabled:process.env.ADMINERVA_BILLING_METRICS_ENABLED==="true",projectId:process.env.GCLOUD_PROJECT||process.env.GOOGLE_CLOUD_PROJECT||"",view:process.env.ADMINERVA_BILLING_VIEW||"",location:process.env.ADMINERVA_BILLING_LOCATION||"",getToken:async()=>(await getApp().options.credential.getAccessToken()).access_token});
+exports.platformOperations=onCall(callOptions,safeCallable(createPlatformOperationsService({db,auth:getAuth(),diagnostics:platformAccountDiagnostics,FieldValue,cloudMetrics,billingMetrics})));
 const {createPlatformAgency}=require("./platform-agency.js");
 exports.platformAgency=onCall(callOptions,safeCallable(createPlatformAgency({db,FieldValue})));
 const {createRuntimeLab}=require("./platform-runtime-lab.js");

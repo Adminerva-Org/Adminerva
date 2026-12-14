@@ -1,7 +1,7 @@
 "use strict";
 
 const PREFIX = "adminerva-tv-offline-";
-const CACHE = PREFIX + "v1";
+const CACHE = PREFIX + "v2";
 const OFFLINE = "/tv-offline.html";
 
 self.addEventListener("install", event => {
@@ -29,6 +29,13 @@ self.addEventListener("fetch", event => {
   // notices, or arbitrary routes (even if they become available on this host).
   if (request.method !== "GET" || request.mode !== "navigate" || url.origin !== self.location.origin ||
       url.pathname !== "/" || url.search) return;
-  event.respondWith(fetch(request).catch(async () =>
-    (await (await caches.open(CACHE)).match(OFFLINE)) || Response.error()));
+  const offline = async () => (await (await caches.open(CACHE)).match(OFFLINE)) || Response.error();
+  // A temporary gateway error can occur even while the device has network.
+  // Never substitute the retry page for an explicit authorization denial.
+  event.respondWith((async () => {
+    try {
+      const response = await fetch(request);
+      return response.status >= 500 ? offline() : response;
+    } catch { return offline(); }
+  })());
 });

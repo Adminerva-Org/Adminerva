@@ -1,5 +1,8 @@
+import {sourceImageDimensions} from "../js/school-admin/display-media-manager.mjs";
 import {officerSections} from "../js/student/class-tv-officer.mjs";
-import {noticeActions,publicationWindow} from "../js/class-tv/notice-manager.mjs";
+import {scopedTvSections,tvReleaseObservation} from "../js/class-tv/scope.mjs";
+import {leaseFreshness} from "../js/school-admin/class-tv-oversight.mjs";
+import {noticeActions,publicationWindow,scheduledNoticeWindow} from "../js/class-tv/notice-manager.mjs";
 import {appointmentOptions} from "../js/teacher/advisory-class-tv.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -223,6 +226,14 @@ test("the student Class TV entry accepts only verified section metadata from the
  assert.match(read("js/student/classroom.mjs"),/callTv\(schoolId,"officer_sections"\)/);
 });
 
+test("school admin TV discovery accepts the canonical bounded list while officer discovery retains its limit",()=>{
+ const rows=Array.from({length:200},(_,i)=>({schoolId:"mcs",sectionId:"s"+i,yearId:"y",name:"Section "+i}));
+ assert.equal(scopedTvSections({sections:rows},"mcs",{schoolAdmin:true}).length,200);
+ assert.deepEqual(scopedTvSections({sections:[...rows,rows[0]]},"mcs",{schoolAdmin:true}),[]);
+ assert.deepEqual(officerSections({sections:rows.slice(0,3)},"mcs"),[]);
+ assert.equal(scopedTvSections({sections:[...rows.slice(0,3),{...rows[3],schoolId:"foreign"}]},"mcs",{schoolAdmin:true}).length,3);
+});
+
 test("school admins use a hidden Class TV panel with separate read-only notice and emergency-shutdown actions",()=>{
  const read=path=>readFileSync(new URL("../"+path,import.meta.url),"utf8");
  assert.match(read("school-admin.html"),/id="adminClassTv" hidden/);
@@ -262,7 +273,7 @@ test("Home contains public resources for every role without granting school work
 
 
 test("Home reuses role landing pages without stealing ordinary operational routes",()=>{
- for(const [ctx,path,query] of [[teacher,"teacher-home.html",""],[student,"student-home.html",""],[{isSchoolAdmin:true},"school-admin.html","?workspace=home"],[{isRegistrar:true},"school-enrollment.html","?workspace=home"],[{isPlatformOwner:true},"owner-schools.html","?workspace=home"]]){
+ for(const [ctx,path,query] of [[teacher,"teacher-home.html",""],[student,"student-home.html",""],[{isSchoolAdmin:true},"school-admin.html","?workspace=home"],[{isRegistrar:true},"school-enrollment.html","?workspace=home"],[{isPlatformOwner:true},"platform-operations.html","?workspace=home"]]){
   const ia=nav(path,query,"",ctx);
   assert.equal(ia.homeRoute,path+query);
   assert.equal(ia.activeWorkspaceId,"home");
@@ -335,7 +346,7 @@ test("navigation preserves verified school on known private routes without forwa
  assert.equal(home.currentRoute,"downloads.html?workspace=home");
  assert.equal(home.homeRoute,"student-home.html?schoolId=school-a");
  const system=nav("owner-schools.html","","",{isPlatformOwner:true,verifiedSchoolId:"school-a"});
- assert.equal(system.homeRoute,"owner-schools.html?workspace=home");
+ assert.equal(system.homeRoute,"platform-operations.html?workspace=home");
 });
 
 test("Home Resume does not read another school or an unscoped legacy key in multi-school context",async()=>{
@@ -378,7 +389,7 @@ test("normal verified navigation includes planned destinations without a preview
   ["teacher",adviser,"teacher-home.html"],
   ["registrar",{isRegistrar:true},"school-enrollment.html"],
   ["schooladmin",{isSchoolAdmin:true},"school-admin.html"],
-  ["platformowner",{isPlatformOwner:true},"owner-schools.html"]
+  ["platformowner",{isPlatformOwner:true},"platform-operations.html"]
  ];
  let checked=0;
  for(const [role,context,path] of cases){
@@ -430,4 +441,66 @@ test("school announcements use the same workspace for verified school roles",()=
 test("platform announcements remain distinct from school publishing",()=>{
  const system=nav("platform-announcements.html","","",{isPlatformOwner:true});assert.equal(system.currentPage,"Platform Announcements");assert.ok(system.workspaces.some(w=>w.id==="platform-communications"));assert.ok(!system.workspaces.some(w=>w.id==="communications"));
  const staff=nav("platform-announcements.html","","",teacher);assert.equal(staff.currentPage,"Platform Announcements");assert.ok(!staff.workspaces.some(w=>w.id==="platform-communications"));
+});
+
+test("platform administration defaults to Operations Center and retains explicit registry and investigation routes",async()=>{
+ const {roleHome,workspaceHome,sessionDestination}=await import("../js/core/session-destination-v4-pilot.mjs");
+ assert.equal(roleHome("platformowner"),"platform-operations.html");assert.equal(workspaceHome({platformAdmin:true}),"platform-operations.html");
+ assert.equal(nav("platform-operations.html","","",{isPlatformOwner:true}).activeWorkspaceId,"platform-admin");
+ assert.equal(nav("owner-schools.html","","",{isPlatformOwner:true}).activeWorkspaceId,"platform-admin");
+ const previous=globalThis.location;try{globalThis.location={href:"https://example.test/login.html"};assert.equal(sessionDestination("platform-logs.html?fingerprint=abc",{platformAdmin:true}),"platform-logs.html?fingerprint=abc");assert.equal(sessionDestination("platform-operations.html",{schoolAdmin:true}),"school-admin.html");}finally{globalThis.location=previous;}
+});
+
+test("school assist and role preview cannot open global administration routes directly",()=>{
+ const guard=readFileSync("js/core/auth-guard-v4-pilot.js","utf8");
+ assert.match(guard,/if\(platformSchoolView&&\/.*owner-schools\|system-users\|platform-logs\|platform-operations/);
+ assert.match(guard,/replacePage\(roleHome\(activeRole\)\+"\?schoolId="\+encodeURIComponent\(platformViewSchool\)\);return;/);
+});
+
+
+test("TV lease freshness distinguishes recent evidence, older evidence and unknown",()=>{
+ const now=1000000;
+ assert.deepEqual(leaseFreshness({leaseCount:3,devices:[{lastVerifiedFeedAtMs:now-1000},{lastVerifiedFeedAtMs:now-700000},{lastVerifiedFeedAtMs:now+1}]},now),{recent:1,older:1,unknown:1});
+ assert.deepEqual(leaseFreshness({leaseCount:2},now),{recent:0,older:0,unknown:2});
+ assert.equal(leaseFreshness({leaseCount:4},now),null);
+});
+
+
+test("TV release observations compare full digests, never claim installed versions",()=>{
+ const a="a".repeat(64),b="a".repeat(63)+"b";
+ assert.equal(tvReleaseObservation({lastGatewayRelease:a,lastReportedShellRelease:a}).state,"matching");
+ assert.equal(tvReleaseObservation({lastGatewayRelease:a,lastReportedShellRelease:b}).state,"different");
+ assert.equal(tvReleaseObservation({lastGatewayRelease:a}).state,"unknown");
+ assert.equal(tvReleaseObservation({lastReportedShellRelease:a}).state,"unknown");
+ assert.equal(tvReleaseObservation({lastGatewayRelease:"<script>"}).state,"unknown");
+});
+
+
+test("scheduled TV notices require exact future UTC windows within 30 days",()=>{
+ const now=Date.parse("2026-12-14T00:00:00Z");
+ assert.deepEqual(scheduledNoticeWindow("2026-12-14T08:00","2026-12-14T09:00",now),{visibleFrom:now+28800000,visibleUntil:now+32400000});
+ for(const [start,end] of [["2026-12-14T00:00","2026-12-14T09:00"],["2026-12-14T08:00","2026-12-14T08:00"],["2026-12-14T08:00","2027-01-15T08:00"],["2026-12-32T08:00","2027-01-02T09:00"],["2026-12-14T08:00Z","2026-12-14T09:00"],["",""]])assert.equal(scheduledNoticeWindow(start,end,now),null);
+});
+
+
+test("school local TV notice windows convert to exact instants and reject DST ambiguity",()=>{
+ const now=Date.parse("2026-12-14T00:00:00Z");
+ assert.deepEqual(scheduledNoticeWindow("2026-12-14T09:00","2026-12-14T10:00",now,"Asia/Manila"),{visibleFrom:now+3600000,visibleUntil:now+7200000});
+ assert.equal(scheduledNoticeWindow("2026-12-14T09:00","2026-12-14T10:00",now,"Invalid/Zone"),null);
+ assert.equal(scheduledNoticeWindow("2026-11-01T01:30","2026-11-01T03:00",Date.parse("2026-10-31T00:00:00Z"),"America/New_York"),null);
+ assert.equal(scheduledNoticeWindow("2027-03-14T02:30","2027-03-14T04:00",Date.parse("2027-03-13T00:00:00Z"),"America/New_York"),null);
+});
+
+
+test("display media preflight bounds JPEG and PNG dimensions before decoding",()=>{
+ const png=new Uint8Array(24);png.set([137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82]);
+ const view=new DataView(png.buffer);view.setUint32(16,1920);view.setUint32(20,1080);
+ assert.deepEqual(sourceImageDimensions(png,"image/png"),{width:1920,height:1080});
+ view.setUint32(20,8192);assert.equal(sourceImageDimensions(png,"image/png"),null);
+ view.setUint32(20,0);assert.equal(sourceImageDimensions(png,"image/png"),null);
+ const jpeg=Uint8Array.from([255,216,255,192,0,17,8,0,32,0,64,3,1,17,0,2,17,0,3,17,0,255,217,0]);
+ assert.deepEqual(sourceImageDimensions(jpeg,"image/jpeg"),{width:64,height:32});
+ assert.equal(sourceImageDimensions(jpeg,"image/png"),null);
+ assert.equal(sourceImageDimensions(jpeg,"image/webp"),null);
+ assert.equal(sourceImageDimensions(jpeg.slice(0,10),"image/jpeg"),null);
 });

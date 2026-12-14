@@ -56,7 +56,7 @@ export function attendanceProjection(value) {
 }
 export function prayerProjection(value) {
   const result={};
-  for (const key of ["opening","closing","beforeMeals","afterMeals"]) {
+  for (const key of ["opening","closing","lastPeriod","beforeMeals","afterMeals","lordsPrayer","hailMary","angelus","divineMercy"]) {
     const row=value?.[key];
     if (plain(row?.title,100) && row.title.trim() && plain(row.text,5000) && row.text.trim()) result[key]={title:row.title,text:row.text};
   }
@@ -72,6 +72,16 @@ export function lobbyPage(items,settings,timeMs){
  const pages=Math.max(1,Math.ceil(items.length/size));
  const page=Math.floor(timeMs/(settings.rotationSeconds*1000))%pages;
  return {items:items.slice(page*size,(page+1)*size),page,pages};
+}
+// Headlines reuse the validated public-display feed and its channel rotation
+// interval. Never admit a second source or extend a notice's expiry.
+export function lobbyHeadline(items,settings,timeMs,held=null){
+ if(!Array.isArray(items)||!Number.isFinite(timeMs)||!Number.isInteger(settings?.rotationSeconds)||settings.rotationSeconds<10||settings.rotationSeconds>60)return null;
+ const active=items.filter(row=>plain(row?.title,100)&&row.title.trim()&&Number.isSafeInteger(row.visibleUntil)&&row.visibleUntil>timeMs);
+ if(!active.length)return null;
+ const previous=held&&active.find(row=>row.title===held.title&&row.visibleUntil===held.visibleUntil);
+ const index=previous?active.indexOf(previous):Math.floor(timeMs/(settings.rotationSeconds*1000))%active.length;
+ const row=active[index];return row?{title:row.title,visibleUntil:row.visibleUntil,index,count:active.length}:null;
 }
 export function publicSchoolLogo(value){
  if(value==null)return null;
@@ -128,6 +138,62 @@ export function receivedLobbyFeed(reply,elapsedMs){
   return {channelType:reply.channelType,displayMode:"information_tv",label:reply.label,schoolName:reply.schoolName,schoolShortName:reply.schoolShortName??"",
     timeZone:reply.timeZone,date:reply.date,displayTimeMs:reply.serverNow,ttlMs,itemState:reply.itemState,items,presentation,schoolLogo:publicSchoolLogo(reply.schoolLogo),serviceInfo:publicServiceInfo(reply.serviceInfo,reply.validUntil),queue:publicQueueInfo(reply.queue,reply.validUntil,reply.channelType)};
 }
+// Optional classroom school-notice projection; malformed metadata fails closed
+// for this panel only. The classroom feed itself remains usable.
+export function classroomSchoolNotices(reply){
+  const rows=reply.schoolNotices;
+  if(reply.schoolNoticeState!=="ready"||!Array.isArray(rows)||rows.length>12)return {schoolNoticeState:"unavailable",schoolNotices:[]};
+  const items=[];
+  for(const row of rows){
+    if(!plain(row?.title,100)||!row.title.trim()||!plain(row.body,300)||!row.body.trim()||!Number.isSafeInteger(row.visibleUntil)||row.visibleUntil<reply.validUntil)return {schoolNoticeState:"unavailable",schoolNotices:[]};
+    let event=null;
+    if(row.event!=null){
+      const e=row.event;
+      if(!Number.isSafeInteger(e.startsAt)||e.startsAt<=0||!Number.isSafeInteger(e.endsAt)||e.endsAt>8640000000000000||e.startsAt>=e.endsAt||e.endsAt-e.startsAt>31*86400000||e.endsAt<row.visibleUntil)return {schoolNoticeState:"unavailable",schoolNotices:[]};
+      event={startsAt:e.startsAt,endsAt:e.endsAt};
+    }
+    items.push({title:row.title,body:row.body,visibleUntil:row.visibleUntil,...(event?{event}:{})});
+  }
+  return {schoolNoticeState:"ready",schoolNotices:items};
+}
+export function classroomPoster(row,validUntil){
+  if(!row||typeof row.itemId!=="string"||! /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(row.itemId)||
+     !Number.isSafeInteger(row.revision)||row.revision<1||typeof row.assetId!=="string"||! /^[a-f0-9]{64}$/.test(row.assetId)||
+     !plain(row.title,100)||!row.title.trim()||!Number.isSafeInteger(row.byteLength)||row.byteLength<4||row.byteLength>128*1024||
+     !Number.isSafeInteger(row.width)||row.width<1||row.width>1920||!Number.isSafeInteger(row.height)||row.height<1||row.height>1920||
+     row.width*row.height>2073600||!Number.isSafeInteger(row.visibleUntil)||row.visibleUntil<validUntil)return null;
+  const {itemId,revision,assetId,title,byteLength,width,height,visibleUntil}=row;
+  return {itemId,revision,assetId,title,byteLength,width,height,visibleUntil};
+}
+
+// No persistent image storage, arbitrary URL, credential body or unbounded read.
+export async function fetchClassroomPoster(poster,{fetch:request=globalThis.fetch,crypto=globalThis.crypto,signal}={}){
+  const descriptor=classroomPoster(poster,0);
+  if(!descriptor||!crypto?.subtle||signal?.aborted)return null;
+  const {itemId,revision,assetId,byteLength}=descriptor;
+  const response=await request("/api/class-tv/media",{method:"POST",body:JSON.stringify({itemId,revision,assetId}),
+    headers:{"Content-Type":"application/json"},credentials:"same-origin",cache:"no-store",redirect:"error",referrerPolicy:"no-referrer",signal});
+  const ttl=response.headers.get("X-Adminerva-TV-Media-Ttl-Ms");
+  if(!response.ok||response.headers.get("content-type")?.toLowerCase()!=="image/jpeg"||
+     response.headers.get("X-Adminerva-TV-Media-Digest")!==assetId||response.headers.get("content-length")!==String(byteLength)||
+     !/^[0-9]{1,5}$/.test(ttl??"")||Number(ttl)<1||Number(ttl)>30000||!response.body){
+    await response.body?.cancel().catch(()=>{});return null;
+  }
+  const reader=response.body.getReader(),bytes=new Uint8Array(byteLength);let offset=0;
+  try{
+    while(true){
+      const {done,value}=await reader.read();if(done)break;
+      if(signal?.aborted||offset+value.length>byteLength){await reader.cancel();return null;}
+      bytes.set(value,offset);offset+=value.length;
+    }
+  }finally{reader.releaseLock();}
+  if(offset!==byteLength||signal?.aborted||bytes[0]!==255||bytes[1]!==216||bytes.at(-2)!==255||bytes.at(-1)!==217)return null;
+  const digest=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),value=>value.toString(16).padStart(2,"0")).join("");
+  if(signal?.aborted||digest!==assetId)return null;
+  let binary="";for(const value of bytes)binary+=String.fromCharCode(value);
+  return {src:"data:image/jpeg;base64,"+btoa(binary),ttlMs:Number(ttl)};
+}
+
 export function receivedFeed(reply, elapsedMs) {
   if(isInformationChannel(reply))return receivedLobbyFeed(reply,elapsedMs);
   if (!isClassroomChannel(reply) || !plain(reply.label, 100) || !reply.label.trim() ||
@@ -156,10 +222,18 @@ export function receivedFeed(reply, elapsedMs) {
         !Number.isSafeInteger(row.visibleUntil) || row.visibleUntil < reply.validUntil) continue;
     items.push({kind: row.kind, title: row.title, body: row.body});
   }
-  return {channelType:"classroom",displayMode:"operational_tv",label: reply.label, timeZone: reply.timeZone, date: reply.date, ttlMs,
+  const poster=reply.itemState==="ready"?classroomPoster(reply.poster,reply.validUntil):null;
+  return {channelType:"classroom",displayMode:"operational_tv",...(poster?{poster}:{}),label: reply.label, timeZone: reply.timeZone, date: reply.date, ttlMs,
     displayTimeMs: reply.serverNow,
+    schoolName:plain(reply.schoolName,60)?reply.schoolName:"",schoolLogo:publicSchoolLogo(reply.schoolLogo),
+    classroomTheme:["midnight","ocean","forest","burgundy"].includes(reply.classroomTheme)?reply.classroomTheme:"midnight",
+    classroomLayout:["timetable","bulletin"].includes(reply.classroomLayout)?reply.classroomLayout:"standard",
+    classroomEffects:reply.classroomEffects===true,
+    classroomReadingSize:reply.classroomReadingSize==="large"?"large":"standard",
+    classroomShowAttendance:reply.classroomShowAttendance===undefined||reply.classroomShowAttendance===true,
     scheduleState: reply.scheduleState, itemState: reply.itemState,
-    attendance: attendanceProjection(reply.attendance), prayers:prayerProjection(reply.prayers),
+    attendance: (reply.classroomShowAttendance===undefined||reply.classroomShowAttendance===true)?attendanceProjection(reply.attendance):{state:reply.attendance?.state==="closed"?"closed":"unavailable"}, prayers:prayerProjection(reply.prayers),
+    ...classroomSchoolNotices(reply),
     schedule: reply.scheduleState === "ready" ? schedule : [],
     items: reply.itemState === "ready" ? items : []};
 }
@@ -201,4 +275,26 @@ export function scheduleCountdown(rows, timeMs, timeZone) {
   const seconds = value => Number(value.slice(0,2))*3600 + Number(value.slice(3))*60;
   const remainingSeconds = seconds(target) - seconds(clock.minute) - clock.second;
   return remainingSeconds > 0 ? {kind: active.length ? "ends" : "starts", remainingSeconds} : null;
+}
+
+// Portable display-only timetable model. Attendance "closed" is an explicit
+// confirmed non-instruction day, not an inference from missing attendance.
+export function classroomTimetable(feed) {
+  if (feed.attendance?.state === "closed") return {state:"closed",rows:[]};
+  if (feed.scheduleState !== "ready") return {state:"unavailable",rows:[]};
+  return {state:"ready",rows:[...feed.schedule].sort((a,b)=>
+    a.startTime.localeCompare(b.startTime)||a.endTime.localeCompare(b.endTime)||a.subject.localeCompare(b.subject))};
+}
+
+export function classroomScheduleStatus({state,rows},timeMs,timeZone) {
+  const none = kind => ({kind,markers:rows.map(()=>null),current:[],next:[],countdown:null});
+  if (state === "closed") return none("closed");
+  if (state !== "ready" || !schoolClock(timeMs,timeZone)) return none("unavailable");
+  if (!rows.length) return none("empty");
+  const markers = scheduleMarkers(rows,timeMs,timeZone);
+  const current = rows.filter((_,i)=>markers[i]==="Now");
+  const next = rows.filter((_,i)=>markers[i]==="Next");
+  const kind = current.length > 1 ? "overlap" : current.length === 1 ? "instruction" :
+    next.length ? (rows.some(row=>row.endTime <= schoolClock(timeMs,timeZone).minute) ? "gap" : "before") : "finished";
+  return {kind,markers,current,next,countdown:scheduleCountdown(rows,timeMs,timeZone)};
 }

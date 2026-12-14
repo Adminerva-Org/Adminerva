@@ -12,8 +12,8 @@
 </head>
 <body>
   <header class="display-header">
-    <div class="identity"><img src="./tv-icon-192.png" alt="" class="section-emblem">
-      <div><p class="brand">ADMINERVA TV</p>
+    <div class="identity"><img id="platform-emblem" src="./tv-icon-192.png" alt="" class="section-emblem"><img id="classroom-school-logo" alt="Official school logo" class="section-emblem" width="256" height="256" hidden>
+      <div><p class="brand">ADMINERVA TV</p><p id="classroom-school-name" class="classroom-school-name" hidden></p>
       <h1 id="display-title">Adminerva display</h1>
       <p id="current-event" class="current-event" hidden></p></div>
     </div>
@@ -21,10 +21,10 @@
       <time id="clock"></time>
       <p id="school-date"></p>
     </div>
-    <div id="school-feature" class="school-feature" hidden><p class="eyebrow">School events</p><p>School announcements not connected yet.</p></div>
+    <div id="school-feature" class="school-feature" hidden><p class="eyebrow">School events</p><p id="school-feature-text"></p><p id="school-feature-dates" class="muted"></p></div>
   </header>
   <main>
-    <p id="status" role="status">Starting display…</p>
+    <div class="connection-line"><p id="status" role="status">Starting display…</p><p id="connection-detail" hidden></p></div>
     <aside id="tv-update" role="region" aria-label="Application update" hidden>
       <p id="tv-update-message" role="status"></p>
       <button id="tv-update-now" type="button">Update now</button>
@@ -39,6 +39,7 @@
       <button type="submit">Start display</button>
     </form>
     <section id="lobby-board" aria-labelledby="lobby-heading" hidden>
+      <aside id="lobby-headlines" aria-label="Public school headlines" hidden><strong>School news</strong><p id="lobby-headline"></p><span id="lobby-headline-count"></span><button id="lobby-headline-pause" type="button" aria-pressed="false" aria-label="Pause school headlines">Pause</button></aside>
       <div class="lobby-welcome"><p id="lobby-kind" class="eyebrow">School information display</p>
         <img id="lobby-school-logo" alt="Official school logo" width="256" height="256" hidden><p id="lobby-school-short-name" class="lobby-school-short-name" hidden></p><h2 id="lobby-heading">Welcome</h2><p id="lobby-school-name"></p><section id="lobby-queue" aria-label="Anonymous service queue" hidden><p class="eyebrow">Now serving</p><p id="lobby-queue-current"></p><p id="lobby-queue-waiting"></p></section><section id="lobby-service" aria-label="Public service information" hidden><p id="lobby-service-status"></p><p id="lobby-service-hours"></p><p id="lobby-service-instructions"></p></section></div>
       <div class="lobby-information"><h2>School announcements &amp; events</h2>
@@ -47,26 +48,27 @@
     <div id="board" hidden>
       <aside id="announcement-strip" aria-label="Class announcements" hidden>
         <strong>Announcements</strong>
-        <p id="announcement-text"></p>
-        <button id="announcement-pause" type="button" aria-pressed="false">Pause rotation</button>
+        <div id="announcement-viewport"><div id="announcement-track"><p id="announcement-text"></p><p id="announcement-copy" aria-hidden="true"></p></div></div>
+        <button id="announcement-pause" type="button" aria-pressed="false" aria-label="Pause announcement ticker">Pause</button>
       </aside>
       <section class="feature-panel" aria-labelledby="notices-heading">
         <p class="eyebrow">Classroom bulletin</p>
         <h2 id="notices-heading">Class events &amp; announcements</h2>
-        <ul id="items"></ul>
+        <ul id="items" tabindex="0" aria-label="Class events and announcements"></ul>
         <p id="items-empty"></p>
+        <figure id="class-poster" hidden><img id="class-poster-image" alt=""><figcaption id="class-poster-title"></figcaption></figure>
       </section>
       <section class="deadline-panel" aria-labelledby="deadlines-heading">
         <p class="eyebrow">Plan ahead</p>
         <h2 id="deadlines-heading">Reminders &amp; deadlines</h2>
-        <ul id="reminders"></ul>
+        <ul id="reminders" tabindex="0" aria-label="Class reminders"></ul>
         <p id="reminders-empty">No approved class reminders.</p>
         <p class="muted">Official subject deadlines are not connected yet.</p>
       </section>
       <section class="schedule-panel" aria-labelledby="schedule-heading">
         <h2 id="schedule-heading">Today’s timetable</h2>
         <p id="schedule-countdown"></p>
-        <ul id="schedule"></ul>
+        <ul id="schedule" tabindex="0" aria-label="Today’s timetable"></ul>
         <p id="schedule-empty"></p>
       </section>
       <section class="attendance-panel" aria-labelledby="attendance-heading">
@@ -85,11 +87,21 @@
   <footer class="action-dock">
     <p class="dock-brand">Adminerva TV</p>
     <nav id="class-actions" aria-label="Classroom actions" hidden>
+      <button id="display-size" type="button" aria-pressed="false">Large text</button>
+      <button id="display-layout" type="button" aria-pressed="false">Timetable focus</button>
+      <button id="display-bulletin" type="button" aria-pressed="false">Bulletin focus</button>
+      <button id="display-effects" type="button" aria-pressed="false">Theme effects</button>
+      <button id="school-events-action" type="button">School events</button>
       <button id="recitation" type="button">Recitation picker</button>
       <button id="opening-prayer" type="button">Opening prayer</button>
       <button id="before-meals" type="button">Before meals</button>
       <button id="after-meals" type="button">After meals</button>
       <button id="closing-prayer" type="button">Closing prayer</button>
+      <button id="last-period-prayer" type="button" hidden>End-of-day prayer</button>
+      <button id="lords-prayer" type="button" hidden>Lord’s Prayer</button>
+      <button id="hail-mary" type="button" hidden>Hail Mary</button>
+      <button id="angelus" type="button" hidden>Angelus</button>
+      <button id="divine-mercy" type="button" hidden>3 o’clock prayer</button>
       <a class="action-link" href="https://www.google.com/" target="_blank" rel="noopener noreferrer">Open browser</a>
     </nav>
     <button id="fullscreen" type="button" hidden>Full screen</button>

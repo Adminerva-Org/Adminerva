@@ -79,3 +79,48 @@
 .av-student-assessments #v4AssignmentViews button[aria-pressed=true]{background:#4338ca;color:#fff;border-color:#4338ca}
 .av-student-assessments #v4AssignmentViews button:focus-visible{outline:2px solid #2563eb;outline-offset:2px}
 @media(pointer:coarse){.av-student-assessments #v4AssignmentViews button{min-height:44px}}
+
+/* Phone assignment discovery and existing submission dialogs. All six views
+   remain visible and all evidence/response handlers retain their own state. */
+@media(max-width:767px){
+ .av-student-assessments #v4AssignmentViews{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.35rem}
+ .av-student-assessments #v4AssignmentViews button{min-width:0;min-height:44px;white-space:normal;overflow-wrap:anywhere;padding:.35rem .25rem}
+ .av-student-assessments #v4AssignmentFilters :is(input,select){font-size:16px}
+ .av-student-assessments :is(#v4GeneralSubmissionDialog,#v4GithubEvidenceDialog) :is(input:not([type="checkbox"]):not([type="radio"]),textarea,select){font-size:16px;max-width:100%;min-width:0}
+ .av-student-assessments :is(#v4GeneralSubmissionDialog,#v4GithubEvidenceDialog) :is(header,footer){flex-wrap:wrap}
+ .av-student-assessments :is(#v4GeneralSubmissionDialog,#v4GithubEvidenceDialog) footer button{flex:1 1 120px}
+ .av-student-assessments :is(#v4GeneralSubmissionStatus,#v4GithubEvidenceStatus,#v4AssignmentsStatus,#assignmentsNotice){overflow-wrap:anywhere}
+ .av-student-assessments #v4GithubEvidenceDialog #v4GithubCommitList{overscroll-behavior:contain}
+}
+
+/* Mobile response presentation only. Use the canonical question fieldsets and
+   existing draft/status controls; never interpret institutional grading,
+   deadlines, eligibility, or the meaning of an unfinished response here. */
+@media(max-width:767px){
+ .av-student-assessments #v4GeneralSubmissionDialog fieldset[data-question-id]{
+   min-inline-size:0;max-inline-size:100%;padding:.75rem;border-radius:14px;
+   scroll-margin-block-start:4.5rem;overflow-wrap:anywhere;
+ }
+ .av-student-assessments #v4GeneralSubmissionDialog fieldset[data-question-id] legend{
+   max-inline-size:100%;line-height:1.4;overflow-wrap:anywhere;
+ }
+ .av-student-assessments #v4GeneralSubmissionDialog fieldset[data-question-id] label:has(input[type="radio"]){
+   display:flex;align-items:flex-start;gap:.65rem;min-block-size:48px;
+   padding:.7rem;min-inline-size:0;overflow-wrap:anywhere;
+ }
+ .av-student-assessments #v4GeneralSubmissionDialog fieldset[data-question-id] input[type="radio"]{
+   flex:0 0 20px;inline-size:20px;block-size:20px;min-inline-size:20px;
+   min-block-size:20px;max-inline-size:20px;accent-color:#4338ca;
+ }
+ .av-student-assessments #v4GeneralSubmissionDialog fieldset[data-question-id] :is(button,summary){
+   min-block-size:44px;max-inline-size:100%;white-space:normal;
+ }
+ .av-student-assessments #v4GeneralSubmissionDialog fieldset[data-question-id] :is(img,svg,video){max-inline-size:100%;height:auto}
+ .av-student-assessments #v4GeneralSubmissionDialog fieldset[data-question-id] pre{max-inline-size:100%;overflow-x:auto}
+ .av-student-assessments #v4GeneralSubmissionDialog [role="group"][aria-label="Choose the assessment draft to recover"] button{
+   flex:1 1 130px;min-block-size:48px;min-inline-size:0;white-space:normal;
+ }
+ .av-student-assessments #v4GeneralSubmissionDialog button:focus-visible{
+   outline:2px solid #08788a;outline-offset:2px;
+ }
+}

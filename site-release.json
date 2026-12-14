@@ -1,5 +1,5 @@
 {
-  "version": "3.4.0",
-  "releasedAt": "2026-12-05",
-  "notes": "Studio recovery and Java reliability, revision-safe submissions, historical grading continuity, Registrar and school operations, clearer workspaces and platform diagnostics, with native apps and other active development separately identified."
+  "version": "3.5.0",
+  "releasedAt": "2026-12-14",
+  "notes": "Multiple-choice assessments, connected classrooms, compact student workspaces, classroom TV, attendance and Registrar foundations, platform operations and signed Android pilot availability; unfinished features remain separate."
 }

@@ -26,7 +26,7 @@ function normalizeAudiences(input){
   if(values.includes("public_display")&&values.length!==1)fail("invalid-argument","Public Displays must be selected separately from internal audiences.");
   return values.includes("all")?["all"]:values;
 }
-const PUBLIC_DISPLAY_TYPES=new Set(["lobby","faculty","registrar","finance","canteen","library","school_store","school_admin"]);
+const PUBLIC_DISPLAY_TYPES=new Set(["classroom","lobby","faculty","registrar","finance","canteen","library","school_store","school_admin"]);
 function publicDisplayTargets(value,display){
   if(value==null)return null; // Legacy public notice: all public information displays.
   if(!display||!Array.isArray(value)||value.length<1||value.length>PUBLIC_DISPLAY_TYPES.size||

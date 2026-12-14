@@ -370,3 +370,10 @@ test("proposal rejection and author withdrawal are immutable, scoped and audit r
  assert.equal(rows.get(root+"school_announcements/"+other).reviewOutcome,"withdrawn");
  await assert.rejects(api(req("admin","proposal_approve",{announcementId:other,expectedRevision:2})),/not pending review/);
 });
+
+test("explicit classroom public-display targeting is valid but cannot be combined with legacy all",()=>{
+ const payload={...fields,audiences:["public_display"],expiresAt:Date.now()+60000,publicDisplayTargets:["classroom"]};
+ assert.deepEqual(content(payload).publicDisplayTargets,["classroom"]);
+ assert.throws(()=>content({...payload,publicDisplayTargets:["all","classroom"]}));
+ assert.throws(()=>content({...payload,audiences:["teacher"]}));
+});

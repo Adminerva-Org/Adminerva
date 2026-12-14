@@ -98,3 +98,41 @@ test("legacy student and guest settings retain the same visual language",()=>{
   assert.match(guest,/data-settings-surface="guest"/);
   assert.match(guest,/av-settings-savebar/);
 });
+
+test("student password linking distinguishes pending verification and never relinks automatically",()=>{
+ const html=read("school-student-settings.html"),source=read("js/student/school-student-settings.mjs");
+ for(const id of ["studentEmailVerification","studentSendVerification","studentCheckVerification"])assert.match(html,new RegExp('id="'+id+'"'));
+ assert.match(source,/await sendEmailVerification\(user\);assertCurrent\(\)/);
+ assert.match(source,/await getIdToken\(user,true\);assertCurrent\(\)/);
+ assert.match(source,/Password linked to your existing account\. Email verification is still required/);
+ assert.match(source,/Email\/password is listed on this account, but the final refresh could not be confirmed/);
+ assert.equal((source.match(/await linkWithCredential\(/g)||[]).length,1);
+ assert.match(source,/verified\.user\.uid!==uid/);
+ assert.match(source,/profileUid!==uid/);
+ assert.match(source,/picker\.scope\.assertLease\(lease\)/);
+});
+
+test("login keeps unverified identity on recovery screen without granting school access",()=>{
+ const html=read("login.html"),source=read("js/core/login.js");
+ for(const id of ["loginVerificationPanel","loginSendVerification","loginCheckVerification","loginVerificationStatus"])assert.match(html,new RegExp('id="'+id+'"'));
+ const gate=source.slice(source.indexOf("if(!result.user.emailVerified)"),source.indexOf("// 2. VERIFY IDENTITY"));
+ assert.match(gate,/showError\("Email verification required"/);
+ assert.match(gate,/return;/);
+ assert.doesNotMatch(gate,/await signOutWithPushCleanup|resolveAccountAccess\(/);
+ assert.match(source,/await sendEmailVerification\(user\);assertCurrent\(\)/);
+ assert.match(source,/await getIdToken\(user,true\);assertCurrent\(\)/);
+ assert.match(source,/loginContinueBtn"\)\.hidden=Boolean\(user&&!user.emailVerified\)/);
+ const resume=source.slice(source.indexOf("async function continueWorkspace"),source.indexOf("// UI STATE MANAGERS"));
+ assert.ok(resume.indexOf("if(!user.emailVerified")<resume.indexOf("resolveAccountAccess(user)"));
+});
+
+test("linked student password management keeps UID and school scope, supports recovery and reauthentication",()=>{
+ const html=read("school-student-settings.html"),source=read("js/student/school-student-settings.mjs");
+ for(const id of ["studentPasswordManagement","studentResetLinkedPassword","studentRefreshAccount","studentCurrentPassword"])assert.match(html,new RegExp('id="'+id+'"'));
+ assert.match(source,/await sendPasswordResetEmail\(auth,email\);check\(\)/);
+ assert.match(source,/await updatePassword\(user,password\);check\(\)/);
+ assert.match(source,/proof\.user\.uid!==uid/);
+ assert.match(source,/fresh\.personId!==personId\|\|fresh\.schoolId!==lease\.schoolId/);
+ assert.match(source,/reauthenticateWithCredential/);
+ assert.doesNotMatch(source,/unlink\(|deleteUser\(|createUserWithEmailAndPassword\(/);
+});

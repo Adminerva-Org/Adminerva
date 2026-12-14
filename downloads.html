@@ -11,8 +11,8 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="assets/adminerva-favicon-32.png" type="image/png" sizes="32x32">
 <link rel="apple-touch-icon" href="assets/adminerva-touch-icon-180.png" sizes="180x180">
-<link rel="stylesheet" href="css/adminerva-ui.css?v=7897006681cd">
-<link rel="stylesheet" href="css/public-shell.css?v=7897006681cd">
+<link rel="stylesheet" href="css/adminerva-ui.css?v=9f72b85385fb">
+<link rel="stylesheet" href="css/public-shell.css?v=9f72b85385fb">
 <link rel="stylesheet" href="css/downloads.css?v=20261126-native-preview-1">
 </head>
 <body class="av-downloads-body">
@@ -41,7 +41,7 @@
 <section class="downloads-section" id="platforms" aria-labelledby="platforms-title">
   <div class="downloads-section-heading">
     <div><p class="downloads-section-kicker">CHOOSE YOUR PLATFORM</p><h2 id="platforms-title">Choose your device.</h2></div>
-    <p>Test builds are public-only and unsigned. School accounts, Studio exams and Companion are not enabled.</p>
+    <p>Android has a signed pilot APK available for owner testing. Windows and macOS developer previews are public-only and unsigned.</p>
   </div>
   <div class="downloads-platform-grid">
     <article class="downloads-platform" id="windows" data-platform="windows" aria-labelledby="windows-title">
@@ -59,8 +59,8 @@
     <article class="downloads-platform" id="android" data-platform="android" aria-labelledby="android-title">
       <div class="downloads-platform-top"><span class="downloads-platform-icon" aria-hidden="true">A</span><span class="downloads-availability">Mobile app</span></div>
       <h3 id="android-title">Android</h3>
-      <p>Android application and separate public-only test builds.</p>
-      <div class="downloads-platform-bottom"><a class="downloads-preview-link" href="https://github.com/Adminerva-Org/Adminerva/actions/workflows/native-public-preview-builds.yml" target="_blank" rel="noopener noreferrer" aria-label="View Android development preview installer artifacts on GitHub Actions">Get Android test build <span aria-hidden="true">↗</span></a><p class="downloads-preview-note">Unsigned · public-only · for testers</p><div data-official-release="android"><p>Google Play / APK release: <strong>Not available yet</strong></p><p>Google Play and direct APK releases require separate signing and distribution verification.</p></div></div>
+      <p>Install the signed Adminerva Android pilot. This release-mode build includes the official Firebase Authentication SDK and is intended for owner testing.</p>
+      <div class="downloads-platform-bottom"><div data-official-release="android"><p><strong>Signed Android pilot APK</strong></p><a class="downloads-preview-link" href="https://github.com/Adminerva-Org/Adminerva/releases/download/android-pilot-v0.2.3/Adminerva-Pilot-0.2.3-android-universal.apk" download="Adminerva-Pilot-0.2.3-android-universal.apk">Download Adminerva for Android (.apk)</a><p class="downloads-preview-note">Version 0.2.3 · Publisher verified · No GitHub account required. <a href="https://github.com/Adminerva-Org/Adminerva/releases/download/android-pilot-v0.2.3/SHA256SUMS.txt">SHA-256 checksum</a></p><p>Update your existing signed Adminerva pilot without uninstalling it to preserve local data. Sign in with your existing verified email and password. School sign-in readiness is not yet verified; owner acceptance and student distribution remain separate.</p><p>Google Play release: <strong>Not available yet</strong></p></div></div>
     </article>
     <article class="downloads-platform" id="ios" data-platform="ios" aria-labelledby="ios-title">
       <div class="downloads-platform-top"><span class="downloads-platform-icon" aria-hidden="true">iOS</span><span class="downloads-availability">Mobile app</span></div>
@@ -70,7 +70,7 @@
     </article>
   </div>
   <p id="nativeReleaseStatus" class="downloads-install-status" role="status" aria-live="polite">Checking official native downloads…</p>
-  <div class="downloads-preview-guide" role="note"><strong>Installing a test build?</strong> Open the GitHub Actions build, select a successful run, then download the Windows, macOS or Android ZIP under <strong>Artifacts</strong>. Extract the installer. GitHub sign-in may be required. These builds expire after seven days and are not approved for real student work.</div>
+  <div class="downloads-preview-guide" role="note"><strong>Installing a test build?</strong> Open the GitHub Actions build, select a successful run, then download the Windows or macOS ZIP under <strong>Artifacts</strong>. Extract the installer. GitHub sign-in may be required. These builds expire after seven days and are not approved for real student work.</div>
 </section>
 
 <section class="downloads-section" id="classroom-tv" aria-labelledby="classroom-tv-title">
@@ -134,15 +134,15 @@
 <section class="downloads-faq" aria-labelledby="downloads-faq-title">
   <h2 id="downloads-faq-title">Good to know</h2>
   <details><summary>Do I need an account to visit this page?</summary><p>No. This page is public. School records, assessments and staff tools still require the appropriate verified Adminerva account.</p></details>
-  <details><summary>Can I download a Windows, Mac, Android or iOS app today?</summary><p>Check the platform cards above for official native availability. Developer previews are not school applications. The web version remains available.</p></details>
+  <details><summary>Can I download a Windows, Mac, Android or iOS app today?</summary><p>Check the platform cards above for official native availability. The signed Android APK is separate from the developer previews. School sign-in and student rollout are confirmed separately. The web version remains available.</p></details>
   <details><summary>Do I need a separate Companion application for exams?</summary><p>No separate Companion installer is planned. Companion is being developed as an internal examination module of Adminerva for Windows, macOS, Android and iPhone/iPad. Native exam monitoring is not released. Installing Adminerva or its website does not enable monitoring. Any future observation must be separately authorized for an exam, visibly disclosed and limited to the supported platform and permissions.</p></details>
   <details><summary>Will the native app update itself?</summary><p>The unsigned developer previews can check the preview version listing but cannot install updates automatically. Windows and macOS production apps will use verified, signed in-app updates; Android and iPhone/iPad releases will update through their approved stores. No update may interrupt an active examination or unconfirmed Studio cloud save. Do not uninstall Android previews simply to switch builds, because signing keys can differ and local data could be lost.</p></details>
   <details><summary>Will my saved work move between devices?</summary><p>Use your verified school account and Adminerva's supported cloud-save workflows. Device-only drafts or unsynchronized work do not automatically appear on other devices.</p></details>
 </section>
 </main>
-<script type="module" src="js/core/public-shell.mjs?v=7897006681cd"></script>
-<script type="module" src="js/core/downloads-page.mjs?v=20261130-release-index-1"></script>
-<script src="js/core/adminerva-loader.js?v=7897006681cd"></script>
-<script defer src="js/core/release-footer.js?v=7897006681cd"></script>
+<script type="module" src="js/core/public-shell.mjs?v=9f72b85385fb"></script>
+<script type="module" src="js/core/downloads-page.mjs?v=20261213-direct-apk-2"></script>
+<script src="js/core/adminerva-loader.js?v=9f72b85385fb"></script>
+<script defer src="js/core/release-footer.js?v=9f72b85385fb"></script>
 </body>
 </html>

@@ -3,13 +3,17 @@ import {readFileSync,writeFileSync,copyFileSync} from "node:fs";
 import {createPublicKey} from "node:crypto";
 import path from "node:path";
 import {fileURLToPath} from "node:url";
+import {firebaseConfig} from "../../../js/core/firebase-config.mjs";
+const androidFirebase=JSON.parse(readFileSync(new URL("./firebase-android-apps.json",import.meta.url),"utf8"));
+if(androidFirebase.projectId!==firebaseConfig.projectId||androidFirebase.projectNumber!==firebaseConfig.messagingSenderId||androidFirebase.storageBucket!==firebaseConfig.storageBucket)throw Error("Android Firebase project differs from canonical web project");
 const here=path.dirname(fileURLToPath(import.meta.url));
 const root=path.resolve(process.argv[2]||"."),kind=process.argv[3];
 const cfg=JSON.parse(readFileSync(path.join(root,"capacitor.config.json"),"utf8"));
-const school=cfg.appId==="io.adminerva.mobile.schoolpilot";
+const production=cfg.appId==="io.adminerva.mobile";
+const school=production||cfg.appId==="io.adminerva.mobile.schoolpilot";
 const {channel}=JSON.parse(readFileSync(path.join(root,"adminerva-pilot-build.json"),"utf8"));
 if((!school&&cfg.appId!=="io.adminerva.mobilepilot")||cfg.server?.url||
- (school?channel!=="school-"+kind:channel!=="engineering"))throw Error("Not an isolated supported pilot project");
+ (production?(channel!=="production-android"||kind!=="android"):school?channel!=="school-"+kind:channel!=="engineering"))throw Error("Not an isolated supported pilot project");
 function replaceOne(source,pattern,replacement){
  if((source.match(new RegExp(pattern.source,pattern.flags.includes("g")?pattern.flags:pattern.flags+"g"))||[]).length!==1)throw Error("Unexpected native template");
  return source.replace(pattern,replacement);
@@ -95,6 +99,7 @@ public class MainActivity extends BridgeActivity {
   const source=readFileSync(path.join(here,file),"utf8").replace("package io.adminerva.mobilepilot;","package "+cfg.appId+";");
   writeFileSync(path.join(dir,file),source);
  }
+ if(production&&(process.env.ANDROID_PILOT_UPDATE_PUBLIC_KEY||process.env.ANDROID_PILOT_CERT_SHA256))throw Error("Pilot updater is not supported in production Android");
  const key=school?process.env.ANDROID_PILOT_UPDATE_PUBLIC_KEY||"":"";
  const publisher=school?(process.env.ANDROID_PILOT_CERT_SHA256||"").replaceAll(":","").toLowerCase():"";
  let spki="";
@@ -104,7 +109,7 @@ public class MainActivity extends BridgeActivity {
   if(parsed.asymmetricKeyType!=="ed25519")throw Error("Invalid Android update key");
   spki=parsed.export({type:"spki",format:"der"}).toString("base64");
  }
- writeFileSync(path.join(dir,"SchoolPilotBuild.java"),"package "+cfg.appId+";\nfinal class SchoolPilotBuild { static final boolean ENABLED = "+school+"; static final String VERSION = "+JSON.stringify(version)+"; static final String UPDATE_KEY = "+JSON.stringify(spki)+"; static final String PUBLISHER_SHA256 = "+JSON.stringify(spki?publisher:"")+"; }\n");
+ writeFileSync(path.join(dir,"SchoolPilotBuild.java"),"package "+cfg.appId+";\nfinal class SchoolPilotBuild { static final boolean ENABLED = "+school+"; static final String VERSION = "+JSON.stringify(version)+"; static final String FIREBASE_API_KEY = "+JSON.stringify(school?androidFirebase.apiKey:"")+"; static final String FIREBASE_APP_ID = "+JSON.stringify(school?androidFirebase.clients[cfg.appId]:"")+"; static final String FIREBASE_PROJECT_ID = "+JSON.stringify(androidFirebase.projectId)+"; static final String FIREBASE_SENDER_ID = "+JSON.stringify(androidFirebase.projectNumber)+"; static final String FIREBASE_BUCKET = "+JSON.stringify(androidFirebase.storageBucket)+"; static final String UPDATE_KEY = "+JSON.stringify(spki)+"; static final String PUBLISHER_SHA256 = "+JSON.stringify(spki?publisher:"")+"; }\n");
  if(school){
   const manifest=path.join(root,"android/app/src/main/AndroidManifest.xml");
   const xml=readFileSync(manifest,"utf8");
@@ -118,8 +123,9 @@ public class MainActivity extends BridgeActivity {
   writeFileSync(manifest,xml);
  }
  writeFileSync(path.join(dir,"MobileBridgeScript.java"),'package '+cfg.appId+';\nfinal class MobileBridgeScript {\n static String make(org.json.JSONObject config) { return new String(android.util.Base64.decode("'+encoded+'", android.util.Base64.DEFAULT), java.nio.charset.StandardCharsets.UTF_8).replace("/*__NATIVE_CONFIG__*/",config.toString()); }\n}\n');
+ if(school&&!androidFirebase.clients[cfg.appId])throw Error("Missing registered Firebase Android app");
  const gradle=path.join(root,"android/app/build.gradle");
- let gradleSource=replaceOne(readFileSync(gradle,"utf8"),/^dependencies\s*\{/m,'dependencies {\n    implementation "androidx.webkit:webkit:1.14.0"');
+ let gradleSource=replaceOne(readFileSync(gradle,"utf8"),/^dependencies\s*\{/m,'dependencies {\n    implementation "androidx.webkit:webkit:1.14.0"\n    implementation "com.google.firebase:firebase-auth:25.0.0"');
  gradleSource=replaceOne(gradleSource,/versionCode\s+\d+/,"versionCode "+versionCode);
  gradleSource=replaceOne(gradleSource,/versionName\s+["'][^"']+["']/,'versionName "'+version+'"');
  writeFileSync(gradle,gradleSource);

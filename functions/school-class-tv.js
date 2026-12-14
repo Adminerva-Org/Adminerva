@@ -2,7 +2,8 @@
 
 const {createHash} = require("node:crypto");
 const {activeRoles, TenantAccessError, verifiedUid} = require("./tenant-access.js");
-const {changeClassTvContent, listClassTvContent} = require("./school-class-tv-content.js");
+const {changeClassTvContent, listClassTvContent, previewClassTvMedia} = require("./school-class-tv-content.js");
+const {mediaPublicationEnabled}=require("./school-display-media.js");
 const {manageDisplayConfig} = require("./school-class-tv-display-admin.js");
 const {ACTIONS:CHANNEL_ACTIONS,manageDisplayChannels}=require("./school-display-channels.js");
 const {FORMATS}=require("./school-class-tv-access-code.js");
@@ -10,8 +11,8 @@ const {pilotScopes, sameScope, CANONICAL_SCOPE_MODE, requestedTvScope} = require
 
 const ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 const DISPLAY_ACTIONS = new Set(["display_settings", "display_rotate_pin", "display_access_code", "display_rotate_code", "display_disable",
-  "display_device_list", "display_device_revoke"]);
-const CONTENT_ACTIONS = new Set(["content_list", "content_draft", "content_publish", "content_withdraw"]);
+  "display_device_list", "display_device_revoke", "display_classroom_theme"]);
+const CONTENT_ACTIONS = new Set(["content_list", "content_draft", "content_publish", "content_withdraw", "content_media_preview"]);
 const ADMIN_ACTIONS = new Set(["admin_notices", "admin_display_view", "admin_display_disable"]);
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const disabled = () => new TenantAccessError("permission-denied", "Class TV is not available for this account or section.");
@@ -70,7 +71,8 @@ async function loadActiveClassTvScope({db, tx, scope, now}) {
       (year.endDate != null && today > year.endDate) ||
       section?.schoolId !== schoolId || section?.status !== "active" ||
       (section.yearId && section.yearId !== yearId)) throw disabled();
-  return {school, section};
+  const schoolTimeZone=profile?.schoolId===schoolId&&typeof profile.timezone==="string"&&profile.timezone.length<=80&&schoolDate(now,profile.timezone)?profile.timezone:null;
+  return {school, section, schoolTimeZone};
 }
 
 function isCurrentClassTvAdviser(row, scope, teacherUid) {
@@ -82,7 +84,7 @@ async function loadClassTvContext({db, tx, scope, uid, now, resolveRoster}) {
   const {schoolId, yearId, sectionId} = scope;
   const prefix = "schools/" + schoolId + "/";
   const read = async path => (await tx.get(db.doc(path))).data();
-  const [{school, section}, member] = await Promise.all([
+  const [{school, section, schoolTimeZone}, member] = await Promise.all([
     loadActiveClassTvScope({db, tx, scope, now}),
     read(prefix + "memberships/" + uid)
   ]);
@@ -119,7 +121,7 @@ async function loadClassTvContext({db, tx, scope, uid, now, resolveRoster}) {
   }
   const adviser = adviserRevision !== null;
   if (!schoolAdmin && !adviser && !officer) throw disabled();
-  return {permissions: {schoolAdmin, adviser, officer}, adviserRevision, enrollmentMode, sectionName: section.name};
+  return {permissions: {schoolAdmin, adviser, officer}, adviserRevision, enrollmentMode, sectionName: section.name, schoolTimeZone};
 }
 
 function validOfficerGrant(row, scope, appointmentId) {
@@ -292,14 +294,14 @@ function createSchoolClassTvService({
         // even when the same account also advises this exact section.
         const permissions = {schoolAdmin: true, adviser: false, officer: false};
         const scopeId = canonicalKey(scope.yearId, scope.sectionId);
-        if (input.action === "admin_notices") return listClassTvContent({db, tx, scope, uid, input, now: time, permissions, scopeId});
+        if (input.action === "admin_notices") return listClassTvContent({db, tx, scope, uid, input, now: time, permissions, scopeId, schoolTimeZone:context.schoolTimeZone});
         const args = {db, tx, scope, scopeId, uid, now: time, context: {...context, permissions}, secret: null};
         if (input.action === "admin_display_disable") {
           return manageDisplayConfig({...args, input: {...input, action: "display_disable"}});
         }
         const settings = await manageDisplayConfig({...args, input: {action: "display_settings"}});
         const devices = await manageDisplayConfig({...args, input: {action: "display_device_list"}});
-        return {...settings, leaseCount: devices.devices.length};
+        return {...settings, leaseCount: devices.devices.length, devices:devices.devices};
       }
       if (DISPLAY_ACTIONS.has(input.action)) {
         return manageDisplayConfig({db, tx, scope, uid, input, now: time, context,
@@ -307,7 +309,8 @@ function createSchoolClassTvService({
           secret: ["display_rotate_pin","display_access_code","display_rotate_code"].includes(input.action) ? pairingSecret() : null});
       }
       const content = {db, tx, scope, uid, input, now: time, permissions: context.permissions,
-        scopeId: canonicalKey(scope.yearId, scope.sectionId)};
+        scopeId: canonicalKey(scope.yearId, scope.sectionId),schoolTimeZone:context.schoolTimeZone,mediaEnabled:mediaPublicationEnabled()};
+      if(input.action==="content_media_preview")return previewClassTvMedia(content);
       return input.action === "content_list" ? listClassTvContent(content) : changeClassTvContent(content);
     });
   };

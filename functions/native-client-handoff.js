@@ -36,9 +36,83 @@ function checkInput(data,action){
   refuse("invalid-argument","Invalid device sign-in request.");
  return validateFlowId(data.flowId);
 }
-function createNativeClientHandoffService({db,auth,Timestamp,now=()=>Date.now(),enabled=()=>false,limiter,pilotAccountAllowed=()=>false,clientKindEnabled=kind=>kind==="desktop"}){
+// Fixed operational categories only: never log a dependency's message, UID,
+// claims, token, document path or raw exception.
+function reportPasswordDependencyFailure(stage,error){
+ const grpc={4:"deadline-exceeded",7:"permission-denied",8:"resource-exhausted",9:"failed-precondition",13:"internal",14:"unavailable",16:"unauthenticated"};
+ const known=["deadline-exceeded","permission-denied","resource-exhausted","failed-precondition","internal","unavailable","unauthenticated","auth/insufficient-permission","auth/internal-error","auth/invalid-credential","auth/invalid-argument","auth/network-request-failed"];
+ const raw=error?.code;
+ const code=typeof raw==="number"?(grpc[raw]||"unknown"):known.includes(raw)?raw:"unknown";
+ console.error("Native password dependency failed",{stage,code});
+}
+function createNativeClientHandoffService({db,auth,Timestamp,now=()=>Date.now(),enabled=()=>false,limiter,pilotAccountAllowed=()=>false,nativeAccountAllowed=pilotAccountAllowed,clientKindEnabled=kind=>kind==="desktop",passwordEnabled=()=>false,passwordAccountAllowed=()=>false}){
  if(!db||!auth||!Timestamp)throw new Error("Native handoff requires verified server dependencies.");
+ async function passwordSession(request,issue){
+  // The callable's verified Firebase Auth context is the sole identity source.
+  const data=request?.data,uid=request?.auth?.uid,token=request?.auth?.token;
+  if(typeof uid!=="string"||!uid||uid.length>128||/[\/\x00-\x1f\x7f]/.test(uid)||data.expectedUid!==uid||data.clientKind!=="android")
+   refuse("unauthenticated","Verified Android account required.");
+  const clock=now(),authTime=token?.auth_time;
+  const original=issue?authTime:token?.adminerva_native_password_at;
+  if(!Number.isSafeInteger(clock)||clock<0||!Number.isSafeInteger(authTime)||!Number.isSafeInteger(original)||original<=0||authTime<original||authTime*1000>clock+30000||
+      token?.email_verified!==true||typeof token.email!=="string"||!token.email)
+   refuse("unauthenticated","Verified email and current account required.");
+  if(issue){
+   if(token.firebase?.sign_in_provider!=="password"||clock-original*1000>5*60*1000)
+    refuse("unauthenticated","Recent password sign-in required.");
+  }else if(token.adminerva_native_handoff!==1||token.adminerva_native_kind!=="android"||token.adminerva_native_password!==1||token.firebase?.sign_in_provider!=="custom")
+   refuse("unauthenticated","Verified native password session required.");
+  if(!passwordEnabled()){
+   if(issue)refuse("permission-denied","Android password sign-in is not enabled for this account.");
+   return {state:"revoked"};
+  }
+  // Bound authenticated attempts before the membership reads, including denied accounts.
+  if(typeof limiter!=="function")refuse("unavailable","Native session controls unavailable.");
+  try{await limiter(request,issue?"password_issue":"password_validate",clock);}
+  catch(error){
+   // Expected quota decisions are not infrastructure failures.
+   if(error?.name!=="HandoffLimitError")reportPasswordDependencyFailure("rate-control",error);
+   throw error;
+  }
+  let allowed;
+  try{allowed=await passwordAccountAllowed(uid,request);}
+  catch(error){reportPasswordDependencyFailure("membership-lookup",error);throw error;}
+  if(allowed!==true){
+   if(issue)refuse("permission-denied","Android password sign-in is not enabled for this account.");
+   return {state:"revoked"};
+  }
+  let person;
+  try{person=await auth.getUser(uid);}catch(error){
+   if(error?.code==="auth/user-not-found"){if(issue)refuse("unauthenticated","Account unavailable.");return {state:"revoked"};}
+   reportPasswordDependencyFailure("account-lookup",error);
+   throw error;
+  }
+  const revokedAfter=Date.parse(person.tokensValidAfterTime||"")||0;
+  if(person.uid!==uid||person.disabled||person.emailVerified!==true||!person.email||person.email.toLowerCase()!==token.email.toLowerCase()||
+     !person.providerData?.some(row=>row.providerId==="password")||(revokedAfter>0&&revokedAfter>=original*1000)){
+   if(issue)refuse("unauthenticated","Account verification expired. Sign in again.");
+   return {state:"revoked"};
+  }
+  if(!issue)return {state:"valid"};
+  let customToken;
+  try{
+   customToken=await auth.createCustomToken(uid,{adminerva_native_handoff:1,adminerva_native_kind:"android",adminerva_native_password:1,adminerva_native_password_at:original});
+  }catch(error){
+   // Only fixed categories are logged; never log account IDs, claims, tokens or raw errors.
+   const code=["auth/insufficient-permission","auth/internal-error","auth/invalid-credential","auth/invalid-argument"].includes(error?.code)?error.code:"unknown";
+   console.error("Native password grant signing failed",{code,stage:"custom-token-issuance"});
+   refuse("unavailable","Native workspace grant could not be issued.");
+  }
+  return {state:"authorized",uid,customToken};
+ }
  return async request=>{
+  // An independent, explicitly enabled authenticated password exchange. The
+  // original unauthenticated browser pairing gate remains unchanged.
+  if(request?.data?.action==="password_sign_in"){
+   if(!passwordEnabled())refuse("failed-precondition","Android password sign-in is not enabled.");
+   return passwordSession(request,true);
+  }
+  if(request?.data?.action==="validate"&&request?.auth?.token?.adminerva_native_password===1)return passwordSession(request,false);
   // Validation is a status-only continuation of the same native authorization.
   // A definitive denial is distinguishable from quota or infrastructure errors.
   if(request?.data?.action==="validate"){
@@ -47,7 +121,7 @@ function createNativeClientHandoffService({db,auth,Timestamp,now=()=>Date.now(),
       token?.adminerva_native_handoff!==1||!["desktop","android","ios"].includes(token.adminerva_native_kind)||
       data.clientKind!==token.adminerva_native_kind)
     refuse("unauthenticated","Verified native session required.");
-   if(!enabled()||clientKindEnabled(data.clientKind)!==true||await pilotAccountAllowed(uid)!==true)
+   if(!enabled()||clientKindEnabled(data.clientKind)!==true)
     return {state:"revoked"};
    if(typeof limiter!=="function")refuse("unavailable","Native session verification unavailable.");
    const clock=now(),signedInAt=token.auth_time*1000;
@@ -66,6 +140,7 @@ function createNativeClientHandoffService({db,auth,Timestamp,now=()=>Date.now(),
     return {state:"revoked"};
    const revokedAfter=Date.parse(person.tokensValidAfterTime||"")||0;
    if(revokedAfter>0&&revokedAfter>=signedInAt)return {state:"revoked"};
+   if(await nativeAccountAllowed(uid,data.clientKind)!==true)return {state:"revoked"};
    return {state:"valid"};
   }
   // Keep the callable present but inert until an explicitly reviewed roll-out.
@@ -117,9 +192,13 @@ function createNativeClientHandoffService({db,auth,Timestamp,now=()=>Date.now(),
     refuse("failed-precondition","Sign in again to approve this device.");
    if(!CODE_RE.test(data.confirmationCode))
     refuse("invalid-argument","Enter the eight-digit code shown in your Adminerva application.");
-   // The pilot gate is separate from normal school membership and applies
-   // both before approval and immediately before credential issuance.
-   if(await pilotAccountAllowed(uid)!==true)refuse("permission-denied","This account is not enabled for the native application pilot.");
+   // The stored flow, not the browser, determines the platform for admission.
+   const pending=await ref.get();
+   if(!pending.exists)refuse("not-found","Device sign-in request was not found.");
+   const pendingKind=pending.data().clientKind;
+   if(clientKindEnabled(pendingKind)!==true)refuse("failed-precondition","This application platform is not enabled.");
+   if(await nativeAccountAllowed(uid,pendingKind)!==true)
+    refuse("permission-denied","This account is not enabled for native application sign-in.");
    const person=await auth.getUser(uid);
    if(person.disabled||person.emailVerified!==true||
       !person.email||person.email.toLowerCase()!==String(token.email).toLowerCase())
@@ -131,7 +210,7 @@ function createNativeClientHandoffService({db,auth,Timestamp,now=()=>Date.now(),
     const snapshot=await tx.get(ref);
     if(!snapshot.exists)return "not-found";
     const row=snapshot.data();
-    if(clientKindEnabled(row.clientKind)!==true)return "platform-disabled";
+    if(row.clientKind!==pendingKind||clientKindEnabled(row.clientKind)!==true)return "platform-disabled";
     if(row.expiresAtMs<=clock)return "expired";
     if(row.status==="locked"||row.attempts>=MAX_CODE_ATTEMPTS)return "locked";
     if(row.status!=="waiting")return "not-pending";
@@ -188,7 +267,7 @@ function createNativeClientHandoffService({db,auth,Timestamp,now=()=>Date.now(),
    refuse("permission-denied","This device sign-in belongs to another request.");
   if(row.status==="waiting")return {state:"waiting"};
   if(row.status!=="approved")return {state:"unavailable"};
-  if(await pilotAccountAllowed(row.authorizedUid)!==true)refuse("permission-denied","This account is no longer enabled for the native application pilot.");
+  if(await nativeAccountAllowed(row.authorizedUid,row.clientKind)!==true)refuse("permission-denied","This account is no longer enabled for native application sign-in.");
   const person=await auth.getUser(row.authorizedUid);
   if(person.disabled||person.emailVerified!==true||!person.email)
    refuse("permission-denied","The approving account is no longer eligible.");

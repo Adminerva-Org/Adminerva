@@ -1,8 +1,9 @@
 "use strict";
 
 const {activeRoles} = require("./tenant-access.js");
+const {mediaPublicationEnabled,reviewedMediaAsset,MAX_BYTES}=require("./school-display-media.js");
 const {canonicalKey, loadActiveClassTvScope, isCurrentClassTvAdviser, readClassTvDocuments} = require("./school-class-tv.js");
-const {displayConfigRef} = require("./school-class-tv-display-admin.js");
+const {displayConfigRef, classroomAppearance} = require("./school-class-tv-display-admin.js");
 const {codeKey,codeRef,accessCodeFormat,FORMATS}=require("./school-class-tv-access-code.js");
 const {resolveAccessCodeTarget}=require("./school-display-channels.js");
 const {informationTarget,informationRuntimeAllowed}=require("./school-display-channel-types.js");
@@ -144,7 +145,8 @@ async function loadAuthorizedDevice({db, tx, scope, allowedPilot, input, secret,
   const {deviceId, token} = input;
   const record = (await tx.get(deviceRef(db, scope, deviceId))).data();
   if (!isClassroomChannel(record) || record?.scopeId !== scopeId || !deviceAccepted({scope, config, record, secret, deviceId, token, now})) return null;
-  return {expiresAtMs: record.expiresAtMs, pinEpoch: config.pinEpoch, record};
+  return {expiresAtMs: record.expiresAtMs, pinEpoch: config.pinEpoch, record,
+    ...classroomAppearance(config)};
 }
 
 async function authorizeClassTvDevice(context) {
@@ -157,16 +159,27 @@ async function authorizeClassTvDevice(context) {
 async function prepareClassTvRenewal(context) {
   const lease = await loadAuthorizedDevice(context);
   if (!lease) return null;
-  const {db, tx, scope, input, now} = context;
+  const {db, tx, scope, input, now, releaseObservation} = context;
+  const digest=value=>typeof value==="string"&&/^[a-f0-9]{64}$/.test(value)?value:null;
+  const serving=digest(releaseObservation?.gatewayRelease);
+  // Refresh observation only with the existing bounded feed touch or renewal.
+  // Clear missing claims rather than retaining an obsolete version as current.
+  const health={lastVerifiedFeedAtMs:now,lastGatewayRelease:serving,lastReportedShellRelease:serving?digest(releaseObservation?.shellRelease):null};
+  const appearance = classroomAppearance(lease);
   const next = renewedDeviceExpiry(lease.record, now);
-  if (!next) return {expiresAtMs: lease.expiresAtMs, apply: () => {}};
+  const lastSeen = lease.record.lastVerifiedFeedAtMs;
+  const touch = !Number.isSafeInteger(lastSeen) || lastSeen < lease.record.createdAtMs || lastSeen > now || now-lastSeen >= 300000;
+  if (!next && !touch) return {...appearance,expiresAtMs: lease.expiresAtMs, apply: () => {}};
   const scopeId = canonicalKey(scope.yearId, scope.sectionId);
   const poolRef = devicePoolRef(db, scope, scopeId);
   const pool = (await tx.get(poolRef)).data();
   const leases = activeLeases(pool, scope, scopeId, lease.pinEpoch, now);
   if (!leases?.some(row => row.deviceId === input.deviceId && row.expiresAtMs === lease.expiresAtMs)) return null;
-  return {expiresAtMs: next, apply: () => {
-    tx.set(deviceRef(db, scope, input.deviceId), {...lease.record, expiresAtMs: next, renewedAtMs: now});
+  if (!next) return {...appearance,expiresAtMs: lease.expiresAtMs, apply: () => {
+    tx.set(deviceRef(db, scope, input.deviceId), {...lease.record,...health});
+  }};
+  return {...appearance,expiresAtMs: next, apply: () => {
+    tx.set(deviceRef(db, scope, input.deviceId), {...lease.record, expiresAtMs: next, renewedAtMs: now,...health});
     tx.set(poolRef, {...scope, scopeId, pinEpoch: lease.pinEpoch,
       leases: leases.map(row => row.deviceId === input.deviceId ? {...row, expiresAtMs: next} : row)});
     tx.create(db.collection("schools/" + scope.schoolId + "/class_tv_audit").doc(), {
@@ -209,4 +222,57 @@ function createClassTvReleaseService({
   };
 }
 
-module.exports = {createClassTvPairingService, authorizeClassTvDevice, prepareClassTvRenewal, createClassTvReleaseService};
+// Independent default-off delivery gate. Neither authoring nor review enables it.
+function mediaDeliveryEnabled(env=process.env){
+  return mediaPublicationEnabled(env)&&env.ADMINERVA_TV_MEDIA_DELIVERY_ENABLED==="true";
+}
+const MEDIA_ITEM=/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/;
+const MEDIA_DIGEST=/^[a-f0-9]{64}$/;
+
+// Read-only, exact publication authorization; never renew a lease or look up
+// a media blob merely because a caller knows its digest. Private transport only.
+function createClassTvMediaService({
+  db, configuredPilot=()=>process.env.ADMINERVA_CLASS_TV_PILOT_SCOPES,
+  pairingSecret=()=>process.env.ADMINERVA_CLASS_TV_PIN_PEPPER,
+  deliveryEnabled=()=>mediaDeliveryEnabled(),now=Date.now
+}){
+  return async input=>{
+    if(deliveryEnabled()!==true||!input||!isClassroomChannel(input)||informationTarget(input)||
+       typeof input.itemId!=="string"||!MEDIA_ITEM.test(input.itemId)||
+       typeof input.assetId!=="string"||!MEDIA_DIGEST.test(input.assetId)||
+       !Number.isSafeInteger(input.revision)||input.revision<1)return null;
+    const scope=requestedTvScope(input,configuredPilot());
+    if(!scope)return null;
+    const scopeId=canonicalKey(scope.yearId,scope.sectionId);
+    return db.runTransaction(async tx=>{
+      const time=now();
+      if(!Number.isSafeInteger(time)||time<0)return null;
+      const lease=await loadAuthorizedDevice({db,tx,scope,allowedPilot:[scope],input,secret:pairingSecret(),now:time});
+      if(!lease)return null;
+      const pool=(await tx.get(devicePoolRef(db,scope,scopeId))).data();
+      const leases=activeLeases(pool,scope,scopeId,lease.pinEpoch,time);
+      if(!leases?.some(row=>row.deviceId===input.deviceId&&row.expiresAtMs===lease.expiresAtMs))return null;
+      const row=(await tx.get(db.doc("schools/"+scope.schoolId+"/class_tv_publications/"+scopeId+"_"+input.itemId))).data();
+      if(!sameScope(row,scope)||row.scopeId!==scopeId||row.itemId!==input.itemId||
+         row.revision!==input.revision||row.mediaAssetId!==input.assetId||
+         row.status!=="published"||row.audience!=="class-display"||
+         !["announcement","event","reminder"].includes(row.kind)||
+         typeof row.title!=="string"||!row.title.trim()||row.title.length>100||
+         !Number.isSafeInteger(row.visibleFrom)||!Number.isSafeInteger(row.visibleUntil)||
+         row.visibleFrom>time||row.visibleUntil<=time)return {available:false};
+      let reviewed;
+      try{reviewed=await reviewedMediaAsset({db,tx,schoolId:scope.schoolId,assetId:input.assetId});}
+      catch(error){if(error?.code==="failed-precondition")return {available:false};throw error;}
+      const bytes=Buffer.from(reviewed.image.base64,"base64");
+      if(!bytes.length||bytes.length>MAX_BYTES||bytes.length!==reviewed.asset.byteLength)return {available:false};
+      // Check again after async reads. Use a short authorization horizon even
+      // for a long notice or device lease. The caller must not cache the bytes.
+      const checkedAt=now();
+      const validUntil=Math.min(time+30000,row.visibleUntil,lease.expiresAtMs);
+      if(!Number.isSafeInteger(checkedAt)||checkedAt<time||checkedAt>=validUntil||deliveryEnabled()!==true)return {available:false};
+      return {available:true,bytes,assetId:input.assetId,serverNow:checkedAt,validUntil};
+    });
+  };
+}
+
+module.exports = {createClassTvPairingService, authorizeClassTvDevice, prepareClassTvRenewal, createClassTvReleaseService, createClassTvMediaService, mediaDeliveryEnabled};

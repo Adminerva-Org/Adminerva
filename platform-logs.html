@@ -8,9 +8,9 @@
   <link rel="stylesheet" href="css/first-paint.css?v=4.0.0">
   <!-- Shared Adminerva navigation and notification center use Tailwind utility classes. -->
   <script defer src="https://cdn.tailwindcss.com"></script>
-  <link rel="stylesheet" href="css/adminerva-ui.css?v=7897006681cd">
-  <link rel="stylesheet" href="css/platform-admin-workflow.css?v=7897006681cd">
-  <link rel="stylesheet" href="css/platform-logs.css?v=20261126-trace-6">
+  <link rel="stylesheet" href="css/adminerva-ui.css?v=9f72b85385fb">
+  <link rel="stylesheet" href="css/platform-admin-workflow.css?v=9f72b85385fb">
+  <link rel="stylesheet" href="css/platform-logs.css?v=20261213-investigation2">
 </head>
 <body id="pageBody" class="hidden">
   <div id="adminerva-nav" data-module="admin" data-page="platform-logs"></div>
@@ -29,10 +29,10 @@
       <span class="pl-legend-note">Flag = recorded outcome, not user conduct.</span>
     </div>
     <details id="pl-access-disclosure" class="pl-access-disclosure" open>
-      <summary><strong>Investigation access</strong><span id="pl-access-summary">Reason required</span><span class="pl-access-change">Change reason</span></summary>
+      <summary><strong>Investigation access</strong><span id="pl-access-summary">Reason required</span><span class="pl-access-change">Audit reason</span></summary>
     <section class="pl-purpose pl-card" aria-labelledby="pl-purpose-title">
       <div class="pl-purpose-intro">
-        <h2 id="pl-purpose-title">Investigation access</h2>
+        <h2 id="pl-purpose-title" class="pl-visually-hidden">Investigation access</h2><p id="pl-investigation-target" class="pl-investigation-target" role="status">All accounts · event history</p>
         <details class="pl-purpose-help">
           <summary>Access &amp; audit policy</summary>
           <p>Every diagnostic read requires an investigation reason and Platform Administrator access. Do not include passwords, student work, or private messages.</p>
@@ -42,7 +42,7 @@
         <label for="pl-reason">Audit reason <span aria-hidden="true">*</span></label>
         <textarea id="pl-reason" rows="1" minlength="12" maxlength="300" placeholder="Why are you investigating these logs? (12+ characters)"></textarea>
         <div class="pl-actions">
-          <button id="pl-load-recent" class="pl-button pl-primary" type="button" disabled>Load global event stream</button>
+          <button id="pl-load-recent" class="pl-button pl-primary" type="button" disabled>Load selected view</button>
           <span id="pl-purpose-status" role="status" aria-live="polite">Verifying Platform Administrator access…</span>
         </div>
       </div>
@@ -67,9 +67,9 @@
 
       <section class="pl-view pl-card" aria-labelledby="pl-view-title">
         <div class="pl-console-toolbar"><nav class="pl-mode-bar" aria-label="Diagnostic views">
-          <button id="pl-show-live" class="pl-button pl-primary" type="button" disabled>Live · 3s</button>
+          <button id="pl-show-live" class="pl-button pl-primary" type="button" disabled>Live watch</button>
           <button id="pl-show-global" class="pl-button pl-secondary" type="button" disabled>Event history</button>
-          <button id="pl-show-recent" class="pl-button pl-secondary" type="button" disabled>Account overview</button>
+          <button id="pl-show-recent" class="pl-button pl-secondary" type="button" disabled>Recent accounts</button>
         </nav><button id="pl-toggle-directory" type="button" class="pl-button pl-secondary" aria-controls="pl-directory-disclosure" aria-expanded="true">Accounts</button><button id="pl-focus-mode" type="button" class="pl-button pl-secondary" aria-pressed="false">Focus view</button><details class="pl-panel-settings"><summary>Panels</summary><div><label>Accounts <input id="pl-directory-width" type="range" min="210" max="320" value="250" step="10"></label><label>Inspector <input id="pl-inspector-width" type="range" min="285" max="440" value="340" step="10"></label></div></details></div>
         <div class="pl-card-heading pl-view-heading">
           <div><p id="pl-view-eyebrow" class="pl-eyebrow">All accounts · chronological</p><h2 id="pl-view-title">Global Event Stream</h2>
@@ -91,7 +91,7 @@
           <label for="pl-window">Window
             <select id="pl-window"><option value="24">Past 24 hours</option><option value="168">Past 7 days</option><option value="720">Past 30 days</option><option value="1440">Past 60 days</option></select>
           </label>
-          <label for="pl-level">Flag
+          <label for="pl-level">Severity
             <select id="pl-level"><option value="">All flags</option><option value="normal">Green · Normal</option><option value="warning">Yellow · Warning</option><option value="failure">Red · Failure</option><option value="unknown">Not yet classified</option></select>
           </label>
           <label for="pl-module">Module
@@ -207,11 +207,11 @@
       </section>
     </div>
   </main>
-  <script src="js/core/adminerva-loader.js?v=7897006681cd"></script>
-  <script defer src="js/core/adminerva-nav.js?v=7897006681cd"></script>
-  <script type="module" src="js/core/auth-guard-v4-pilot.js?v=7897006681cd"></script>
-  <script type="module" src="js/core/platform-logs.mjs?v=20261205-related-logs"></script>
-  <script type="module" src="js/core/platform-admin-workflow.mjs?v=7897006681cd"></script>
-  <script defer src="js/core/release-footer.js?v=7897006681cd"></script>
+  <script src="js/core/adminerva-loader.js?v=9f72b85385fb"></script>
+  <script defer src="js/core/adminerva-nav.js?v=9f72b85385fb"></script>
+  <script type="module" src="js/core/auth-guard-v4-pilot.js?v=9f72b85385fb"></script>
+  <script type="module" src="js/core/platform-logs.mjs?v=20261213-activity5"></script>
+  
+  <script defer src="js/core/release-footer.js?v=9f72b85385fb"></script>
 </body>
 </html>

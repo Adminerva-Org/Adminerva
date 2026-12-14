@@ -144,6 +144,9 @@ test("restricted Android candidate has a separate local bundle and is not the en
   execFileSync(process.execPath,[fileURLToPath(new URL("../apps/mobile/pilot/prepare-native-pilot.mjs",import.meta.url)),output,"school-android"]);
   const cfg=JSON.parse(readFileSync(join(output,"capacitor.config.json"),"utf8"));
   assert.equal(cfg.appId,"io.adminerva.mobile.schoolpilot");
+  assert.equal(JSON.parse(readFileSync(join(output,"package.json"),"utf8")).version,"0.2.3");
+  assert.equal(cfg.appName,"Adminerva");
+  assert.match(readFileSync(join(output,"www/index.html"),"utf8"),/<title>Adminerva<\/title>/);
   assert.equal(cfg.server,undefined);
   const entry=readFileSync(join(output,"www/school-entry.mjs"),"utf8");
   assert.match(entry,/mountMobileSignIn/);
@@ -173,7 +176,7 @@ test("Android private owner only redeems via the fixed HTTPS endpoint and reveal
  const wf=readFileSync(new URL("../.github/workflows/native-android-school-pilot.yml",import.meta.url),"utf8");
  assert.match(wf,/workflow_dispatch:/);assert.match(wf,/github.ref == 'refs\/heads\/main'/);
  assert.match(wf,/environment: android-school-pilot/);assert.match(wf,/apksigner/);
- assert.match(wf,/EXPECTED_CERT_SHA256/);assert.match(wf,/publisher mismatch/);
+ assert.match(wf,/EXPECTED_CERT_SHA256/);assert.match(wf,/verify-android-publisher\.sh digest/);assert.match(wf,/VerifyAndroidApk\.java/);
  assert.doesNotMatch(wf,/pull_request:|gh release|firebase deploy/);
 });
 
@@ -244,7 +247,17 @@ test("Android update is native, school-pilot-only and guarded by an OS installer
  assert.match(wire,/if\(spki\)/);
  assert.match(wire,/android:exported="false"/);
  assert.match(wire,/REQUEST_INSTALL_PACKAGES/);
- assert.match(entry,/root.inert=blocked\|\|running/);
+ // The combined gate must remain locked for either updater state or password work.
+ assert.match(entry,/root.inert=passwordBusy\|\|updateBusy\|\|updateBlocked/);
+ assert.match(entry,/updateBlocked=blocked;updateBusy=running;syncShell\(\)/);
+ const sync=entry.match(/const syncShell=\(\)=>\{([^}]+)\}/)?.[1];
+ assert.ok(sync);
+ const root={inert:false};
+ const apply=new Function("root","passwordBusy","updateBusy","updateBlocked",sync);
+ for(const passwordBusy of [false,true])for(const updateBusy of [false,true])for(const updateBlocked of [false,true]){
+  apply(root,passwordBusy,updateBusy,updateBlocked);
+  assert.equal(root.inert,passwordBusy||updateBusy||updateBlocked);
+ }
  assert.doesNotMatch(source,/clearApplicationUserData|deleteData|ACTION_DELETE|pm install/);
 });
 
@@ -309,7 +322,15 @@ test("signed Android initial installation does not require updater trust but pub
  assert.ok(wf.includes("inputs.enable_in_app_updates && secrets.ANDROID_PILOT_CERT_SHA256 || ''"));
  assert.match(wf,/Unexpected update trust in initial-install build/);
  assert.match(wf,/EXPECTED_CERT_SHA256: \$\{\{ secrets\.ANDROID_PILOT_CERT_SHA256 \}\}/);
- assert.match(wf,/apksigner/);assert.match(wf,/Android pilot publisher mismatch/);
+ assert.match(wf,/apksigner/);assert.match(wf,/verify-android-publisher\.sh digest/);assert.match(wf,/VerifyAndroidApk\.java/);
+ const verifier=readFileSync(new URL("../scripts/verify-android-publisher.sh",import.meta.url),"utf8");
+ assert.match(verifier,/Android publisher fingerprint mismatch/);
+ const apkVerifier=readFileSync(new URL("../scripts/VerifyAndroidApk.java",import.meta.url),"utf8");
+ assert.match(apkVerifier,/getSignerCertificates\(\)/);
+ assert.match(apkVerifier,/Expected exactly one APK signer/);
+ assert.match(apkVerifier,/MessageDigest\.isEqual/);
+ assert.match(wf,/verify-android-signature-fixture\.sh/);
+ assert.match(wf,/tests\/native-android-publisher\.test\.mjs/);
 });
 
 test("native lifecycle emits only recovery outcomes and uses staged application version",()=>{
@@ -588,4 +609,87 @@ test("Android restores a concealed workspace after a verified foreground navigat
  assert.match(finish,/!grant.isConfirmed\(\) \|\| !grant.allowsWorkspace\(address\)/);
  assert.match(finish,/else if \(foreground && view.getVisibility\(\) != View.VISIBLE\) \{[\s\S]*view.setVisibility\(View.VISIBLE\);[\s\S]*adminerva-native-workspace-foreground/);
  assert.doesNotMatch(finish,/loadUrl\(|reload\(/);
+});
+
+test("Android password flow uses native credential entry and Firebase-authenticated account-bound admission",()=>{
+ const owner=readFileSync(new URL("../apps/mobile/pilot/SchoolSessionOwner.java",import.meta.url),"utf8");
+ const plugin=readFileSync(new URL("../apps/mobile/pilot/PilotHostPlugin.java",import.meta.url),"utf8");
+ const entry=readFileSync(new URL("../apps/mobile/pilot/school-entry.mjs",import.meta.url),"utf8");
+ assert.match(owner,/auth.signInWithEmailAndPassword\(email, password\)/);
+ assert.match(owner,/user.getIdToken\(true\)/);
+ assert.match(owner,/finally \{ auth.signOut\(\); \}/);
+ assert.doesNotMatch(owner,/accounts:signInWithPassword\?key=/);
+ assert.match(owner,/data.put\("action", "password_sign_in"\)/);
+ assert.match(owner,/connection.setRequestProperty\("Authorization", "Bearer " \+ idToken\)/);
+ assert.match(owner,/uid.equals\(result.optString\("uid"\)\)/);
+ assert.match(owner,/FLAG_SECURE/);
+ assert.match(plugin,/schoolSession\(\).signInWithPassword\(call\)/);
+ assert.match(entry,/await host.signInWithPassword\(\)/);
+ assert.doesNotMatch(entry,/host.signInWithPassword\(\{/);
+});
+
+
+test("Android password rejection reports provider categories, not every HTTP 400 as a bad password",()=>{
+ const owner=readFileSync(new URL("../apps/mobile/pilot/SchoolSessionOwner.java",import.meta.url),"utf8");
+ const entry=readFileSync(new URL("../apps/mobile/pilot/school-entry.mjs",import.meta.url),"utf8");
+ assert.match(owner,/com.google.firebase.FirebaseOptions.Builder/);
+ assert.match(owner,/FirebaseAuth.getInstance\(app\)/);
+ assert.match(owner,/getErrorStream\(\)/);
+ assert.match(owner,/errorBytes.size\(\) \+ count > 8192/);
+ assert.match(owner,/case "INVALID_LOGIN_CREDENTIALS"/);
+ assert.match(owner,/case "MISSING_CLIENT_TYPE"/);
+ assert.match(owner,/case "MISSING_RECAPTCHA_TOKEN"/);
+ assert.match(owner,/default: return status == 400 \|\| status == 403 \? "request-rejected"/);
+ assert.doesNotMatch(owner,/idToken == null && status == 400/);
+ assert.match(entry,/"admission-unavailable"/);
+ assert.match(entry,/"additional-verification"/);
+});
+
+
+test("production Android staging keeps the permanent registered package separate from pilot",()=>{
+ const temp=mkdtempSync(join(tmpdir(),"adminerva-production-"));
+ try{
+  const output=join(temp,"production");
+  execFileSync(process.execPath,[fileURLToPath(new URL("../apps/mobile/pilot/prepare-native-pilot.mjs",import.meta.url)),output,"production-android"]);
+  const cfg=JSON.parse(readFileSync(join(output,"capacitor.config.json"),"utf8"));
+  assert.equal(cfg.appId,"io.adminerva.mobile");assert.equal(cfg.appName,"Adminerva");assert.equal(cfg.server,undefined);
+  assert.equal(JSON.parse(readFileSync(join(output,"package.json"),"utf8")).version,"0.2.2");
+  const registration=JSON.parse(readFileSync(new URL("../apps/mobile/pilot/firebase-android-apps.json",import.meta.url),"utf8"));
+  assert.equal(registration.projectId,"reporeview-e7ca4");assert.notEqual(registration.clients[cfg.appId],registration.clients["io.adminerva.mobile.schoolpilot"]);
+ }finally{rmSync(temp,{recursive:true,force:true});}
+});
+
+test("interrupted Android password work cannot replay or overlap across Activity recreation",()=>{
+ const owner=readFileSync(new URL("../apps/mobile/pilot/SchoolSessionOwner.java",import.meta.url),"utf8");
+ const entry=readFileSync(new URL("../apps/mobile/pilot/school-entry.mjs",import.meta.url),"utf8");
+ assert.match(owner,/static final java\.util\.concurrent\.atomic\.AtomicBoolean PASSWORD_WORK_PENDING/);
+ assert.match(owner,/PASSWORD_WORK_PENDING\.compareAndSet\(false, true\)/);
+ assert.match(owner,/if \(PASSWORD_WORK_PENDING\.get\(\)\) \{ resolve\(call, "sign-in-finishing", false\)/);
+ assert.match(owner,/if \(!visible && passwordAttempt && !active\) \{ close\("interrupted"\)/);
+ assert.match(owner,/ui\.postDelayed\(passwordDeadline, 45000\)/);
+ assert.match(owner,/synchronized \(SchoolSessionOwner.class\) \{\s*if \(generation != attempt\)/);
+ assert.match(owner,/finally \{ auth.signOut\(\); \}/);
+ assert.match(owner,/finally \{\s*PASSWORD_WORK_PENDING\.set\(false\);/);
+ const close=owner.slice(owner.indexOf("private void close(String state, String reason)"));
+ assert.match(close,/\+\+generation;\s*passwordAttempt = false;\s*finishPasswordProgress\(\)/);
+ assert.doesNotMatch(close,/PASSWORD_WORK_PENDING\.set\(false\)/);
+ assert.match(owner,/if \(disposed \|\| generation != attempt \|\| pending != call \|\| !foreground\) return;/);
+ assert.match(entry,/root.inert=passwordBusy\|\|updateBusy\|\|updateBlocked/);
+ assert.match(entry,/if\(generation!==refreshGeneration\)return/);
+ assert.match(entry,/if\(running\|\|passwordBusy\|\|!idle\(\)\)/);
+ assert.match(entry,/"request-timeout"/);assert.match(entry,/"sign-in-finishing"/);assert.match(entry,/"workspace-unavailable"/);
+});
+
+test("new pilot acceptance candidate is explicitly signed from reviewed main and never auto-published",()=>{
+ const signing=readFileSync(new URL("../.github/workflows/native-android-school-pilot.yml",import.meta.url),"utf8");
+ const publishing=readFileSync(new URL("../.github/workflows/native-android-direct-download.yml",import.meta.url),"utf8");
+ assert.doesNotMatch(signing,/^  push:/m);
+ assert.match(signing,/expected_source_commit:/);
+ assert.match(signing,/"\$EXPECTED_SOURCE" == "\$GITHUB_SHA"/);
+ assert.match(signing,/"\$version" == "0\.2\.3"/);
+ assert.match(signing,/environment: android-school-pilot/);
+ assert.match(signing,/Adminerva-Android-Signed-Release-PENDING-ACCEPTANCE/);
+ assert.doesNotMatch(publishing,/^  workflow_run:/m);
+ assert.match(publishing,/TAG: android-pilot-v0\.2\.3/);
+ assert.match(publishing,/cmp "\$dir\/Adminerva-Pilot-\$VERSION-android-universal\.apk"/);
 });

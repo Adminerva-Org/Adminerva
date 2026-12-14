@@ -61,3 +61,15 @@ test("permit only one or two exact sections in the same school and year", () => 
   assert.deepEqual(pilotScopes(a + ",mcs-test/section-b/year-b"), []);
   assert.deepEqual(pilotScopes(a + ",bad"), []);
 });
+
+
+test("class poster selection honors configured rotation and text-only mode",()=>{
+  const assetId="a".repeat(64),asset={assetId,status:"reviewed",byteLength:40,width:32,height:32};
+  const rows=["alpha","beta"].map(itemId=>({...publication,itemId,revision:2,mediaAssetId:assetId,visibleFrom:0,visibleUntil:200000}));
+  const input={publications:rows,mediaRows:rows,mediaCatalog:[asset]};
+  assert.equal(project({...input,now:1000,posterSeconds:30}).poster.itemId,"alpha");
+  assert.equal(project({...input,now:31000,posterSeconds:30}).poster.itemId,"beta");
+  assert.equal(project({...input,now:61000,posterSeconds:30}).poster.itemId,"alpha");
+  assert.equal(project({...input,now:1000,posterSeconds:0}).poster,undefined);
+  assert.equal(project({...input,now:1000,posterSeconds:0}).items.length,2);
+});

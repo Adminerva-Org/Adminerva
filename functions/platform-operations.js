@@ -6,11 +6,13 @@ const {SERVICE_CATALOG,SEVERITIES,INCIDENT_STATES,ACTIONS,fail,required,optional
 const {deriveInsights,readJobs}=require("./platform-operations-insights.js");
 const {runCompiler}=require("./studio-compiler-relay.js");
 const {readMonitoring,updateMonitoring}=require("./platform-operations-monitor.js");
+const {readDirectoryMetrics}=require("./platform-directory-metrics.js");
 const INCIDENTS="platform_operations_incidents";
 // Ordinary access is still audited by action, actor, scope and time. A typed note is reserved for consequential changes.
 const ROUTINE_PURPOSE="Routine platform operations review";
 const clean=(v,max=120)=>typeof v==="string"?v.trim().slice(0,max):"";
-function createPlatformOperationsService({db,auth,diagnostics,FieldValue,fetcher=fetch,now=Date.now}){
+function createPlatformOperationsService({db,auth,diagnostics,FieldValue,fetcher=fetch,now=Date.now,cloudMetrics=async()=>({state:"not_configured",metrics:[]}),billingMetrics=async()=>({state:"not_configured",series:[]})}){
+ const configuration=reader=>{try{const value=reader.configuration?.();return ["disabled","incomplete","configured"].includes(value)?value:"unknown";}catch{return "unknown";}};
  const audit=({action,uid,schoolId="",resourceId="",reason=""})=>({action,actorUid:uid,schoolId,resourceId,reason,createdAt:FieldValue.serverTimestamp()});
  const assertRevision=(expected,actual)=>{if(!Number.isInteger(expected)||expected!==actual)fail("failed-precondition","Incident changed; refresh before saving.");};
  async function assertSchool(id){const doc=await db.doc("platform_schools/"+checkedSchoolId(id)).get();if(!doc.exists)fail("not-found","School is not registered.");return doc;}
@@ -27,7 +29,7 @@ function createPlatformOperationsService({db,auth,diagnostics,FieldValue,fetcher
    ]);
    const sources=Object.fromEntries(reads.map((read,i)=>[names[i],read.status==="fulfilled"?"available":"unavailable"]));
    const [impact,trends,incidents,health,jobs,monitoring]=reads.map(read=>read.status==="fulfilled"?read.value:null);
-   return {sources,impact,trends,insights:impact&&trends?deriveInsights(impact,trends,now()):null,jobs,monitoring,incidents:incidents?incidents.docs.slice(0,50).map(incidentSummary):null,incidentsTruncated:incidents?incidents.size>50:null,health:health?.exists?health.data():null,generatedAt:now()};
+   return {sources,integrations:{infrastructure:configuration(cloudMetrics),billing:configuration(billingMetrics),presence:"not_implemented"},impact,trends,insights:impact&&trends?deriveInsights(impact,trends,now()):null,jobs,monitoring,incidents:incidents?incidents.docs.slice(0,50).map(incidentSummary):null,incidentsTruncated:incidents?incidents.size>50:null,health:health?.exists?health.data():null,generatedAt:now()};
  }
   async function createIncident(uid,input,request){
     const title=required(input.title,"Incident title",6,150);
@@ -128,6 +130,20 @@ function createPlatformOperationsService({db,auth,diagnostics,FieldValue,fetcher
    const input=request.data||{},uid=authority.uid;
    switch(input.action||"overview"){
      case "overview":return overview(request,input,uid);
+     case "directory_metrics":{
+       await db.collection("platform_operations_audit").add(audit({action:"directory_metrics_viewed",uid,reason:ROUTINE_PURPOSE}));
+       return readDirectoryMetrics({db,auth,now});
+     }
+     case "billing_metrics":{
+       const hours=input.windowHours??24;if(![24,168,720,1440].includes(hours))fail("invalid-argument","Choose a supported monitoring window.");
+       await db.collection("platform_operations_audit").add(audit({action:"billing_metrics_viewed",uid,reason:ROUTINE_PURPOSE}));
+       return billingMetrics(hours);
+     }
+     case "infrastructure_metrics":{
+       const hours=input.windowHours??24;if(![24,168,720,1440].includes(hours))fail("invalid-argument","Choose a supported monitoring window.");
+       await db.collection("platform_operations_audit").add(audit({action:"infrastructure_metrics_viewed",uid,reason:ROUTINE_PURPOSE}));
+       return cloudMetrics(hours);
+     }
      case "create_incident":return createIncident(uid,input,request);
      case "change_incident":return changeIncident(uid,input);
      case "incident_history":return incidentHistory(uid,input);
