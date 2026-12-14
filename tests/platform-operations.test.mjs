@@ -5,7 +5,7 @@ const require=createRequire(import.meta.url);
 const {createPlatformOperationsService,vendorProbe}=require("../functions/platform-operations.js");
 const PATTERN="a".repeat(20),REASON="Investigate operational failure sample";
 const request=(action,extra={},uid="owner")=>({auth:{uid,token:{email:uid+"@example.test",email_verified:true}},data:{action,reason:REASON,...extra}});
-function fixture({unavailableSource="",cloudMetrics,billingMetrics}={}){
+function fixture({unavailableSource="",cloudMetrics,billingMetrics,deploymentBody}={}){
  const docs=new Map([["platform_admins/owner",{role:"platform_admin",status:"active"}]]);let seq=0,clock=1000000;
  const ref=path=>({path,id:path.split("/").at(-1),get:async()=>{if(unavailableSource==="health"&&path==="platform_operations/latest_probe")throw Error("Temporary probe read failure");return snap(path);}});
  const snap=path=>({id:path.split("/").at(-1),exists:docs.has(path),data:()=>docs.get(path)});
@@ -16,7 +16,7 @@ function fixture({unavailableSource="",cloudMetrics,billingMetrics}={}){
  const reads=[];
  const diagnostics={service:async req=>{reads.push(req);if(req.data.action===unavailableSource)throw Error("Temporary diagnostic read failure");if(req.data.action==="global_impact")return {windowHours:24,eventsSampled:7,truncated:true,clusters:[{key:PATTERN,module:"studio",action:"api_failed",errorCode:"unavailable",severity:"failure",observedAccounts:3,observedEvents:5,firstAt:100,lastAt:200}]};return {eventsSampled:7};}};
  const auth={listUsers:async()=>({users:[]}),getUsers:async ids=>({users:ids.map(({uid})=>({uid,emailVerified:true,disabled:false,email:"private@example.test"}))})};
- const fetcher=async url=>({ok:true,json:async()=>url.includes("google")?[]:{status:{indicator:"none"}}});
+ const fetcher=async url=>({ok:true,json:async()=>url.includes("/actions/runs")?deploymentBody:url.includes("google")?[]:{status:{indicator:"none"}}});
  const api=createPlatformOperationsService({db,auth,diagnostics,FieldValue:{serverTimestamp:()=>clock},fetcher,now:()=>clock,cloudMetrics,billingMetrics});
  return {api,docs,reads,advance:ms=>clock+=ms};
 }
@@ -485,4 +485,28 @@ test("migration review distinguishes standard provisioning from historical attes
  assert.equal(a.rows.find(r=>r.id==="migrationReconciled").state,"reviewed");assert.equal(a.rows.find(r=>r.id==="migration_evidence").state,"not_measured");assert.equal(a.repairExecutable,false);
  assert.equal(b.rows.find(r=>r.id==="legacy_scope").state,"not_applicable");assert.ok(!b.rows.some(r=>r.id==="migrationReconciled"));
  assert.doesNotMatch(JSON.stringify(a),/Private migration reason/);assert.equal(docs.get("platform_schools/school-a").compatibilityMode,"v4_only");
+});
+
+test("deployment evidence is bounded to successful main frontend/backend workflows and does not certify release",async()=>{
+ const make=(kind,id,sha,overrides={})=>({path:kind==="frontend"?"dynamic/pages/pages-build-deployment":".github/workflows/firebase-deploy.yml",id,head_sha:sha,head_branch:"main",status:"completed",conclusion:"success",updated_at:new Date(900000-id*1000).toISOString(),...overrides});
+ const sha="a".repeat(40),other="b".repeat(40);
+ const {api,docs}=fixture({deploymentBody:{workflow_runs:[make("frontend",1,sha),make("backend",2,other),make("frontend",3,sha,{head_branch:"feature"}),make("backend",4,sha,{conclusion:"failure"}),make("frontend",5,sha,{path:".github/workflows/ci.yml"})]}});
+ const run=mode=>api(request("governance_infrastructure_review",{mode}));
+ await assert.rejects(api(request("governance_infrastructure_review",{mode:"deployments"},"teacher")),/System Administrator/);
+ await assert.rejects(run("redeploy"),/supported infrastructure review/);
+ const history=await run("deployments");assert.deepEqual(history.runs.map(r=>r.runId),[1,2]);assert.equal(history.relationship,"different_workflow_sha");assert.equal(history.installedVersionVerified,false);
+ const release=await run("release");assert.equal(release.releaseCertified,false);assert.equal(release.latest.frontend.sha,sha);assert.equal(release.latest.backend.sha,other);assert.deepEqual(release.runs,[]);
+ assert.ok([...docs.values()].some(r=>r.action==="governance_infrastructure_reviewed"&&r.resourceId==="release"));
+ const unavailable=await fixture().api(request("governance_infrastructure_review",{mode:"release"}));assert.equal(unavailable.state,"unavailable");assert.equal(unavailable.relationship,"insufficient_evidence");
+});
+test("scheduled jobs and dependencies show recorded receipts without executing jobs or returning raw notes",async()=>{
+ const {api,docs,advance}=fixture();advance(7200000);
+ docs.set("platform_operations/job_scheduledAnnouncements",{status:"failed",startedAt:1000000,finishedAt:1001000,durationMs:1000,consecutiveFailures:2,history:[{startedAt:1000000,finishedAt:1001000,status:"failed",durationMs:1000,error:"Private job failure"}]});
+ docs.set("platform_operations/job_unknown",{status:"returned",startedAt:1000000});
+ docs.set("platform_operations/latest_probe",{at:1000000,services:[{id:"firestore",state:"healthy",latencyMs:25,note:"Private probe note"},{id:"firebase_auth",state:"healthy"},{id:"firebase_auth",state:"degraded"},{id:"unknown",state:"healthy"}]});
+ const before=[...docs.entries()].filter(([k])=>k.startsWith("platform_operations/"));
+ const run=mode=>api(request("governance_infrastructure_review",{mode}));const jobs=await run("jobs"),deps=await run("dependencies");
+ const job=jobs.jobs.find(r=>r.name==="scheduledAnnouncements");assert.equal(job.status,"failed");assert.equal(job.stale,true);assert.equal(job.history.length,1);assert.ok(!jobs.jobs.some(r=>r.name==="unknown"));assert.equal(jobs.schedulerConfigurationVerified,false);
+ assert.equal(deps.olderThanHour,true);assert.equal(deps.services.find(r=>r.id==="firestore").state,"healthy");assert.equal(deps.services.find(r=>r.id==="firebase_auth").state,"not_observed");assert.equal(deps.liveTopologyVerified,false);
+ assert.doesNotMatch(JSON.stringify([jobs,deps]),/Private job failure|Private probe note/);assert.deepEqual([...docs.entries()].filter(([k])=>k.startsWith("platform_operations/")),before);
 });
