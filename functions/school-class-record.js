@@ -15,7 +15,7 @@ const {FieldValue,FieldPath}=require("firebase-admin/firestore");
 const {createHash}=require("node:crypto");
 const {settingsCoreKey,pinnedComputationEvidence,storedComputationEvidenceMatches,computationEvidenceSetMatches}=require("./school-grade-computation-evidence.js");
 const {actions:exactSchemeActions,exactSchemeOperation,readApprovedExactCandidate,validHead:validExactCandidateHead}=require("./school-exact-grading-policy.js");
-const {normalizeAcademicTable,lookupAcademicTable,exactWeightedPercentage}=require("./school-academic-transmutation.js");
+const {normalizeAcademicTable,lookupAcademicTable,exactWeightedPercentage,exactGradeEvidence,exactGradeEvidenceMatches}=require("./school-academic-transmutation.js");
 const {getSchoolContext,TenantAccessError}=require("./tenant-access.js");
 const {rowKey,checkId}=require("./school-academics.js");
 const {HISTORICAL_SOURCE,historicalMapping,mappingMatches,historicalPublishedGrades,historicalSections,historicalSubjectMatches,verifiedHistoricalSectionMapping,resolveHistoricalRoster,readOfficialClassRoster,validOrigin,historicalManualScore,historicalManualEligible}=require("./school-class-record-historical.js");
@@ -488,21 +488,20 @@ function computePeriodSnapshot({columns,settings,roster,manualScores,publishedGr
       });
     }
     if(!categoryReady)continue;
-    let initial=roundTwo(initialRaw),period=roundTwo(settings.gradeComputation==="deped_60_100"?60+(initialRaw*0.4):initialRaw),exactResult=null;
+    let initial=roundTwo(initialRaw),period=roundTwo(settings.gradeComputation==="deped_60_100"?60+(initialRaw*0.4):initialRaw),exactResult=null,exactInitial=null;
     if(exactTable){
       try{
         const {numerator,denominator}=exactWeightedPercentage(categories.map(category=>({weightTicks:Math.round(weights.get(category.toLocaleLowerCase("en"))*1000),scores:byCategory.get(category).scores})));
-        exactResult=lookupAcademicTable(exactTable,numerator,denominator);
-        const scaled=numerator*100n;
-        initial=Number(scaled/denominator+(2n*(scaled%denominator)>=denominator?1n:0n))/100;
-        period=exactResult.finalGrade;
+        const evidence=exactGradeEvidence(exactTable,numerator,denominator);
+        exactResult=evidence.exactTransmutation;exactInitial=evidence.exactInitial;
+        initial=evidence.initialGrade;period=evidence.periodGrade;
       }catch{block("invalid_exact_score_evidence","Exact calculation requires supported decimal scores and complete weighted evidence.",{personId:student.personId});continue;}
     }
     grades.push({
       personId:student.personId,name:student.name,
       initialGrade:initial,periodGrade:period,finalGrade:Math.round(period),
       categoryScores,cellStatuses:studentCellStatuses,
-      ...(exactResult?{exactTransmutation:exactResult}:{})
+      ...(exactResult?{exactTransmutation:exactResult,exactInitial}:{})
     });
   }
   const sourceDigest=finalizationSourceDigest({columns,settings,roster,manualScores,publishedGrades,cellStates});
@@ -774,15 +773,15 @@ function compareExactGradePreview({inputs,baseline,candidate,expectedSourceDiges
     deny("failed-precondition","Saved score evidence changed. Reload the grade review.");
   const settings={...inputs.settings,gradeComputation:"exact_table_v1",academicTable:candidate.policy.academicTable,categoryWeights:candidate.policy.categoryWeights};
   const preview=computePeriodSnapshot({...inputs,settings},{exactPreview:true});
-  const complete=preview.previewComplete===true;
+  const complete=preview.previewComplete===true&&preview.grades.every(g=>exactGradeEvidenceMatches(settings.academicTable,g));
   const prior=new Map(baseline.grades.map(g=>[g.personId,g]));
-  const grades=complete?preview.grades.map(g=>({personId:g.personId,name:g.name,initialGrade:g.initialGrade,exactTransmutation:g.exactTransmutation,candidateFinalGrade:g.finalGrade,currentFinalGrade:prior.get(g.personId)?.finalGrade??null})): [];
+  const grades=complete?preview.grades.map(g=>({personId:g.personId,name:g.name,initialGrade:g.initialGrade,exactTransmutation:g.exactTransmutation,exactInitial:g.exactInitial,candidateFinalGrade:g.finalGrade,currentFinalGrade:prior.get(g.personId)?.finalGrade??null})): [];
   return {previewOnly:true,ready:false,previewComplete:complete,blockerCount:preview.blockerCount,blockers:preview.blockers,grades,candidateRevision:candidate.revision,approvalRevision:candidate.approvalRevision,candidateDigest:candidate.digest,sourceDigest:baseline.sourceDigest,candidateSourceDigest:preview.sourceDigest};
 }
 function computedGradeMatches(a,b){
   if(!a||!b||a.personId!==b.personId)return false;
   const key=v=>Array.isArray(v)?v.map(key):v&&typeof v==="object"?Object.fromEntries(Object.keys(v).sort().map(k=>[k,key(v[k])])):v;
-  const values=g=>[g.initialGrade,g.periodGrade,g.finalGrade,g.categoryScores,g.cellStatuses];
+  const values=g=>[g.initialGrade,g.periodGrade,g.finalGrade,g.categoryScores,g.cellStatuses,g.exactInitial,g.exactTransmutation];
   return JSON.stringify(key(values(a)))===JSON.stringify(key(values(b)));
 }
 async function verifyCanonicalOfficialSources(args){
