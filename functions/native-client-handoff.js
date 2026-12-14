@@ -36,6 +36,15 @@ function checkInput(data,action){
   refuse("invalid-argument","Invalid device sign-in request.");
  return validateFlowId(data.flowId);
 }
+// Fixed operational categories only: never log a dependency's message, UID,
+// claims, token, document path or raw exception.
+function reportPasswordDependencyFailure(stage,error){
+ const grpc={4:"deadline-exceeded",7:"permission-denied",8:"resource-exhausted",9:"failed-precondition",13:"internal",14:"unavailable",16:"unauthenticated"};
+ const known=["deadline-exceeded","permission-denied","resource-exhausted","failed-precondition","internal","unavailable","unauthenticated","auth/insufficient-permission","auth/internal-error","auth/invalid-credential","auth/invalid-argument","auth/network-request-failed"];
+ const raw=error?.code;
+ const code=typeof raw==="number"?(grpc[raw]||"unknown"):known.includes(raw)?raw:"unknown";
+ console.error("Native password dependency failed",{stage,code});
+}
 function createNativeClientHandoffService({db,auth,Timestamp,now=()=>Date.now(),enabled=()=>false,limiter,pilotAccountAllowed=()=>false,nativeAccountAllowed=pilotAccountAllowed,clientKindEnabled=kind=>kind==="desktop",passwordEnabled=()=>false,passwordAccountAllowed=()=>false}){
  if(!db||!auth||!Timestamp)throw new Error("Native handoff requires verified server dependencies.");
  async function passwordSession(request,issue){
@@ -59,14 +68,23 @@ function createNativeClientHandoffService({db,auth,Timestamp,now=()=>Date.now(),
   }
   // Bound authenticated attempts before the membership reads, including denied accounts.
   if(typeof limiter!=="function")refuse("unavailable","Native session controls unavailable.");
-  await limiter(request,issue?"password_issue":"password_validate",clock);
-  if(await passwordAccountAllowed(uid,request)!==true){
+  try{await limiter(request,issue?"password_issue":"password_validate",clock);}
+  catch(error){
+   // Expected quota decisions are not infrastructure failures.
+   if(error?.name!=="HandoffLimitError")reportPasswordDependencyFailure("rate-control",error);
+   throw error;
+  }
+  let allowed;
+  try{allowed=await passwordAccountAllowed(uid,request);}
+  catch(error){reportPasswordDependencyFailure("membership-lookup",error);throw error;}
+  if(allowed!==true){
    if(issue)refuse("permission-denied","Android password sign-in is not enabled for this account.");
    return {state:"revoked"};
   }
   let person;
   try{person=await auth.getUser(uid);}catch(error){
    if(error?.code==="auth/user-not-found"){if(issue)refuse("unauthenticated","Account unavailable.");return {state:"revoked"};}
+   reportPasswordDependencyFailure("account-lookup",error);
    throw error;
   }
   const revokedAfter=Date.parse(person.tokensValidAfterTime||"")||0;
