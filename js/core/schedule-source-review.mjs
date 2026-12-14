@@ -2,7 +2,7 @@
  * Does not infer AM/PM, course offerings, teacher appointments, or school authority.
  */
 const id=v=>typeof v==="string"&&/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(v);
-const days=new Set(["monday","tuesday","wednesday","thursday","friday","saturday","sunday"]);
+const days=new Set(["mon","tue","wed","thu","fri","sat"]);
 const minute=t=>typeof t==="string"&&/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(t)?Number(t.slice(0,2))*60+Number(t.slice(3)):null;
 const norm=v=>typeof v==="string"?v.trim().replace(/\s+/g," ").toLowerCase():"";
 const overlap=(a,b)=>a.day===b.day&&minute(a.startTime)<minute(b.endTime)&&minute(b.startTime)<minute(a.endTime);

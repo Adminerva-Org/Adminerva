@@ -1,6 +1,7 @@
 import {app,auth} from "../core/firebase-core.js?v=1.3.0";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs?v=4.0.1";
+import {reviewScheduleCandidates} from "../core/schedule-source-review.mjs?v=20261214-canonical-days";
 
 const el=id=>document.getElementById(id);
 const functions=getFunctions(app,"asia-southeast1");
@@ -307,6 +308,7 @@ function renderTeacherSelectors(){
   el("csHandoverForm").hidden=from.options.length<=1||handoverTo.options.length<=1;
 }
 function resetScheduleDraft(item=selected()){
+  clearSourceReview(item);
   const saved=scheduleFor(item);scheduleDraft=structuredClone(saved?.meetings||[]);
   scheduleRevision=Number(saved?.revision)||0;scheduleDirty=false;
 }
@@ -314,6 +316,8 @@ function applyScheduleAvailability(){
   const disabled=busy||!scheduleAvailable||!roster;
   for(const id of ["csScheduleDay","csScheduleRoom","csScheduleStart","csScheduleEnd","csScheduleAdd"])el(id).disabled=disabled;
   for(const node of el("csScheduleForm").querySelectorAll("button,input,select,textarea"))node.disabled=disabled;
+  for(const node of el("csSourceReview").querySelectorAll("button,input,select,textarea"))node.disabled=disabled||scheduleDirty||picker?.scope.current?.platformOverride===true;
+  if(disabled||scheduleDirty){el("csSourceResults").replaceChildren();el("csSourceStatus").textContent="";}
 }
 function renderScheduleEditor(){
   const item=selected(),host=el("csScheduleMeetings"),status=el("csScheduleStatus");
@@ -584,6 +588,36 @@ el("csScheduleAdd").addEventListener("click",()=>{
   scheduleDraft.sort((a,b)=>Object.keys(dayNames).indexOf(a.day)-Object.keys(dayNames).indexOf(b.day)||minutes(a.startTime)-minutes(b.startTime));
   scheduleDirty=true;el("csScheduleRoom").value="";renderScheduleEditor();say("Meeting added locally. Save the official schedule to commit it.");
 });
+function clearSourceReview(item=selected()){
+  el("csSourceRows").value="";el("csSourceReviewed").checked=false;el("csSourceResults").replaceChildren();el("csSourceStatus").textContent="";
+  el("csSourceReview").open=false;const teacher=el("csSourceTeacher");teacher.replaceChildren(new Option("Choose an assigned teacher",""));
+  const people=teacherMap();for(const uid of item?.teacherUids||[])teacher.add(new Option(people.get(uid)?.name||uid,uid));
+}
+function compareRecoveredMeetings(){
+  const item=selected(),scope=picker?.scope.current;
+  const status=el("csSourceStatus"),results=el("csSourceResults");results.replaceChildren();
+  if(!item||!scope||scope.uid!==auth.currentUser?.uid||scope.platformOverride||!scope.roles.includes("school_admin")||busy||!overviewReady||!scheduleAvailable||!roster||scheduleDirty){status.textContent="Refresh verified official schedules and finish unsaved changes first.";return;}
+  if(!el("csSourceReviewed").checked||!el("csSourceTeacher").value){status.textContent="Confirm the source mapping and select an assigned teacher.";return;}
+  try{
+    const lines=el("csSourceRows").value.trim().split(/\r?\n/).filter(s=>s.trim());if(!lines.length||lines.length>18)throw Error("Review 1–18 meeting rows for this class.");
+    const rows=lines.map((line,i)=>{
+      const cells=line.split("\t").map(s=>s.trim());if(cells.length<3||cells.length>4)throw Error("Check tab-separated row "+(i+1)+".");
+      return {kind:"instruction",offeringId:item.offeringId,sectionId:item.sectionId,subjectId:item.subjectId,teacherUid:el("csSourceTeacher").value,aliasReviewed:true,timeReviewed:true,day:cells[0].toLowerCase(),startTime:cells[1],endTime:cells[2],room:cells[3]||""};
+    });
+    const scopedOfferings=model.offerings.filter(o=>o.yearId===item.yearId&&o.termId===item.termId);
+    if(scopedOfferings.some(o=>o.invalidGrantCount>0))throw Error("Review inconsistent teacher assignments first.");
+    const offerings=scopedOfferings.map(o=>({...o,schoolId:scope.schoolId,status:"active"}));
+    const existing=[...model.schedules.values()].filter(s=>s.termId===item.termId).map(s=>({...s,schoolId:scope.schoolId}));
+    const value=reviewScheduleCandidates({schoolId:scope.schoolId,yearId:item.yearId,termId:item.termId,offerings,existing,rows});
+    const labels={already_present:"Already present",candidate_needs_official_review:"Candidate — official review required",review_required:"Conflict or mapping review"};
+    for(const r of value.rows){const line=rows[r.rowIndex-1];results.append(make("li","border-b pb-1",[line.day,line.startTime+"–"+line.endTime,labels[r.state],r.issues.join(", ").replaceAll("_"," ")].filter(Boolean).join(" · ")));}
+    status.textContent="Compared "+value.rows.length+" rows using the loaded official snapshot. No schedule changed; server checks still apply.";
+  }catch(e){status.textContent=e.message||"Source review unavailable.";}
+}
+el("csSourceCompare").addEventListener("click",compareRecoveredMeetings);
+for(const id of ["csSourceRows","csSourceTeacher","csSourceReviewed"])el(id).addEventListener("input",()=>{el("csSourceResults").replaceChildren();el("csSourceStatus").textContent="";});
+auth.onAuthStateChanged(()=>clearSourceReview());
+
 el("csScheduleForm").addEventListener("submit",event=>{
   event.preventDefault();const item=selected(),reason="Official class schedule saved";if(!item||busy||!scheduleAvailable||!roster)return;
   void (async()=>{

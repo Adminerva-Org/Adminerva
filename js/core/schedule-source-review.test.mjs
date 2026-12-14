@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {reviewScheduleCandidates as review} from "./schedule-source-review.mjs";
 const scope={schoolId:"school-a",yearId:"year-a",termId:"term-a"};
 const o={...scope,status:"active",offeringId:"off-a",sectionId:"sec-a",subjectId:"sub-a",teacherUids:["teacher-a"]};
-const row={kind:"instruction",offeringId:o.offeringId,sectionId:o.sectionId,subjectId:o.subjectId,teacherUid:"teacher-a",aliasReviewed:true,timeReviewed:true,day:"monday",startTime:"08:00",endTime:"09:00",room:"101"};
+const row={kind:"instruction",offeringId:o.offeringId,sectionId:o.sectionId,subjectId:o.subjectId,teacherUid:"teacher-a",aliasReviewed:true,timeReviewed:true,day:"mon",startTime:"08:00",endTime:"09:00",room:"101"};
 const args={...scope,offerings:[o],existing:[],rows:[row]};
 test("review only; missing alias or time review blocks",()=>{
  assert.equal(review(args).rows[0].state,"candidate_needs_official_review");
@@ -22,3 +22,5 @@ test("foreign snapshots and noninstruction fail closed",()=>{
  assert.throws(()=>review({...args,offerings:[{...o,schoolId:"school-b"}]}),/scope/);
  assert.equal(review({...args,rows:[{...row,kind:"assembly"}]}).rows[0].state,"review_required");
 });
+
+test("canonical weekday codes only",()=>{assert.equal(review({...args,rows:[{...row,day:"monday"}]}).rows[0].state,"review_required");assert.equal(review({...args,rows:[{...row,day:"sun"}]}).rows[0].state,"review_required");});
