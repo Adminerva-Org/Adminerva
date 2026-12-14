@@ -257,4 +257,48 @@ async function readMigrationReview(db,schoolId,now=Date.now()){
  rows.push(recoveryRow("migration_evidence","Source/destination migration evidence","not_measured","Migration ledger, artifact availability, pilot-specific package requirements, and live cutover readiness are not validated here. Use the existing institution cutover workflow."));
  return {schoolId,mode:"migration",coverage:"bounded_recovery_metadata_review",rows,repairExecutable:false};
 }
-module.exports={readPlatformAudit,readPrivilegedAccess,readSecurityEvents,inspectAccount,readFeatureControls,readSchoolRollout,readSchoolIntegrity,projectDirectoryReview,readDirectoryFindings,readRecoveryReview,storagePolicyRows,continuityReceiptRows,readRecoveryCases,readMonitoringHistory,previewMonitoringRollback,readMigrationReview};
+// Fixed canonical operational readers; never accept provider endpoints or job names from clients.
+async function readDeploymentEvidence(fetcher,now,mode){
+ const {observeDeployments}=require("./platform-operations-deployments.js");
+ const observation=await observeDeployments({fetcher,at:now});
+ const runs=observation.runs.filter(row=>["frontend","backend"].includes(row.kind));
+ const latest=Object.fromEntries(["frontend","backend"].map(kind=>[kind,runs.find(row=>row.kind===kind)||null]));
+ const relationship=latest.frontend&&latest.backend?(latest.frontend.sha===latest.backend.sha?"matching_workflow_sha":"different_workflow_sha"):"insufficient_evidence";
+ return {mode,coverage:"successful_main_workflow_sample",state:observation.state,observedAt:observation.observedAt,runs:mode==="deployments"?runs:[],latest,relationship,installedVersionVerified:false,releaseCertified:false};
+}
+async function readScheduledJobReview(db,now){
+ const {readJobs}=require("./platform-operations-insights.js");
+ const jobs=await readJobs(db,now);
+ const validTime=v=>Number.isFinite(v)&&v>0&&v<=now?v:null;
+ const duration=v=>Number.isFinite(v)&&v>=0?v:null;
+ const status=v=>["running","returned","failed","skipped","unavailable","not_observed"].includes(v)?v:"not_observed";
+ return {coverage:"registered_job_receipts",observedAt:now,jobs:jobs.map(row=>{
+  const startedAt=validTime(row.startedAt),state=startedAt===null&&row.status!=="unavailable"?"not_observed":status(row.status);
+  return {name:row.name,expectedIntervalMinutes:row.expectedIntervalMinutes,status:state,startedAt,finishedAt:validTime(row.finishedAt),durationMs:duration(row.durationMs),consecutiveFailures:startedAt===null?null:Number.isSafeInteger(row.consecutiveFailures)&&row.consecutiveFailures>=0?row.consecutiveFailures:null,stale:startedAt===null?null:row.stale===true,prolonged:startedAt===null?null:row.prolonged===true,history:(row.history||[]).filter(x=>validTime(x?.startedAt)&&validTime(x?.finishedAt)&&x.finishedAt>=x.startedAt&&["returned","failed","skipped"].includes(x.status)).slice(0,10).map(x=>({startedAt:x.startedAt,finishedAt:x.finishedAt,status:x.status,durationMs:duration(x.durationMs)}))};
+ }),schedulerConfigurationVerified:false};
+}
+const DEPENDENCY_CONTEXT=Object.freeze({
+ firestore:"School data, operational records and server-side authorization reads",
+ firebase_auth:"Verified account identity and sign-in authority",
+ github_status:"GitHub public service signal; repository and OAuth integrations are separate",
+ google_cloud_status:"Broad provider signal; individual Cloud Run, Gemini and Firebase workloads are separate",
+ cloudflare_status:"Broad edge-provider signal; individual deployed services and routes are separate",
+ judge0_execution:"Synthetic Java execution path; not individual student execution",
+ fcm_delivery:"Push delivery path; device receipt not measured",
+ cloud_billing:"Billing and quota reporting; provider export configuration is separate"
+});
+async function readDependencyReview(db,now){
+ const {SERVICE_CATALOG}=require("./platform-operations-model.js");
+ let probe=null,sourceState="not_recorded";
+ try{const doc=await db.doc("platform_operations/latest_probe").get();if(doc.exists){probe=doc.data();sourceState="available";}}
+ catch{sourceState="unavailable";}
+ const at=time(probe?.at),valid=at!==null&&at<=now&&Array.isArray(probe?.services);
+ if(sourceState==="available"&&!valid)sourceState="invalid_receipt";
+ const services=SERVICE_CATALOG.map(service=>{
+  const recorded=valid?probe.services.filter(row=>row?.id===service.id):[],row=recorded.length===1?recorded[0]:null;
+  const state=["healthy","degraded","unavailable","not_monitored"].includes(row?.state)?row.state:"not_observed";
+  return {id:service.id,label:service.label,context:DEPENDENCY_CONTEXT[service.id]||"Registered service",category:service.category,state,latencyMs:Number.isFinite(row?.latencyMs)&&row.latencyMs>=0?row.latencyMs:null};
+ });
+ return {coverage:"registered_service_probe_receipt",sourceState,probeAt:valid?at:null,olderThanHour:valid?now-at>3600000:null,services,liveTopologyVerified:false};
+}
+module.exports={readPlatformAudit,readPrivilegedAccess,readSecurityEvents,inspectAccount,readFeatureControls,readSchoolRollout,readSchoolIntegrity,projectDirectoryReview,readDirectoryFindings,readRecoveryReview,storagePolicyRows,continuityReceiptRows,readRecoveryCases,readMonitoringHistory,previewMonitoringRollback,readMigrationReview,readDeploymentEvidence,readScheduledJobReview,readDependencyReview};
