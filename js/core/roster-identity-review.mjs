@@ -10,7 +10,7 @@ const counts=(rows,field,valid)=>{
  for(const row of rows)if(valid(row?.[field]))map.set(row[field],(map.get(row[field])||0)+1);
  return map;
 };
-export async function reviewRosterIdentities({schoolId,rows,stillCurrent,read,inspectCandidate}={}){
+export async function reviewRosterIdentities({schoolId,rows,stillCurrent,read,inspectCandidate,inspectMissingLrn=false}={}){
  if(!id(schoolId)||!Array.isArray(rows)||rows.length<1||rows.length>50||typeof stillCurrent!=="function"||typeof read!=="function"||(inspectCandidate!==undefined&&typeof inspectCandidate!=="function"))
   throw Error("Invalid bounded roster review context.");
  const check=()=>{if(stillCurrent(schoolId)!==true)throw Error("School review context changed.");};
@@ -30,7 +30,20 @@ export async function reviewRosterIdentities({schoolId,rows,stillCurrent,read,in
   }
   // Permission, transport or integrity errors abort the whole batch. No partial success is emitted.
   const found=await invoke("find_student_by_lrn",{lrn:row.lrn});
-  if(found?.state==="not_found"){out.push({...result,state:"lrn_not_found"});continue;}
+  if(found?.state==="not_found"){
+   if(!inspectMissingLrn){out.push({...result,state:"lrn_not_found"});continue;}
+   const candidate=await invoke("preview_missing_lrn",{lrn:row.lrn,studentNumber:row.studentNumber});
+   if(candidate?.schoolId!==schoolId)throw Error("Registrar preview context mismatch.");
+   const states=["lrn_claim_review","student_number_not_found","student_number_ambiguous","student_number_conflict","profile_conflict","existing_lrn_review","missing_lrn_review"];
+   if(!states.includes(candidate.state))throw Error("Invalid missing LRN preview response.");
+   if(candidate.state==="missing_lrn_review"){
+    if(!id(candidate.personId)||candidate.applyAuthorized!==false||!Number.isSafeInteger(candidate.profileRevision)||candidate.profileRevision<0)throw Error("Invalid review candidate.");
+    const details=inspectCandidate?await inspectCandidate({row,personId:candidate.personId,invoke}):undefined;
+    check();
+    out.push({...result,state:candidate.state,...(details?{details:{...details,lrnPreview:{current:"Not recorded",source:"••••••••"+row.lrn.slice(-4),profileRevision:candidate.profileRevision}}}:{})});
+   }else out.push({...result,state:candidate.state});
+   continue;
+  }
   if(found?.state!=="found"||!id(found.personId))throw Error("Invalid Registrar lookup response.");
   if(found.studentNumber!==row.studentNumber){out.push({...result,state:"identifier_conflict"});continue;}
   const profile=await invoke("get_registrar_profile",{personId:found.personId});

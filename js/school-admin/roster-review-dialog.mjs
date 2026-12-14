@@ -1,6 +1,7 @@
-import {reviewRosterIdentities} from "../core/roster-identity-review.mjs?v=20261214-2";
+import {reviewRosterIdentities} from "../core/roster-identity-review.mjs?v=20261214-3";
 import {parseRosterReviewInput,inspectRosterCandidate} from "../core/roster-review-preview.mjs?v=20261214-1";
 const labels={
+ missing_lrn_review:"Potential missing LRN — official identity evidence required",lrn_claim_review:"LRN claim requires review",student_number_not_found:"No exact student-number match",student_number_ambiguous:"Multiple student-number records",student_number_conflict:"Student record conflict",profile_conflict:"Registrar profile conflict",existing_lrn_review:"Existing LRN must not be overwritten",
  missing_or_invalid_identifiers:"Missing or invalid identifiers",duplicate_source_identifier:"Duplicate source identifier",
  lrn_not_found:"No existing LRN match",identifier_conflict:"Student number conflicts with LRN match",
  verified_profile_required:"Verified Registrar profile required",canonical_record_review_required:"Canonical record needs review",
@@ -46,13 +47,14 @@ export function mountRosterReview({anchor,getScope,getUid,canOpen,read,onOpenStu
   input.value="";status.textContent="Comparing "+rows.length+" rows. Close to cancel this review.";
   try{
    const result=await reviewRosterIdentities({schoolId:expected.schoolId,rows,
-    stillCurrent:()=>current(expected,runId),read:payload=>read(payload),inspectCandidate:inspectRosterCandidate});
+    stillCurrent:()=>current(expected,runId),read:payload=>read(payload),inspectCandidate:inspectRosterCandidate,inspectMissingLrn:true});
    if(!current(expected,runId))return;
    for(const row of result.rows){
     const card=el("article","","sr-card"),title=el("strong","Row "+row.rowIndex+" · "+(labels[row.state]||"Review required"));
     card.append(title);
     const d=row.details;
     if(d){
+     if(d.lrnPreview)card.append(el("p","LRN currently: "+d.lrnPreview.current+" · Source: "+d.lrnPreview.source+" · Official evidence and pilot placement review required.","sr-muted"));
      if(d.sourceName)card.append(el("p","Source name: "+d.sourceName,"sr-muted"));
      card.append(el("p","Current name: "+d.currentName,"sr-muted"),el("p",d.nameState==="review_difference"?"Name differs — verify the official record; no correction proposed.":d.nameState==="exact"?"Exact name agreement.":"No source name supplied.","sr-muted"));
      card.append(el("p",d.accountLinked?"Account linked (login not verified).":"No linked account confirmed.","sr-muted"));
