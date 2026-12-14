@@ -13,7 +13,7 @@
  */
 const {FieldValue,FieldPath}=require("firebase-admin/firestore");
 const {createHash}=require("node:crypto");
-const {actions:exactSchemeActions,exactSchemeOperation}=require("./school-exact-grading-policy.js");
+const {actions:exactSchemeActions,exactSchemeOperation,readApprovedExactCandidate,validHead:validExactCandidateHead}=require("./school-exact-grading-policy.js");
 const {normalizeAcademicTable,lookupAcademicTable,exactWeightedPercentage}=require("./school-academic-transmutation.js");
 const {getSchoolContext,TenantAccessError}=require("./tenant-access.js");
 const {rowKey,checkId}=require("./school-academics.js");
@@ -770,6 +770,17 @@ async function readCanonicalOfficialSources({db,tx,schoolId,prefix,offeringId,of
   if((settings.appliedSchemeId||null)!==(header.appliedSchemeId||null)||(settings.appliedSchemeRevision||null)!==(header.appliedSchemeRevision||null))deny("failed-precondition","The applied grading scheme changed.");
   const inputs={columns,settings,roster,manualScores,publishedGrades,cellStates};
   return {inputs,snapshot:computePeriodSnapshot(inputs),gradingPolicy:resolvedPolicy.policy};
+}
+// Read-only comparison. Never provide a finalization-ready result or accept client scores/tables.
+function compareExactGradePreview({inputs,baseline,candidate,expectedSourceDigest}){
+  if(typeof expectedSourceDigest!=="string"||!expectedSourceDigest||baseline.sourceDigest!==expectedSourceDigest)
+    deny("failed-precondition","Saved score evidence changed. Reload the grade review.");
+  const settings={...inputs.settings,gradeComputation:"exact_table_v1",academicTable:candidate.policy.academicTable,categoryWeights:candidate.policy.categoryWeights};
+  const preview=computePeriodSnapshot({...inputs,settings},{exactPreview:true});
+  const complete=preview.previewComplete===true;
+  const prior=new Map(baseline.grades.map(g=>[g.personId,g]));
+  const grades=complete?preview.grades.map(g=>({personId:g.personId,name:g.name,initialGrade:g.initialGrade,exactTransmutation:g.exactTransmutation,candidateFinalGrade:g.finalGrade,currentFinalGrade:prior.get(g.personId)?.finalGrade??null})): [];
+  return {previewOnly:true,ready:false,previewComplete:complete,blockerCount:preview.blockerCount,blockers:preview.blockers,grades,candidateRevision:candidate.revision,approvalRevision:candidate.approvalRevision,candidateDigest:candidate.digest,sourceDigest:baseline.sourceDigest,candidateSourceDigest:preview.sourceDigest};
 }
 function computedGradeMatches(a,b){
   if(!a||!b||a.personId!==b.personId)return false;
@@ -1978,6 +1989,37 @@ function createSchoolClassRecordService({db,resolveUsers=null}){
       };
     }
 
+    if(input.action==="exact_grade_preview"){
+      if(ctx.platformOverride||!teacher)deny("permission-denied","Actual assigned teacher authority required.");
+      if(process.env.ADMINERVA_ENABLE_EXACT_SCHEME_CANDIDATES!=="true")deny("failed-precondition","Exact grade preview is not enabled.");
+      if(!Number.isSafeInteger(input.expectedSheetRevision)||input.expectedSheetRevision<1||typeof input.expectedSourceDigest!=="string"||!input.expectedSourceDigest)deny("invalid-argument","Reload the saved Class Record grade review.");
+      return db.runTransaction(async tx=>{
+        const [school,memberDoc,offeringDoc,grant,sheetDoc]=await Promise.all([tx.get(schoolRef),tx.get(membershipRef),tx.get(offeringRef),tx.get(grantRef),tx.get(sheetRef)]);
+        const member=memberDoc.data(),offering=offeringDoc.data(),g=grant.data(),sheet=sheetDoc.data();
+        if(!["active","pilot"].includes(school.data()?.state)||member?.schoolId!==ctx.schoolId||member.status!=="active"||!member.roles?.includes("teacher")||!approvalId(member.personId)||g?.schoolId!==ctx.schoolId||g.offeringId!==offeringId||g.teacherUid!==ctx.uid||g.status!=="active")
+          deny("permission-denied","Active teacher assignment required.");
+        const person=(await tx.get(db.doc(prefix+"people/"+member.personId))).data();
+        if(person?.schoolId!==ctx.schoolId||person.status!=="active"||person.kind!=="staff"||person.authUid!==ctx.uid)deny("permission-denied","Linked teacher identity required.");
+        if(offering?.schoolId!==ctx.schoolId||offering.status!=="active"||!["yearId","termId","subjectId","programId","sectionId"].every(k=>approvalId(offering[k]))||sheet?.schoolId!==ctx.schoolId||sheet.offeringId!==offeringId||sheet.revision!==input.expectedSheetRevision)deny("failed-precondition","Active class or saved layout changed.");
+        const lead=await classLeadState(offering,{tx});
+        if(lead.primaryTeacherUid!==ctx.uid||lead.needsReview)deny("permission-denied","Verified Primary Teacher required.");
+        const term=(await tx.get(db.doc(prefix+"terms/"+offering.termId))).data();
+        if(term?.schoolId!==ctx.schoolId||term.status!=="active")deny("failed-precondition","Academic period unavailable.");
+        const periodType=String(term.periodType||"term").trim().toLowerCase();
+        const assigned=await readSubjectPolicy({db,tx,prefix,schoolId:ctx.schoolId,offering,cleanSettings});
+        if(!assigned?.policy?.subjectAssignmentRevision)deny("failed-precondition","An explicitly pinned subject grading scheme is required before exact comparison.");
+        const schemeId=assigned.policy.schemeId,schemeRef=db.doc(prefix+"grading_schemes/"+schemeId),scheme=(await tx.get(schemeRef)).data();
+        if(scheme?.schoolId!==ctx.schoolId||scheme.status!=="active"||scheme.revision!==assigned.policy.revision)deny("failed-precondition","The assigned base scheme is no longer the current approved revision.");
+        const candidateRef=schemeRef.collection("exact_table_candidate").doc("current"),candidateHead=(await tx.get(candidateRef)).data();
+        if(!validExactCandidateHead(candidateHead,{schoolId:ctx.schoolId,schemeId})||!candidateHead.approvedRevision)deny("failed-precondition","No approved exact table candidate is available for this scheme.");
+        const row=(await tx.get(candidateRef.collection("revisions").doc(String(candidateHead.approvedRevision)))).data();
+        const candidate=await readApprovedExactCandidate({db,tx,prefix,schoolId:ctx.schoolId,schemeId,scheme,expectedCandidateRevision:candidateHead.approvedRevision,expectedCandidateDigest:row?.digest,cleanSettings});
+        if(candidate.policy.applicability.sectionId||!schemeMatchesOffering(candidate.policy.applicability,offering,periodType)||settingsCoreKey({gradeComputation:candidate.policy.baseComputation,categoryWeights:candidate.policy.categoryWeights})!==settingsCoreKey(assigned.settings))
+          deny("failed-precondition","Candidate scope or category weights differ from the pinned subject policy.");
+        const {inputs,snapshot}=await readCanonicalOfficialSources({db,tx,schoolId:ctx.schoolId,prefix,offeringId,offering,sheet,header:assigned.settings});
+        return {offeringId,sheetRevision:sheet.revision,...compareExactGradePreview({inputs,baseline:snapshot,candidate,expectedSourceDigest:input.expectedSourceDigest})};
+      });
+    }
     if(input.action==="finalization_preview"){
       const data=await buildWorkspaceData();
       let gradeSubmission=null;
@@ -2630,7 +2672,7 @@ function createSchoolClassRecordService({db,resolveUsers=null}){
   };
 }
 module.exports={
-  createSchoolClassRecordService,gradeLifecycleAuditContext,gradeSubmissionEvidenceMatches,gradeApprovalStages,nextGradeApproval,validApprovalPolicy,gradeApprovalProjection,queueStage,officialApprovalHistoryMatches,verifyCanonicalOfficialSources,computePeriodSnapshot,computedGradeMatches,officialRecordingEnabled,assertGradeUnlocked,officialRecordingMatches,cleanColumns,cleanSettings,
+  compareExactGradePreview,createSchoolClassRecordService,gradeLifecycleAuditContext,gradeSubmissionEvidenceMatches,gradeApprovalStages,nextGradeApproval,validApprovalPolicy,gradeApprovalProjection,queueStage,officialApprovalHistoryMatches,verifyCanonicalOfficialSources,computePeriodSnapshot,computedGradeMatches,officialRecordingEnabled,assertGradeUnlocked,officialRecordingMatches,cleanColumns,cleanSettings,
   schemeMatchesOffering,schemeSpecificity,schemeScopesOverlap,
   matchesAssessmentTitle,canDiscloseAssessmentSource,exactAssessmentSearchId,exactCustodyCandidate,
   legacyRepositoryDeploymentSections,legacyRepositoryMetadataCandidate,
