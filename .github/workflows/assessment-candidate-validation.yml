@@ -1,8 +1,5 @@
 name: Assessment candidate validation
 on:
-  pull_request:
-    branches:
-      - assessment/purpose-submission-policy
   push:
     branches:
       - assessment/true-false-matching-foundation
