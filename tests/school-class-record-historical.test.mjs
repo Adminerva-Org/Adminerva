@@ -1014,7 +1014,7 @@ async function subjectMigrationFixture({subjectPolicyOperation,cleanSettings}){
   records.set(prefix+"memberships/admin",{...active,roles:["school_admin"],personId:"staff"});
   offering.schoolId="foreign";await reject(preview,"data-loss");offering.schoolId=schoolId;
   const ready=await preview();const result=await assign(ready.impactDigest);
-  ck(result.assignment.schemeRevision===2);ck(writes.length===2);ck(writes[0].ref.path===prefix+"subjects/subject/grading_policy_periods/term");ck(writes[1].value.migrationImpact.impactDigest===ready.impactDigest);
+  ck(result.assignment.schemeRevision===2);ck(writes.length===3);ck(writes[0].ref.path===prefix+"subjects/subject/grading_policy_periods/term");ck(writes[1].ref.path===writes[0].ref.path+"/revisions/1"&&writes[1].value.assignmentDigest===writes[0].value.assignmentDigest&&writes[2].value.migrationImpact.impactDigest===ready.impactDigest);
   await reject(()=>assign(ready.impactDigest),"failed-precondition");
   return n;
 }
