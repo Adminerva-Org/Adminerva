@@ -53,7 +53,7 @@ function applicationEnabled(policy,receipt,env=process.env){
 function gradeValueKey(g){
   const canonical=value=>Array.isArray(value)?value.map(canonical):value&&typeof value==="object"?Object.fromEntries(Object.keys(value).sort().map(k=>[k,canonical(value[k])])):value;
   return JSON.stringify(canonical({initialGrade:g.initialGrade,periodGrade:g.periodGrade,finalGrade:g.finalGrade,
-    categoryScores:g.categoryScores,cellStatuses:g.cellStatuses}));
+    categoryScores:g.categoryScores,cellStatuses:g.cellStatuses,exactInitial:g.exactInitial,exactTransmutation:g.exactTransmutation}));
 }
 function planManualCorrection({inputs,snapshot,header,grades,personId,evidence,proposedManualScore,proposedFinalGrade,computePeriodSnapshot}){
   if(!snapshot.ready||snapshot.sourceDigest!==header.sourceDigest||snapshot.grades.length!==grades.length||
