@@ -22,12 +22,12 @@ function renderMap(content){
 }
 export function mountCurriculumMap({host,call,isCurrent,offeringId,scope="teacher",alignmentEditor=null}){
  let alive=true,serial=0,model=null,busy=false,dirty=false,needsRefresh=false,loading=false;
- const current=()=>alive&&isCurrent(),status=node("p","","text-sm text-slate-600"),body=node("div","","space-y-3");
+ const current=()=>alive&&isCurrent(),status=node("p","","text-sm text-slate-600"),context=node("p","","text-sm font-semibold break-words"),body=node("div","","space-y-3");
  status.setAttribute("role","status");status.setAttribute("aria-live","polite");
  const report=msg=>{if(current())status.textContent=msg;},edit=scope!=="teacher";
  const api=(action,fields={})=>call(action,{scope,offeringId,...fields});
  const refresh=btn("Refresh curriculum",async()=>{if(busy||loading||dirty&&!confirm("Reload the official record? Unsaved local edits will be replaced only if the refresh succeeds."))return;await load();});
- host.replaceChildren(status,refresh,body);
+ host.replaceChildren(context,status,refresh,body);
  async function load(){
   const run=++serial;loading=true;body.inert=true;refresh.disabled=true;report("Loading official curriculum…");
   try{const result=await api("get_curriculum_map");if(!current()||run!==serial)return false;model=result;dirty=false;needsRefresh=false;render();return true;}
@@ -36,7 +36,8 @@ export function mountCurriculumMap({host,call,isCurrent,offeringId,scope="teache
  }
  function render(){
   if(!current())return;body.replaceChildren();
-  report([model.programName,model.scope.gradeLevel,model.subjectName,model.yearName,model.termName].filter(Boolean).join(" · "));
+  context.textContent=[model.programName,model.scope.gradeLevel,model.subjectName,model.yearName,model.termName].filter(Boolean).join(" · ");
+  report(edit?"Official map shared by sections in this academic scope. Draft edits do not change published instruction.":"Official published curriculum for the selected class.");
   const published=node("details","","border rounded-lg p-3");published.open=!edit;
   published.append(node("summary",model.publishedVersion?"Published version "+model.publishedVersion:"No published version","font-semibold cursor-pointer"),renderMap(model.published?.content));
   if(model.publishedVersion>1){
@@ -86,7 +87,7 @@ export function mountCurriculumMap({host,call,isCurrent,offeringId,scope="teache
    if(busy||loading||needsRefresh||!current())return;
    let content;
    try{
-    content={title:title.value,source:source.value,pacingStartWeek:Number(anchor.value),units:rows.map(r=>({unitId:r.unitId,week:Number(r.week.value),targetDate:r.target.value||null,title:r.name.value,contentStandard:r.cs.value,performanceStandard:r.ps.value,competencies:r.competencies.value.split("\n").filter(line=>line.trim()).map(line=>{const i=line.indexOf("|");if(i<1)throw Error("Enter each competency as code | wording.");const code=line.slice(0,i).trim(),description=line.slice(i+1).trim();if(!code||!description)throw Error("Enter both a competency code and wording.");const original=r.original.find(c=>c.code===code&&c.description.replace(/\n/g," ")===description);return {code,description:original?original.description:description};})}))};
+    content={title:title.value,source:source.value,pacingStartWeek:Number(anchor.value),units:rows.map(r=>({unitId:r.unitId,week:Number(r.week.value),targetDate:r.target.value||null,title:r.name.value,contentStandard:r.cs.value,performanceStandard:r.ps.value,competencies:r.competencies.value.split("\n").filter(line=>line.trim()).map(line=>{const i=line.indexOf("|");if(i<1){r.card.open=true;throw Error("Week "+r.week.value+": enter each competency as code | wording.");}const code=line.slice(0,i).trim(),description=line.slice(i+1).trim();if(!code||!description){r.card.open=true;throw Error("Week "+r.week.value+": enter both a competency code and wording.");}const original=r.original.find(c=>c.code===code&&c.description.replace(/\n/g," ")===description);return {code,description:original?original.description:description};})}))};
     if(!content.title.trim())throw Error("Enter a curriculum title.");
     if(!Number.isInteger(content.pacingStartWeek)||content.pacingStartWeek<1||content.pacingStartWeek>60)throw Error("Enter a first pacing week from 1 to 60.");
     for(const [index,unit] of content.units.entries()){if(!unit.title.trim()||!Number.isInteger(unit.week)||unit.week<1||unit.week>60){rows[index].card.open=true;throw Error("Unit "+(index+1)+": enter a title and week from 1 to 60.");}}
@@ -107,7 +108,7 @@ export function mountCurriculumMap({host,call,isCurrent,offeringId,scope="teache
   form.addEventListener("input",mark);
   const actions=node("div","","flex flex-wrap gap-2");actions.append(addUnit,save,publish);form.append(actions);body.append(form);
  }
- void load();return {dispose:()=>{alive=false;++serial;host.replaceChildren();},hasUnsaved:()=>dirty||busy||loading||needsRefresh};
+ void load();return {dispose:()=>{alive=false;++serial;host.replaceChildren();},isBusy:()=>busy||loading,hasUnsaved:()=>dirty||busy||loading||needsRefresh};
 }
 export function mountCurriculumChooser({host,call,isCurrent,scope,options}){
  let active=true,editor=null,selected="";
@@ -116,6 +117,7 @@ export function mountCurriculumChooser({host,call,isCurrent,scope,options}){
  select.add(new Option("Select curriculum scope",""));
  for(const item of options)select.add(new Option(item.label,item.offeringId));
  select.onchange=()=>{
+  if(editor?.isBusy()){select.value=selected;return;}
   if(editor?.hasUnsaved()&&!confirm("Discard unsaved curriculum changes?")){select.value=selected;return;}
   editor?.dispose();editor=null;selected=select.value;if(selected)editor=mountCurriculumMap({host:body,call,isCurrent:()=>active&&isCurrent(),scope,offeringId:selected});
  };
