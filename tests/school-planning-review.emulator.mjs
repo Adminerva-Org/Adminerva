@@ -152,6 +152,16 @@ test("school lesson saves, frozen reviews and history enforce ownership and real
  await db.doc(prefix+"course_offerings/class-c").set({schoolId,status:"active",programId:"program-a",subjectId:"math",yearId:"year-a",termId:"term-a",sectionId:"section-c"});
  await assert.rejects(call("teacher-a",{action:"compare_curriculum_pacing",...map}),{code:"permission-denied"});
  await assert.rejects(call("teacher-a",{action:"get_curriculum_pacing",offeringId:"class-b"}),{code:"permission-denied"});
+ const readiness=await call("admin-a",{action:"get_curriculum_readiness",scope:"school",offeringIds:["class-a","class-b","class-c","not-an-offering"]});
+ const readyById=new Map(readiness.rows.map(row=>[row.offeringId,row]));
+ assert.equal(readyById.get("class-a").state,"published");
+ assert.equal(readyById.get("class-b").mapId,readyById.get("class-a").mapId);
+ assert.equal(readyById.get("class-c").state,"missing");
+ assert.equal(readyById.get("not-an-offering").state,"unavailable");
+ assert.ok(readiness.rows.every(row=>!Object.hasOwn(row,"draft")&&!Object.hasOwn(row,"content")));
+ await assert.rejects(call("teacher-a",{action:"get_curriculum_readiness",scope:"school",offeringIds:["class-a"]}),{code:"permission-denied"});
+ await assert.rejects(call("platform-a",{action:"get_curriculum_readiness",scope:"school",offeringIds:["class-a"]}),{code:"permission-denied"});
+ await assert.rejects(call("admin-a",{action:"get_curriculum_readiness",scope:"school",offeringIds:Array(26).fill("class-a")}),{code:"invalid-argument"});
  const comparison=await call("teacher-b",{action:"compare_curriculum_pacing",scope:"coordinator",...map});
  assert.deepEqual(comparison.comparison.map(c=>c.offeringId).sort(),["class-a","class-b"]);
  assert.equal(comparison.comparison.find(c=>c.offeringId==="class-b").recordCount,0);
