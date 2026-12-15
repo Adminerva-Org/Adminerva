@@ -1,5 +1,12 @@
 /** Informational text only. Never starts observation or blocks Studio. */
 import {describeCompanionConnection,createCompanionReadinessLease} from "../core/exam-client-readiness.mjs?v=20261204-companion-lease1";
+const readinessLabels=Object.freeze({
+ "pilot-disabled":"Readiness connection is not enabled for this school.",
+ "notice-required":"An approved informational notice is required for this session.",
+ "client-not-eligible":"This account or app is not eligible for the restricted readiness pilot.",
+ "stopped":"The teacher stopped readiness connections for this session.",
+ "eligible":"Optional readiness connection available; account access is rechecked when you connect."
+});
 const key=scope=>scope?JSON.stringify([scope.schoolId,scope.offeringId,scope.taskId,scope.sessionEpoch,scope.uid,scope.projectId]):"";
 export function createExamNoticeView({scope,read,render,client=()=>undefined,readHost,renderCompanion=()=>{},leaseOptions={},connectionAction,renderConnection=()=>{},now=()=>Date.now(),makeAttemptId=()=>crypto.randomUUID()}){
  let generation=0,activeKey="",eligible=null,connected=null,busy=false,expiry=null;
@@ -76,8 +83,10 @@ export function createExamNoticeView({scope,read,render,client=()=>undefined,rea
      if(turn===generation&&key(scope())===activeKey){
       const status=describeCompanionConnection({client:local,hostStatus});
       const ready=lease.establish(activeKey,local,hostStatus);
-      renderCompanion(ready?"Native app status checked · "+status.label:status.label);
-      if(ready&&result.connectionPilot?.eligible===true&&result.connectionPilot.monitoringAuthorized===false&&result.connectionPilot.nativeKind===ready.clientKind&&typeof connectionAction==="function"){eligible=result.connectionPilot;showConnection();}
+      const readiness=result.connectionReadiness;
+      const explanation=readiness?.monitoringActive===false&&Object.hasOwn(readinessLabels,readiness.state)?readinessLabels[readiness.state]:"";
+      renderCompanion(ready?"Native app status checked · "+status.label+(explanation?" "+explanation:""):status.label);
+      if(ready&&(!result.connectionReadiness||result.connectionReadiness.state==="eligible"&&result.connectionReadiness.monitoringActive===false)&&result.connectionPilot?.eligible===true&&result.connectionPilot.monitoringAuthorized===false&&result.connectionPilot.nativeKind===ready.clientKind&&typeof connectionAction==="function"){eligible=result.connectionPilot;showConnection();}
      }
     }catch{/* An absent or failed host leaves the conservative unavailable state. */}
    }
