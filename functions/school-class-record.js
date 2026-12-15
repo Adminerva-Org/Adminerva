@@ -604,7 +604,7 @@ function gradeSubmissionEvidenceMatches({schoolId,offeringId,offering,revision,s
 const {requireAcademicAuthority,activeAssignment}=require("./school-academic-authority.js");
 const {correctionOperation}=require("./school-grade-corrections.js");
 const {actions:deliberationActions,deliberationOperation}=require("./school-academic-deliberation.js");
-const {exactOfficialFinalizationEnabled,buildExactFinalization,writeExactFinalization,exactSubmissionEvidenceMatches,exactSubmissionBinding,submissionBindingMatches}=require("./school-exact-finalization.js");
+const {exactOfficialFinalizationEnabled,buildExactFinalization,writeExactFinalization,exactSubmissionEvidenceMatches,exactSubmissionBinding,submissionBindingMatches,exactRecordingEvidenceMatches,exactRecordedSubmissionMatches,exactReleaseReceipt,exactReleasedRecordsMatch}=require("./school-exact-finalization.js");
 const {readExactAssignmentEvidence,subjectPolicyRef,readSubjectPolicy,subjectPolicyOperation,submissionFreezeEnabled,freezeMatches,assertSubmissionWritable,assertOfferingGradeWritable}=require("./school-grade-governance.js");
 const {refFor:staffAppointmentRef}=require("./staff-appointments.js");
 const approvalId=value=>typeof value==="string"&&/^[A-Za-z0-9_-]{1,128}$/.test(value);
@@ -702,6 +702,7 @@ function assertGradeUnlocked(head){
     deny("failed-precondition","Official grades are locked. Formal correction is required.");
 }
 function officialRecordingMatches(head,schoolId,offeringId){
+  if(head?.gradeComputation==="exact_table_v1")return exactOfficialFinalizationEnabled()&&exactRecordingEvidenceMatches(head,schoolId,offeringId);
   const o=head?.officialRecording;
   return Boolean(o&&head.schoolId===schoolId&&head.offeringId===offeringId&&o.schoolId===schoolId&&o.offeringId===offeringId&&
     head.gradeComputation!=="exact_table_v1"&&(!Object.hasOwn(head,"computationEvidence")||storedComputationEvidenceMatches(head))&&o.computationEvidenceDigest===head.computationEvidence?.digest&&
@@ -2360,6 +2361,42 @@ function createSchoolClassRecordService({db,resolveUsers=null}){
 
     if(input.action==="release_final_grade"){
       const expectedFinalizationRevision=Number(input.expectedFinalizationRevision);
+      if(Object.hasOwn(input,"expectedExactAssignmentDigest")){
+        if(!exactOfficialFinalizationEnabled())deny("failed-precondition","Exact official grade release is not enabled.");
+        if(ctx.platformOverride||!teacher||input.confirmReviewed!==true)deny("permission-denied","Actual Primary Teacher review is required.");
+        if(!Number.isSafeInteger(expectedFinalizationRevision)||expectedFinalizationRevision<1||!/^[a-f0-9]{64}$/.test(input.expectedExactAssignmentDigest||"")||!/^[a-f0-9]{64}$/.test(input.expectedSourceDigest||""))deny("invalid-argument","Review the exact finalized grade and assignment evidence.");
+        const finalRef=db.doc(prefix+"class_record_finalizations/"+offeringId),headerRef=finalRef.collection("revisions").doc(String(expectedFinalizationRevision)),releaseRef=headerRef.collection("release_receipts").doc("current"),auditRef=db.collection(prefix+"class_record_audit").doc();
+        return db.runTransaction(async tx=>{
+          const [school,memberDoc,grant,offeringDoc,sheetDoc,headDoc,headerDoc,releaseDoc]=await Promise.all([tx.get(schoolRef),tx.get(membershipRef),tx.get(grantRef),tx.get(offeringRef),tx.get(sheetRef),tx.get(finalRef),tx.get(headerRef),tx.get(releaseRef)]);
+          const member=memberDoc.data(),g=grant.data(),offering=offeringDoc.data(),sheet=sheetDoc.data(),head=headDoc.data(),header=headerDoc.data();
+          if(!["active","pilot"].includes(school.data()?.state)||member?.schoolId!==ctx.schoolId||member.status!=="active"||!member.roles?.includes("teacher")||!approvalId(member.personId)||g?.schoolId!==ctx.schoolId||g.offeringId!==offeringId||g.teacherUid!==ctx.uid||g.status!=="active")deny("permission-denied","Active assigned teacher authority required.");
+          const person=(await tx.get(db.doc(prefix+"people/"+member.personId))).data();
+          if(person?.schoolId!==ctx.schoolId||person.kind!=="staff"||person.status!=="active"||person.authUid!==ctx.uid)deny("permission-denied","Linked teacher identity required.");
+          if(offering?.schoolId!==ctx.schoolId||offering.status!=="active"||sheet?.schoolId!==ctx.schoolId||sheet.offeringId!==offeringId||sheet.revision!==header?.sheetRevision||head?.revision!==expectedFinalizationRevision||head.exactAssignmentDigest!==input.expectedExactAssignmentDigest||head.sourceDigest!==input.expectedSourceDigest||head.academicRecordReview||!Array.isArray(header?.personIds)||!header.personIds.length||header.personIds.length>MAX_CLASS_SIZE||header.personIds.some(id=>!approvalId(id)))deny("failed-precondition","Current exact finalization requires reconciliation.");
+          await requirePrimaryInTransaction(tx,offering,{allowRecorded:true});
+          const lead=await classLeadState(offering,{tx});if(lead.needsReview||lead.primaryTeacherUid!==ctx.uid)deny("permission-denied","Verified Primary Teacher required.");
+          if(!exactRecordingEvidenceMatches(head,ctx.schoolId,offeringId))deny("failed-precondition","Official recording is required before exact release.");
+          const o=head.officialRecording,submissionRef=db.doc(prefix+"academic_grade_submissions/"+o.submissionId);
+          const [submissionDoc,...gradeDocs]=await Promise.all([tx.get(submissionRef),...header.personIds.map(id=>tx.get(db.doc(prefix+"class_record_period_grades/"+hash(offeringId,id)+"/revisions/"+head.revision)))]);
+          const submission=submissionDoc.data(),grades=gradeDocs.map(d=>d.data());
+          if(!exactSubmissionEvidenceMatches({head,header,grades,offering,schoolId:ctx.schoolId,offeringId,revision:head.revision,sheetRevision:sheet.revision,sourceDigest:input.expectedSourceDigest})||!exactRecordedSubmissionMatches(head,submission)||!freezeMatches(head,ctx.schoolId,offeringId,o.submissionId,head.sourceDigest)||head.submissionFreeze.state!=="locked")deny("data-loss","Exact recording and lock evidence require reconciliation.");
+          const stages=gradeApprovalStages(submission.approval.requiresShsCoordinator);
+          const history=await Promise.all(stages.map((_,i)=>tx.get(submissionRef.collection("decisions").doc(String(i+2)))));
+          const recordingEvent=(await tx.get(submissionRef.collection("decisions").doc(String(stages.length+2)))).data();
+          if(submission.revision!==stages.length+2||!officialApprovalHistoryMatches({...submission,state:"approval_chain_complete",revision:stages.length+1},history.map(d=>d.data()),ctx.schoolId,o.submissionId)||recordingEvent?.action!=="academic_final_grades_officially_recorded"||recordingEvent.revision!==submission.revision||recordingEvent.actorAuthority!=="registrar"||recordingEvent.actorPersonId!==o.recordedByPersonId||!["schoolId","offeringId","submissionId","finalizationRevision","sourceDigest","computationEvidenceDigest","computationEvidenceVersion","exactAssignmentDigest","exactGradeSetDigest","policyRevision","recordedByPersonId","recordedByUid"].every(k=>recordingEvent[k]===o[k]))deny("data-loss","Complete exact approval and recording history required.");
+          await verifyCanonicalOfficialSources({db,tx,schoolId:ctx.schoolId,prefix,offeringId,offering,sheet,header,grades});
+          if(releaseDoc.exists){
+            if(!exactReleasedRecordsMatch({header,grades,head,release:releaseDoc.data()}))deny("data-loss","Existing exact release requires reconciliation.");
+            return {offeringId,status:"released",releasedRevision:head.revision,idempotent:true};
+          }
+          if(head.releasedRevision>0||Object.hasOwn(head,"exactReleasedEvidenceDigest"))deny("data-loss","Existing released evidence requires reconciliation.");
+          const release=exactReleaseReceipt({head,header,grades,submission,actorUid:ctx.uid}),now=FieldValue.serverTimestamp();
+          tx.create(releaseRef,release);
+          tx.update(finalRef,{releasedRevision:head.revision,releasedAt:now,releasedByUid:ctx.uid,exactReleasedEvidenceDigest:release.digest,updatedAt:now});
+          tx.create(auditRef,{...release,action:"class_record_final_grade_released",actorUid:ctx.uid,revision:head.revision,previousReleasedRevision:0,releasedRevision:head.revision,createdAt:now});
+          return {offeringId,status:"released",releasedRevision:head.revision,idempotent:false};
+        });
+      }
       if(!Number.isInteger(expectedFinalizationRevision)||expectedFinalizationRevision<1)
         deny("invalid-argument","Choose a finalized period revision to release.");
       const data=await buildWorkspaceData();
