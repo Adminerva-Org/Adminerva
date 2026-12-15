@@ -1,4 +1,4 @@
-import {mountRemediationGroup,mountInterventionLedger} from "./competency-interventions.mjs?v=20261208-1";
+import {mountRemediationGroup,mountInterventionLedger} from "./competency-interventions.mjs?v=20261215-remediation1";
 /** Read-only competency indicators and audited school-wide policy. */
 const el=(tag,text="",cls="")=>{const e=document.createElement(tag);e.textContent=text;e.className=cls;return e;};
 const button=(label,action)=>{const b=el("button",label,"av-secondary-button min-h-11");b.type="button";b.onclick=action;return b;};
