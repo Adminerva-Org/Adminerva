@@ -16,3 +16,70 @@ test("only unexpired pending invitations block person archival",()=>{
 test("pending invitation without a readable expiry fails closed as active",()=>{
   assert.equal(invitationIsActivePending({status:"pending"},1_000_000),true);
 });
+
+
+import {createHash} from "node:crypto";
+import {readFileSync} from "node:fs";
+const {createInvitationAcceptanceService}=require("../functions/people-directory.js");
+const schoolId="ads",email="demo+teacher1@example.test",uid="teacher-1";
+function invitationKey(role,address=email){return createHash("sha256").update(role+"\0"+address).digest("hex").slice(0,48);}
+function fixture({state="active",personStatus="active",invitationStatus="pending",expired=false,role="teacher",second=false,otherPerson=false,member=null}={}){
+ const prefix="schools/"+schoolId+"/",key=invitationKey(role),personId="person1";
+ const rows=new Map([
+  ["platform_schools/"+schoolId,{state}],
+  [prefix+"people/"+personId,{schoolId,kind:role==="student"?"student":"staff",status:personStatus,displayName:"Demo Teacher",revision:1}],
+  [prefix+"invitations/"+key,{schoolId,email,personId,requestedRole:role,status:invitationStatus,expiresAt:{toMillis:()=>Date.now()+(expired?-60000:60000)},revision:1}]
+ ]);
+ if(second)rows.set(prefix+"invitations/"+invitationKey("registrar"),{schoolId,email,personId,requestedRole:"registrar",status:"pending",expiresAt:{toMillis:()=>Date.now()+60000},revision:1});
+ if(otherPerson)rows.set(prefix+"people/other",{schoolId,kind:"staff",status:"active",authUid:uid});
+ if(member)rows.set(prefix+"memberships/"+uid,member);
+ const doc=path=>({path,id:path.split("/").at(-1)});
+ const snap=path=>({exists:rows.has(path),id:path.split("/").at(-1),data:()=>rows.get(path)});
+ const writes=[];
+ const db={doc,collection:path=>({doc:()=>doc(path+"/audit"),where:(field,op,value)=>({limit:n=>({query:path,field,op,value,n})})}),
+  runTransaction:async fn=>{
+   const pending=[];
+   const tx={get:async ref=>ref.query?{docs:[...rows.keys()].filter(path=>path.startsWith(ref.query+"/")&&path.split("/").length===ref.query.split("/").length+1&&rows.get(path)[ref.field]===ref.value).slice(0,ref.n).map(snap)}:snap(ref.path),
+    set:(ref,value,options)=>pending.push([ref.path,options?.merge?{...rows.get(ref.path),...value}:value]),
+    update:(ref,value)=>pending.push([ref.path,{...rows.get(ref.path),...value}]),
+    create:(ref,value)=>pending.push([ref.path,value])};
+   const result=await fn(tx);for(const [path,value] of pending){rows.set(path,value);writes.push(path);}return result;
+  }};
+ const accept=createInvitationAcceptanceService({db});
+ return {rows,writes,prefix,key,accept:(data={schoolId},token={email,email_verified:true})=>accept({auth:{uid,token},data})};
+}
+test("verified plus-address staff invitation activates only the intended school person and is idempotent",async()=>{
+ const f=fixture();
+ const result=await f.accept();assert.equal(result.role,"teacher");
+ assert.equal(f.rows.get(f.prefix+"people/person1").authUid,uid);
+ assert.equal(f.rows.get(f.prefix+"memberships/"+uid).personId,"person1");
+ assert.equal(f.rows.get(f.prefix+"invitations/"+f.key).status,"accepted");
+ const writes=f.writes.length;await f.accept();assert.equal(f.writes.length,writes);
+});
+test("email lookup refuses unverified, wrong alias, draft, revoked, expired, ambiguous and student-only invitations",async()=>{
+ for(const options of [{state:"draft"},{invitationStatus:"revoked"},{expired:true},{second:true},{role:"student"},{personStatus:"archived"},{otherPerson:true},{member:{schoolId,status:"active",roles:["teacher"],personId:"other"}}]){
+  const f=fixture(options);await assert.rejects(f.accept());assert.equal(f.writes.length,0);
+ }
+ const f=fixture();await assert.rejects(f.accept({schoolId},{email:"demo@example.test",email_verified:true}));
+ await assert.rejects(f.accept({schoolId},{email,email_verified:false}));
+ assert.equal(f.writes.length,0);
+});
+test("explicit staff invitation remains supported and cannot bypass email or school checks",async()=>{
+ const f=fixture();await assert.rejects(f.accept({schoolId,invitationId:f.key},{email:"demo+teacher2@example.test",email_verified:true}));
+ assert.equal(f.writes.length,0);
+ assert.equal((await f.accept({schoolId,invitationId:f.key})).role,"teacher");
+});
+test("new login email provisioning uses existing platform account authority and no automatic reset of existing accounts",()=>{
+ const read=path=>readFileSync(new URL("../"+path,import.meta.url),"utf8");
+ const client=read("js/school-admin/people-access.mjs"),platform=read("js/core/platform-users.mjs"),join=read("join-school.html");
+ assert.match(client,/platformOverride!==true\|\|assistMode\(\)!=="assist"/);
+ assert.match(client,/platformUserApi\(\{action:"create",email:details.email/);
+ assert.match(client,/await sendPasswordResetEmail\(auth,result.account.email\)/);
+ assert.match(platform,/await sendPasswordResetEmail\(auth,createdEmail\)/);
+ assert.match(join,/Invitation ID \(optional for staff\)/);
+});
+
+test("narrow school directory release deploys both callable consumers",()=>{
+ const workflow=readFileSync(new URL("../.github/workflows/firebase-deploy.yml",import.meta.url),"utf8");
+ assert.match(workflow,/scope == 'school_directory'\n\s+run: .*--only functions:peopleDirectory,functions:acceptSchoolInvitation --non-interactive/);
+});

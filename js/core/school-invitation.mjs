@@ -13,8 +13,11 @@ const rosterMode=params.get("mode")==="roster"&&school==="manila-cathedral-schoo
 
 if(/^[a-z][a-z0-9-]{1,63}$/.test(school||""))
   form.elements.schoolId.value=school;
-if(/^[A-Za-z0-9_-]{1,128}$/.test(invitation||""))
+if(/^[A-Za-z0-9_-]{1,128}$/.test(invitation||"")){
   form.elements.invitationId.value=invitation;
+  form.elements.invitationId.required=true;
+}
+if(!invitation&&!rosterMode)submit.textContent="Confirm staff invitation by email";
 
 if(rosterMode){
   title.textContent="Activate your Manila Cathedral School account";
@@ -36,11 +39,17 @@ if(!auth.currentUser){
   link.textContent=rosterMode?"Sign in to activate your school account":"Sign in to accept your invitation";
   account.append(" ",link);
 }else if(!auth.currentUser.emailVerified){
-  account.textContent="Verify your account email before continuing.";
+  account.textContent="Verify your account email before continuing. ";
+  const verifyLink=document.createElement("a");verifyLink.href="login.html?returnTo="+encodeURIComponent("join-school.html"+location.search);
+  verifyLink.textContent="Open account verification";account.append(verifyLink);
 }else{
   account.textContent=rosterMode
     ?"Signed in with a verified account. Adminerva will match this email to the active Manila Cathedral School enrollment roster."
-    :"Signed in with your verified account. Invitation approval is checked by the server.";
+    :"Signed in as "+auth.currentUser.email+". Invitation approval is checked by the server. If this is not the invited email, switch accounts.";
+  if(!rosterMode){
+    const switchLink=document.createElement("a");switchLink.href="login.html?switch=1&returnTo="+encodeURIComponent("join-school.html"+location.search);
+    switchLink.textContent="Use a different account";account.append(" ",switchLink);
+  }
   form.hidden=false;
 }
 
@@ -70,12 +79,12 @@ form.addEventListener("submit",async event=>{
       message.textContent="School access approved for "+data.schoolId+". Your account is now a "+data.role+".";
       if(data.role==="teacher"){
         const home=document.createElement("a");
-        home.href="teacher-assessment-library.html";
-        home.textContent="Open the teacher assessment workspace";
+        home.href="teacher-home.html";
+        home.textContent="Open your teacher workspace";
         status.append(message," ",home);
       }else{
         const home=document.createElement("a");
-        home.href="student-home.html";home.textContent="Open your student workspace";
+        home.href=data.role==="registrar"?"school-enrollment.html":"student-home.html";home.textContent=data.role==="registrar"?"Open Registrar workspace":"Open your student workspace";
         status.append(message," ",home);
       }
     }
