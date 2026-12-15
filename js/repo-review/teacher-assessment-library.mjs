@@ -687,7 +687,9 @@ function deploymentClassRow(task){
       const heading=document.createElement("strong");heading.className="text-sm";heading.textContent="Session "+info.targetEpoch+" · examination readiness";preparation.append(heading);
       const gates=result.releaseReadiness;
       if(gates?.monitoringActive===false){
-        const state=document.createElement("p");state.className="tl-muted";state.textContent=(gates.informationalNoticePrepared?"Informational notice ready.":"Informational notice not prepared.")+" Native distribution and monitoring authorization are pending; live student connection counts are not collected. Use Class save history for confirmed code checkpoints."+(gates.connectionPilotStopped?" Connection-only pilot stopped for this session.":"");preparation.append(state);
+        const readinessStates={"pilot-disabled":"Readiness pilot is not enabled for this school.","notice-required":"Prepare the approved informational notice before testing readiness.","waiting-session":"Notice prepared; open the test session to check readiness.","eligible-clients-only":"Eligible native clients may request a short readiness-only connection.","stopped":"Readiness connections stopped for this session."};
+        const pilotState=Object.hasOwn(readinessStates,gates.connectionPilotState)?readinessStates[gates.connectionPilotState]:"Readiness pilot status unavailable.";
+        const state=document.createElement("p");state.className="tl-muted";state.textContent=(gates.informationalNoticePrepared?"Informational notice ready.":"Informational notice not prepared.")+" "+pilotState+" Monitoring is off. Readiness grants are not live presence or cheating evidence. Use Class save history for confirmed code checkpoints.";preparation.append(state);
         const grants=gates.connectionGrantSummary;
         if(grants?.state==="snapshot"&&Number.isSafeInteger(grants.unexpiredGrants)&&grants.unexpiredGrants>=0){
           const count=document.createElement("p");count.className="tl-muted";count.textContent=grants.unexpiredGrants+" unexpired readiness grant"+(grants.unexpiredGrants===1?"":"s")+" at last check. Not live attendance, device presence or monitoring. Refresh readiness for a new snapshot.";preparation.append(count);
@@ -739,7 +741,7 @@ function deploymentClassRow(task){
         if(!row.isConnected)return;
         if(result?.session?.taskId!==task.taskId||result.session.offeringId!==task.offeringId||result.monitoringActive!==false)
           throw Error("Integrity readiness could not be verified.");
-        readiness.textContent=(result.session.open?"Open session "+result.session.sessionEpoch:"No open session")+" · Monitoring and Companion off.";
+        readiness.textContent=(result.session.open?"Open session "+result.session.sessionEpoch:"No open session")+" · Monitoring off; see Companion readiness below.";
         renderPreparation(result);
       }catch(error){if(row.isConnected)readiness.textContent="Integrity readiness unavailable. Exam controls and saving are unchanged.";}
       finally{check.disabled=false;}
