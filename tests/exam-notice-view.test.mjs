@@ -164,3 +164,23 @@ test("unconfirmed recovery does not issue another connection and context change 
   view.clear();
  }
 });
+
+test("student integrity status distinguishes verified monitoring-off from unverified status and clears on scope changes",async()=>{
+ let current=scope,result=response;const statuses=[];
+ const view=createExamNoticeView({scope:()=>current,read:async()=>result,render:()=>{},renderIntegrity:s=>statuses.push(s)});
+ await view.open();assert.match(statuses.at(-1),/Monitoring off.*readiness is not observation/);
+ current={...scope,uid:"other"};view.refreshScope();assert.equal(statuses.at(-1),"");
+ result={...response,monitoringActive:true};await view.open();
+ assert.match(statuses.at(-1),/could not be verified/);
+ assert.doesNotMatch(statuses.at(-1),/Monitoring off/);
+ view.clear();assert.equal(statuses.at(-1),"");
+});
+test("unavailable or late integrity response cannot label monitoring as verified off",async()=>{
+ const statuses=[];let resolve;
+ const view=createExamNoticeView({scope:()=>scope,read:()=>new Promise(r=>{resolve=r;}),render:()=>{},renderIntegrity:s=>statuses.push(s)});
+ const pending=view.open();assert.match(statuses.at(-1),/Checking/);
+ view.clear();resolve(response);await pending;assert.equal(statuses.at(-1),"");
+ const failure=createExamNoticeView({scope:()=>scope,read:async()=>{throw Error("offline");},render:()=>{},renderIntegrity:s=>statuses.push(s)});
+ await failure.open();assert.match(statuses.at(-1),/status unavailable/);
+ assert.doesNotMatch(statuses.at(-1),/Monitoring off/);
+});
