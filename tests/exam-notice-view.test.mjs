@@ -118,3 +118,14 @@ test("reopened native Companion rejects mismatched platform and expired status, 
   }
  }
 });
+
+test("student sees fixed readiness explanations and contradictory server status cannot enable connect",async()=>{
+ const host={protocol:1,connection:"unavailable",reason:"monitoring-not-released",monitoringActive:false,captureActive:false,permissionsRequested:false};
+ for(const [state,expected] of [["pilot-disabled","not enabled"],["notice-required","informational notice"],["client-not-eligible","not eligible"],["stopped","teacher stopped"]]){
+  const statuses=[],states=[];let writes=0;
+  const view=createExamNoticeView({scope:()=>scope,read:async()=>({...response,connectionReadiness:{state,monitoringActive:false},connectionPilot:{eligible:true,nativeKind:"android",monitoringAuthorized:false}}),
+   client:()=>({kind:"android",protocol:1,channel:"restricted-pilot"}),readHost:async()=>host,render:()=>{},renderCompanion:t=>statuses.push(t),renderConnection:s=>states.push(s),connectionAction:async()=>{writes++;}});
+  await view.open();assert.ok(statuses.at(-1).includes(expected));assert.equal(states.at(-1),null);
+  await view.toggleConnection();assert.equal(writes,0);view.clear();
+ }
+});
