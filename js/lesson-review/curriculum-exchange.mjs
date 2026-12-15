@@ -63,3 +63,17 @@ export function filterAcademicOptions(options,query,selected=""){
  const tokens=String(query||"").toLocaleLowerCase().trim().split(/\s+/).filter(Boolean);
  return options.filter(o=>o.offeringId===selected||tokens.every(token=>String(o.label||"").toLocaleLowerCase().includes(token)));
 }
+
+/** Rollover copies only map content. Never shift dates or create a publication implicitly. */
+export function prepareRollover(content,{clearDates=true}={}){
+ const draft=validateDraft(content),removedDates=clearDates?draft.units.filter(u=>u.targetDate).length:0;
+ if(clearDates)for(const unit of draft.units)delete unit.targetDate;
+ return {content:draft,removedDates};
+}
+export function matchesReview(record,query){
+ const label=[record.title,record.ownerName,record.lessonSummary?.subject,record.lessonSummary?.year,record.lessonSummary?.term,record.lessonSummary?.week].filter(Boolean).join(" ").toLocaleLowerCase();
+ return String(query||"").toLocaleLowerCase().trim().split(/\s+/).filter(Boolean).every(token=>label.includes(token));
+}
+export function coverageRatio(reported,total){
+ return Number.isSafeInteger(reported)&&Number.isSafeInteger(total)&&total>0&&reported>=0&&reported<=total?{reported,total,percent:Math.round(reported/total*100)}:null;
+}
