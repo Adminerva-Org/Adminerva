@@ -232,7 +232,7 @@ function createExamIntegrityStatusService({db,serverTimestamp=()=>require("fireb
    const preparation={targetEpoch,assessmentRevision,preparationRevision,prepared:view(frozen),candidate:canPrepare?view(draft):null,canPrepare};
    if(!prepare){
     const pilot=schoolPilotEnabled(schoolId);
-    const releaseReadiness=teacherReleaseReadiness(preparation,{stopped,pilot,open,canStop:open&&!stopped&&pilot});
+    const releaseReadiness=teacherReleaseReadiness(preparation,{stopped,pilot,open,canStop:open&&!stopped&&pilot,draft:validDraft?draft:null});
     if(open&&pilot&&!stopped&&preparation.prepared?.approvedNotice===true){
      const clock=now(),limit=100;
      // Bounded, on-demand aggregate of existing grants only, not a device inventory,
@@ -276,16 +276,20 @@ function createExamIntegrityStatusService({db,serverTimestamp=()=>require("fireb
    }else tx.create(snapshotRef,row);
    tx.create(db.collection(prefix+"assessment_audit").doc(),{schoolId,offeringId,taskId,actorUid:uid,action:frozen?"exam_notice_preparation_corrected":"exam_notice_draft_prepared",sessionEpoch:targetEpoch,draftRevision:draft.revision,preparationRevision:row.preparationRevision,createdAt:serverTimestamp()});
    const saved={...preparation,preparationRevision:row.preparationRevision,prepared:view(row),candidate:null,canPrepare:false};
-   return {...result,preparation:saved,releaseReadiness:teacherReleaseReadiness(saved,{pilot:schoolPilotEnabled(schoolId),open})};
+   return {...result,preparation:saved,releaseReadiness:teacherReleaseReadiness(saved,{pilot:schoolPilotEnabled(schoolId),open,draft:validDraft?draft:null})};
   });
  };
 }
 
 /** Teacher-facing release boundary: no client inventory or student observation. */
-function teacherReleaseReadiness(preparation,{stopped=false,pilot=false,open=false,canStop=false}={}){
+function teacherReleaseReadiness(preparation,{stopped=false,pilot=false,open=false,canStop=false,draft=null}={}){
  const noticeReady=preparation.prepared?.approvedNotice===true;
  const connectionPilotState=stopped?"stopped":!pilot?"pilot-disabled":!noticeReady?"notice-required":!open?"waiting-session":"eligible-clients-only";
+ const plan=validateSafeguardPlan(draft?.safeguardPlan);
+ // Planning summary is school-draft-only and never a frozen session policy.
  return {informationalNoticePrepared:noticeReady,connectionPilotState,
+  observationPlanning:{proposedProfile:draft?.observationProfile||"none",draftRevision:draft?.revision||0,
+   safeguardsAddressed:Object.values(plan).filter(Boolean).length,safeguardsTotal:SAFEGUARD_PLAN_KEYS.length,observationAuthorized:false},
   nativeDistribution:"not-released",monitoringAuthorization:"not-configured",
   companionConnection:"not-authorized",evidenceRetention:"not-enforced",
   monitoringActive:false,studentConnectionCountsAvailable:false,connectionPilotStopped:stopped,canStopConnectionPilot:canStop};
