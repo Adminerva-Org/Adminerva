@@ -358,3 +358,26 @@ test("review search and coverage indicators use known evidence only",async()=>{
  assert.deepEqual(coverageRatio(0,4),{reported:0,total:4,percent:0});
  for(const [a,b] of [[0,0],[5,4],[-1,4],[null,4],[2,undefined]])assert.equal(coverageRatio(a,b),null);
 });
+
+test("spreadsheet curriculum import handles quoted fields and rejects conflicting rows",async()=>{
+ const {CSV_COLUMNS,parseCurriculumCsv}=await import("../js/lesson-review/curriculum-exchange.mjs");
+ const header=CSV_COLUMNS.join(","),meta={title:"Science",source:"Official source",pacingStartWeek:1};
+ const first='u1,1,Energy,,"Content, standard",Performance,A,"Exact ""wording""\nSecond line"';
+ const second='u1,1,Energy,,"Content, standard",Performance,B,Second';
+ const result=parseCurriculumCsv("\uFEFF"+header+"\r\n"+first+"\r\n"+second,meta);
+ assert.equal(result.units.length,1);assert.equal(result.units[0].competencies.length,2);
+ assert.equal(result.units[0].contentStandard,"Content, standard");
+ assert.equal(result.units[0].competencies[0].description,'Exact "wording"\nSecond line');
+ assert.throws(()=>parseCurriculumCsv(header+"\n"+first+"\n"+second.replace(",1,Energy",",2,Energy"),meta),/inconsistent unit/);
+ assert.throws(()=>parseCurriculumCsv(header+"\n"+first+"\n"+first,meta),/duplicate competency/);
+ assert.throws(()=>parseCurriculumCsv(header+'\nu1,1,"broken',meta),/Unclosed/);
+ assert.throws(()=>parseCurriculumCsv("invalid,header\n1,2",meta),/exact column headers/);
+ assert.throws(()=>parseCurriculumCsv(header+"\nu1,1,Energy,,,,A",meta),/eight columns/);
+});
+test("school curriculum library groups equivalent sections but not different academic scopes",async()=>{
+ const {groupCurriculumContexts}=await import("../js/lesson-review/curriculum-exchange.mjs");
+ const context={programId:"p",programName:"Elementary",gradeLevel:"6",subjectId:"science",subjectName:"Science",yearId:"y",yearName:"2026–27",termId:"t",termName:"Term 1"};
+ const result=groupCurriculumContexts([{...context,offeringId:"a"},{...context,offeringId:"b"},{...context,offeringId:"c",yearId:"next"},{...context,offeringId:"d",gradeLevel:"5"},{offeringId:"incomplete"}]);
+ assert.equal(result.length,3);assert.equal(result.find(x=>x.offeringId==="a").sectionCount,2);
+ assert.ok(!result.some(x=>x.offeringId==="b"||x.offeringId==="incomplete"));
+});
