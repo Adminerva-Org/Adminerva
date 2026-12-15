@@ -2769,7 +2769,7 @@ function initializeMobileStudio(){
         if(school?.schoolId!==scope.schoolId||auth.currentUser?.uid!==scope.uid)throw Error("School context changed.");
         return (await noticeApi({schoolId:scope.schoolId,offeringId:scope.offeringId,taskId:scope.taskId,examRole:"student",expectedSessionEpoch:scope.sessionEpoch,action,...details})).data;
       },
-      renderConnection:state=>{connectCompanion.hidden=!state;connectCompanion.disabled=!state||state.busy;connectCompanion.textContent=state?.busy?"Checking connection…":state?.connected?"Disconnect":"Connect readiness only (no monitoring)";}
+      renderConnection:state=>{connectCompanion.hidden=!state;connectCompanion.disabled=!state||state.busy;connectCompanion.textContent=state?.busy?"Checking connection…":state?.connected?"Disconnect":state?.recovering?"Check previous connection":"Connect readiness only (no monitoring)";}
     });
     document.addEventListener('adminerva:school-ready',()=>studentExamNoticeView?.clear());
     document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')studentExamNoticeView?.clear();});
