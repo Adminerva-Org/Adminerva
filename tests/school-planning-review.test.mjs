@@ -267,3 +267,43 @@ test("shared instruction workspace retains context and lazily mounts detailed vi
   workspace.dispose();assert.equal(host.children.length,0);
  }finally{globalThis.document=prior;}
 });
+
+test("curriculum editor retains draft on refresh and uncertain mutation failures",async()=>{
+ const prior=globalThis.document,priorConfirm=globalThis.confirm;
+ class Node {
+  constructor(tag){this.tagName=tag;this.children=[];this.value="";this.disabled=false;this.isConnected=true;this.events={};this._text="";}
+  set textContent(v){this._text=String(v);this.children=[];}
+  get textContent(){return this._text+this.children.map(x=>x.textContent).join("");}
+  append(...nodes){for(const n of nodes)n.parent=this;this.children.push(...nodes);}
+  replaceChildren(...nodes){this._text="";this.children=[];this.append(...nodes);}
+  before(n){const i=this.parent.children.indexOf(this);n.parent=this.parent;this.parent.children.splice(i,0,n);}
+  setAttribute(){}
+  addEventListener(name,fn){this.events[name]=fn;}
+  querySelectorAll(selector){return this.children.flatMap(n=>[...(selector.split(",").includes(n.tagName)?[n]:[]),...n.querySelectorAll(selector)]);}
+ }
+ globalThis.document={createElement:tag=>new Node(tag)};globalThis.confirm=()=>true;
+ try{
+  const {mountCurriculumMap}=await import("../js/lesson-review/curriculum-map.mjs");
+  const host=new Node("div"),calls=[];
+  const snapshot={subjectName:"Science",scope:{gradeLevel:"6"},revision:1,publishedVersion:0,canPublish:true,draft:{title:"Original",source:"Official",units:[{unitId:"u1",week:1,title:"Unit A",contentStandard:"",performanceStandard:"",competencies:[{code:"C1",description:"First line\nSecond line"}]}]}};
+  let failRead=false,failWrite=true;
+  const call=async(action,fields)=>{calls.push([action,fields]);if(action==="get_curriculum_map"){if(failRead)throw Error("Network unavailable");return snapshot;}if(action==="save_curriculum_map"){if(failWrite)throw Error("Connection lost");return {revision:2};}throw Error("Unexpected action "+action);};
+  const editor=mountCurriculumMap({host,call,isCurrent:()=>true,offeringId:"class-a",scope:"school"});
+  await new Promise(resolve=>setImmediate(resolve));
+  const getButton=name=>host.querySelectorAll("button").find(n=>n.textContent===name);
+  const title=host.querySelectorAll("input").find(n=>n.value==="Original");
+  title.value="Edited title";
+  title.parent.parent.events.input();
+  failRead=true;await getButton("Refresh curriculum").onclick();
+  assert.equal(title.value,"Edited title");assert.ok(host.textContent.includes("Existing content is retained"));assert.equal(editor.hasUnsaved(),true);
+  await getButton("Save curriculum draft").onclick();
+  const request=calls.find(([a])=>a==="save_curriculum_map")[1];
+  assert.equal(request.expectedRevision,1);assert.equal(request.content.title,"Edited title");
+  assert.equal(request.content.units[0].competencies[0].description,"First line\nSecond line");
+  assert.equal(getButton("Save curriculum draft").disabled,true);assert.equal(getButton("Publish saved draft").disabled,true);
+  await getButton("Save curriculum draft").onclick();assert.equal(calls.filter(([a])=>a==="save_curriculum_map").length,1);
+  failRead=false;await getButton("Refresh curriculum").onclick();
+  assert.equal(editor.hasUnsaved(),false);assert.equal(getButton("Save curriculum draft").disabled,false);
+  editor.dispose();
+ }finally{globalThis.document=prior;globalThis.confirm=priorConfirm;}
+});
