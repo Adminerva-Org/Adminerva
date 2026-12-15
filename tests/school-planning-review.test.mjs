@@ -381,3 +381,17 @@ test("school curriculum library groups equivalent sections but not different aca
  assert.equal(result.length,3);assert.equal(result.find(x=>x.offeringId==="a").sectionCount,2);
  assert.ok(!result.some(x=>x.offeringId==="b"||x.offeringId==="incomplete"));
 });
+
+test("curriculum readiness counts only verified map states and retains pathway context",async()=>{
+ const {groupCurriculumContexts,summarizeReadiness}=await import("../js/lesson-review/curriculum-exchange.mjs");
+ const context={programId:"p",programName:"SHS",gradeLevel:"11",subjectId:"math",subjectName:"Math",yearId:"y",yearName:"2026–27",termId:"t",termName:"Term 1"};
+ const groups=groupCurriculumContexts([{...context,offeringId:"a",pathway:"Academic",rosterMode:"section"},{...context,offeringId:"b",pathway:"TechPro",rosterMode:"selective"},{...context,offeringId:"c",gradeLevel:"12"}]);
+ assert.equal(groups.length,2);
+ assert.deepEqual(groups.find(x=>x.offeringId==="a").pathwayLabels,["Academic","TechPro"]);
+ assert.deepEqual(groups.find(x=>x.offeringId==="a").rosterModes,["section","selective"]);
+ const states=new Map([["a",{state:"unpublished_changes"}]]);
+ const totals=summarizeReadiness(groups,states);
+ assert.equal(totals.unpublished_changes,1);
+ assert.equal(totals.unchecked,1);
+ assert.equal(totals.published,0);
+});
