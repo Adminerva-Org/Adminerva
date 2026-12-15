@@ -1,5 +1,5 @@
 import {mountDeliveryRecorder} from "./instruction-delivery.mjs?v=20261208-3";
-import {createLessonReviewQueue,lessonReviewPreview} from "./lesson-review-queue.mjs?v=20261207-3";
+import {createLessonReviewQueue,lessonReviewPreview} from "./lesson-review-queue.mjs?v=20261215-3";
 import {schoolPlanningCall,decodeSchoolLesson} from "./school-planning-client.mjs?v=20261207-2";
 const el=id=>document.getElementById(id);
 function node(tag,text="",className=""){const n=document.createElement(tag);n.textContent=text;n.className=className;return n;}
