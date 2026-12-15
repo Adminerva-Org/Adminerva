@@ -38,7 +38,7 @@ export function summarizeAssessmentReflection({taskId,submissionReceipt,gradeRec
  }
  for(const uid of evidence.keys())if(!results.has(uid))counts.ungradedEvidence++;
  return Object.freeze({...counts,meanPublishedPercentage:counts.matchedPublished?percentageSum/counts.matchedPublished:null,
-  basis:"matching_published_result_and_current_submission_version",rosterCoverageVerified:false,
+  basis:"matching_published_result_and_current_submission_version",receiptRowLimit:limit,rosterCoverageVerified:false,
   competencyMasteryVerified:false,gradeMutationAuthorized:false,remediationAuthorized:false});
 }
 

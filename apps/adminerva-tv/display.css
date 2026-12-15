@@ -323,3 +323,11 @@ body:has(#board[data-effects="on"]) #display-effects,body:has(#board[data-layout
 #class-poster[hidden] {display:none;}
 #class-poster-image {display:block;max-width:100%;width:100%;height:clamp(8rem,25vh,22rem);object-fit:contain;background:#0b1420;border-radius:.55rem;}
 #class-poster-title {margin-top:.35rem;font-size:.9em;overflow-wrap:anywhere;color:var(--dim);}
+
+/* Public Info TV headline strip; no moving text or additional requests. */
+#lobby-headlines {grid-column:1/-1;display:flex;align-items:center;gap:.65rem;min-width:0;flex-wrap:wrap;padding:.6rem .85rem;border:1px solid var(--accent);border-radius:.55rem;background:var(--panel);}
+#lobby-headlines[hidden],#lobby-headline-pause[hidden]{display:none;}
+#lobby-headlines strong{color:var(--accent);white-space:nowrap;}
+#lobby-headline{flex:1 1 12rem;min-width:0;margin:0;overflow-wrap:anywhere;font-size:clamp(1rem,1.5vw,1.7rem);font-weight:600;}
+#lobby-headline-count{color:var(--dim);white-space:nowrap;font-variant-numeric:tabular-nums;}
+#lobby-headline-pause{min-height:44px;}

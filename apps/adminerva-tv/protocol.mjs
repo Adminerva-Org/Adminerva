@@ -73,6 +73,16 @@ export function lobbyPage(items,settings,timeMs){
  const page=Math.floor(timeMs/(settings.rotationSeconds*1000))%pages;
  return {items:items.slice(page*size,(page+1)*size),page,pages};
 }
+// Headlines reuse the validated public-display feed and its channel rotation
+// interval. Never admit a second source or extend a notice's expiry.
+export function lobbyHeadline(items,settings,timeMs,held=null){
+ if(!Array.isArray(items)||!Number.isFinite(timeMs)||!Number.isInteger(settings?.rotationSeconds)||settings.rotationSeconds<10||settings.rotationSeconds>60)return null;
+ const active=items.filter(row=>plain(row?.title,100)&&row.title.trim()&&Number.isSafeInteger(row.visibleUntil)&&row.visibleUntil>timeMs);
+ if(!active.length)return null;
+ const previous=held&&active.find(row=>row.title===held.title&&row.visibleUntil===held.visibleUntil);
+ const index=previous?active.indexOf(previous):Math.floor(timeMs/(settings.rotationSeconds*1000))%active.length;
+ const row=active[index];return row?{title:row.title,visibleUntil:row.visibleUntil,index,count:active.length}:null;
+}
 export function publicSchoolLogo(value){
  if(value==null)return null;
  if(typeof value!=="object"||Array.isArray(value)||value.mime!=="image/jpeg"||typeof value.base64!=="string"||value.base64.length>21848||! /^[A-Za-z0-9+/]+={0,2}$/.test(value.base64))return null;
