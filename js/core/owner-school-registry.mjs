@@ -68,7 +68,7 @@ function choose(id,afterWrite=false){
   const legacy=isLegacyProvisioning(selected);
   byId("owner-current").textContent=selected.displayName;
   byId("owner-current-status").textContent=selected.schoolId+" · "+selected.state+" · "+
-    (legacy?"legacy pilot / migration":"standard school setup")+" · revision "+selected.revision;
+    (selected.tenantPurpose==="demo"?"demonstration tenant":legacy?"legacy pilot / migration":"standard school setup")+" · revision "+selected.revision;
 
   const lifecycle=byId("owner-pilot-command"),
     lifecycleLabel=lifecycle?.querySelector("p"),lifecycleHeading=lifecycle?.querySelector("h3"),
@@ -90,7 +90,8 @@ function choose(id,afterWrite=false){
     }
   }else{
     if(summary){
-      if(selected.state==="draft")summary.textContent="Draft · Complete the school setup checklist, then activate the school. No pilot or migration cutover is required.";
+      if(selected.tenantPurpose==="demo")summary.textContent="Demo · Draft-only setup. Controlled access remains blocked pending verified isolation safeguards.";
+      else if(selected.state==="draft")summary.textContent="Draft · Complete the school setup checklist, then activate the school. No pilot or migration cutover is required.";
       else if(selected.state==="active")summary.textContent="Active · This is a standard school tenant for normal teacher and student operations.";
       else if(selected.state==="suspended")summary.textContent="Suspended · Existing school data is preserved while normal access is paused.";
       else summary.textContent=selected.state+" · Standard school provisioning.";
@@ -106,6 +107,9 @@ function choose(id,afterWrite=false){
     registryForm.hidden=selected.state==="archived";
     registryForm.elements.displayName.value=selected.displayName||"";
   }
+  const demo=selected.tenantPurpose==="demo";
+  byId("owner-demo-notice").hidden=!demo;
+  byId("owner-designate-demo").hidden=demo||legacy||selected.state!=="draft"||selected.productionAuthorized!==false||Boolean(selected.pilot)||selected.compatibilityMode!=="v4_only";
   byId("owner-archive-school").hidden=!["draft","suspended"].includes(selected.state);
   byId("owner-restore-school").hidden=selected.state!=="archived";
 
@@ -314,7 +318,7 @@ async function loadStandardSetup(schoolId=selected?.schoolId){
       list.append(item);
     }
     host.append(list);
-    if(form){form.hidden=!(result.ready&&result.state==="draft");setFormReady(form,!form.hidden);}
+    if(form){form.hidden=selected.tenantPurpose==="demo"||result.tenantPurpose==="demo"||!(result.ready&&result.state==="draft");setFormReady(form,!form.hidden);}
     return result;
   }catch(error){
     if(turn===selectionEpoch&&selected?.schoolId===schoolId){host.textContent=error?.message||"School setup status could not be loaded.";byId("owner-setup-summary").textContent="Unavailable";}
@@ -565,7 +569,7 @@ function renderSchoolList(){
     button.setAttribute("aria-pressed",String(selected?.schoolId===school.schoolId));
     const name=document.createElement("strong");name.textContent=school.displayName;
     const meta=document.createElement("span");meta.className="own-muted";
-    meta.textContent=school.state+" · "+school.schoolId+" · "+(isLegacyProvisioning(school)?"legacy migration":"standard");
+    meta.textContent=school.state+" · "+school.schoolId+" · "+(school.tenantPurpose==="demo"?"demo":isLegacyProvisioning(school)?"legacy migration":"standard");
     button.append(name,meta);button.addEventListener("click",()=>{if(!busy&&selected?.schoolId!==school.schoolId){choose(school.schoolId);byId("owner-school-count").textContent=visible.length+" matching · "+schools.length+" loaded";}});
     item.append(button);schoolList.append(item);
   }
@@ -753,6 +757,15 @@ byId("owner-governance-lifecycle-form").addEventListener("submit",event=>{
     const response=await submit(form,action,details);
     if(response){governanceLifecycleChange=null;byId("owner-governance-lifecycle-dialog").close();}
   })();
+});
+byId("owner-designate-demo")?.addEventListener("submit",event=>{
+  event.preventDefault();if(!selected||selected.state!=="draft"||selected.tenantPurpose==="demo"||isLegacyProvisioning(selected))return;
+  const form=event.currentTarget,data=new FormData(form);
+  if(String(data.get("confirmSchoolId")||"").trim()!==selected.schoolId){say("Enter the exact selected tenant ID.");return;}
+  if(!confirm("Designate "+selected.displayName+" ("+selected.schoolId+") as a synthetic-only demonstration tenant and keep it in draft?"))return;
+  void submit(form,"designate_demo",{schoolId:selected.schoolId,expectedRevision:selected.revision,
+    confirmSchoolId:String(data.get("confirmSchoolId")||"").trim(),confirmSyntheticOnly:data.get("confirmSyntheticOnly")==="on",
+    reason:String(data.get("reason")||"").trim()});
 });
 byId("owner-registry-update")?.addEventListener("submit",event=>{
   event.preventDefault();if(!selected||selected.state==="archived")return;
