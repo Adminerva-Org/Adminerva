@@ -225,10 +225,14 @@ function createExamIntegrityStatusService({db,serverTimestamp=()=>require("fireb
    const preparationRevision=frozen?(frozen.preparationRevision||1):0;
    const approved=Boolean(validDraft&&matchesApproval(approval,schoolId,draft.revision,draft));
    const nextStatus=approved?"prepared_notice":"prepared_draft";
-   const changed=!frozen||validDraft&&(frozen.draftRevision!==draft.revision||frozen.status!==nextStatus);
+   // Pre-existing preparations contain the notice only. A closed session can
+   // explicitly prepare the current draft again to attach its planning snapshot.
+   // Never infer a frozen proposal from the current school draft after opening.
+   const changed=!frozen||validDraft&&(frozen.draftRevision!==draft.revision||frozen.status!==nextStatus||frozen.planningSnapshot===undefined);
    const canPrepare=!open&&Boolean(validDraft&&changed);
    const view=row=>row?{notice:row.notice,retentionDays:row.retentionDays,draftRevision:row.draftRevision||row.revision,
-     approvedNotice:matchesApproval(approval,schoolId,row.draftRevision||row.revision,row)&&(row===draft||row.status==="prepared_notice")}:null;
+     approvedNotice:matchesApproval(approval,schoolId,row.draftRevision||row.revision,row)&&(row===draft||row.status==="prepared_notice"),
+     planningSnapshot:row===draft?makePlanningSnapshot(row):readPlanningSnapshot(row)}:null;
    const preparation={targetEpoch,assessmentRevision,preparationRevision,prepared:view(frozen),candidate:canPrepare?view(draft):null,canPrepare};
    if(!prepare){
     const pilot=schoolPilotEnabled(schoolId);
@@ -269,7 +273,7 @@ function createExamIntegrityStatusService({db,serverTimestamp=()=>require("fireb
    }
    if(!canPrepare||input.expectedSessionEpoch!==targetEpoch||input.expectedAssessmentRevision!==assessmentRevision||input.expectedDraftRevision!==draft.revision||(input.expectedPreparationRevision??0)!==preparationRevision||input.enabled!==undefined&&input.enabled!==false)
     throw new TenantAccessError("failed-precondition","The examination or school notice changed. Refresh readiness before preparing or correcting the notice.");
-   const row={schoolId,offeringId,taskId,sessionEpoch:targetEpoch,draftRevision:draft.revision,notice:draft.notice,retentionDays:draft.retentionDays,status:nextStatus,enabled:false,preparationRevision:preparationRevision+1,preparedByUid:uid,preparedAt:serverTimestamp()};
+   const row={schoolId,offeringId,taskId,sessionEpoch:targetEpoch,draftRevision:draft.revision,notice:draft.notice,retentionDays:draft.retentionDays,status:nextStatus,enabled:false,planningSnapshot:makePlanningSnapshot(draft),preparationRevision:preparationRevision+1,preparedByUid:uid,preparedAt:serverTimestamp()};
    if(frozen){
     tx.create(db.doc(snapshotPath+"/revisions/"+preparationRevision),{...frozen,preparationRevision,supersededAt:serverTimestamp()});
     tx.set(snapshotRef,row);
@@ -304,6 +308,22 @@ function validateSafeguardPlan(value){
     SAFEGUARD_PLAN_KEYS.some(key=>Object.hasOwn(value,key)&&typeof value[key]!=="boolean")))
   throw new TenantAccessError("invalid-argument","Choose only the supported draft safeguard planning items.");
  return Object.fromEntries(SAFEGUARD_PLAN_KEYS.map(key=>[key,value?.[key]===true]));
+}
+// A frozen planning snapshot is never authorization, even when every
+// planning item is marked addressed. It is separate from notice approval.
+function makePlanningSnapshot(draft){
+ return {draftRevision:draft.revision,proposedProfile:validateObservationProfile(draft.observationProfile),
+  safeguardPlan:validateSafeguardPlan(draft.safeguardPlan),observationAuthorized:false};
+}
+function readPlanningSnapshot(row){
+ const snapshot=row.planningSnapshot;
+ if(snapshot===undefined)return null;
+ try{
+  if(!snapshot||snapshot.draftRevision!==row.draftRevision||snapshot.observationAuthorized!==false||
+     !Object.hasOwn(snapshot,"proposedProfile")||!Object.hasOwn(snapshot,"safeguardPlan"))return null;
+  return {draftRevision:row.draftRevision,proposedProfile:validateObservationProfile(snapshot.proposedProfile),
+   safeguardPlan:validateSafeguardPlan(snapshot.safeguardPlan),observationAuthorized:false};
+ }catch{return null;}
 }
 /** Institutional draft only: not a monitoring policy or evidence of consent. */
 function validateExamPolicyDraft(input){
