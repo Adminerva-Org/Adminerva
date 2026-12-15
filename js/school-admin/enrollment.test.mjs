@@ -52,6 +52,7 @@ function harness(){
     createTenantSchoolPicker:options=>{pickerOptions=options;return {scope};},
     document:{getElementById:get,createElement:()=>new Element(),querySelectorAll:()=>[actionButton]},
     location:{href:"https://example.test/school-enrollment.html"},URL,
+    window:{addEventListener(){},adminervaClient:undefined},
     Option:class extends Element{constructor(label,value){super();this.textContent=label;this.value=value;}},
     sessionStorage:{getItem:()=>null},navigator:{},prompt:()=>"Verified review reason",confirm:()=>allowDiscard,
     FormData:class{constructor(target){this.target=target;}get(name){return this.target.elements?.[name]?.value??"";}}

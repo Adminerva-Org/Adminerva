@@ -1,7 +1,8 @@
 import {app,auth} from "../core/firebase-core.js?v=1.3.0";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs";
-import {downloadTabularXlsx} from "../core/tabular-xlsx.mjs?v=20261207-1";
+import {buildTabularXlsx} from "../core/tabular-xlsx.mjs?v=20261207-1";
+import {captureSchoolDocumentExport,admissionDocumentBlob,saveSchoolDocument,schoolDocumentStatus,readAdmissionUpload,chooseAdmissionUpload} from "../core/native-document-export.mjs?v=20261207-school-bound-export1";
 import {rosterReviewLabel,preparationLabel,attendanceComparisonLabel,movementLabels,appendCandidatePage,attachReverseReview,reverseReviewLabel,registerWorkingRows} from "./register-working-report.mjs?v=20261207-3";
 
 const get=id=>document.getElementById(id);
@@ -67,6 +68,11 @@ get("en-overview-new").addEventListener("click",()=>{if(!saving&&discardDraft())
 function assistMode(){
   try{return sessionStorage.getItem("Adminerva_platform_school_mode")==="assist"?"assist":"";}catch{return "";}
 }
+function registrarExportScope(extra){
+  const access=()=>picker?.scope.current?.roles.some(role=>["school_admin","registrar"].includes(role))&&picker?.scope.current?.platformOverride!==true;
+  if(!access())throw Error("Verified Registrar or School Administrator access is required.");
+  return captureSchoolDocumentExport(picker.scope,()=>auth.currentUser?.uid,()=>[access(),assistMode(),...extra()]);
+}
 function perform(action,details={}){
   const lease=picker.scope.lease();
   return api({schoolId:lease.schoolId,action,...details,...(assistMode()?{platformMode:"assist"}:{})})
@@ -106,6 +112,7 @@ function setSaving(value){
     get("en-cohort-apply").disabled=!cohortReady;
     updateBulkControls();updateRegistrationControls();
   }
+  syncAdmissionPicker();
 }
 function discardDraft(){
   return !draftDirty||confirm("Discard the unsaved enrollment details for the current student?");
@@ -1206,27 +1213,40 @@ get("en-correction-form").addEventListener("submit",event=>{
     finally{setSaving(false);}
   })();
 });
-let documentReview=null,documentRun=0;
-function closeDocuments(){
-  ++documentRun;documentReview=null;get("en-documents-file").value="";get("en-documents-list").replaceChildren();get("en-documents-dialog").close();
+let documentReview=null,documentRun=0,selectedAdmission=null,admissionPickRun=0,admissionPicking=false;
+const nativeAdmission=()=>["android","ios"].includes(window.adminervaClient?.kind);
+function clearAdmissionSelection(){
+  ++admissionPickRun;admissionPicking=false;selectedAdmission=null;
+  get("en-documents-file").value="";
+  get("en-documents-native-summary").textContent="No file selected.";
 }
-function saveDocumentDownload(result){
-  const bytes=Uint8Array.from(atob(result.base64),c=>c.charCodeAt(0)),ext=({"application/pdf":"pdf","image/jpeg":"jpg","image/png":"png"})[result.contentType];
-  if(!ext)throw new Error("Unsupported document format.");
-  const url=URL.createObjectURL(new Blob([bytes],{type:result.contentType})),link=document.createElement("a");
-  link.href=url;link.download="admission-document."+ext;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+function syncAdmissionPicker(){
+  const native=nativeAdmission(),ready=Boolean(documentReview&&get("en-documents-requirement").value);
+  get("en-documents-browser-file").hidden=native;
+  get("en-documents-file").required=!native;
+  get("en-documents-native-field").hidden=!native;
+  get("en-documents-native-select").disabled=saving||admissionPicking||!ready;
+  get("en-documents-upload").disabled=saving||admissionPicking||(native&&(!selectedAdmission||!selectedAdmission.receipt.stillCurrent()));
+}
+function admissionSelectionScope(){
+  return registrarExportScope(()=>[documentReview,documentReview?.applicationId,documentReview?.revision,documentRun,
+    get("en-documents-dialog").open,get("en-documents-requirement").value,admissionPickRun]);
+}
+function closeDocuments(){
+  ++documentRun;documentReview=null;clearAdmissionSelection();get("en-documents-list").replaceChildren();get("en-documents-dialog").close();syncAdmissionPicker();
 }
 async function openDocuments(item){
   if(saving)return;
   const run=++documentRun;documentReview=item;
   get("en-documents-target").textContent=item.displayName+" · "+item.reference;
   get("en-documents-list").replaceChildren();get("en-documents-status").textContent="Loading…";
-  get("en-documents-file").value="";
+  clearAdmissionSelection();
   const select=get("en-documents-requirement");select.replaceChildren(new Option("Choose requirement",""));
   for(const requirement of item.requirements||[])select.append(new Option(requirement.label,requirement.label));
   const editable=["submitted","needs_information"].includes(item.status);
   get("en-documents-form").hidden=!editable||!(item.requirements||[]).length;
   if(!get("en-documents-dialog").open)get("en-documents-dialog").showModal();
+  syncAdmissionPicker();
   try{
     const result=await perform("list_admission_documents",{applicationId:item.applicationId});
     if(run!==documentRun)return;
@@ -1238,12 +1258,20 @@ async function openDocuments(item){
       action.textContent=row.state==="stored"?"Download":"Cancel pending";
       if(row.state==="stored"||editable){
         action.addEventListener("click",()=>void (async()=>{
-          if(saving||documentReview!==item)return;
+          if(saving||documentReview!==item||run!==documentRun)return;
+          let receipt;
           setSaving(true);get("en-documents-status").textContent="Working…";
           try{
-            if(row.state==="stored"){saveDocumentDownload(await perform("download_admission_document",{applicationId:item.applicationId,documentId:row.documentId}));get("en-documents-status").textContent="Downloaded.";}
+            if(row.state==="stored"){
+              receipt=registrarExportScope(()=>[documentReview,documentRun,get("en-documents-dialog").open,line.isConnected]);
+              const result=await perform("download_admission_document",{applicationId:item.applicationId,documentId:row.documentId});
+              if(!receipt.stillCurrent())return;
+              const {blob,format}=admissionDocumentBlob(result,row);
+              const outcome=await saveSchoolDocument(blob,"admission-document."+format,format,receipt);
+              if(receipt.stillCurrent())get("en-documents-status").textContent=schoolDocumentStatus(outcome);
+            }
             else{await perform("cancel_admission_document",{applicationId:item.applicationId,documentId:row.documentId,expectedRevision:item.revision});closeDocuments();await loadApplications({refreshItem:item.applicationId});status.textContent="Pending upload cancelled.";}
-          }catch(error){get("en-documents-status").textContent=error?.message||"Document action failed.";}
+          }catch(error){if(!receipt||receipt.stillCurrent())get("en-documents-status").textContent=error?.message||"Document action failed.";}
           finally{setSaving(false);}
         })());line.append(action);
       }
@@ -1254,20 +1282,48 @@ async function openDocuments(item){
 }
 get("en-documents-close").addEventListener("click",()=>{if(!saving)closeDocuments();});
 get("en-documents-dialog").addEventListener("cancel",event=>{event.preventDefault();if(!saving)closeDocuments();});
+get("en-documents-requirement").addEventListener("change",()=>{
+  clearAdmissionSelection();syncAdmissionPicker();
+  get("en-documents-status").textContent="";
+});
+window.addEventListener("pagehide",clearAdmissionSelection);
+get("en-documents-native-select").addEventListener("click",async()=>{
+  if(saving||admissionPicking||!documentReview||!get("en-documents-requirement").value)return;
+  clearAdmissionSelection();const run=admissionPickRun;
+  let receipt;
+  try{
+    receipt=admissionSelectionScope();admissionPicking=true;syncAdmissionPicker();
+    get("en-documents-status").textContent="Choose a document…";
+    const payload=await chooseAdmissionUpload(receipt);
+    if(!receipt.stillCurrent())return;
+    if(!payload){get("en-documents-status").textContent="Selection canceled.";return;}
+    selectedAdmission={receipt,payload};
+    const type=({"application/pdf":"PDF","image/jpeg":"JPEG","image/png":"PNG"})[payload.contentType];
+    get("en-documents-native-summary").textContent=type+" · "+Math.ceil(payload.size/1024)+" KB · Ready to upload";
+    get("en-documents-status").textContent="File selected. Upload to store it in the school's admission record.";
+  }catch(error){if(!receipt||receipt.stillCurrent())get("en-documents-status").textContent=error?.message||"File selection failed.";}
+  finally{if(run===admissionPickRun){admissionPicking=false;syncAdmissionPicker();}}
+});
 get("en-documents-form").addEventListener("submit",event=>{
   event.preventDefault();
-  if(saving||!documentReview)return;
-  const item=documentReview,file=get("en-documents-file").files?.[0],label=get("en-documents-requirement").value;
-  if(!file||!label||file.size>2*1024*1024){get("en-documents-status").textContent="Choose a requirement and a supported file up to 2 MB.";return;}
+  if(saving||admissionPicking||!documentReview)return;
+  const item=documentReview,label=get("en-documents-requirement").value;
+  const native=nativeAdmission(),selection=selectedAdmission,file=get("en-documents-file").files?.[0];
+  if(!label||(native?!selection?.receipt.stillCurrent():!file||file.size>2*1024*1024)){
+    get("en-documents-status").textContent="Choose a requirement and a supported file up to 2 MB.";return;
+  }
   void (async()=>{
-    setSaving(true);get("en-documents-status").textContent="Uploading…";
+    let receipt;
     try{
-      const bytes=new Uint8Array(await file.arrayBuffer());let binary="";
-      for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192));
-      await perform("save_admission_document",{applicationId:item.applicationId,expectedRevision:item.revision,label,contentType:file.type,base64:btoa(binary)});
+      receipt=native?selection.receipt:admissionSelectionScope();
+      setSaving(true);get("en-documents-status").textContent="Uploading…";
+      const payload=native?selection.payload:await readAdmissionUpload(file,receipt);
+      if(!payload||!receipt.stillCurrent())return;
+      await perform("save_admission_document",{applicationId:item.applicationId,expectedRevision:item.revision,label,contentType:payload.contentType,base64:payload.base64});
+      if(!receipt.stillCurrent())return;
       closeDocuments();await loadApplications({refreshItem:item.applicationId});status.textContent="Document stored. Verify the requirement.";
-    }catch(error){get("en-documents-status").textContent=(error?.message||"Upload failed.")+" Close and refresh before retrying the same file.";}
-    finally{setSaving(false);}
+    }catch(error){if(!receipt||receipt.stillCurrent())get("en-documents-status").textContent=(error?.message||"Upload failed.")+" Close and refresh before retrying the same file.";}
+    finally{clearAdmissionSelection();setSaving(false);}
   })();
 });
 function renderTemplateEditor(){
@@ -1551,11 +1607,16 @@ function currentWorkingRegisterRows(){
   const find=(rows,id)=>rows.find(row=>row.id===id)?.name||id;
   return registerWorkingRows(historicalReport,{school:current.name,year:find(catalog.years,scope.yearId),term:find(catalog.terms,scope.termId),section:find(catalog.sections,scope.sectionId)});
 }
-get("en-historical-roster-xlsx").addEventListener("click",()=>{
+get("en-historical-roster-xlsx").addEventListener("click",async()=>{
+  let receipt;
   try{
     const rows=currentWorkingRegisterRows();if(!rows)return;
-    downloadTabularXlsx(rows,"internal-register-review-"+historicalReport.scope.date+".xlsx",{sheetName:"Internal review",headerRow:8,freezeColumns:2,widths:[20,32,30,35,50,44,15,72,26]});
-  }catch(error){get("en-historical-roster-status").textContent=error?.message||"Excel export failed.";}
+    receipt=registrarExportScope(()=>[historicalReport,historicalRosterRun,get("en-report-year").value,get("en-report-term").value,get("en-historical-roster-section").value,get("en-historical-roster-date").value]);
+    const date=historicalReport.scope.date;
+    const blob=new Blob([buildTabularXlsx(rows,{sheetName:"Internal review",headerRow:8,freezeColumns:2,widths:[20,32,30,35,50,44,15,72,26]})],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"});
+    const outcome=await saveSchoolDocument(blob,"internal-register-review-"+date+".xlsx","xlsx",receipt);
+    if(receipt.stillCurrent())get("en-historical-roster-status").textContent=schoolDocumentStatus(outcome)+" Internal working copy only — not an official roster or attendance denominator.";
+  }catch(error){if(!receipt||receipt.stillCurrent())get("en-historical-roster-status").textContent=error?.message||"Excel export failed.";}
 });
 get("en-historical-roster-print").addEventListener("click",()=>{
   const report=get("en-register-print-report");
@@ -1668,7 +1729,7 @@ get("en-report-load").addEventListener("click",()=>void (async()=>{
   }
   catch(error){if(run===reportRun)get("en-report-status").textContent=error?.message||"Summary unavailable.";}
 })());
-get("en-report-export").addEventListener("click",()=>{
+get("en-report-export").addEventListener("click",async()=>{
   if(!reportData||saving||picker.scope.current?.schoolId!==reportData.schoolId)return;
   const rows=[["year_id","term_id","scope","status","record_count","generated_at"],...reportGroups.flatMap(([key])=>[["total",reportData[key].total],...Object.entries(reportData[key].statuses)].map(([state,count])=>[key==="documentRequests"?"all":reportData.yearId,key==="registrations"?reportData.termId||"all":"all",key,state,count,new Date(reportData.asOf).toISOString()]))];
   const counts=reportData.headcount;
@@ -1699,7 +1760,12 @@ get("en-report-export").addEventListener("click",()=>{
     }
   }
   const csv=rows.map(row=>row.map(value=>{let cell=String(value??"");if(/^[\s]*[=+@-]/.test(cell)||/^[\t\r\n]/.test(cell))cell="'"+cell;return '"'+cell.replaceAll('"','""')+'"';}).join(",")).join("\r\n");
-  const url=URL.createObjectURL(new Blob([csv],{type:"text/csv;charset=utf-8"})),link=document.createElement("a");link.href=url;link.download="registrar-summary.csv";link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+  let receipt;
+  try{
+    receipt=registrarExportScope(()=>[reportData,reportRun,get("en-report-year").value,get("en-report-term").value]);
+    const outcome=await saveSchoolDocument(new Blob([csv],{type:"text/csv;charset=utf-8"}),"registrar-summary.csv","csv",receipt);
+    if(receipt.stillCurrent())get("en-report-status").textContent=schoolDocumentStatus(outcome);
+  }catch(error){if(!receipt||receipt.stillCurrent())get("en-report-status").textContent=error?.message||"Summary export failed.";}
 });
 let applications=[],applicationCursor=null,applicationBusy=false;
 let selectedApplications=new Map(),bulkReview=null;

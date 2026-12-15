@@ -1,7 +1,7 @@
 import {resolveAccountAccess} from "./staff-session-v4-pilot.mjs?v=4.0.1";
 import {ensureGuestRequest} from "./admission-service.mjs?v=1.3.0";
 import {activateConnectionOwner,writeConnectionPreferences,clearConnectionPreferences} from "./connection-cache.mjs?v=1.3.0";
-import {sessionDestination,rememberedWorkspace} from "./session-destination-v4-pilot.mjs?v=20261207-school-return";
+import {sessionDestination,rememberedWorkspace} from "./session-destination-v4-pilot.mjs?v=20261213-platform-home";
 /** Approved-account sign-in and access feedback. */
 import { db, auth } from "../core/firebase-core.js?v=1.3.0";
 import {
@@ -13,14 +13,14 @@ import {
   signOut,
   GithubAuthProvider,
   GoogleAuthProvider,
-  signInWithPopup,signInWithEmailAndPassword,sendPasswordResetEmail,setPersistence,browserSessionPersistence,browserLocalPersistence,
+  signInWithPopup,signInWithEmailAndPassword,sendPasswordResetEmail,sendEmailVerification,reload,getIdToken,setPersistence,browserSessionPersistence,browserLocalPersistence,
 } from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
 
 const errBox = document.getElementById("loginErrorBox");
 let signingIn = false;
 let continuing=false,authReady=false;
 function setLoginControls(disabled){
- for(const node of document.querySelectorAll('#loginForm input,#loginForm button,#loginContinueBtn,#loginSwitchBtn'))node.disabled=disabled;
+ for(const node of document.querySelectorAll('#loginForm input,#loginForm button,#loginContinueBtn,#loginSwitchBtn,#loginVerificationPanel button'))node.disabled=disabled;
 }
 
 function hasVerifiedSchoolAccess(access){
@@ -45,13 +45,52 @@ function showExistingSession(){
   panel.hidden=!user;
   document.getElementById("loginForm").hidden=Boolean(user);
   setLoginControls(!authReady||signingIn||continuing);
-  document.getElementById("loginSessionIdentity").textContent=user?"Signed in as "+(user.email||"your account"):"";
+  const verification=document.getElementById("loginVerificationPanel"),needsVerification=Boolean(user?.email&&!user.emailVerified);
+  verification.hidden=!needsVerification;
+  document.getElementById("loginContinueBtn").hidden=Boolean(user&&!user.emailVerified);
+  document.getElementById("loginSessionIdentity").textContent=user?(needsVerification?"Verify your email: ":"Signed in as ")+(user.email||"your account"):"";
+}
+// Retain only the Firebase-authenticated identity while its mailbox is
+// unverified. School access resolution and navigation stay blocked.
+async function verifyLoginEmail(action){
+  const user=auth.currentUser,uid=user?.uid,email=user?.email;
+  if(!authReady||signingIn||continuing||!uid||!email||user.emailVerified)return;
+  const status=document.getElementById("loginVerificationStatus");
+  const assertCurrent=()=>{
+    if(auth.currentUser?.uid!==uid||auth.currentUser?.email!==email)throw Error("Account changed");
+  };
+  signingIn=true;setLoginControls(true);
+  try{
+    assertCurrent();await reload(user);assertCurrent();
+    if(action==="send"&&!user.emailVerified){
+      await sendEmailVerification(user);assertCurrent();
+      status.textContent="Verification email requested. Open the link in your inbox or spam folder, then choose Check verification.";
+    }else if(user.emailVerified){
+      await getIdToken(user,true);assertCurrent();
+      status.textContent="Email verified. Continue to your workspace.";
+      errBox?.classList.add("hidden");
+    }else{
+      status.textContent="Email verification is still pending. Open the emailed link and check again.";
+    }
+  }catch(error){
+    if(auth.currentUser?.uid===uid&&auth.currentUser?.email===email){
+      status.textContent=error.code==="auth/too-many-requests"?"Too many verification requests. Use the email already sent or try again later.":"Verification could not finish. Check your connection and retry.";
+      // Do not present a newly verified user as ready until its token is refreshed.
+      if(user.emailVerified)try{await signOutWithPushCleanup();}catch{}
+    }
+  }finally{signingIn=false;showExistingSession();}
 }
 async function continueWorkspace(){
   const user=auth.currentUser;if(!authReady||signingIn||continuing||!user)return;
   continuing=true;setLoginControls(true);const button=document.getElementById("loginContinueBtn");button.disabled=true;button.textContent="Opening your workspace…";
   try{
-    if(!user.emailVerified||!user.email)throw Error("Verify your account email or choose a different account to continue.");
+    if(!user.emailVerified||!user.email){
+      clearConnectionPreferences();
+      for(const key of ["Adminerva_Role","Adminerva_Mock_Role","Adminerva_Impersonate"])localStorage.removeItem(key);
+      throw Error("Verify your account email below before continuing. No school access was granted.");
+    }
+    await getIdToken(user,true);
+    if(auth.currentUser?.uid!==user.uid||!user.emailVerified)throw Error("Account verification changed. Sign in again.");
     const access=await resolveAccountAccess(user);
     if(access.staffLookupUnavailable&&!hasVerifiedSchoolAccess(access))
       throw Error("Your school access could not be checked. Check your connection, then select Continue to retry.");
@@ -111,7 +150,6 @@ const handleOAuthLogin = async (provider, providerType, passwordLogin=null) => {
     }
     const result = passwordLogin?await signInWithEmailAndPassword(auth,passwordLogin.email,passwordLogin.password):await signInWithPopup(auth, provider);
     if(passwordLogin)passwordLogin.password="";
-    activateConnectionOwner(result.user?.uid||null);
     const email = result.user.email?.toLowerCase().trim();
 
     if (!email) {
@@ -119,7 +157,13 @@ const handleOAuthLogin = async (provider, providerType, passwordLogin=null) => {
       await signOutWithPushCleanup();
       throw new Error("no-email");
     }
-    if(!result.user.emailVerified){clearConnectionPreferences();await signOutWithPushCleanup();throw Error("Use an account with a verified email address.");}
+    if(!result.user.emailVerified){
+      clearConnectionPreferences();
+      for(const key of ["Adminerva_Role","Adminerva_Mock_Role","Adminerva_Impersonate"])localStorage.removeItem(key);
+      showError("Email verification required","You signed in to your existing account. Verify its email below to continue; no school access was granted.");
+      return;
+    }
+    activateConnectionOwner(result.user.uid);
 
     if (typeof window.showSubtleLoader === "function") {
       window.showSubtleLoader("Verifying Identity...");
@@ -242,6 +286,8 @@ const handleOAuthLogin = async (provider, providerType, passwordLogin=null) => {
 // ==========================================
 document.addEventListener("DOMContentLoaded", async () => {
   document.getElementById("loginContinueBtn").addEventListener("click",()=>void continueWorkspace());
+  document.getElementById("loginSendVerification").addEventListener("click",()=>void verifyLoginEmail("send"));
+  document.getElementById("loginCheckVerification").addEventListener("click",()=>void verifyLoginEmail("check"));
   setLoginControls(true);
   document.getElementById("loginSwitchBtn").addEventListener("click",async()=>{
     if(!authReady||signingIn||continuing)return;
@@ -251,7 +297,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     finally{signingIn=false;showExistingSession();}
   });
   const urlParams = new URLSearchParams(window.location.search);
-  if(urlParams.get("error")==="verified-email-required")showError("Verified email required","Use an account with a verified email. No school access was granted.");
+  if(urlParams.get("error")==="verified-email-required")showError("Verified email required","Sign in to your existing account to verify its email before accessing school records.");
   if(urlParams.get("error")==="teacher-approval-required")showError("Teacher approval required","Ask an administrator to activate your verified email in Teacher Accounts. Your teacher directory profile is preserved.");
   if(urlParams.get("error")==="account-changed")showError("Account changed","Sign in with the account you want to use. Your saved work stays with its original account.");
   if(urlParams.get("error")==="server")showError("Could not check your access","Check your connection and try signing in again. If it keeps happening, contact your school administrator.");

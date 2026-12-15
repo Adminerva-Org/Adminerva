@@ -101,7 +101,7 @@ export async function mountAccountContextSwitcher(root=document){
       const schoolId=schoolField.select.value;
       if(!schoolId){
         setSession(VIEW_SCHOOL,"");setSession(VIEW_ROLE,"");setSession(VIEW_TEST,"");setSession(VIEW_MODE,"");rememberSchool(user.uid,"");
-        location.href="owner-schools.html";return;
+        location.href="platform-operations.html";return;
       }
       setSession(VIEW_SCHOOL,schoolId);
       const mode=getSession(VIEW_MODE)||"preview";setSession(VIEW_MODE,mode);

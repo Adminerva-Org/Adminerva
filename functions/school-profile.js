@@ -2,6 +2,9 @@
 
 const {FieldValue}=require("firebase-admin/firestore");
 const {getSchoolContext,TenantAccessError}=require("./tenant-access.js");
+const {schoolLogo,brandingProjection,sanitizeSchoolLetterhead,letterheadProjection}=require("./school-branding.js");
+const documentTemplates=require("./school-document-template-drafts.js");
+const {MEDIA_ACTIONS,manageSchoolDisplayMedia}=require("./school-display-media.js");
 
 function deny(code,message){throw new TenantAccessError(code,message)}
 function requiredText(value,label,max=160){
@@ -134,6 +137,80 @@ function createSchoolProfileService({db}){
          !member.exists||member.data().schoolId!==ctx.schoolId||member.data().status!=="active"||
          !Array.isArray(member.data().roles)||!member.data().roles.includes("school_admin"))
         deny("permission-denied","School administration access changed. Refresh before saving.");
+    }
+
+    if(MEDIA_ACTIONS.has(input.action)){
+      if(ctx.platformOverride||process.env.ADMINERVA_TV_MEDIA_ENABLED!=="true")
+        deny("permission-denied","School display media is not enabled for this administrator.");
+      return db.runTransaction(async tx=>{
+        await requireCurrentAdmin(tx);
+        return manageSchoolDisplayMedia({db,tx,schoolId:ctx.schoolId,uid:ctx.uid,input,now:Date.now()});
+      });
+    }
+
+    if(["get_document_letterhead","save_document_letterhead"].includes(input.action)){
+      if(ctx.platformOverride)deny("permission-denied","Actual school administration is required.");
+      const ref=db.doc(root+"configuration/document_letterhead");
+      return db.runTransaction(async tx=>{
+        await requireCurrentAdmin(tx);
+        const snap=await tx.get(ref),previous=letterheadProjection(snap.exists?snap.data():null,ctx.schoolId);
+        if(!previous)deny("data-loss","Document letterhead requires institutional review.");
+        if(input.action==="get_document_letterhead")return previous;
+        if(!Number.isSafeInteger(input.expectedRevision)||input.expectedRevision!==previous.revision||previous.revision===Number.MAX_SAFE_INTEGER)
+          deny("failed-precondition","Letterhead changed. Reload before saving.");
+        const image=input.image===null?null:await sanitizeSchoolLetterhead(input.image);
+        if(input.image!==null&&!image)deny("invalid-argument","Choose a compressed JPEG banner, 1600 × 600 maximum, at least 2:1 aspect, 128 KiB maximum.");
+        const reason=requiredText(input.reason,"Letterhead change reason",500);
+        if(reason.length<8)deny("invalid-argument","Record a letterhead change reason.");
+        const now=FieldValue.serverTimestamp(),next={schoolId:ctx.schoolId,revision:previous.revision+1,image};
+        if(snap.exists)tx.create(ref.collection("revisions").doc(String(previous.revision)),{...snap.data(),archivedRevisionAt:now});
+        tx.set(ref,{...next,updatedAt:now,updatedByUid:ctx.uid});
+        tx.create(db.collection(root+"directory_audit").doc(),{schoolId:ctx.schoolId,actorUid:ctx.uid,action:image?"document_letterhead_saved":"document_letterhead_removed",revision:next.revision,reason,createdAt:now});
+        return next;
+      });
+    }
+
+    if(["get_document_template_draft","save_document_template_draft"].includes(input.action)){
+      if(ctx.platformOverride)deny("permission-denied","Actual school administration is required.");
+      let type,settings;
+      try{type=documentTemplates.templateId(input.templateId);if(input.action==="save_document_template_draft")settings=documentTemplates.normalizeDraft(type,input.settings);}
+      catch{deny("invalid-argument","Choose a supported form and valid draft layout.");}
+      const ref=db.doc(root+"configuration/document_template_"+type);
+      return db.runTransaction(async tx=>{
+        await requireCurrentAdmin(tx);
+        const snap=await tx.get(ref);let previous;
+        try{previous=documentTemplates.projectDraft(snap.exists?snap.data():null,ctx.schoolId,type);}
+        catch{deny("data-loss","Document template requires institutional review.");}
+        if(input.action==="get_document_template_draft")return previous;
+        if(!Number.isSafeInteger(input.expectedRevision)||input.expectedRevision!==previous.revision||previous.revision===Number.MAX_SAFE_INTEGER)
+          deny("failed-precondition","Template changed. Reload before saving.");
+        const reason=requiredText(input.reason,"Template change reason",500);
+        if(reason.length<8)deny("invalid-argument","Record a template change reason.");
+        const next={schoolId:ctx.schoolId,templateId:type,revision:previous.revision+1,state:"draft",settings};
+        const now=FieldValue.serverTimestamp();
+        if(snap.exists)tx.create(ref.collection("revisions").doc(String(previous.revision)),{...snap.data(),archivedRevisionAt:now});
+        tx.set(ref,{...next,updatedByUid:ctx.uid,updatedAt:now});
+        tx.create(db.collection(root+"directory_audit").doc(),{schoolId:ctx.schoolId,actorUid:ctx.uid,action:"document_template_draft_saved",templateId:type,revision:next.revision,reason,createdAt:now});
+        return next;
+      });
+    }
+
+    if(input.action==="get_branding"||input.action==="save_branding"){
+      if(ctx.platformOverride)deny("permission-denied","An actual School Administrator must manage public school branding.");
+      const ref=db.doc(root+"configuration/branding");
+      return db.runTransaction(async tx=>{
+        await requireCurrentAdmin(tx);
+        const current=(await tx.get(ref)).data(),branding=brandingProjection(current,ctx.schoolId);
+        if(!branding)deny("failed-precondition","School branding requires institutional review.");
+        if(input.action==="get_branding")return {schoolId:ctx.schoolId,...branding};
+        if(!Number.isSafeInteger(input.expectedRevision)||input.expectedRevision!==branding.revision||branding.revision===Number.MAX_SAFE_INTEGER)deny("failed-precondition","School branding changed. Refresh before saving.");
+        const logo=input.logo===null?null:schoolLogo(input.logo);
+        if(input.logo!==null&&!logo)deny("invalid-argument","Choose a valid compressed JPEG logo (256 × 256 maximum, 16 KiB).");
+        const next=branding.revision+1,now=FieldValue.serverTimestamp();
+        tx.set(ref,{schoolId:ctx.schoolId,revision:next,logo,updatedByUid:ctx.uid,updatedAt:now});
+        tx.create(db.collection(root+"directory_audit").doc(),{schoolId:ctx.schoolId,actorUid:ctx.uid,action:logo?"school_logo_published":"school_logo_removed",revision:next,createdAt:now});
+        return {schoolId:ctx.schoolId,revision:next,logo};
+      });
     }
 
     if(input.action==="get"){

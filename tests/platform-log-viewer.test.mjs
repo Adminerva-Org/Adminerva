@@ -101,8 +101,8 @@ test("wide-screen compact workspace retains canonical log controls and responsiv
   assert.match(css,/\.pl-live-line\{grid-template-columns:77px 48px minmax\(0,1fr\)/);
   assert.match(css,/\.pl-analysis-drawer>summary/);
   assert.match(css,/\.pl-filter-bar\{display:flex;flex-direction:column/);
-  assert.match(page,/css\/platform-logs\.css\?v=20261126-trace-6/);
-  assert.match(page,/js\/core\/platform-logs\.mjs\?v=20261205-related-logs/);
+  assert.match(page,/css\/platform-logs\.css\?v=20261213-investigation2/);
+  assert.match(page,/js\/core\/platform-logs\.mjs\?v=20261213-activity5/);
   assert.doesNotMatch(viewer,/setDoc|updateDoc|deleteDoc/);
 });
 
@@ -221,10 +221,10 @@ test("panel sizes and loaded-record lookup are available without changing read a
 test("related error investigations retain signature and window on initial load",()=>{
   const viewer=read("js/core/platform-logs.mjs"),operations=read("js/core/platform-operations.mjs");
   assert.match(operations,/new URLSearchParams\(\{fingerprint:key,windowHours:String\(windowHours\(\)\)\}\)/);
-  assert.match(viewer,/if\(initialPattern&&\["24","168","720","1440"\]\.includes\(requestedWindow\)\)\$\("pl-window"\)\.value=requestedWindow/);
+  assert.match(viewer,/if\(!initialUid&&\["24","168","720","1440"\]\.includes\(requestedWindow\)\)\$\("pl-window"\)\.value=requestedWindow/);
   assert.match(viewer,/function chooseGlobal\(\)\{[\s\S]*?if\(state\.view!=="global"\)state\.fingerprint="";[\s\S]*?syncGlobalLocation\(\);/);
   assert.match(viewer,/row\.module\+" \/ "\+row\.action/);
-  assert.match(viewer,/\$\("pl-load-recent"\)\.addEventListener\("click",chooseGlobal\)/);
+  assert.match(viewer,/\$\("pl-load-recent"\)\.addEventListener\("click",loadSelectedView\)/);
 });
 
 
@@ -241,4 +241,86 @@ test("legacy monitoring matches current server preferences to sampled event owne
  assert.match(admin,/where\(documentId\(\),"in",ids\)/);
  assert.match(admin,/record\.id===record\.data\(\)\.ownerUid/);
  assert.doesNotMatch(admin,/collection\(db, "activity_preferences"\), limit\(500\)/);
+});
+
+test("platform administration uses the shared workspace navigation and task-first operations",()=>{
+  for(const file of ["owner-schools.html","system-users.html","platform-logs.html","admin-analytics.html","platform-operations.html"]){
+    const html=read(file);
+    assert.match(html,/id="adminerva-nav"/);
+    assert.doesNotMatch(html,/src="js\/core\/platform-admin-workflow\.mjs/);
+  }
+  const ops=read("platform-operations.html");
+  assert.ok(ops.indexOf('id="opc-incidents"')<ops.indexOf('id="opc-patterns"'));
+  assert.match(ops,/<details class="opc-panel opc-disclosure"><summary>Service health/);
+  assert.match(ops,/id="opc-health-summary"/);
+  const maintenance=read("admin-analytics.html");
+  assert.ok(maintenance.indexOf('id="operations"')<maintenance.indexOf('id="pilot-research"'));
+  assert.match(maintenance,/<details id="pilot-research"/);
+  assert.match(read("js/analytics/platform-pilot-research.mjs"),/panel\.open=true/);
+  const users=read("js/core/platform-users.mjs");
+  assert.match(users,/pu-account-row/);
+  assert.match(users,/pu-detail-meta/);
+});
+
+test("operations attention distinguishes actual signals from missing or bounded coverage",async()=>{
+ const {operationsAttention}=await import("../js/core/platform-operations-attention.mjs");
+ const sources=Object.fromEntries(["incidents","health","impact","jobs"].map(key=>[key,"available"]));
+ const base={sources,incidents:[],incidentsTruncated:false,impact:{eventsSampled:20,severityCounts:{failure:0,warning:0}},health:{services:[{state:"healthy"}]},jobs:[{status:"success"}]};
+ assert.equal(operationsAttention(base).headline,"No flagged issues in loaded evidence");
+ const unknown=operationsAttention({});
+ assert.equal(unknown.headline,"Status incomplete");
+ assert.equal(unknown.rows[0].kind,"unknown");
+ const partial=operationsAttention({...base,incidentsTruncated:true,impact:{...base.impact,truncated:true}});
+ assert.equal(partial.headline,"Status incomplete");
+ assert.match(partial.gaps.join(" "),/incident list capped/);
+ const active=operationsAttention({...base,incidents:[{status:"open",severity:"critical"},{status:"resolved",severity:"high"}],health:{services:[{state:"degraded"}]},impact:{eventsSampled:30,severityCounts:{failure:7}},jobs:[{status:"failed"}]});
+ assert.equal(active.headline,"Recorded issues need attention");
+ assert.deepEqual(active.rows.map(row=>row.target),["opc-incidents","opc-health","opc-patterns","opc-jobs"]);
+ assert.match(active.rows[2].detail,/not an outage verdict/);
+ assert.ok(operationsAttention({...base,health:null,jobs:[{status:"not_observed"}]}).gaps.length>=2);
+});
+
+test("audit form preserves selected account, error pattern and diagnostic view",()=>{
+ assert.match(page,/id="pl-investigation-target"/);
+ const dispatcher=viewer.match(/function loadSelectedView\(\)\{[\s\S]*?\n\}/)?.[0];
+ assert.ok(dispatcher);
+ assert.match(dispatcher,/if\(!requiredReason\(\)\)return/);
+ assert.match(dispatcher,/state\.view==="user"\)void loadAccount\(\)/);
+ assert.match(dispatcher,/state\.view==="recent"\)void loadRecent\(\)/);
+ assert.match(dispatcher,/state\.view==="live"/);
+ assert.match(dispatcher,/else void loadGlobal\(\)/);
+ assert.doesNotMatch(dispatcher,/chooseGlobal|fingerprint=""/);
+ assert.match(viewer,/state\.readConfirmed=false/);
+ assert.match(viewer,/state\.readConfirmed\|\|rows\.length\?summary\[key\]:"—"/);
+});
+
+test("visual metrics preserve unavailable sources, partial buckets and zero observations",async()=>{
+ const {visualMetrics}=await import("../js/core/platform-operations-visuals.mjs");
+ const unknown=visualMetrics({});
+ assert.equal(unknown.events,null);assert.equal(unknown.actions[0].value,null);
+ const trends={eventsSampled:8,observedAccounts:2,bucketHours:1,truncated:true,oldestSampleAt:5400000,summary:{clientObserved:5,serverConfirmed:3},activity:{userActions:3,controlClicks:2,modules:[{module:"studio",events:5}]},series:[{at:0,normal:0,warning:0,failure:0},{at:3600000,normal:2,warning:0,failure:0,backendDurationP95Ms:null},{at:7200000,normal:5,warning:1,failure:0,backendDurationP95Ms:20}]};
+ const m=visualMetrics({sources:{trends:"available"},trends});
+ assert.deepEqual(m.series.map(x=>x.coverage),["uncovered","partial","sampled"]);
+ assert.equal(m.actions.find(x=>x.label==="Control clicks").value,2);
+ assert.equal(m.series[1].latency,null);assert.equal(m.series[2].failure,0);
+ assert.equal(visualMetrics({sources:{trends:"unavailable"},trends}).events,null);
+ assert.equal(visualMetrics({sources:{trends:"available"},trends:{...trends,activity:undefined}}).actions[1].value,null);
+ const ops=read("platform-operations.html"),client=read("js/core/platform-operations.mjs");
+ assert.match(ops,/id="opc-visuals"/);assert.match(ops,/id="opc-detail-content" hidden/);
+ assert.match(client,/Concurrent signed-in users/);assert.match(client,/not connected/i);assert.match(client,/recentBrowserAccounts15m/);assert.match(client,/infrastructure_metrics/);
+ assert.match(client,/view:"details",windowHours/);
+});
+
+test("visual environment charts and account windows remain aggregate and distinguish absent evidence",async()=>{
+ const {visualMetrics}=await import("../js/core/platform-operations-visuals.mjs");
+ const absent=visualMetrics({sources:{trends:"available"},trends:{activity:{}}});
+ assert.deepEqual(absent.distributions.devices,[]);
+ assert.deepEqual(absent.accountWindows,[]);
+ assert.ok(absent.authentication.every(row=>row.value===null));
+ const m=visualMetrics({sources:{trends:"available"},trends:{activity:{authentication:{signedIn:0},distributions:{devices:[{label:"phone",events:4},{label:"unknown",events:1}]},observedAccountWindows:[{hours:.25,accounts:2,capped:true},{hours:24,accounts:3,capped:false}]},bucketHours:1,series:[{at:3600000,observedBrowserAccounts:2}]}});
+ assert.deepEqual(m.distributions.devices,[{label:"phone",value:4},{label:"unknown",value:1}]);
+ assert.equal(m.accountWindows[0].capped,true);
+ assert.equal(m.authentication.find(row=>row.label==="Sign-in events").value,0);
+ assert.equal(m.series[0].browserAccounts,2);
+ assert.deepEqual(visualMetrics({sources:{trends:"unavailable"},trends:{activity:{observedAccountWindows:[{hours:1,accounts:9}]}}}).accountWindows,[]);
 });

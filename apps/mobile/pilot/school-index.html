@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#10263d">
+  <title>Adminerva School Pilot</title>
+  <link rel="stylesheet" href="school-shell.css">
+</head>
+<body class="mobile-school-shell">
+  <main class="mobile-school-main">
+    <header class="mobile-school-brand">
+      <img src="adminerva-emblem.png" alt="" width="64" height="64">
+      <div><p class="mobile-school-label">School Operating System</p><h1>Adminerva</h1></div>
+    </header>
+    <section class="mobile-school-card" aria-labelledby="school-welcome">
+      <h2 id="school-welcome">Welcome back</h2>
+      <p id="notice" role="status">Checking this device…</p>
+      <div id="school-signin"></div>
+    </section>
+    <section class="mobile-school-tools" aria-label="Device settings">
+      <button id="pilot-update" type="button" hidden>Check for updates</button>
+      <button id="pilot-update-cancel" type="button" hidden>Cancel pending update</button>
+      <p id="pilot-update-status" role="status" aria-live="polite"></p>
+      <button id="pilot-badge" type="button" hidden>Notification badge settings</button>
+      <p id="pilot-badge-status" role="status" aria-live="polite"></p>
+    </section>
+  </main>
+  <script type="module" src="school-entry.mjs"></script>
+</body>
+</html>

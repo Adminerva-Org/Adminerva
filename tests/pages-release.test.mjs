@@ -71,9 +71,9 @@ test("shared UI refresh regenerates from concurrent main rather than losing a re
     run(worker,"config","user.name","Fixture");run(worker,"config","user.email","fixture@example.test");
     writeFileSync(join(worker,"platform-logs.html"),'<script defer src="js/core/adminerva-nav.js?v=old"></script>');
     // Match the tracked files staged by the real shared-shell workflow.
-    for(const file of ["js/core/adminerva-nav.js","js/core/adminerva-loader.js","js/help/page-help.mjs","js/help/activity-preferences.mjs","js/student/assessments.js","js/student/dashboard.js","js/student/school-student-settings.mjs","js/student/school-student-projects.mjs"]){
+    for(const file of ["js/core/adminerva-nav.js","js/core/public-shell.mjs","js/core/adminerva-loader.js","js/help/page-help.mjs","js/help/activity-preferences.mjs","js/student/assessments.js","js/student/dashboard.js","js/student/school-student-settings.mjs","js/student/school-student-projects.mjs"]){
       mkdirSync(join(worker,file.slice(0,file.lastIndexOf("/"))),{recursive:true});
-      writeFileSync(join(worker,file),"// fixture\n");
+      writeFileSync(join(worker,file),file==="js/core/public-shell.mjs"?'import("./adminerva-nav.js?v=old");import("./auth-guard-v4-pilot.js?v=old");\n':"// fixture\n");
     }
     run(worker,"add",".");run(worker,"commit","-m","initial");run(worker,"push","origin","main");
     run(root,"clone",remote,other);run(other,"config","user.name","Fixture");run(other,"config","user.email","fixture@example.test");
@@ -99,6 +99,9 @@ test("shared UI refresh regenerates from concurrent main rather than losing a re
     const version=run(other,"rev-parse","--short=12","origin/main^");
     assert.ok(refreshed.includes("adminerva-nav.js?v="+version));
     assert.match(refreshed,/concurrent release/);
+    const shell=run(other,"show","origin/main:js/core/public-shell.mjs");
+    assert.ok(shell.includes("adminerva-nav.js?v="+version));
+    assert.ok(shell.includes("auth-guard-v4-pilot.js?v="+version));
     assert.equal(run(other,"log","-1","--format=%s","origin/main"),"chore(ui): refresh shared shell and access assets [skip ci]");
   }finally{rmSync(root,{recursive:true,force:true});}
 });
