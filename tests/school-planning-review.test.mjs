@@ -307,3 +307,35 @@ test("curriculum editor retains draft on refresh and uncertain mutation failures
   editor.dispose();
  }finally{globalThis.document=prior;globalThis.confirm=priorConfirm;}
 });
+
+test("curriculum exchange round trips without transferring authority or changing wording",async()=>{
+ const {encodeExchange,decodeExchange,validateDraft,summarizeDraft,competencyLines,parseCompetencies}=await import("../js/lesson-review/curriculum-exchange.mjs");
+ const unit={unitId:"u1",week:1,title:"Energy",contentStandard:"Content",performanceStandard:"Performance",competencies:[{code:"S1",description:"Exact wording\nSecond line"}]};
+ const content={title:"Science",source:"Approved school source",pacingStartWeek:1,units:[unit]};
+ const validated=validateDraft(content,{publish:true});
+ assert.deepEqual(decodeExchange(encodeExchange(content,"Grade 6 Science")).content,validated);
+ const malicious=JSON.parse(encodeExchange(content));malicious.schoolId="foreign";malicious.content.scope={schoolId:"foreign"};malicious.content.units[0].offeringId="foreign-class";
+ const decoded=decodeExchange(JSON.stringify(malicious));
+ assert.deepEqual(decoded.content,validated);assert.equal(Object.hasOwn(decoded,"schoolId"),false);
+ assert.deepEqual(parseCompetencies(competencyLines(unit.competencies),unit.competencies),unit.competencies);
+ assert.deepEqual(parseCompetencies("A\tFirst wording\r\nB | Second | wording"),[{code:"A",description:"First wording"},{code:"B",description:"Second | wording"}]);
+ assert.deepEqual(parseCompetencies("A | Wording\twith tab"),[{code:"A",description:"Wording\twith tab"}]);
+ assert.deepEqual(summarizeDraft(validated),{units:1,occurrences:1,uniqueCodes:1});
+ assert.throws(()=>decodeExchange("{broken"),/Invalid JSON/);
+ assert.throws(()=>decodeExchange(JSON.stringify({...malicious,version:2})),/Unsupported/);
+ assert.throws(()=>decodeExchange("x".repeat(1000001)),/1 MB/);
+ assert.throws(()=>validateDraft({...content,units:[unit,{...unit}]}),/duplicate unit/);
+ assert.throws(()=>validateDraft({...content,units:[{...unit,competencies:[...unit.competencies,{code:"s1",description:"Other"}]}]}),/duplicate competency/);
+ assert.throws(()=>validateDraft({...content,units:[unit,{...unit,unitId:"u2",competencies:[{code:"s1",description:"Other"}]}]}),/conflicting wording/);
+ assert.throws(()=>validateDraft({...content,units:[{...unit,targetDate:"2026-02-30"}]}),/invalid target/);
+ assert.throws(()=>validateDraft({...content,source:""},{publish:true}),/Official source/);
+ assert.throws(()=>validateDraft({...content,units:[{...unit,competencies:[]}]},{publish:true}),/1–40/);
+});
+test("academic search retains selected verified class and never invents options",async()=>{
+ const {filterAcademicOptions}=await import("../js/lesson-review/curriculum-exchange.mjs");
+ const options=[{offeringId:"a",label:"Science · Grade 6 · Sampaguita"},{offeringId:"b",label:"Math · Grade 9 · Amethyst"}];
+ assert.deepEqual(filterAcademicOptions(options,"grade 9 MATH"),[options[1]]);
+ assert.deepEqual(filterAcademicOptions(options,"science","b"),options);
+ assert.deepEqual(filterAcademicOptions(options,"nonexistent","foreign"),[]);
+ assert.deepEqual(filterAcademicOptions(options,""),options);
+});
