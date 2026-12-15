@@ -7,7 +7,7 @@ const {deriveInsights,readJobs}=require("./platform-operations-insights.js");
 const {runCompiler}=require("./studio-compiler-relay.js");
 const {readMonitoring,updateMonitoring}=require("./platform-operations-monitor.js");
 const {readDirectoryMetrics}=require("./platform-directory-metrics.js");
-const {readPlatformAudit,readPrivilegedAccess,readSecurityEvents,inspectAccount,readFeatureControls,readSchoolRollout,readSchoolIntegrity,readDirectoryFindings,readRecoveryReview,readRecoveryCases,readMonitoringHistory,previewMonitoringRollback,readMigrationReview,readDeploymentEvidence,readScheduledJobReview,readDependencyReview,readResourceReview,readResourceTrends,readBudgetReview,readUsageLimitReview,readInstitutionResources,readInstitutionOverview,readRollbackReadiness,readReleaseImpact,readMaintenanceReadiness}=require("./platform-governance-read.js");
+const {readPlatformAudit,readPrivilegedAccess,readSecurityEvents,inspectAccount,readFeatureControls,readSchoolRollout,readSchoolIntegrity,readDirectoryFindings,readRecoveryReview,readRecoveryCases,readMonitoringHistory,previewMonitoringRollback,readMigrationReview,readDeploymentEvidence,readScheduledJobReview,readDependencyReview,readResourceReview,readResourceTrends,readBudgetReview,readUsageLimitReview,readInstitutionResources,readInstitutionOverview,readRollbackReadiness,readReleaseImpact,readMaintenanceReadiness,readPlatformSupport}=require("./platform-governance-read.js");
 const INCIDENTS="platform_operations_incidents";
 // Ordinary access is still audited by action, actor, scope and time. A typed note is reserved for consequential changes.
 const ROUTINE_PURPOSE="Routine platform operations review";
@@ -206,6 +206,12 @@ function createPlatformOperationsService({db,auth,diagnostics,FieldValue,fetcher
        const at=now();
        const result=mode==="budget"?await readBudgetReview(db,billingMetrics,at):mode==="limits"?await readUsageLimitReview(db,at):mode==="trends"?await readResourceTrends(cloudMetrics,at):await readResourceReview(cloudMetrics,mode,at);
        await db.collection("platform_operations_audit").add(audit({action:"governance_resource_reviewed",uid,resourceId:mode,reason}));return {...result,mode};
+     }
+     case "governance_support_review":{
+       const reason=required(input.reason,"Investigation reason",12,300),mode=input.mode;
+       if(!["support-queue","support-analytics"].includes(mode))fail("invalid-argument","Choose a supported platform support review.");
+       const result=await readPlatformSupport(db,mode);
+       await db.collection("platform_operations_audit").add(audit({action:"governance_support_reviewed",uid,resourceId:mode,reason}));return result;
      }
      case "governance_infrastructure_review":{
        const reason=required(input.reason,"Investigation reason",12,300),mode=input.mode;

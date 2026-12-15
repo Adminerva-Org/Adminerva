@@ -492,9 +492,11 @@ test("platform catalog retains five workspaces, planned tools and admitted gover
  assert.equal(system.length,5);
  const items=system.flatMap(w=>w.groups.flatMap(g=>g.items));
  assert.equal(new Set(items.map(i=>i[0])).size,items.length);
- assert.equal(items.filter(i=>i[3].future).length,65);
+ assert.equal(items.filter(i=>i[3].future).length,62);
  for(const [view,label] of [["resources","Resource Allocation"],["budget","Budget Monitoring"],["capacity","Capacity Planning"],["limits","Usage Limits"],["trends","Resource Trends & Demand"]])assert.equal(nav("platform-governance.html","?view="+view,"",ctx).currentPage,label);
- assert.equal(items.length,127);
+ assert.equal(items.length,128);
+ for(const [view,label] of [["support-queue","Support Queue"],["support-analytics","Support Analytics"],["account-recovery","Account Recovery"]])assert.equal(nav("platform-governance.html","?view="+view,"",ctx).currentPage,label);
+ assert.equal(nav("owner-schools.html","?view=assistance","",ctx).currentPage,"School Assistance");
  for(const [view,label] of [["rollback-readiness","Rollback Readiness"],["release-impact","Release Impact Analysis"],["migration-status","Migration Status"],["maintenance-mode","Maintenance Readiness"]])assert.equal(nav("platform-governance.html","?view="+view,"",ctx).currentPage,label);
  for(const [view,label] of [["environment-versions","Environment Versions"],["app-distribution","Application Distribution"],["version-compatibility","Version Compatibility"],["deployment-verification","Deployment Verification"]])assert.equal(nav("platform-governance.html","?view="+view,"",ctx).currentPage,label);
  for(const [view,label] of [["provisioning","School Provisioning Wizard"],["templates","School Configuration Templates"],["migration","School Migration"],["offboarding","School Offboarding"]]){assert.equal(nav("owner-schools.html","?view="+view,"",ctx).currentPage,label);assert.ok(!nav("owner-schools.html","?view="+view,"",{isStudent:true,verifiedRole:"student"}).workspaces.some(w=>w.id==="platform-admin"));}
@@ -508,7 +510,7 @@ test("platform catalog retains five workspaces, planned tools and admitted gover
  assert.equal(nav("platform-governance.html","?view=permission","",ctx).currentPage,"Permission Inspector");
  assert.equal(nav("platform-governance.html","?view=session","",ctx).currentPage,"Session Review");
  assert.equal(nav("platform-governance.html","?view=security","",ctx).currentPage,"Security Events");
- for(const id of ["online-presence","support-queue","consent-management","institution-plans","agency-security"]){
+ for(const id of ["online-presence","support-assignment","consent-management","institution-plans","agency-security"]){
   const w=system.find(w=>w.groups.some(g=>g.items.some(i=>i[0]===id)));
   const query="?workspace="+w.id+"&feature="+id;
   assert.equal(nav("future-workspace.html",query,"",ctx).plannedFeature[0],id);

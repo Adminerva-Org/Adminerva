@@ -12,7 +12,7 @@ let selected=null,schools=[],governanceRoles=[],schoolGovernanceAssignments=[],g
   onboardingSchoolId="",selectionEpoch=0;
 const say=text=>status.textContent=text;
 const lifecycleView=typeof location==="undefined"?"":new URLSearchParams(location.search).get("view")||"";
-const guidedViews=new Set(["provisioning","templates","migration","offboarding"]);
+const guidedViews=new Set(["provisioning","templates","migration","offboarding","assistance"]);
 // Explicit school hints never fall back to a different institution.
 function preferredRegistrySchool(records,prefer,requireSelection=false){
   if(prefer)return records.some(s=>s.schoolId===prefer)?prefer:null;
@@ -24,6 +24,7 @@ function lifecycleGuide(view,school){
     {detail:"Create a neutral draft through the existing three-step onboarding wizard, or choose an existing institution to resume setup.",target:null};
   if(view==="templates")return {detail:"The standard draft is the only creation baseline. No school policy, personnel, student data or academic record is copied. Reusable versioned template authoring and import remain unavailable.",target:null};
   if(!school)return {detail:"Choose the exact registered institution below before reviewing lifecycle actions.",target:null};
+  if(view==="assistance")return ["active","pilot","draft"].includes(school.state)?{detail:"Use the existing school-specific Assist controls for People & Access or School Administration. The server must authorize each operation; private school support reports remain outside this workflow.",target:"owner-pilot-command"}:{detail:"Review institution lifecycle and recovery first. No assistance access is granted from this view.",target:null};
   if(view==="migration"){
     if(school.state==="archived")return {detail:"Archived institution. Review restoration separately before migration.",target:null};
     return isLegacyProvisioning(school)?{detail:"Use the canonical cutover readiness, owner decisions and continuity evidence. Pilot-specific package gates still apply only where configured. No migration is run here.",target:"owner-cutover-readiness-section"}:
@@ -44,7 +45,7 @@ function lifecycleGuide(view,school){
 }
 function renderLifecycleGuide(){
   const host=byId("owner-lifecycle-guide");if(!host||!guidedViews.has(lifecycleView))return;
-  const titles={provisioning:"School Provisioning Wizard",templates:"School Configuration Templates",migration:"School Migration",offboarding:"School Offboarding"};
+  const titles={provisioning:"School Provisioning Wizard",templates:"School Configuration Templates",migration:"School Migration",offboarding:"School Offboarding",assistance:"School Assistance"};
   host.hidden=false;byId("owner-guide-title").textContent=titles[lifecycleView];
   byId("owner-guide-school").textContent=selected?selected.displayName+" · "+selected.schoolId+" · "+selected.state:"No institution selected";
   const guide=lifecycleGuide(lifecycleView,selected);

@@ -367,7 +367,7 @@ export function buildNavigationIA(ctx){
         needs("school-templates","School Configuration Templates","owner-schools.html?view=templates","Preview the neutral standard draft; no copying or applying another school policy."),
         needs("school-migration","School Migration","owner-schools.html?view=migration","Select an institution and open its existing legacy cutover or standard setup controls."),
         needs("school-offboarding","School Offboarding","owner-schools.html?view=offboarding","Select an institution and review existing suspension, retirement and recovery controls."),
-        planned("school-assist","School Assistance","Planned platform-only capability; no operational action is available yet."),
+        needs("school-assist","School Assistance","owner-schools.html?view=assistance","Select a school and use existing audited Assist controls."),
         needs("school-comparison","Institution Comparison","platform-governance.html?view=school-comparison","Compare two exact school setup checklists without ranking.")
       ]),
       group("Feature Management & Configuration",[
@@ -433,7 +433,7 @@ export function buildNavigationIA(ctx){
         needs("sessions","Session Review","platform-governance.html?view=session","Review recorded authentication metadata; active sessions are not enumerated."),
         planned("online-presence","Online Presence","Planned platform-only capability; no operational action is available yet."),
         needs("permission-inspector","Permission Inspector","platform-governance.html?view=permission","Inspect explicit account and school membership records; not a resource permission simulator."),
-        planned("account-recovery","Account Recovery","Planned platform-only capability; no operational action is available yet."),
+        needs("account-recovery","Account Recovery","platform-governance.html?view=account-recovery","Review exact login identity and hand off to canonical recovery controls."),
         planned("security-alerts","Security Alerts","Planned platform-only capability; no operational action is available yet."),
         planned("access-approval","Access Approval","Planned platform-only capability; no operational action is available yet."),
         planned("emergency-access","Emergency Access","Planned platform-only capability; no operational action is available yet.")
@@ -503,7 +503,8 @@ export function buildNavigationIA(ctx){
         live("reports","Reports & Support","issues.html"),
         live("wiki","Help / Wiki","wiki.html"),
         planned("knowledge-base","Knowledge Base Management","Planned platform-only capability; no operational action is available yet."),
-        planned("support-queue","Support Queue","Planned platform-only capability; no operational action is available yet."),
+        needs("support-queue","Support Queue","platform-governance.html?view=support-queue","Review unresolved platform incident sample; no private school reports."),
+        needs("support-analytics","Support Analytics","platform-governance.html?view=support-analytics","Visualize status and severity of the bounded platform incident sample."),
         planned("incident-response","Incident Management","Planned platform-only capability; no operational action is available yet."),
         planned("known-issues","Known Issues","Planned platform-only capability; no operational action is available yet."),
         planned("problem-management","Problem Management","Planned platform-only capability; no operational action is available yet."),

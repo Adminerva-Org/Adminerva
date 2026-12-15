@@ -639,3 +639,19 @@ test("release impact and rollback review are bounded evidence, maintenance does 
  docs.set("platform_schools/school-a",{state:"active",provisioningMode:"standard",compatibilityMode:"v4_only"});
  const migration=await api(request("governance_migration_status",{schoolId:"school-a"}));assert.equal(migration.mode,"migration-status");assert.equal(migration.repairExecutable,false);
 });
+
+test("platform support queue and analytics project only platform incident metadata",async()=>{
+ const {api,docs}=fixture();
+ docs.set("platform_operations_incidents/case-a",{schoolId:"school-a",status:"open",severity:"critical",source:"manual",updatedAt:900000,title:"private title",description:"private narrative"});
+ docs.set("platform_operations_incidents/case-b",{schoolId:"",status:"resolved",severity:"low",source:"automated",updatedAt:800000});
+ docs.set("schools/school-a/support_reports/private-report",{schoolId:"school-a",status:"Open",description:"private school report"});
+ const run=(mode,uid="owner")=>api(request("governance_support_review",{mode},uid));
+ await assert.rejects(run("support-queue","teacher"),/System Administrator/);
+ await assert.rejects(run("assign"),/supported platform support review/);
+ const queue=await run("support-queue");assert.equal(queue.scanned,2);assert.equal(queue.cases.length,1);assert.equal(queue.cases[0].id,"case-a");assert.equal(queue.schoolReportsIncluded,false);assert.equal(queue.assignmentAvailable,false);
+ const analytics=await run("support-analytics");assert.equal(analytics.statusCounts.open,1);assert.equal(analytics.statusCounts.resolved,1);assert.deepEqual(analytics.cases,[]);
+ assert.doesNotMatch(JSON.stringify([queue,analytics]),/private title|private narrative|private school report|private-report/);
+ for(let i=0;i<50;i++)docs.set("platform_operations_incidents/extra-"+i,{status:"unrecognized",severity:"unrecognized",schoolId:"",updatedAt:700000});
+ assert.equal((await run("support-analytics")).truncated,true);
+ assert.ok([...docs.values()].some(x=>x.action==="governance_support_reviewed"&&x.resourceId==="support-analytics"));
+});

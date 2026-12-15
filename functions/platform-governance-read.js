@@ -208,6 +208,20 @@ async function readRecoveryCases(db,schoolId){
  }).filter(row=>row.id);
  return {schoolId,coverage:"recent_incident_sample",scanned:docs.length,truncated:snap.docs.length>50,cases};
 }
+// Platform support is restricted to the canonical platform incident collection.
+async function readPlatformSupport(db,mode){
+ const snap=await db.collection("platform_operations_incidents").orderBy("updatedAt","desc").limit(51).get();
+ if(!Array.isArray(snap.docs))throw new TenantAccessError("unavailable","Incident records unavailable.");
+ const sample=snap.docs.slice(0,50),cases=[];
+ for(const d of sample){
+  const x=d.data()||{},id=identifier(d.id);
+  if(!id)continue;
+  const schoolId=x.schoolId===""?"":typeof x.schoolId==="string"&&/^[a-z][a-z0-9-]{1,63}$/.test(x.schoolId)?x.schoolId:null;
+  cases.push({id,schoolId,status:["open","acknowledged","investigating","resolved"].includes(x.status)?x.status:"unknown",severity:["critical","high","medium","low"].includes(x.severity)?x.severity:"unknown",updatedAt:time(x.updatedAt),source:["manual","automated"].includes(x.source)?x.source:"unknown"});
+ }
+ const count=(key,values)=>Object.fromEntries(values.map(value=>[value,cases.filter(c=>c[key]===value).length]));
+ return {mode,coverage:"platform_incident_support_sample",scanned:sample.length,projected:cases.length,truncated:snap.docs.length>50,statusCounts:count("status",["open","acknowledged","investigating","resolved","unknown"]),severityCounts:count("severity",["critical","high","medium","low","unknown"]),cases:mode==="support-queue"?cases.filter(c=>c.status!=="resolved"):[],schoolReportsIncluded:false,assignmentAvailable:false};
+}
 const monitoringFlags=["automatedChecks","automaticIncidents","dailyDigest"];
 function monitoringSnapshot(row){
  if(!row||!Number.isSafeInteger(row.revision)||row.revision<1||monitoringFlags.some(k=>typeof row[k]!=="boolean")||(!row.automatedChecks&&(row.automaticIncidents||row.dailyDigest)))return null;
@@ -486,4 +500,4 @@ async function readUsageLimitReview(db,now){
  const valid=data?.status==="returned"&&at!==null&&at<=now&&quota&&typeof quota.day==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(quota.day)&&fields.every(k=>Number.isSafeInteger(quota[k])&&quota[k]>=0)&&quota.accountsSampled<=50&&quota.accountsWithCounters<=quota.accountsSampled&&quota.accountsSampled<=quota.observedAccounts&&quota.totalCapReached<=quota.accountsWithCounters&&quota.normalCapReached<=quota.accountsWithCounters;
  return {coverage:"known_application_limits_and_recorded_quota_sample",diagnosticDailyLimit:PER_ACCOUNT_DAILY_LIMIT,attachmentSizeOptionsBytes:[...MAX_BYTES].sort((a,b)=>a-b),attachmentRetentionOptionsDays:[...RETENTION_DAYS].sort((a,b)=>a-b),quotaSample:valid?{day:quota.day,observedAt:at,...Object.fromEntries(fields.map(k=>[k,quota[k]])),olderThanHour:now-at>3600000,currentUtcDay:quota.day===new Date(now).toISOString().slice(0,10)}:null,providerQuotasVerified:false,schoolEntitlementsVerified:false};
 }
-module.exports={readPlatformAudit,readPrivilegedAccess,readSecurityEvents,inspectAccount,readFeatureControls,readSchoolRollout,readSchoolIntegrity,projectDirectoryReview,readDirectoryFindings,readRecoveryReview,storagePolicyRows,continuityReceiptRows,readRecoveryCases,readMonitoringHistory,previewMonitoringRollback,readMigrationReview,readDeploymentEvidence,readScheduledJobReview,readDependencyReview,readResourceReview,readResourceTrends,readBudgetReview,readUsageLimitReview,readInstitutionResources,readInstitutionOverview,readRollbackReadiness,readReleaseImpact,readMaintenanceReadiness};
+module.exports={readPlatformAudit,readPrivilegedAccess,readSecurityEvents,inspectAccount,readFeatureControls,readSchoolRollout,readSchoolIntegrity,projectDirectoryReview,readDirectoryFindings,readRecoveryReview,storagePolicyRows,continuityReceiptRows,readRecoveryCases,readMonitoringHistory,previewMonitoringRollback,readMigrationReview,readDeploymentEvidence,readScheduledJobReview,readDependencyReview,readResourceReview,readResourceTrends,readBudgetReview,readUsageLimitReview,readInstitutionResources,readInstitutionOverview,readRollbackReadiness,readReleaseImpact,readMaintenanceReadiness,readPlatformSupport};
