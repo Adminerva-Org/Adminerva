@@ -308,3 +308,49 @@ test("readiness states distinguish disabled pilot, missing notice, ineligible cl
  assert.equal((await teacherStatus()).releaseReadiness.connectionPilotState,"stopped");
  assert.equal([...x.rows.keys()].some(k=>k.includes("/exam_companion_connections/")),false);
 });
+
+test("Android password readiness is independently default-off and never opens legacy pairing",()=>{
+ const env={
+  ADMINERVA_EXAM_COMPANION_CONNECTION_ENABLED:"true",
+  ADMINERVA_NATIVE_EDGE_CONTROLS_VERIFIED:"true",
+  ADMINERVA_EXAM_COMPANION_PILOT_SCHOOLS:schoolId,
+  ADMINERVA_EXAM_COMPANION_ANDROID_PASSWORD_ENABLED:"true",
+  ADMINERVA_EXAM_COMPANION_ANDROID_PASSWORD_PILOT_UIDS:uid,
+  ADMINERVA_NATIVE_ANDROID_PASSWORD_ENABLED:"true",
+  ADMINERVA_NATIVE_ANDROID_SCHOOL_PASSWORD_ENABLED:"true",
+  ADMINERVA_NATIVE_AUTH_HANDOFF_ENABLED:"false"
+ };
+ const account={schoolId,uid,kind:"android",password:true};
+ assert.equal(schoolConnectionPilotEnabled(schoolId,env),true);
+ assert.equal(pilotConnectionAllowed(account,env),true);
+ for(const flag of ["ADMINERVA_EXAM_COMPANION_CONNECTION_ENABLED","ADMINERVA_NATIVE_EDGE_CONTROLS_VERIFIED","ADMINERVA_EXAM_COMPANION_ANDROID_PASSWORD_ENABLED","ADMINERVA_NATIVE_ANDROID_PASSWORD_ENABLED","ADMINERVA_NATIVE_ANDROID_SCHOOL_PASSWORD_ENABLED"]){
+  for(const value of [undefined,"false","TRUE"])assert.equal(pilotConnectionAllowed(account,{...env,[flag]:value}),false,flag);
+ }
+ for(const value of ["","../bad",uid+",bad/uid",Array.from({length:21},(_,i)=>"account-"+i).join(",")])
+  assert.equal(pilotConnectionAllowed(account,{...env,ADMINERVA_EXAM_COMPANION_ANDROID_PASSWORD_PILOT_UIDS:value}),false);
+ for(const patch of [{uid:"other"},{schoolId:"other"},{kind:"desktop"},{kind:"ios"},{password:false}])
+  assert.equal(pilotConnectionAllowed({...account,...patch},env),false);
+ // A password token must never fall back to the browser pairing allowlist.
+ assert.equal(pilotConnectionAllowed(account,{...env,ADMINERVA_EXAM_COMPANION_ANDROID_PASSWORD_ENABLED:"false",ADMINERVA_NATIVE_AUTH_HANDOFF_ENABLED:"true",ADMINERVA_NATIVE_ANDROID_PILOT_ENABLED:"true",ADMINERVA_NATIVE_PILOT_UIDS:uid}),false);
+});
+
+test("password grants remain bound to authentication provenance and are excluded when the password pilot stops",async()=>{
+ let passwordEnabled=true;
+ const x=connectionFixture({now:()=>200000,connectionAllowed:({password})=>password===true&&passwordEnabled,verifyAccount:async()=>true});
+ const request={auth:{uid,token:{...nativeRequest.auth.token,auth_time:200,adminerva_native_password:1,adminerva_native_password_at:100,email_verified:true,email:"learner@example.edu"}}};
+ assert.equal((await x.call("student",uid,{},request)).connectionReadiness.state,"eligible");
+ const grant=await x.call("student",uid,connect,request);
+ const check={action:"exam_companion_connection_check",expectedSessionEpoch:3,connectionId:grant.connection.connectionId};
+ const grantPath=prefix+"exam_integrity_preparations/"+taskId+"/sessions/3/exam_companion_connections/"+rowKey(uid,offeringId);
+ assert.equal(x.rows.get(grantPath).password,true);
+ assert.equal(x.rows.get(grantPath).originalAuthTime,100);
+ const different={auth:{uid,token:{...request.auth.token,adminerva_native_password_at:101}}};
+ assert.equal((await x.call("student",uid,check,different)).connection.state,"unavailable");
+ assert.equal((await x.call("student",uid,check,request)).connection.state,"connected");
+ assert.equal((await x.call("teacher",teacher)).releaseReadiness.connectionGrantSummary.unexpiredGrants,1);
+ passwordEnabled=false;
+ await assert.rejects(x.call("student",uid,check,request),{code:"permission-denied"});
+ assert.equal((await x.call("teacher",teacher)).releaseReadiness.connectionGrantSummary.unexpiredGrants,0);
+ await x.call("student",uid,{...check,action:"exam_companion_disconnect"},request);
+ assert.equal(x.rows.has(grantPath),false);
+});
