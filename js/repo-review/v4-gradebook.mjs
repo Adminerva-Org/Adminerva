@@ -1,4 +1,5 @@
 import {summarizeAssessmentReflection,renderAssessmentReflection} from "../core/assessment-reflection-preview.mjs?v=20261214-1";
+import {mountReflectionNarrative} from "../core/assessment-reflection-narrative.mjs?v=20261214-1";
 import {renderAssessmentContent} from "../assessment/question-content.mjs?v=20261212-question-content";
 import {queueMatches,nextUngradedRow,gradeFormFingerprint,initialAssessmentTask,assessmentClassLabel} from "./services/review-queue.mjs?v=20261130-cross-section";
 import {observedAcademicCallable} from "../core/academic-callable-diagnostics.mjs?v=20261128-academic-trace";
@@ -272,7 +273,9 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
   function resetQueue(){clearRecovery();queueRows=[];reviewRows=[];queueTools.hidden=true;queueSearch.value="";queueFilter.value="all";}
   function filterQueue(){const query=queueSearch.value.trim().toLocaleLowerCase(),mode=queueFilter.value;let visible=0;reviewRows=[];for(const item of queueRows){const match=queueMatches(item,query,mode);item.card.hidden=!match;item.card.classList.toggle("hidden",!match);if(match){visible++;if(item.reviewable)reviewRows.push(item.row);}}queueCount.textContent=visible+" / "+queueRows.length;refreshQueueNavigation();}
   queueSearch.addEventListener("input",filterQueue);queueFilter.addEventListener("change",filterQueue);
-  function clearTaskContext(){updateChoiceGuide(null);choiceCandidates=[];choiceBulk.hidden=true;choiceBulk.disabled=true;choiceCheck.hidden=true;resetQueue();bulkEvaluator?.reset();currentTask=null;currentRow=null;currentSnapshot=null;currentGrade=null;currentPrivateConfig=null;currentConversation=null;currentClassRecordStatus=null;githubVerification=null;reviewNeedsRefresh=false;inbox.replaceChildren();renderClassRecordHandoff();if(bulkPublish){bulkPublish.dataset.ready="false";bulkPublish.disabled=true;bulkPublish.textContent="Publish all drafts (0)";}}
+  let reflectionNarrative=null;
+  function clearReflection(){reflectionNarrative?.clear();reflectionNarrative=null;inbox.querySelectorAll("[data-assessment-reflection]").forEach(node=>node.remove());}
+  function clearTaskContext(){clearReflection();updateChoiceGuide(null);choiceCandidates=[];choiceBulk.hidden=true;choiceBulk.disabled=true;choiceCheck.hidden=true;resetQueue();bulkEvaluator?.reset();currentTask=null;currentRow=null;currentSnapshot=null;currentGrade=null;currentPrivateConfig=null;currentConversation=null;currentClassRecordStatus=null;githubVerification=null;reviewNeedsRefresh=false;inbox.replaceChildren();renderClassRecordHandoff();if(bulkPublish){bulkPublish.dataset.ready="false";bulkPublish.disabled=true;bulkPublish.textContent="Publish all drafts (0)";}}
 
   async function scoped(api,action,details={}){
     if(!picker?.scope.current)throw Error("Choose a verified school first.");
@@ -604,6 +607,7 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
     if(allOffset<allTasks.length){const button=make("button","rounded-lg border border-indigo-300 px-3 py-2 text-sm font-bold text-indigo-800","Load more assessments");button.id="gbV4MoreAssessments";button.type="button";button.addEventListener("click",()=>{button.disabled=true;void loadAllAssessmentQueue(true);});inbox.append(button);}
   }
   async function loadInbox({openBulk=false}={}){
+    clearReflection();
     if(taskSelect.value===ALL_TASKS){choiceCandidates=[];choiceBulk.hidden=true;choiceBulk.disabled=true;await loadAllAssessmentQueue();return;}
     queueSearch.placeholder="Search learner or section";
     const token=++generation;
@@ -648,7 +652,14 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
       if(view==="results"&&!task.legacyCompatibility&&!picker.scope.current?.platformOverride&&picker.scope.current?.uid===auth.currentUser?.uid&&auth.currentUser){
         try{
           const summary=summarizeAssessmentReflection({taskId:task.taskId,source:task.submissionSource,submissionReceipt:result,gradeReceipt:resultData});
-          inbox.append(renderAssessmentReflection(document,summary));
+          const reflectionPanel=renderAssessmentReflection(document,summary),reflectionLease=picker.scope.lease();
+          inbox.append(reflectionPanel);
+          reflectionNarrative=mountReflectionNarrative({doc:document,panel:reflectionPanel,summary,isCurrent:()=>{
+            try{return !busy&&!dialog.open&&token===generation&&currentTask?.taskId===task.taskId&&
+              taskSelect.value===task.taskId&&picker.scope.current?.uid===auth.currentUser?.uid&&
+              picker.scope.current?.platformOverride!==true&&picker.scope.assertLease(reflectionLease)===true;}
+            catch{return false;}
+          }});
         }catch{
           inbox.append(make("p","rounded border border-amber-200 p-2 text-xs","Reflective report preview unavailable: reconcile the assessment result and submission records first."));
         }
@@ -1754,7 +1765,7 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
     }finally{setBusy(false);}
   })());
 
-  const clearReflection=()=>inbox.querySelectorAll("[data-assessment-reflection]").forEach(node=>node.remove());
+  window.addEventListener("beforeunload",event=>{if(reflectionNarrative?.dirty()){event.preventDefault();event.returnValue="";}});
   window.addEventListener("pagehide",clearReflection);
   await auth.authStateReady();
   const reflectionOwner=auth.currentUser?.uid;
