@@ -93,6 +93,11 @@ function createExamIntegrityStatusService({db,serverTimestamp=()=>require("fireb
    if(input.confirmConnectionOnly!==true)throw new TenantAccessError("failed-precondition","Confirm the optional connection only; no observation is enabled.");
    checkId(input.attemptId,"Connection attempt",64);
   }
+  const recoverAttempt=input.action==="exam_companion_connection_check"&&input.attemptId!==undefined;
+  if(recoverAttempt){
+   checkId(input.attemptId,"Connection attempt",64);
+   if(input.connectionId!==undefined)throw new TenantAccessError("invalid-argument","Choose one readiness lookup.");
+  }
   return db.runTransaction(async tx=>{
    const read=path=>tx.get(db.doc(path));
    const [school,member,task,offering]=await Promise.all([
@@ -185,7 +190,10 @@ function createExamIntegrityStatusService({db,serverTimestamp=()=>require("fireb
     }
     if(stopped||!approvedNotice||!open||!connectionAllowed({schoolId,uid,kind:login.kind,password:login.password}))throw new TenantAccessError("failed-precondition","The connection pilot or prepared informational notice is not available.");
     if(input.action==="exam_companion_connection_check"){
-     if(!matches||previous.expiresAtMs<=clock||previous.noticeRevision!==prepared.draftRevision)return view("unavailable",null);
+     // An interrupted connect response may be recovered by its exact attempt,
+     // but this lookup never creates, renews or transfers a grant.
+     const lookupMatches=recoverAttempt?exact&&previous.attemptId===input.attemptId:matches;
+     if(!lookupMatches||!Number.isSafeInteger(previous.expiresAtMs)||previous.expiresAtMs<=clock||previous.expiresAtMs>clock+CONNECTION_MS||previous.noticeRevision!==prepared.draftRevision)return view("unavailable",null);
      return view("connected",previous);
     }
     if(previous&&Number.isSafeInteger(previous.expiresAtMs)&&previous.expiresAtMs>clock){
