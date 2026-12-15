@@ -1,5 +1,5 @@
 import {configureDisplayPwa, checkDisplayOrigin, checkDisplayRelease, shouldApplyDisplayUpdate, currentReloadGuard} from "./pwa.mjs";
-import {accessCodeInput, receivedFeed, fetchClassroomPoster, classroomTimetable, classroomScheduleStatus, lobbyPage, isInformationChannel, INFORMATION_CHANNEL_LABELS} from "./protocol.mjs";
+import {accessCodeInput, receivedFeed, fetchClassroomPoster, classroomTimetable, classroomScheduleStatus, lobbyPage, lobbyHeadline, isInformationChannel, INFORMATION_CHANNEL_LABELS} from "./protocol.mjs";
 
 const byId = id => document.getElementById(id);
 const form = byId("pair"), board = byId("board"), lobbyBoard=byId("lobby-board"), status = byId("status");
@@ -23,7 +23,7 @@ function feedFailureDelay() {
   return Math.min(30000,10000 * 2 ** (consecutiveFailures-1));
 }
 let schoolTimeAnchor = null, timetable = {state:"unavailable",rows:[]};
-let lobbyNotices=[],lobbySettings=null,lobbyPageIndex=-1;
+let lobbyNotices=[],lobbySettings=null,lobbyPageIndex=-1,lobbyHeadlineHeld=null,lobbyHeadlinePaused=false;
 let ready = false;
 let availableUpdate = null, updateCheck = false, deferredUntil = 0, reloading = false;
 const currentRelease = document.querySelector('meta[name="adminerva-tv-release"]')?.content;
@@ -277,7 +277,7 @@ async function showPoster(descriptor){
     if(version===posterVersion){posterController=null;if(!accepted)hidePoster();}
   }
 }
-function clearBoard(preserveRotation = false, nextPoster = null) {
+function clearBoard(preserveRotation = false, nextPoster = null, preserveLobbyHeadline = false) {
   const keep=preserveRotation&&nextPoster&&posterKey===descriptorKey(nextPoster)&&posterExpiry&&expiresAt&&
     !document.hidden&&navigator.onLine!==false&&Math.min(posterExpiry.wall-Date.now(),posterExpiry.monotonic-performance.now(),
       expiresAt.wall-Date.now(),expiresAt.monotonic-performance.now())>0;
@@ -305,6 +305,8 @@ function clearBoard(preserveRotation = false, nextPoster = null) {
   board.hidden = true;
   lobbyBoard.hidden=true;
   lobbyNotices=[];lobbySettings=null;lobbyPageIndex=-1;
+  byId("lobby-headlines").hidden=true;byId("lobby-headline").textContent="";byId("lobby-headline-count").textContent="";
+  if(!preserveLobbyHeadline){lobbyHeadlineHeld=null;lobbyHeadlinePaused=matchMedia("(prefers-reduced-motion: reduce)").matches;}
   delete lobbyBoard.dataset.theme;delete lobbyBoard.dataset.layout;
   byId("lobby-kind").textContent="";byId("lobby-heading").textContent="Welcome";byId("lobby-page").textContent="";
   const logo=byId("lobby-school-logo");logo.hidden=true;logo.removeAttribute("src");
@@ -365,6 +367,23 @@ function listRow(list, label, title, body, marker = null) {
   list.append(row);
 }
 
+function renderLobbyHeadline(time){
+ const strip=byId("lobby-headlines"),pause=byId("lobby-headline-pause");
+ const item=!lobbyBoard.hidden&&lobbySettings?lobbyHeadline(lobbyNotices,lobbySettings,time,lobbyHeadlinePaused?lobbyHeadlineHeld:null):null;
+ if(!item){strip.hidden=true;byId("lobby-headline").textContent="";byId("lobby-headline-count").textContent="";lobbyHeadlineHeld=null;return;}
+ lobbyHeadlineHeld=item;
+ byId("lobby-headline").textContent=item.title;
+ byId("lobby-headline-count").textContent=item.count>1?(item.index+1)+" / "+item.count:"";
+ pause.hidden=item.count<2;pause.textContent=lobbyHeadlinePaused?"Resume":"Pause";
+ pause.setAttribute("aria-pressed",String(lobbyHeadlinePaused));
+ pause.setAttribute("aria-label",lobbyHeadlinePaused?"Resume school headlines":"Pause school headlines");
+ strip.hidden=false;
+}
+byId("lobby-headline-pause").addEventListener("click",()=>{
+ if(lobbyBoard.hidden||!schoolTimeAnchor)return;
+ lobbyHeadlinePaused=!lobbyHeadlinePaused;
+ renderLobbyHeadline(schoolTimeAnchor.server+Math.max(0,performance.now()-schoolTimeAnchor.monotonic));
+});
 function renderLobbyPage(time){
   if(lobbyBoard.hidden||!lobbySettings)return;
   const page=lobbyPage(lobbyNotices,lobbySettings,time);
@@ -380,7 +399,7 @@ function renderLobbyPage(time){
 }
 byId("lobby-school-logo").addEventListener("error",event=>{event.currentTarget.hidden=true;event.currentTarget.removeAttribute("src");});
 function showLobby(feed){
-  clearBoard();
+  clearBoard(false,null,!lobbyBoard.hidden);
   byId("display-title").textContent=feed.label;
   byId("school-date").textContent=feed.date;
   byId("lobby-school-name").textContent=feed.schoolName;
@@ -750,7 +769,7 @@ function clock() {
   maybeApplyUpdate();
   const time = schoolTimeAnchor ?
     schoolTimeAnchor.server + Math.max(0,performance.now() - schoolTimeAnchor.monotonic) : Date.now();
-  if(schoolTimeAnchor&&!lobbyBoard.hidden)renderLobbyPage(time);
+  if(schoolTimeAnchor&&!lobbyBoard.hidden){renderLobbyPage(time);renderLobbyHeadline(time);}
   if (schoolTimeAnchor && !board.hidden) {
     renderSchoolFeature(time);
     const schedule = classroomScheduleStatus(timetable,time,timeZone);

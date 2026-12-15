@@ -25,7 +25,7 @@ jobs:
           npm install --no-audit --no-fund --no-save @firebase/rules-unit-testing@4 firebase@11 firebase-tools@14 firebase-admin@13
       - name: Validate objective scoring and recovery
         run: |
-          node --test tests/multiple-choice-assessment.test.mjs tests/assessment-draft-recovery.test.mjs js/core/assessment-reflection-preview.test.mjs
+          node --test tests/multiple-choice-assessment.test.mjs tests/assessment-draft-recovery.test.mjs js/core/assessment-reflection-preview.test.mjs js/core/assessment-reflection-narrative.test.mjs
           node --check functions/matching-assessment.js
           node --check functions/school-assessment-submissions.js
           node --check functions/school-assessments.js
