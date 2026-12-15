@@ -27,7 +27,7 @@ function fixture({failAt=0,changeLeaseAt=0,existing=[],preview=false,refresh=tru
 test("checkbox picker retains canonical single-offering endpoint and cache-safe entrypoint",()=>{
   assert.match(html,/id="ac-offering-subject-list"/);
   assert.match(html,/id="ac-offering-select-visible"/);
-  assert.match(html,/academic-configuration\.mjs\?v=20261215-academic-setup2/);
+  assert.match(html,/academic-configuration\.mjs\?v=20261215-calendar3/);
   assert.match(source,/input\.type="checkbox"/);
   assert.match(source,/Archived — restore existing/);
   assert.match(source,/Already offered/);
@@ -80,4 +80,22 @@ test("optional legacy and strengthened labels fit the existing pathway contract"
  for(const [,labels] of SHS_LABEL_GROUPS)for(const label of labels)assert.ok(label.length<=80);
  assert.match(html,/ac-pathway-suggestions/);
  assert.match(html,/ac-section-filter-division/);
+});
+
+import {periodContext,periodReview} from "../js/school-admin/academic-period-review.mjs";
+test("period suggestion follows the selected school's saved year and division, not a SHS name",()=>{
+ const rows=[{yearId:"2026",programId:"shs",periodType:"term",sequence:1,status:"active"},{yearId:"2026",programId:"other",periodType:"semester",sequence:1,status:"active"},{yearId:"2025",programId:"shs",periodType:"semester",sequence:1,status:"active"},{yearId:"2026",programId:"shs",periodType:"quarter",sequence:1,status:"archived"}];
+ assert.equal(periodContext(rows,"2026","shs").preferredType,"term");
+ assert.equal(periodContext(rows,"2025","shs").preferredType,"semester");
+ assert.equal(periodContext(rows,"2026","other").preferredType,"semester");
+ assert.equal(periodContext(rows,"2027","shs").preferredType,null);
+});
+test("calendar review recognizes three terms, semesters, missing sequences and mixed types without enforcing counts",()=>{
+ const make=(type,seq)=>({yearId:"sy",programId:"shs",periodType:type,sequence:seq,status:"active",startDate:"2026-06-08",endDate:"2027-04-08"});
+ assert.deepEqual(periodReview([1,2,3].map(n=>make("term",n)),"sy","shs").notes,[]);
+ assert.deepEqual(periodReview([1,2].map(n=>make("semester",n)),"sy","shs").notes,[]);
+ assert.deepEqual(periodReview([1,2,3,4,5].map(n=>make("custom",n)),"sy","shs").notes,[]);
+ assert.match(periodReview([make("term",1),make("term",3)],"sy","shs").notes.join(" "),/missing sequence 2/);
+ assert.match(periodReview([make("term",1),make("term",1),make("semester",1)],"sy","shs").notes.join(" "),/Multiple period types coexist.*duplicate period numbers/);
+ assert.match(periodReview([make("term",1)],"sy","shs").notes.join(" "),/not a requirement/);
 });
