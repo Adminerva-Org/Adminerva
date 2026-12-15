@@ -380,7 +380,7 @@ test("explicit classroom public-display targeting is valid but cannot be combine
 
 
 test("Info TV poster attachment is admin-only, gate-bound and revalidated at publication",async()=>{
- const {sanitizePoster}=require("../functions/school-display-media.js"),jpeg=require("jpeg-js");
+ const {sanitizePoster}=require("../functions/school-display-media.js"),jpeg=createRequire(new URL("../functions/package.json",import.meta.url))("jpeg-js");
  const image=await sanitizePoster({mime:"image/jpeg",base64:jpeg.encode({width:32,height:32,data:Buffer.alloc(32*32*4,128)},85).data.toString("base64")});
  assert.ok(image);const {assetId,width,height,byteLength}=image;let enabled=false;
  const {api,rows}=fixture({infoMediaEnabled:()=>enabled});
