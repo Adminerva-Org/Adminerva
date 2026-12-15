@@ -1,9 +1,15 @@
+import {competencyLines,parseCompetencies,validateDraft,summarizeDraft,encodeExchange,decodeExchange,filterAcademicOptions} from "./curriculum-exchange.mjs?v=20261215-1";
 import {mountPacingControl} from "./curriculum-pacing.mjs?v=20261207-1";
 /** Shared curriculum editor/reader. All official wording is entered by authorized staff, not invented by AI. */
 const node=(tag,text="",cls="")=>{const e=document.createElement(tag);e.textContent=text;e.className=cls;return e;};
 const label=(name,input)=>{const l=node("label",name,"block text-sm font-semibold");l.append(input);return l;};
 const box=(value="",area=false)=>{const e=node(area?"textarea":"input","","block w-full border rounded-lg p-2 mt-1 min-h-11 font-normal");e.value=value;if(area)e.rows=3;return e;};
 const btn=(text,run)=>{const e=node("button",text,"av-secondary-button min-h-11");e.type="button";e.onclick=run;return e;};
+function downloadMap(content,context,filename){
+ const url=URL.createObjectURL(new Blob([encodeExchange(content,context)],{type:"application/json"}));
+ try{const link=document.createElement("a");link.href=url;link.download=filename;document.body.append(link);link.click();link.remove();}
+ finally{setTimeout(()=>URL.revokeObjectURL(url),1000);}
+}
 function renderMap(content){
  const view=node("div","","space-y-3");
  if(!content){view.append(node("p","No published curriculum map for this class yet.","text-sm text-slate-600"));return view;}
@@ -46,6 +52,7 @@ export function mountCurriculumMap({host,call,isCurrent,offeringId,scope="teache
    const open=btn("View version",async()=>{open.disabled=true;try{const data=await api("get_curriculum_version",{version:Number(v.value)});if(current()&&past.isConnected)past.replaceChildren(node("h4","Version "+data.published.version,"font-bold"),renderMap(data.published.content));}catch(e){report(e.message);}finally{open.disabled=false;}});
    published.append(v,open,past);
   }
+  if(model.published?.content)published.append(btn("Export published map",()=>{try{downloadMap(model.published.content,context.textContent,"curriculum-published-v"+model.publishedVersion+".json");}catch(e){report(e.message);}}));
   body.append(published);
   if(model.publishedVersion){
    const coverage=node("section","","rounded-lg border p-3 space-y-2"),result=node("p","","text-sm whitespace-pre-wrap"),loadCoverage=btn("Check planned coverage",async()=>{
@@ -66,32 +73,40 @@ export function mountCurriculumMap({host,call,isCurrent,offeringId,scope="teache
   const draft=model.draft||{title:model.subjectName+" · "+model.scope.gradeLevel,source:"",units:[]};
   const form=node("div","","space-y-3"),title=box(draft.title),source=box(draft.source,true),units=node("div","","space-y-3");
   const anchor=box(String(draft.pacingStartWeek??1));anchor.type="number";anchor.min="1";anchor.max="60";title.maxLength=180;source.maxLength=1000;
-  const mark=()=>{dirty=true;report(needsRefresh?"Local edits retained · refresh the official record before saving again.":"Unsaved curriculum draft · published version is unchanged.");publish.disabled=true;};
+  const mark=()=>{dirty=true;readiness.textContent="Draft changed. Check publication readiness before saving or publishing.";report(needsRefresh?"Local edits retained · refresh the official record before saving again.":"Unsaved curriculum draft · published version is unchanged.");publish.disabled=true;};
   form.append(node("h4","Working curriculum draft","font-bold"),label("Map title",title),label("Official source / school curriculum reference",source),label("Week number at start of this academic period",anchor),node("p","Default unit targets are calendar week-end dates from the period start. Set individual target dates when the school adjusts pacing.","text-xs text-slate-600"),units);
-  const rows=[],unitCount=node("p","","text-sm text-slate-600");
+  const rows=[],unitCount=node("p","","text-sm text-slate-600"),readiness=node("p","","text-sm break-words");
+  const savedReady=()=>{try{validateDraft(model.draft,{publish:true});return true;}catch{return false;}};
   units.before(unitCount);
   const updateCount=()=>{unitCount.textContent=rows.length+" / 60 units · expand a unit to edit its details.";};
-  const lock=flag=>{for(const control of form.querySelectorAll("input,textarea,button"))control.disabled=flag;refresh.disabled=flag;if(!flag){save.disabled=needsRefresh;publish.disabled=needsRefresh||dirty||!model?.revision||model.publishedFromRevision===model.revision;}};
+  const lock=flag=>{for(const control of form.querySelectorAll("input,textarea,button"))control.disabled=flag;refresh.disabled=flag;if(!flag){save.disabled=needsRefresh;apply.disabled=!pending||needsRefresh;publish.disabled=needsRefresh||dirty||!model?.revision||model.publishedFromRevision===model.revision||!savedReady();}};
   function add(unit){
-   const card=node("details","","rounded-lg border p-3 space-y-2"),week=box(String(unit.week)),name=box(unit.title),cs=box(unit.contentStandard,true),ps=box(unit.performanceStandard,true),competencies=box((unit.competencies||[]).map(c=>c.code+" | "+c.description.replace(/\n/g," ")).join("\n"),true);
+   const card=node("details","","rounded-lg border p-3 space-y-2"),week=box(String(unit.week)),name=box(unit.title),cs=box(unit.contentStandard,true),ps=box(unit.performanceStandard,true),competencies=box(competencyLines(unit.competencies||[]),true);
    week.type="number";week.min="1";week.max="60";name.maxLength=180;cs.maxLength=4000;ps.maxLength=4000;competencies.placeholder="School or official code | Exact competency wording";
    const target=box(unit.targetDate||"");target.type="date";
    const row={unitId:unit.unitId,week,name,cs,ps,competencies,card,target,original:unit.competencies||[]};rows.push(row);
    const heading=node("summary","","font-semibold cursor-pointer break-words min-h-11");const summarize=()=>{heading.textContent="Week "+(week.value||"—")+" · "+(name.value.trim()||"Untitled unit");};summarize();week.addEventListener("input",summarize);name.addEventListener("input",summarize);card.open=!unit.title;
-   card.append(heading,label("Week",week),label("Target date override (optional)",target),label("Unit / topic",name),label("Content standard",cs),label("Performance standard",ps),label("Learning competencies — one code | wording per line",competencies),btn("Remove unit",()=>{if(!confirm("Remove this unit from the working draft? Published versions will remain unchanged."))return;rows.splice(rows.indexOf(row),1);card.remove();updateCount();mark();}));
+   card.append(heading,label("Week",week),label("Target date override (optional)",target),label("Unit / topic",name),label("Content standard",cs),label("Performance standard",ps),label("Learning competencies — paste two spreadsheet columns or one code | wording per line",competencies),btn("Remove unit",()=>{if(!confirm("Remove this unit from the working draft? Published versions will remain unchanged."))return;rows.splice(rows.indexOf(row),1);card.remove();updateCount();mark();}));
    units.append(card);updateCount();
   }
   for(const unit of draft.units)add(unit);updateCount();
   const addUnit=btn("Add unit / week",()=>{if(rows.length>=60){report("Maximum 60 units.");return;}add({unitId:crypto.randomUUID(),week:Math.min(60,Math.max(0,...rows.map(r=>Number(r.week.value)||0))+1),title:"",contentStandard:"",performanceStandard:"",competencies:[]});mark();});
+  function readDraft(){
+   return validateDraft({title:title.value,source:source.value,pacingStartWeek:Number(anchor.value),units:rows.map(r=>{
+    let parsed;try{parsed=parseCompetencies(r.competencies.value,r.original);}catch(e){r.card.open=true;throw Error("Week "+r.week.value+": "+e.message);}
+    return {unitId:r.unitId,week:Number(r.week.value),targetDate:r.target.value||null,title:r.name.value,contentStandard:r.cs.value,performanceStandard:r.ps.value,competencies:parsed};
+   })});
+  }
+  function checkReadiness(){
+   try{const content=readDraft(),counts=summarizeDraft(content);
+    try{validateDraft(content,{publish:true});readiness.textContent=counts.units+" units · "+counts.occurrences+" competency occurrences · "+counts.uniqueCodes+" distinct codes. Local publication checks passed. Academic-period dates, current revision and authority are still verified by the server.";}
+    catch(e){readiness.textContent="Not ready for publication: "+e.message;}
+   }catch(e){readiness.textContent="Draft needs attention: "+e.message;}
+  }
   const save=btn("Save curriculum draft",async()=>{
    if(busy||loading||needsRefresh||!current())return;
    let content;
-   try{
-    content={title:title.value,source:source.value,pacingStartWeek:Number(anchor.value),units:rows.map(r=>({unitId:r.unitId,week:Number(r.week.value),targetDate:r.target.value||null,title:r.name.value,contentStandard:r.cs.value,performanceStandard:r.ps.value,competencies:r.competencies.value.split("\n").filter(line=>line.trim()).map(line=>{const i=line.indexOf("|");if(i<1){r.card.open=true;throw Error("Week "+r.week.value+": enter each competency as code | wording.");}const code=line.slice(0,i).trim(),description=line.slice(i+1).trim();if(!code||!description){r.card.open=true;throw Error("Week "+r.week.value+": enter both a competency code and wording.");}const original=r.original.find(c=>c.code===code&&c.description.replace(/\n/g," ")===description);return {code,description:original?original.description:description};})}))};
-    if(!content.title.trim())throw Error("Enter a curriculum title.");
-    if(!Number.isInteger(content.pacingStartWeek)||content.pacingStartWeek<1||content.pacingStartWeek>60)throw Error("Enter a first pacing week from 1 to 60.");
-    for(const [index,unit] of content.units.entries()){if(!unit.title.trim()||!Number.isInteger(unit.week)||unit.week<1||unit.week>60){rows[index].card.open=true;throw Error("Unit "+(index+1)+": enter a title and week from 1 to 60.");}}
-   }catch(e){report(e.message);return;}
+   try{content=readDraft();}catch(e){report(e.message);checkReadiness();return;}
    busy=true;lock(true);report("Saving curriculum draft…");
    try{
     await api("save_curriculum_map",{expectedRevision:model.revision,content});
@@ -100,28 +115,57 @@ export function mountCurriculumMap({host,call,isCurrent,offeringId,scope="teache
    }catch(e){const validation=["invalid-argument","functions/invalid-argument"].includes(e.code);needsRefresh=!validation;report(validation?(e.message||"Check the draft fields."):"Save not verified. "+(e.message||"Request failed.")+" Local content retained; refresh before trying again.");}finally{busy=false;lock(false);}
   });
   const publish=btn("Publish saved draft",async()=>{
-   if(busy||loading||needsRefresh||dirty||!current()||!confirm("Publish this saved curriculum as the official version? Previous published versions remain available."))return;
+   if(busy||loading||needsRefresh||dirty||!savedReady()||!current()||!confirm("Publish this saved curriculum as the official version? Previous published versions remain available."))return;
    busy=true;lock(true);
    try{await api("publish_curriculum_map",{expectedRevision:model.revision});needsRefresh=true;if(current()){if(await load())report("Official curriculum published · version "+model.publishedVersion+".");else report("Publication acknowledged, but refresh failed. Refresh to verify the official version.");}}catch(e){const validation=["invalid-argument","functions/invalid-argument"].includes(e.code);needsRefresh=!validation;report(validation?(e.message||"Check publication requirements."):"Publication not verified. "+(e.message||"Request failed.")+" Refresh before trying again.");}finally{busy=false;lock(false);}
   });
-  publish.hidden=!model.canPublish;publish.disabled=!model.revision||model.publishedFromRevision===model.revision;
-  form.addEventListener("input",mark);
-  const actions=node("div","","flex flex-wrap gap-2");actions.append(addUnit,save,publish);form.append(actions);body.append(form);
+  publish.hidden=!model.canPublish;publish.disabled=!model.revision||model.publishedFromRevision===model.revision||!savedReady();
+  readiness.setAttribute("role","status");
+  const exchange=node("details","","border rounded-lg p-3 space-y-2"),file=node("input","","block w-full min-w-0 text-sm"),preview=node("div","","space-y-2"),exchangeStatus=node("p","","text-sm break-words");
+  file.type="file";file.accept=".json,application/json";file.setAttribute("aria-label","Import curriculum JSON");
+  exchangeStatus.setAttribute("role","status");
+  let importSerial=0,pending=null;
+  const apply=btn("Replace working draft with preview",()=>{
+   if(!pending||busy||loading||needsRefresh||!current())return;
+   if(!confirm("Replace the local working draft with this preview? The official publication and previous versions are unchanged. Review the target context before saving."))return;
+   const content=pending.content;
+   title.value=content.title;source.value=content.source;anchor.value=String(content.pacingStartWeek);rows.splice(0);units.replaceChildren();
+   for(const unit of content.units)add(unit);updateCount();pending=null;file.value="";preview.replaceChildren();apply.disabled=true;
+   mark();checkReadiness();exchangeStatus.textContent="Imported into the local working draft only. Review and save explicitly.";
+  });
+  apply.disabled=true;
+  file.onchange=async()=>{
+   const run=++importSerial;pending=null;apply.disabled=true;preview.replaceChildren();const selected=file.files?.[0];
+   if(!selected){exchangeStatus.textContent="";return;}
+   if(selected.size>1000000){exchangeStatus.textContent="Choose a JSON file no larger than 1 MB.";return;}
+   exchangeStatus.textContent="Validating import…";
+   try{const result=decodeExchange(await selected.text());if(!current()||run!==importSerial||!file.isConnected)return;
+    pending=result;const c=summarizeDraft(result.content);
+    preview.replaceChildren(node("p","Source context: "+(result.context||"Not supplied")+" · target: "+context.textContent,"text-sm break-words"),node("p",c.units+" units · "+c.occurrences+" competency occurrences · "+c.uniqueCodes+" distinct codes. This replaces "+rows.length+" local unit(s).","text-sm"),renderMap(result.content));
+    exchangeStatus.textContent="Preview validated locally. No school data has been changed.";apply.disabled=busy||loading||needsRefresh;
+   }catch(e){if(current()&&run===importSerial)exchangeStatus.textContent=e.message;}
+  };
+  const template=btn("Download JSON template",()=>{try{downloadMap({title:"Curriculum title",source:"",pacingStartWeek:1,units:[{unitId:"unit-1",week:1,title:"Unit title",contentStandard:"",performanceStandard:"",competencies:[]}]},context.textContent,"curriculum-template.json");}catch(e){report(e.message);}});
+  const exportDraft=btn("Export working draft",()=>{try{downloadMap(readDraft(),context.textContent,"curriculum-working-draft.json");}catch(e){report(e.message);}});
+  exchange.append(node("summary","Import / export curriculum","font-semibold cursor-pointer min-h-11"),node("p","Use the versioned JSON template or export an existing map. Import previews content only; it cannot change school, permissions, grades or published versions. Check that reused units and target dates fit this context.","text-sm"),template,exportDraft,file,exchangeStatus,preview,apply);
+  form.addEventListener("input",event=>{if(event?.target===file)return;mark();});
+  
+  const actions=node("div","","flex flex-wrap gap-2");actions.append(addUnit,save,publish);form.append(exchange,btn("Check publication readiness",checkReadiness),readiness,actions);body.append(form);checkReadiness();
  }
  void load();return {dispose:()=>{alive=false;++serial;host.replaceChildren();},isBusy:()=>busy||loading,hasUnsaved:()=>dirty||busy||loading||needsRefresh};
 }
 export function mountCurriculumChooser({host,call,isCurrent,scope,options}){
  let active=true,editor=null,selected="";
- const select=node("select","","w-full border rounded-lg min-h-11"),body=node("div","","mt-3 space-y-3");
+ const select=node("select","","w-full border rounded-lg min-h-11"),search=node("input","","w-full border rounded-lg p-2 min-h-11"),matches=node("p","","text-sm text-slate-600"),body=node("div","","mt-3 space-y-3");
  select.setAttribute("aria-label","Curriculum academic scope");
- select.add(new Option("Select curriculum scope",""));
- for(const item of options)select.add(new Option(item.label,item.offeringId));
+ search.type="search";search.placeholder="Search subject, grade or period";search.setAttribute("aria-label","Search academic scope");matches.setAttribute("role","status");
+ const filter=()=>{const list=filterAcademicOptions(options,search.value,selected);select.replaceChildren(new Option("Select curriculum scope",""),...list.map(item=>new Option(item.label,item.offeringId)));select.value=selected;matches.textContent=list.length+" / "+options.length+" eligible contexts"+(selected&&search.value?" · current selection retained":"");};search.oninput=filter;filter();
  select.onchange=()=>{
   if(editor?.isBusy()){select.value=selected;return;}
   if(editor?.hasUnsaved()&&!confirm("Discard unsaved curriculum changes?")){select.value=selected;return;}
   editor?.dispose();editor=null;selected=select.value;if(selected)editor=mountCurriculumMap({host:body,call,isCurrent:()=>active&&isCurrent(),scope,offeringId:selected});
  };
- host.replaceChildren(select,body);
+ host.replaceChildren(search,matches,select,body);
  if(options.length===1){select.value=options[0].offeringId;select.onchange();}
  if(!options.length)body.textContent="No eligible class contexts are configured.";
  return {dispose:()=>{active=false;editor?.dispose();host.replaceChildren();},hasUnsaved:()=>Boolean(editor?.hasUnsaved())};
