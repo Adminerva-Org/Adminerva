@@ -4,6 +4,8 @@ import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs?v=4.0.0
 
 import {suggestedSectionId,filterSections,mountPathwaySuggestions,appendSectionDetails} from "./section-presentation.mjs?v=20261215-1";
 
+import {periodContext,periodReviewText} from "./academic-period-review.mjs?v=20261215-1";
+
 const el=id=>document.getElementById(id);
 const api=httpsCallable(getFunctions(app,"asia-southeast1"),"schoolAcademics");
 const status=el("ac-status");
@@ -480,7 +482,8 @@ function termLabel(type,sequence){
 function updateTermSuggestion(force=false){
   const form=el("ac-term-form"),yearId=form.elements.yearId.value,programId=form.elements.programId.value,
     type=form.elements.periodType.value;
-  const matching=terms.filter(item=>item.yearId===yearId&&item.programId===programId&&item.periodType===type);
+  const matching=terms.filter(item=>item.yearId===yearId&&item.programId===programId&&(item.periodType||"term")===type&&item.id!==editingCatalog?.item.id);
+  el("ac-period-review").textContent=yearId&&programId?periodReviewText(terms,yearId,programId):"Choose an academic year and division to review existing periods.";
   if(force||form.elements.sequence.dataset.manual!=="true"){
     const next=Math.max(0,...matching.map(item=>Number(item.sequence)||0))+1;
     form.elements.sequence.value=String(Math.min(12,next||1));
@@ -497,8 +500,9 @@ function updateTermSuggestion(force=false){
       if(force||form.elements.startDate.dataset.manual!=="true")form.elements.startDate.value=part.start;
       if(force||form.elements.endDate.dataset.manual!=="true")form.elements.endDate.value=part.end;
     }
-  }else if(type==="custom"&&force){
-    form.elements.startDate.value="";form.elements.endDate.value="";
+  }else{
+    if(force||form.elements.startDate.dataset.manual!=="true")form.elements.startDate.value="";
+    if(force||form.elements.endDate.dataset.manual!=="true")form.elements.endDate.value="";
   }
   const dates=form.elements.startDate.value&&form.elements.endDate.value?
     " · suggested dates "+dateText(form.elements.startDate.value)+" to "+dateText(form.elements.endDate.value):"";
@@ -507,11 +511,9 @@ function updateTermSuggestion(force=false){
     "Choose a school year and program to calculate the next period.";
 }
 function defaultPeriodType(){
-  const form=el("ac-term-form"),program=programs.find(item=>item.id===form.elements.programId.value);
-  const text=(program?.name||program?.id||"").toLowerCase();
-  if(/senior high|\bshs\b/.test(text))return "semester";
-  if(/basic|junior high|\bjhs\b/.test(text))return "term";
-  return form.elements.periodType.value||"semester";
+  const form=el("ac-term-form");
+  const context=periodContext(terms,form.elements.yearId.value,form.elements.programId.value);
+  return context.preferredType||form.elements.periodType.value||"term";
 }
 function offeringCoordinates(form){
   const {programId,yearId,termId,sectionId,rosterMode}=form.elements;
@@ -594,6 +596,7 @@ function renderCatalog(){
   const preferredYear=currentYearId();
   fillSelect(termForm.elements.programId,programs,{placeholder:"Choose program / division"});
   fillSelect(termForm.elements.yearId,years,{placeholder:"Choose academic year",preferred:preferredYear});
+  if(editingCatalog?.kind!=="terms")termForm.elements.periodType.value=defaultPeriodType();
   fillSelect(sectionForm.elements.programId,programs,{placeholder:"Choose program / division"});
   updateSectionGradeOptions();
   updateSectionPathwayVisibility();
@@ -851,11 +854,7 @@ el("ac-section-form").elements.programId.addEventListener("change",()=>{
 });
 for(const name of ["yearId","programId","periodType"]){
   el("ac-term-form").elements[name].addEventListener("change",()=>{
-    if(name==="programId"){
-      const suggested=defaultPeriodType();
-      if(!terms.some(item=>item.yearId===el("ac-term-form").elements.yearId.value&&item.programId===el("ac-term-form").elements.programId.value))
-        el("ac-term-form").elements.periodType.value=suggested;
-    }
+    if(name!=="periodType")el("ac-term-form").elements.periodType.value=defaultPeriodType();
     el("ac-term-form").elements.sequence.dataset.manual="false";
     el("ac-term-form").elements.startDate.dataset.manual="false";
     el("ac-term-form").elements.endDate.dataset.manual="false";
