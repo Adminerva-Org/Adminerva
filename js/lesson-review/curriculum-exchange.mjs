@@ -77,3 +77,45 @@ export function matchesReview(record,query){
 export function coverageRatio(reported,total){
  return Number.isSafeInteger(reported)&&Number.isSafeInteger(total)&&total>0&&reported>=0&&reported<=total?{reported,total,percent:Math.round(reported/total*100)}:null;
 }
+
+export const CSV_COLUMNS=["unit_id","week","unit_title","target_date","content_standard","performance_standard","competency_code","competency_description"];
+export function parseCurriculumCsv(value,metadata){
+ if(typeof value!=="string"||new TextEncoder().encode(value).length>1000000)fail("CSV must be no larger than 1 MB.");
+ value=value.replace(/^\uFEFF/,"");
+ const rows=[];let row=[],field="",quoted=false,closed=false;
+ const push=()=>{row.push(field);field="";closed=false;};
+ const finish=()=>{push();if(row.some(v=>v.trim()))rows.push(row);row=[];if(rows.length>2401)fail("CSV exceeds 2,400 competency rows.");};
+ for(let i=0;i<value.length;i++){
+  const c=value[i];
+  if(quoted){if(c==='"'){if(value[i+1]==='"'){field+='"';i++;}else{quoted=false;closed=true;}}else field+=c;continue;}
+  if(c===","){push();continue;}
+  if(c==="\r"||c==="\n"){if(c==="\r"&&value[i+1]==="\n")i++;finish();continue;}
+  if(closed)fail("Unexpected text after quoted CSV field.");
+  if(c==='"'){if(field)fail("Unexpected quote in CSV field.");quoted=true;}else field+=c;
+ }
+ if(quoted)fail("Unclosed quoted CSV field.");if(field||row.length||closed)finish();
+ const header=rows.shift();if(!header||header.length!==CSV_COLUMNS.length||header.some((v,i)=>v.trim()!==CSV_COLUMNS[i]))fail("Use the curriculum CSV template with the exact column headers.");
+ const units=new Map();
+ for(const [i,row] of rows.entries()){
+  if(row.length!==CSV_COLUMNS.length)fail("CSV row "+(i+2)+": expected eight columns.");
+  const [unitId,w,title,targetDate,contentStandard,performanceStandard,code,description]=row;
+  const unit={unitId:unitId.trim(),week:Number(w.trim()),title:title.trim(),targetDate:targetDate.trim(),contentStandard:contentStandard.trim(),performanceStandard:performanceStandard.trim()};
+  if(!units.has(unit.unitId))units.set(unit.unitId,{...unit,competencies:[]});
+  const existing=units.get(unit.unitId);
+  if(Object.keys(unit).some(k=>unit[k]!==existing[k]))fail("CSV row "+(i+2)+": inconsistent unit fields for "+unit.unitId+".");
+  if(!code.trim()&&!description.trim()){if(existing.competencies.length)fail("CSV row "+(i+2)+": blank competency after existing entries.");continue;}
+  existing.competencies.push({code:code.trim(),description:description.trim()});
+ }
+ if(!units.size)fail("Include at least one curriculum unit.");
+ return validateDraft({...metadata,units:[...units.values()]});
+}
+export function groupCurriculumContexts(options){
+ const groups=new Map();
+ for(const item of options){
+  if(!item.offeringId||![item.programId,item.gradeLevel,item.subjectId,item.yearId,item.termId].every(v=>typeof v==="string"&&v))continue;
+  const key=JSON.stringify([item.programId,item.gradeLevel,item.subjectId,item.yearId,item.termId]);
+  if(!groups.has(key))groups.set(key,{offeringId:item.offeringId,label:[item.programName,item.gradeLevel,item.subjectName,item.yearName,item.termName].filter(Boolean).join(" · "),key,sectionCount:0});
+  groups.get(key).sectionCount++;
+ }
+ return [...groups.values()].sort((a,b)=>a.label.localeCompare(b.label));
+}
