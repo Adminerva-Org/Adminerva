@@ -1,6 +1,6 @@
 /** A shared, class-centered instruction workspace. Existing services remain authoritative. */
-import {mountCurriculumMap} from "./curriculum-map.mjs?v=20261215-2";
-import {filterAcademicOptions} from "./curriculum-exchange.mjs?v=20261215-1";
+import {mountCurriculumMap} from "./curriculum-map.mjs?v=20261215-3";
+import {filterAcademicOptions,coverageRatio} from "./curriculum-exchange.mjs?v=20261215-3";
 import {mountDeliveryLedger,mountDeliveryReport} from "./instruction-delivery.mjs?v=20261208-3";
 import {mountClassAssessmentAlignment} from "./assessment-curriculum.mjs?v=20261207-1";
 import {mountMasteryPanel} from "./competency-mastery.mjs?v=20261208-2";
@@ -11,8 +11,9 @@ function overview({host,api,current,open}){
  const refresh=button("Refresh overview",()=>load());
  host.replaceChildren(el("p","Class-level indicators from official curriculum, teacher delivery attestations, assessment mappings and follow-up records. Missing evidence is not a finding of poor performance.","text-sm text-slate-600"),refresh,status,grid);
  const cards=[
-  {title:"Instructional pacing",tab:"pacing",action:"get_curriculum_pacing",format:d=>{const p=d.pacing;if(!p)return "No published curriculum.";return p.totals.pastDueMissing+" past-target occurrences without coverage reports · "+p.totals.reported+" / "+p.totals.total+" reported · "+p.counts.pastProposedDate+" past proposed follow-up dates with missing evidence.";}},
-  {title:"Assessment alignment",tab:"assessment",action:"list_class_assessment_alignment",format:d=>{const rows=d.assessments;return rows.filter(t=>t.mappedCriteria>0&&t.currentVersion).length+" / "+rows.length+" deployments linked to the current publication · "+rows.filter(t=>t.mappedCriteria>0&&!t.currentVersion).length+" linked to older versions.";}},
+  {title:"Planned curriculum alignment",tab:"curriculum",action:"get_curriculum_planning_coverage",format:d=>{const p=d.planned;if(!p)return "No published curriculum.";return p.approvedOccurrences+" / "+p.totalOccurrences+" occurrences in approved latest submissions · "+p.pendingOccurrences+" additional pending review. "+(d.scope==="own_class"?"Your submitted plans for this class.":"Across this curriculum scope, not every section.");},ratio:d=>d.planned?coverageRatio(d.planned.approvedOccurrences,d.planned.totalOccurrences):null,ratioLabel:"Approved planned alignment"},
+  {title:"Instructional pacing",tab:"pacing",action:"get_curriculum_pacing",format:d=>{const p=d.pacing;if(!p)return "No published curriculum.";return p.totals.pastDueMissing+" past-target occurrences without coverage reports · "+p.totals.reported+" / "+p.totals.total+" reported · "+p.counts.pastProposedDate+" past proposed follow-up dates with missing evidence.";},ratio:d=>d.pacing?coverageRatio(d.pacing.totals.reported,d.pacing.totals.total):null,ratioLabel:"Reported instructional coverage"},
+  {title:"Assessment alignment",tab:"assessment",action:"list_class_assessment_alignment",format:d=>{const rows=d.assessments;return rows.filter(t=>t.mappedCriteria>0&&t.currentVersion).length+" / "+rows.length+" deployments linked to the current publication · "+rows.filter(t=>t.mappedCriteria>0&&!t.currentVersion).length+" linked to older versions.";},ratio:d=>coverageRatio(d.assessments.filter(t=>t.mappedCriteria>0&&t.currentVersion).length,d.assessments.length),ratioLabel:"Deployments linked to current curriculum"},
   {title:"Instructional follow-up",tab:"competency",action:"list_interventions",fields:{summaryOnly:true},format:d=>{const c=d.summary;return c.planned+" planned · "+c.delivered+" awaiting review · "+c.closed+" closed · "+c.olderVersion+" older-publication record(s).";}}
  ];
  async function load(){
@@ -20,9 +21,9 @@ function overview({host,api,current,open}){
   const requests=cards.map(card=>{
    const section=el("article","","border rounded-lg p-3 space-y-2 min-w-0"),value=el("p","Loading…","text-sm break-words");
    section.append(el("h4",card.title,"font-semibold"),value,button("Open "+card.title.toLowerCase(),()=>open(card.tab)));grid.append(section);
-   return api(card.action,card.fields||{}).then(data=>{if(!alive||!current()||run!==serial)return;if(data.limited){failed++;value.textContent="Report exceeds current capacity; open the detailed view.";return;}value.textContent=card.format(data);}).catch(error=>{if(alive&&current()&&run===serial){failed++;value.textContent=error.message||"Report unavailable.";}});});
+   return api(card.action,card.fields||{}).then(data=>{if(!alive||!current()||run!==serial)return;if(data.limited){failed++;value.textContent="Report exceeds current capacity; open the detailed view.";return;}value.textContent=card.format(data);const ratio=card.ratio?.(data);if(ratio){const meter=el("progress","","block w-full h-3");meter.max=ratio.total;meter.value=ratio.reported;meter.setAttribute("aria-label",card.ratioLabel);section.append(meter,el("p",ratio.percent+"% · "+card.ratioLabel,"text-xs font-semibold break-words"));}}).catch(error=>{if(alive&&current()&&run===serial){failed++;value.textContent=error.message||"Report unavailable.";}});});
   await Promise.allSettled(requests);
-  if(alive&&current()&&run===serial){status.textContent=failed?"Some indicators are unavailable. Open a detailed view or refresh.":"Overview loaded. Open a section for source records.";refresh.disabled=false;}
+  if(alive&&current()&&run===serial){status.textContent=failed?"Some indicators are unavailable. Open a detailed view or refresh.":"Overview loaded. Planning, reported instruction and assessment mapping are different measures; none is student mastery. Open a section for source records.";refresh.disabled=false;}
  }
  void load();return ()=>{alive=false;++serial;host.replaceChildren();};
 }
