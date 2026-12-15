@@ -377,3 +377,16 @@ test("interrupted connection can be recovered by exact attempt, without creating
  assert.equal((await invoke(lookup)).connection.state,"unavailable");
  assert.equal(issued,1);
 });
+
+test("assigned teacher receives only a draft safeguard summary, never monitoring authorization",async()=>{
+ const x=fixture();
+ const path=prefix+"exam_integrity_config/policy_draft";
+ x.rows.set(path,{schoolId,status:"draft",enabled:false,revision:3,notice:"Proposed exam notice",retentionDays:7,observationProfile:"in_app_status",safeguardPlan:{noticeAndChoice:true,accommodations:true,retentionAndAccess:false,humanReviewAndAppeal:false}});
+ const status=await x.call("teacher",teacher);
+ assert.deepEqual(status.releaseReadiness.observationPlanning,{proposedProfile:"in_app_status",draftRevision:3,safeguardsAddressed:2,safeguardsTotal:4,observationAuthorized:false});
+ assert.equal(status.releaseReadiness.monitoringActive,false);
+ assert.equal((await x.call()).releaseReadiness,undefined);
+ x.rows.get(path).schoolId="school-b";
+ const other=await x.call("teacher",teacher);
+ assert.deepEqual(other.releaseReadiness.observationPlanning,{proposedProfile:"none",draftRevision:0,safeguardsAddressed:0,safeguardsTotal:4,observationAuthorized:false});
+});
