@@ -288,3 +288,14 @@ test("overview exposes only non-secret integration configuration and never conta
  assert.equal(createBillingReader().configuration(),"disabled");
  assert.equal(createBillingReader({enabled:true,projectId:"test-project",getToken:never}).configuration(),"incomplete");
 });
+
+
+test("directory metrics separate designated demo tenants from ordinary lifecycle totals",async()=>{
+ const {readDirectoryMetrics}=require("../functions/platform-directory-metrics.js");
+ const db={collection:()=>({limit:()=>({get:async()=>({docs:[{data:()=>({state:"active"})},{data:()=>({state:"draft",tenantPurpose:"demo"})},{data:()=>({state:"active",tenantPurpose:"demo"})}]})})})};
+ const result=await readDirectoryMetrics({db,auth:{listUsers:async()=>({users:[]})}});
+ assert.equal(result.schools.total,3);
+ assert.equal(result.schools.groups.find(row=>row.label==="demo").value,2);
+ assert.equal(result.schools.groups.find(row=>row.label==="active").value,1);
+ assert.equal(result.schools.groups.find(row=>row.label==="draft").value,0);
+});
