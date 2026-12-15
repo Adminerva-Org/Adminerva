@@ -1,4 +1,4 @@
-import {mountInstructionChooser} from "../lesson-review/instruction-workspace.mjs?v=20261215-4";
+import {mountInstructionChooser} from "../lesson-review/instruction-workspace.mjs?v=20261215-5";
 import {mountCoordinatorAppointments} from "./coordinator-appointments.mjs?v=20261207-1";
 import {app,auth} from "../core/firebase-core.js?v=1.3.0";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
@@ -24,8 +24,8 @@ async function openWorkspace(){
  try{
   const response=await academics({schoolId:ctx.lease.schoolId,action:"planning_options"});
   if(!ctx.current())return;
-  const grades=new Map((response.data.sectionRecords||[]).map(x=>[x.sectionId,x.gradeLevel]));
-  const options=(response.data.offerings||[]).filter(r=>grades.has(r.sectionId)).map(r=>({offeringId:r.offeringId,programId:r.programId,programName:r.programName,gradeLevel:grades.get(r.sectionId),subjectId:r.subjectId,subjectName:r.subjectName,yearId:r.yearId,yearName:r.yearName,termId:r.termId,termName:r.termName,label:[r.programName,r.subjectName,r.sectionName,grades.get(r.sectionId),r.termName,r.yearName].filter(Boolean).join(" · ")})).sort((a,b)=>a.label.localeCompare(b.label));
+  const grades=new Map((response.data.sectionRecords||[]).map(x=>[x.sectionId,x]));
+  const options=(response.data.offerings||[]).filter(r=>grades.has(r.sectionId)).map(r=>({offeringId:r.offeringId,programId:r.programId,programName:r.programName,gradeLevel:grades.get(r.sectionId).gradeLevel,pathway:grades.get(r.sectionId).pathway,rosterMode:r.rosterMode,subjectId:r.subjectId,subjectName:r.subjectName,yearId:r.yearId,yearName:r.yearName,termId:r.termId,termName:r.termName,label:[r.programName,r.subjectName,r.sectionName,grades.get(r.sectionId).gradeLevel,r.termName,r.yearName].filter(Boolean).join(" · ")})).sort((a,b)=>a.label.localeCompare(b.label));
   workspace=mountInstructionChooser({host:workspaceHost,call:ctx.call,isCurrent:ctx.current,scope:"school",options,initialOfferingId:new URL(location.href).searchParams.get("offeringId")||""});
  }catch(e){
   if(ctx.current()){const retry=document.createElement("button");retry.type="button";retry.className="av-secondary-button min-h-11";retry.textContent="Retry class lookup";retry.onclick=()=>void openWorkspace();workspaceHost.replaceChildren(document.createTextNode(e.message+" "),retry);}
