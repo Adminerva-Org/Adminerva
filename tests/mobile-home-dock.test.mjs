@@ -63,7 +63,8 @@ test("phone workspace sheet and School Administration reuse verified controls",(
  assert.match(css,/inset:auto 0 0!important/);
  assert.match(css,/prefers-reduced-motion:reduce/);
  assert.match(admin,/home-layout\.css\?v=20261214-phone-home6/);
- assert.match(admin,/adminerva-nav\.js\?v=20261214-phone-home6/);
+ // Shared release cache versions advance independently of the mobile dock implementation.
+ assert.match(admin,/adminerva-nav\.js\?v=(?:20261214-phone-home6|[a-f0-9]{12})"/);
 });
 
 test("native launch branding and credential form keep existing security controls",()=>{

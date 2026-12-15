@@ -22,7 +22,7 @@ function row(id,label,ok,detail,{blocking=true,optional=false,count=null}={}){
     ...(Number.isInteger(count)?{count}: {})
   };
 }
-async function evaluateSchoolOnboardingReadiness({db,schoolId}){
+async function evaluateSchoolOnboardingReadiness({db,schoolId,includeOptionalConfiguration=true}){
   const prefix="schools/"+schoolId+"/";
   const school=await db.doc("platform_schools/"+schoolId).get();
   if(!school.exists)deny("not-found","The verified school record is unavailable.");
@@ -42,8 +42,8 @@ async function evaluateSchoolOnboardingReadiness({db,schoolId}){
     bounded(db,prefix+"enrollments"),
     bounded(db,prefix+"staff_assignments"),
     bounded(db,prefix+"invitations"),
-    db.doc(prefix+"private_config/file_policy").get(),
-    db.doc(prefix+"private_config/ai").get()
+    includeOptionalConfiguration?db.doc(prefix+"private_config/file_policy").get():null,
+    includeOptionalConfiguration?db.doc(prefix+"private_config/ai").get():null
   ]);
 
   const schoolData=school.data();
@@ -103,8 +103,8 @@ async function evaluateSchoolOnboardingReadiness({db,schoolId}){
     return !member||!Array.isArray(member.roles)||!member.roles.includes("teacher")||
       !activeOfferingById.has(data.offeringId);
   });
-  const fileData=filePolicy.exists?filePolicy.data():null;
-  const aiData=aiConfig.exists?aiConfig.data():null;
+  const fileData=filePolicy?.exists?filePolicy.data():null;
+  const aiData=aiConfig?.exists?aiConfig.data():null;
 
   const steps=[
     row("institution","Institution verification",schoolData.state==="active"&&institutionalReady,
@@ -135,7 +135,7 @@ async function evaluateSchoolOnboardingReadiness({db,schoolId}){
     row("student_enrollments","Student enrollments",activeEnrollments.length>0&&invalidEnrollments.length===0,
       activeEnrollments.length+" active course enrollment(s); "+invalidEnrollments.length+
       " have invalid student/offering access dependencies.",{count:activeEnrollments.length}),
-    row("file_policy","School file policy",
+    ...(includeOptionalConfiguration? [row("file_policy","School file policy",
       Boolean(fileData?.enabled&&fileData?.supportAttachmentsEnabled),
       fileData?.enabled
         ?"School file retention is configured; support attachments are "+
@@ -147,7 +147,7 @@ async function evaluateSchoolOnboardingReadiness({db,schoolId}){
       aiData?.enabled&&aiData?.apiKey
         ?"A school-scoped AI connection is configured."
         :"School AI is optional and remains unavailable until a school administrator configures it.",
-      {blocking:false,optional:true})
+      {blocking:false,optional:true})]:[])
   ];
 
   const blocking=steps.filter(item=>item.blocking);

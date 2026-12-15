@@ -482,6 +482,41 @@ test("scheduled TV notices require exact future UTC windows within 30 days",()=>
  for(const [start,end] of [["2026-12-14T00:00","2026-12-14T09:00"],["2026-12-14T08:00","2026-12-14T08:00"],["2026-12-14T08:00","2027-01-15T08:00"],["2026-12-32T08:00","2027-01-02T09:00"],["2026-12-14T08:00Z","2026-12-14T09:00"],["",""]])assert.equal(scheduledNoticeWindow(start,end,now),null);
 });
 
+test("platform catalog retains five workspaces, planned tools and admitted governance routes",()=>{
+ const ctx={isPlatformOwner:true,verifiedRole:"platformowner"};
+ const ia=nav("platform-governance.html","?view=audit","",ctx);
+ assert.equal(ia.activeWorkspaceId,"platform-governance");
+ assert.equal(ia.currentPage,"Platform Audit Log");
+ assert.equal(nav("platform-governance.html","?view=access","",ctx).currentPage,"Privileged Access Review");
+ const system=ia.workspaces.filter(w=>w.id.startsWith("platform-"));
+ assert.equal(system.length,5);
+ const items=system.flatMap(w=>w.groups.flatMap(g=>g.items));
+ assert.equal(new Set(items.map(i=>i[0])).size,items.length);
+ assert.equal(items.filter(i=>i[3].future).length,62);
+ for(const [view,label] of [["resources","Resource Allocation"],["budget","Budget Monitoring"],["capacity","Capacity Planning"],["limits","Usage Limits"],["trends","Resource Trends & Demand"]])assert.equal(nav("platform-governance.html","?view="+view,"",ctx).currentPage,label);
+ assert.equal(items.length,128);
+ for(const [view,label] of [["support-queue","Support Queue"],["support-analytics","Support Analytics"],["account-recovery","Account Recovery"]])assert.equal(nav("platform-governance.html","?view="+view,"",ctx).currentPage,label);
+ assert.equal(nav("owner-schools.html","?view=assistance","",ctx).currentPage,"School Assistance");
+ for(const [view,label] of [["rollback-readiness","Rollback Readiness"],["release-impact","Release Impact Analysis"],["migration-status","Migration Status"],["maintenance-mode","Maintenance Readiness"]])assert.equal(nav("platform-governance.html","?view="+view,"",ctx).currentPage,label);
+ for(const [view,label] of [["environment-versions","Environment Versions"],["app-distribution","Application Distribution"],["version-compatibility","Version Compatibility"],["deployment-verification","Deployment Verification"]])assert.equal(nav("platform-governance.html","?view="+view,"",ctx).currentPage,label);
+ for(const [view,label] of [["provisioning","School Provisioning Wizard"],["templates","School Configuration Templates"],["migration","School Migration"],["offboarding","School Offboarding"]]){assert.equal(nav("owner-schools.html","?view="+view,"",ctx).currentPage,label);assert.ok(!nav("owner-schools.html","?view="+view,"",{isStudent:true,verifiedRole:"student"}).workspaces.some(w=>w.id==="platform-admin"));}
+ for(const [view,label] of [["readiness","Institution Readiness Scorecard"],["school-health","School Health Overview"],["module-config","Module Configuration"],["school-comparison","Institution Comparison"]])assert.equal(nav("platform-governance.html","?view="+view,"",ctx).currentPage,label);
+ for(const [view,label] of [["institution-usage","Institutional Usage Reports"],["institution-quotas","Institutional Quotas"],["usage-warnings","Usage Warnings"]])assert.equal(nav("platform-governance.html","?view="+view,"",ctx).currentPage,label);
+ for(const [view,label] of [["deployments","Deployment History"],["release","Release Evidence"],["jobs","Scheduled Jobs"],["dependencies","Service Dependencies"]])assert.equal(nav("platform-governance.html","?view="+view,"",ctx).currentPage,label);
+ for(const [view,label] of [["cases","Recovery Center"],["history","Configuration History"],["rollback","Configuration Rollback Preview"],["migration","Database Migration Review"]])assert.equal(nav("platform-governance.html","?view="+view,"",ctx).currentPage,label);
+ for(const [view,label] of [["academic","Academic Record Review"],["schema","Data Schema Review"],["storage","Storage Policy Review"],["backup","Backup Receipt Review"]])assert.equal(nav("platform-governance.html","?view="+view,"",ctx).currentPage,label);
+ for(const [view,label] of [["orphan","Orphan Record Inspector"],["identity","Duplicate Identity Review"],["enrollment","Enrollment Integrity"],["repair","Repair Review Preview"]])assert.equal(nav("platform-governance.html","?view="+view,"",ctx).currentPage,label);
+ for(const [view,label] of [["controls","Feature Controls"],["rollout","School Rollouts"],["pause","Emergency Monitoring Pause"],["integrity","Data Integrity Review"]])assert.equal(nav("platform-governance.html","?view="+view,"",ctx).currentPage,label);
+ assert.equal(nav("platform-governance.html","?view=permission","",ctx).currentPage,"Permission Inspector");
+ assert.equal(nav("platform-governance.html","?view=session","",ctx).currentPage,"Session Review");
+ assert.equal(nav("platform-governance.html","?view=security","",ctx).currentPage,"Security Events");
+ for(const id of ["online-presence","support-assignment","consent-management","institution-plans","agency-security"]){
+  const w=system.find(w=>w.groups.some(g=>g.items.some(i=>i[0]===id)));
+  const query="?workspace="+w.id+"&feature="+id;
+  assert.equal(nav("future-workspace.html",query,"",ctx).plannedFeature[0],id);
+  assert.equal(nav("future-workspace.html",query,"",{isStudent:true,verifiedRole:"student"}).plannedFeature,null);
+ }
+});
 
 test("school local TV notice windows convert to exact instants and reject DST ambiguity",()=>{
  const now=Date.parse("2026-12-14T00:00:00Z");

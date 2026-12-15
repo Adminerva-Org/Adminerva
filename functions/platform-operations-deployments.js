@@ -43,4 +43,29 @@ function correlateDeployments(deployments,trends){
  }
  return result;
 }
-module.exports={observeDeployments,deploymentRuns,correlateDeployments};
+// Recognized deployment step names from the canonical workflows. Unknown historical
+// steps remain unverified; a successful workflow alone is never deployment proof.
+const DEPLOY_STEPS=Object.freeze({frontend:["Deploy to GitHub Pages"],backend:["Deploy native sign-in callable only","Deploy classroom Java hotfix only","Deploy exact Studio project and assignment lookup","Deploy school Studio project recovery","Deploy closed exam handoff","Deploy Studio submission safeguards","Deploy legacy Studio revision service","Deploy Operations Center and scheduled receipt consumers","Deploy Operations Center callable only","Deploy research module consumers","Deploy school directory overview only","Deploy historical assessment recovery callable only","Deploy advisory navigation and teacher class progress only","Deploy school academics only","Deploy roster activation only","Deploy student readiness consumers only","Deploy Registrar indexes and callable consumers","Deploy historical Registrar query index and enrollment service","Deploy Registrar profile and enrollment review","Deploy canonical enrollment only","Deploy school announcements callable and index","Deploy advisory and attendance only","Deploy indexes for the restricted Class TV release","Deploy verified Class TV handlers only","Deploy classroom TV announcement consumers","Deploy changed institution profile and branding consumer with TV","Deploy changed attendance consumer with TV","Deploy school attendance only","Deploy routine workflow changes","Deploy canonical objective assessment handlers","Deploy Functions and Firestore indexes"]});
+async function inspectDeploymentSteps({fetcher=fetch,run}){
+ const base={kind:run?.kind||null,runId:run?.runId??null,sha:run?.sha??null,state:"not_observed",steps:[],runtimeVerified:false};
+ if(!run||!Object.hasOwn(DEPLOY_STEPS,run.kind)||!Number.isSafeInteger(run.runId)||run.runId<1||!/^[a-f0-9]{40}$/.test(run.sha))return base;
+ try{
+  const response=await fetcher("https://api.github.com/repos/Adminerva-Org/Adminerva/actions/runs/"+run.runId+"/jobs?filter=latest&per_page=100",{headers:{accept:"application/vnd.github+json","User-Agent":"Adminerva-Operations"},signal:AbortSignal.timeout(5000),redirect:"error"});
+  if(!response.ok)return {...base,state:"unavailable"};
+  const body=await response.json();
+  if(!Array.isArray(body?.jobs)||!Number.isSafeInteger(body.total_count)||body.total_count!==body.jobs.length||body.jobs.length>100)return {...base,state:"incomplete"};
+  const steps=[];
+  for(const job of body.jobs){
+   if(job.run_id!==run.runId||job.head_sha!==run.sha||!Array.isArray(job.steps)||job.steps.length>100)return {...base,state:"incomplete"};
+   for(const step of job.steps){
+    if(!DEPLOY_STEPS[run.kind].includes(step?.name))continue;
+    const state=step.status==="completed"&&["success","skipped","failure","cancelled","neutral"].includes(step.conclusion)?step.conclusion:"unknown";
+    steps.push({name:step.name,state});
+   }
+  }
+  if(steps.length>100)return {...base,state:"incomplete"};
+  const state=steps.some(s=>s.state==="success")?"deployment_step_succeeded":steps.length&&steps.every(s=>s.state==="skipped")?"recognized_steps_skipped":steps.length?"deployment_step_not_confirmed":"no_recognized_steps";
+  return {...base,state,steps};
+ }catch{return {...base,state:"unavailable"};}
+}
+module.exports={observeDeployments,deploymentRuns,correlateDeployments,inspectDeploymentSteps};

@@ -131,7 +131,7 @@ function uiFixture(){
   const uiSource=readFileSync(new URL("../js/core/owner-school-registry.mjs",import.meta.url),"utf8")
     .replace(/^import .*;\r?$/gm,"").split("try {\n  await auth.authStateReady();")[0]
     .split("try {\r\n  await auth.authStateReady();")[0];
-  vm.runInContext(uiSource+"\nglobalThis.ui={choose,submit,renderSchoolList,setSchools:value=>{schools=value},selected:()=>selected};",context);
+  vm.runInContext(uiSource+"\nglobalThis.ui={choose,submit,renderSchoolList,preferredRegistrySchool,lifecycleGuide,setSchools:value=>{schools=value},selected:()=>selected};",context);
   context.ui.setSchools(["alpha-school","beta-school"].map(schoolId=>({schoolId,displayName:schoolId,state:"draft",revision:1,compatibilityMode:"legacy_allowed"})));
   return {ui:context.ui,nodes,requests,pending};
 }
@@ -197,4 +197,19 @@ test("filtering the institution directory does not change selected school or for
  f.ui.renderSchoolList();
  assert.match(f.nodes.get("owner-school-count").textContent,/0 matching/);
  assert.equal(f.ui.selected().schoolId,"alpha-school");
+});
+
+test("lifecycle guidance never selects a different institution or bypasses canonical state controls",()=>{
+ const f=uiFixture(),records=[{schoolId:"alpha-school"},{schoolId:"beta-school"}];
+ assert.equal(f.ui.preferredRegistrySchool(records,"missing-school"),null);
+ assert.equal(f.ui.preferredRegistrySchool(records,"",true),null);
+ assert.equal(f.ui.preferredRegistrySchool(records,"",false),"alpha-school");
+ assert.equal(f.ui.preferredRegistrySchool(records,"beta-school",true),"beta-school");
+ assert.equal(f.ui.lifecycleGuide("offboarding",null).target,null);
+ for(const [state,target] of [["active","owner-suspend"],["pilot","owner-end-pilot"],["draft","owner-archive-school"],["suspended","owner-archive-school"],["archived","owner-restore-school"],["unknown",null]])assert.equal(f.ui.lifecycleGuide("offboarding",{state}).target,target);
+ assert.equal(f.ui.lifecycleGuide("migration",{state:"draft",provisioningMode:"standard"}).target,"owner-standard-setup");
+ assert.equal(f.ui.lifecycleGuide("migration",{state:"active",provisioningMode:"legacy_migration"}).target,"owner-cutover-readiness-section");
+ assert.equal(f.ui.lifecycleGuide("migration",{state:"archived",provisioningMode:"legacy_migration"}).target,null);
+ assert.equal(f.ui.lifecycleGuide("templates",null).target,null);
+ assert.equal(f.requests.length,0);
 });

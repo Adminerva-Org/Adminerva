@@ -352,47 +352,166 @@ export function buildNavigationIA(ctx){
   };
 
   const system=()=>[
-    ws("platform-admin","Platform Administration","platform-operations.html","Institution registry, platform users, operational monitoring and releases",[
-      group("Operations overview",[live("operations-center","Operations Center","platform-operations.html","Visual platform health, costs, diagnostic patterns and incident investigation.")]),
+    ws("platform-admin","Platform Administration","platform-operations.html","Institution fleet, configuration, resources and releases",[
+      group("Operations overview",[
+        live("operations-center","Operations Center","platform-operations.html","Visual platform health, costs, diagnostic patterns and incident investigation.")
+      ]),
       group("Institutions & Access",[
         live("system-schools","School Registry","owner-schools.html","Provision, activate, suspend, recover and assist verified school tenants."),
-        live("system-users","Platform Users","system-users.html","Complete global login directory with audited account and Platform Administrator lifecycle controls.")
+        live("system-users","Platform Users","system-users.html","Complete global login directory with audited account and Platform Administrator lifecycle controls."),
+        needs("school-provisioning","School Provisioning Wizard","owner-schools.html?view=provisioning","Open existing neutral draft onboarding and resume standard setup."),
+        needs("school-readiness","Institution Readiness Scorecard","platform-governance.html?view=readiness","Review existing bounded required setup checks, not release certification."),
+        needs("school-health","School Health Overview","platform-governance.html?view=school-health","Review setup evidence and a bounded incident sample, not live school health."),
+        needs("school-module-config","Module Configuration","platform-governance.html?view=module-config","Review recorded registry flags and support attachment policy without activation."),
+        needs("school-quotas","Institutional Quotas","platform-governance.html?view=institution-quotas","Review selected school’s existing attachment policy and display media limits; no provider enforcement."),
+        needs("school-templates","School Configuration Templates","owner-schools.html?view=templates","Preview the neutral standard draft; no copying or applying another school policy."),
+        needs("school-migration","School Migration","owner-schools.html?view=migration","Select an institution and open its existing legacy cutover or standard setup controls."),
+        needs("school-offboarding","School Offboarding","owner-schools.html?view=offboarding","Select an institution and review existing suspension, retirement and recovery controls."),
+        needs("school-assist","School Assistance","owner-schools.html?view=assistance","Select a school and use existing audited Assist controls."),
+        needs("school-comparison","Institution Comparison","platform-governance.html?view=school-comparison","Compare two exact school setup checklists without ranking.")
+      ]),
+      group("Feature Management & Configuration",[
+        needs("feature-flags","Feature Controls","platform-governance.html?view=controls","Review existing operational monitoring configuration; broader flags remain planned."),
+        needs("school-rollouts","School Rollouts","platform-governance.html?view=rollout","Inspect the selected institution registry configuration; no rollout mutation."),
+        planned("pilot-groups","Pilot Groups","Planned platform-only capability; no operational action is available yet."),
+        needs("feature-dependencies","Service Dependencies","platform-governance.html?view=dependencies","Registered operational dependencies and recorded probe evidence; no live topology."),
+        needs("kill-switch","Emergency Monitoring Pause","platform-governance.html?view=pause","Revision-checked disable-only scheduled monitoring control; not a platform shutdown."),
+        needs("config-history","Configuration History","platform-governance.html?view=history","Review recorded monitoring policy changes in the bounded audit sample."),
+        needs("config-rollback","Configuration Rollback Preview","platform-governance.html?view=rollback","Revision-checked comparison with historical monitoring flags; no execution."),
+        needs("usage-limits","Usage Limits","platform-governance.html?view=limits","Review known diagnostic and attachment limits; no provider quota changes."),
+        needs("maintenance-mode","Maintenance Readiness","platform-governance.html?view=maintenance-mode","Review safeguards before maintenance; no access gate or activation."),
+        planned("minimum-app-version","Minimum App Version","Planned platform-only capability; no operational action is available yet.")
       ]),
       group("Platform Operations",[
         live("runtime-lab","Runtime Lab","platform-runtime-lab.html","Platform-only local and browser Java compatibility tests."),
         live("agency-headquarters","AI Agency Headquarters","agency-headquarters.html","Supervised development tasks, manual provider handoffs and executive decisions."),
         live("platform-logs","User Action & System Logs","platform-logs.html","Platform-only read-only log viewing with normal, warning and failure flags across user accounts."),
         needs("platform-monitoring","Maintenance & Research","admin-analytics.html","Explicit legacy maintenance, retention, monitoring assignments and research aggregates; current health is in Operations Center."),
-        live("updates","Updates & Releases","patch-notes.html","Published source-controlled release history. Release entries are reviewed through repository release authority rather than edited as CRUD records.")
+        live("updates","Updates & Releases","patch-notes.html","Published source-controlled release history. Release entries are reviewed through repository release authority rather than edited as CRUD records."),
+        needs("deployment-history","Deployment History","platform-governance.html?view=deployments","Bounded successful frontend and backend workflow evidence."),
+        needs("release-readiness","Release Evidence","platform-governance.html?view=release","Compare recent workflow observations and open published release notes; not certification."),
+        needs("scheduled-jobs","Scheduled Jobs","platform-governance.html?view=jobs","Inspect existing job receipts and expected intervals; no scheduler mutations."),
+        needs("environment-versions","Environment Versions","platform-governance.html?view=environment-versions","Review current site manifest, successful workflow source SHAs and official native listing."),
+        needs("migration-status","Migration Status","platform-governance.html?view=migration-status","Review existing institution cutover and continuity evidence."),
+        needs("app-distribution","Application Distribution","platform-governance.html?view=app-distribution","Review official native listing and open canonical Downloads for pilot and preview channels."),
+        needs("version-compatibility","Version Compatibility","platform-governance.html?view=version-compatibility","Review version evidence and unverified compatibility boundaries; no enforcement."),
+        needs("deployment-verification","Deployment Verification","platform-governance.html?view=deployment-verification","Inspect recognized deployment steps for latest successful frontend and backend workflow receipts."),
+        needs("rollback-readiness","Rollback Readiness","platform-governance.html?view=rollback-readiness","Review prior distinct source and deployment receipts; no rollback execution."),
+        needs("release-impact","Release Impact Analysis","platform-governance.html?view=release-impact","Review bounded before/after diagnostic observations; no causal certification.")
+      ]),
+      group("Business & Resources",[
+        planned("institution-plans","Institution Plans","Planned platform-only capability; no operational action is available yet."),
+        planned("subscriptions","Subscription Management","Planned platform-only capability; no operational action is available yet."),
+        needs("resource-allocation","Resource Allocation","platform-governance.html?view=resources","Review existing project-scoped resource observations; not tenant allocation."),
+        planned("cost-allocation","Cost Allocation","Planned platform-only capability; no operational action is available yet."),
+        needs("institution-usage","Institutional Usage Reports","platform-governance.html?view=institution-usage","Review exact-school registered media counts and logical bytes; not total infrastructure use."),
+        needs("usage-warnings","Usage Warnings","platform-governance.html?view=usage-warnings","On-demand media slot and file-policy warnings; no automated alerts or enforcement."),
+        needs("budget-monitoring","Budget Monitoring","platform-governance.html?view=budget","Compare reported month-to-date PHP costs with existing budget when comparable."),
+        planned("license-management","License Management","Planned platform-only capability; no operational action is available yet."),
+        needs("capacity-planning","Capacity Planning","platform-governance.html?view=capacity","Review utilization evidence, not verified quota headroom or forecasts."),
+        needs("resource-trends","Resource Trends & Demand","platform-governance.html?view=trends","Compare complete reported weeks and a repeat-week demand scenario; not a predictive forecast.")
+      ]),
+      group("AI Agency Operations",[
+        planned("agency-engineering","Software Engineering","Planned platform-only capability; no operational action is available yet."),
+        planned("agency-qa","Quality Assurance","Planned platform-only capability; no operational action is available yet."),
+        planned("agency-security","Security Analysis","Planned platform-only capability; no operational action is available yet."),
+        planned("agency-integrity","Database Integrity Analysis","Planned platform-only capability; no operational action is available yet."),
+        planned("agency-infrastructure","Infrastructure Analysis","Planned platform-only capability; no operational action is available yet."),
+        planned("agency-support","Support Analysis","Planned platform-only capability; no operational action is available yet."),
+        planned("agency-documentation","Documentation","Planned platform-only capability; no operational action is available yet."),
+        planned("agency-research","Research Analytics","Planned platform-only capability; no operational action is available yet."),
+        planned("agency-architecture","Product Architecture","Planned platform-only capability; no operational action is available yet.")
       ])
     ]),
-    ws("platform-governance","Governance & Security","future-workspace.html?workspace=platform-governance","Platform roles, permissions, privacy, audit and compliance",[
+    ws("platform-governance","Governance & Security","platform-governance.html?view=audit","Privileged access, administrative audit, privacy and compliance",[
       group("Access & Security",[
         live("platform-admin-access","Platform Administrator Access","system-users.html?workspace=platform-governance","Grant, retire and restore Platform Administrator authority without deleting login identity."),
         live("governance-roles","School Governance Roles","owner-schools.html?workspace=platform-governance#owner-audit-section","Create, edit, archive, restore and assign platform-defined school governance roles."),
-        future("security-events","Security Events"),future("sessions","Sessions / Access Review"),future("audit-log","Platform Audit Log"),
-        planned("platform-access-review","Access Review","Review platform-level privileged access and lifecycle evidence.",["View privileged access","Review changes"])
+        needs("audit-log","Platform Audit Log","platform-governance.html?view=audit","Read bounded audited administrative history."),
+        needs("platform-access-review","Privileged Access Review","platform-governance.html?view=access","Review explicit administrator grants and identity status."),
+        needs("security-events","Security Events","platform-governance.html?view=security","Audited access and account changes in the bounded administrative audit sample."),
+        needs("sessions","Session Review","platform-governance.html?view=session","Review recorded authentication metadata; active sessions are not enumerated."),
+        planned("online-presence","Online Presence","Planned platform-only capability; no operational action is available yet."),
+        needs("permission-inspector","Permission Inspector","platform-governance.html?view=permission","Inspect explicit account and school membership records; not a resource permission simulator."),
+        needs("account-recovery","Account Recovery","platform-governance.html?view=account-recovery","Review exact login identity and hand off to canonical recovery controls."),
+        planned("security-alerts","Security Alerts","Planned platform-only capability; no operational action is available yet."),
+        planned("access-approval","Access Approval","Planned platform-only capability; no operational action is available yet."),
+        planned("emergency-access","Emergency Access","Planned platform-only capability; no operational action is available yet.")
       ]),
-      group("Governance",[
-        future("privacy-governance","Privacy & Data Governance"),future("retention-governance","Retention Policies"),
-        future("compliance","Compliance"),future("incident-response","Incident Management")
+      group("Privacy & Compliance",[
+        planned("privacy-governance","Privacy & Data Governance","Planned platform-only capability; no operational action is available yet."),
+        planned("retention-governance","Retention Policies","Planned platform-only capability; no operational action is available yet."),
+        planned("compliance","Compliance","Planned platform-only capability; no operational action is available yet."),
+        planned("consent-management","Consent Management","Planned platform-only capability; no operational action is available yet."),
+        planned("data-access-requests","Data Access Requests","Planned platform-only capability; no operational action is available yet."),
+        planned("data-export-requests","Data Export Requests","Planned platform-only capability; no operational action is available yet."),
+        planned("data-deletion-requests","Data Deletion Requests","Planned platform-only capability; no operational action is available yet."),
+        planned("privacy-incidents","Privacy Incident Register","Planned platform-only capability; no operational action is available yet."),
+        planned("institution-agreements","Institutional Agreements","Planned platform-only capability; no operational action is available yet."),
+        planned("research-authorization","Research Authorization","Planned platform-only capability; no operational action is available yet."),
+        planned("compliance-evidence","Compliance Evidence","Planned platform-only capability; no operational action is available yet."),
+        planned("sensitive-data-inventory","Sensitive Data Inventory","Planned platform-only capability; no operational action is available yet.")
       ])
     ]),
-    ws("platform-integrations","Integrations","future-workspace.html?workspace=platform-integrations","Platform services, connectors and external systems",[
+    ws("platform-integrations","Integrations","future-workspace.html?workspace=platform-integrations","External services, data integrity and recovery",[
       group("Core Integrations",[
-        future("identity","Identity / SSO"),future("github","GitHub"),future("ai","AI Providers"),
-        future("email-sms-platform","Email / SMS"),future("payments","Payment Gateways"),
-        future("storage","Storage / Backup"),future("api","API / Webhooks"),
-        planned("integration-health","Integration Health","Review provider connectivity, failures and integration configuration.",["View connections","Review failures"])
+        planned("identity","Identity / SSO","Planned platform-only capability; no operational action is available yet."),
+        planned("firestore","Firestore","Planned platform-only capability; no operational action is available yet."),
+        planned("google-cloud","Google Cloud","Planned platform-only capability; no operational action is available yet."),
+        planned("github","GitHub","Planned platform-only capability; no operational action is available yet."),
+        planned("cloudflare","Cloudflare","Planned platform-only capability; no operational action is available yet."),
+        planned("ai","AI Providers","Planned platform-only capability; no operational action is available yet."),
+        planned("gemini","Gemini","Planned platform-only capability; no operational action is available yet."),
+        planned("judge0","Judge0","Planned platform-only capability; no operational action is available yet."),
+        planned("companion","Adminerva Companion","Planned platform-only capability; no operational action is available yet."),
+        planned("google-drive","Google Drive","Planned platform-only capability; no operational action is available yet."),
+        planned("email-sms-platform","Email / SMS","Planned platform-only capability; no operational action is available yet."),
+        planned("payments","Payment Gateways","Planned platform-only capability; no operational action is available yet."),
+        planned("push-notifications","Push Notifications","Planned platform-only capability; no operational action is available yet."),
+        planned("api","API / Webhooks","Planned platform-only capability; no operational action is available yet."),
+        planned("integration-health","Integration Health","Planned platform-only capability; no operational action is available yet.")
+      ]),
+      group("Data Integrity & Recovery",[
+        needs("integrity-scanner","Data Integrity Review","platform-governance.html?view=integrity","Bounded school setup relationship review; no repair or academic evidence changes."),
+        needs("orphan-inspector","Orphan Record Inspector","platform-governance.html?view=orphan","Categorized directory relationship findings; no raw identity records."),
+        needs("duplicate-identities","Duplicate Identity Review","platform-governance.html?view=identity","Review repeated current account links and role conflicts; no identity merging."),
+        needs("enrollment-integrity","Enrollment Integrity","platform-governance.html?view=enrollment","Review canonical registration and course relationship findings."),
+        needs("academic-reconciliation","Academic Record Review","platform-governance.html?view=academic","Bounded Class Record policy and layout revision checks; no score or evidence reconciliation."),
+        needs("database-migrations","Database Migration Review","platform-governance.html?view=migration","Review recorded provisioning, continuity and cutover attestations; no migration."),
+        needs("schema-inspector","Data Schema Review","platform-governance.html?view=schema","Review known file policy, export receipt and cutover decision contracts."),
+        needs("storage-inspector","Storage Policy Review","platform-governance.html?view=storage","Inspect school file policy metadata; object inventory remains planned."),
+        planned("storage","Storage / Backup","Planned platform-only capability; no operational action is available yet."),
+        needs("backup-management","Backup Receipt Review","platform-governance.html?view=backup","Inspect continuity receipt metadata; no backup artifact or restore verification."),
+        needs("recovery-center","Recovery Center","platform-governance.html?view=cases","Review recent school-scoped incidents through the existing case lifecycle."),
+        needs("dry-run-repair","Repair Review Preview","platform-governance.html?view=repair","Read-only categorized review guidance; executable repair simulation remains planned.")
       ])
     ]),
-    ws("platform-communications","Communications","platform-announcements.html","Platform broadcasts and reviewed public editorial publishing",[
-      group("Broadcasts",[needs("platform-announcements","Platform Announcements","platform-announcements.html","Manage platform notices and access the reviewed public website channel.")])
+    ws("platform-communications","Communications","platform-announcements.html","Platform notices and reviewed public editorial publishing",[
+      group("Broadcasts",[
+        needs("platform-announcements","Platform Announcements","platform-announcements.html","Manage platform notices and access the reviewed public website channel."),
+        planned("targeted-broadcasts","Targeted Broadcasts","Planned platform-only capability; no operational action is available yet."),
+        planned("maintenance-notices","Maintenance Notices","Planned platform-only capability; no operational action is available yet."),
+        planned("incident-notifications","Incident Notifications","Planned platform-only capability; no operational action is available yet."),
+        planned("release-announcements","Release Announcements","Planned platform-only capability; no operational action is available yet."),
+        planned("notification-templates","Notification Templates","Planned platform-only capability; no operational action is available yet."),
+        planned("delivery-reports","Delivery Reports","Planned platform-only capability; no operational action is available yet."),
+        planned("announcement-scheduling","Announcement Scheduling","Planned platform-only capability; no operational action is available yet.")
+      ])
     ]),
-    ws("platform-support","Support","issues.html","Platform reports, documentation and support operations",[
+    ws("platform-support","Support","issues.html","Support, incident management and documentation",[
       group("Support",[
-        live("reports","Reports & Support","issues.html"),live("wiki","Help / Wiki","wiki.html"),
-        future("knowledge-base","Knowledge Base Management"),future("support-queue","Support Queue")
+        live("reports","Reports & Support","issues.html"),
+        live("wiki","Help / Wiki","wiki.html"),
+        planned("knowledge-base","Knowledge Base Management","Planned platform-only capability; no operational action is available yet."),
+        needs("support-queue","Support Queue","platform-governance.html?view=support-queue","Review unresolved platform incident sample; no private school reports."),
+        needs("support-analytics","Support Analytics","platform-governance.html?view=support-analytics","Visualize status and severity of the bounded platform incident sample."),
+        planned("incident-response","Incident Management","Planned platform-only capability; no operational action is available yet."),
+        planned("known-issues","Known Issues","Planned platform-only capability; no operational action is available yet."),
+        planned("problem-management","Problem Management","Planned platform-only capability; no operational action is available yet."),
+        planned("service-status","Service Status","Planned platform-only capability; no operational action is available yet."),
+        planned("support-assignment","Support Assignment","Planned platform-only capability; no operational action is available yet."),
+        planned("resolution-history","Resolution History","Planned platform-only capability; no operational action is available yet."),
+        planned("notification-rules","Notification Rules","Planned platform-only capability; no operational action is available yet.")
       ])
     ])
   ];
@@ -539,7 +658,7 @@ export function buildNavigationIA(ctx){
   const allItems=workspaces.flatMap(w=>w.groups.flatMap(g=>g.items));
   const matchingItems=groups.flatMap(g=>g.items).filter(itemMatches);
   const hash=location.hash||"";
-  const currentItem=route==="future-workspace.html"?(reservedFeature||null):matchingItems.find(item=>hash&&String(item[2]).endsWith(hash))||
+  const currentItem=route==="future-workspace.html"?(reservedFeature||null):(route==="owner-schools.html"?matchingItems.find(item=>String(item[2]).startsWith("owner-schools.html?view=")):null)||matchingItems.find(item=>hash&&String(item[2]).endsWith(hash))||
     matchingItems.find(item=>!String(item[2]).includes("#"))||matchingItems[0]||allItems.find(itemMatches)||null;
   // Decorate only after route ownership is resolved. An explicit verified school
   // is a navigation hint, never a grant; private pages still validate access.

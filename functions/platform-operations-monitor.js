@@ -11,11 +11,12 @@ async function readMonitoring(db){
  const [policy,latest,digest]=reads.map(read=>read.status==="fulfilled"?read.value:null);
  return {sources,policy:sources.policy==="available"?asPolicy(policy):null,latest:latest||null,digest:digest||null};
 }
-async function updateMonitoring({db,FieldValue,uid,input,purpose}){
+async function updateMonitoring({db,FieldValue,uid,input,purpose,authorizeTransaction}){
  if(typeof input.automatedChecks!=="boolean"||typeof input.automaticIncidents!=="boolean"||typeof input.dailyDigest!=="boolean"||
     (!input.automatedChecks&&(input.automaticIncidents||input.dailyDigest)))fail("invalid-argument","Enable scheduled checks before enabling incidents or digests.");
  const ref=db.doc(POLICY);let result;
  await db.runTransaction(async tx=>{
+   if(authorizeTransaction)await authorizeTransaction(tx);
    const before=asPolicy((await tx.get(ref)).data());
    if(input.revision!==before.revision)fail("failed-precondition","Monitoring policy changed; refresh first.");
    result={...before,automatedChecks:input.automatedChecks,automaticIncidents:input.automaticIncidents,dailyDigest:input.dailyDigest,revision:before.revision+1};

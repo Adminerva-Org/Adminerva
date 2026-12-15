@@ -1,6 +1,6 @@
 /** Public root routing: authenticated users belong on their canonical role home, not a second landing page. */
 import {auth} from "./firebase-core.js?v=1.3.0";
-import {roleHome} from "./session-destination-v4-pilot.mjs?v=20261213-platform-home";
+import {roleHome} from "./session-destination-v4-pilot.mjs?v=20261213-governance1";
 import {onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
 
 let routed=false;

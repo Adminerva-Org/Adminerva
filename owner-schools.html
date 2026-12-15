@@ -47,6 +47,11 @@
  </header>
  <p id="owner-status" role="status" aria-live="polite">Verifying System Administrator access…</p>
  <div class="own-grid" id="owner-content" hidden>
+  <section id="owner-lifecycle-guide" class="own-card" hidden aria-labelledby="owner-guide-title">
+   <h2 id="owner-guide-title" style="font-weight:800;font-size:1.15rem"></h2><p id="owner-guide-school" class="own-muted"></p><p id="owner-guide-detail" style="margin:.5rem 0"></p>
+   <div id="owner-template-preview" hidden><h3 style="font-weight:750">Neutral standard draft · preview only</h3><dl class="own-muted" style="display:grid;gap:.4rem;margin:.7rem 0"><div>Lifecycle: Draft · Production authorization disabled</div><div>Provisioning: Standard · Canonical V4 only</div><div>AI and storage: Disabled · First administrator: Unassigned</div><div>Institutional readiness: Empty · No inherited school policies or records</div></dl><p class="own-muted">Academic calendar, grading, conduct, finance, privacy and other institution-specific choices require their own authorized configuration. This preview does not apply a template or import any data.</p><a class="own-button" href="owner-schools.html?view=provisioning" style="display:inline-flex;margin-top:.5rem">Open standard onboarding</a></div>
+   <div class="own-onboard-actions"><button id="owner-guide-create" type="button" class="own-button" hidden>Start onboarding</button><button id="owner-guide-jump" type="button" class="own-button" hidden>Open existing school controls</button></div>
+  </section>
   <section class="own-card">
    <div class="pa-heading-row"><h2 style="font-size:1.1rem;font-weight:750">Institutions</h2><button id="owner-onboarding-start" type="button" class="own-button">Register school</button></div>
    <div class="pa-directory-filters"><label>Find institution<input id="owner-school-search" type="search" placeholder="Name or tenant ID" autocomplete="off"></label><label>State<select id="owner-school-state"><option value="">All states</option><option value="active">Active</option><option value="pilot">Pilot</option><option value="draft">Draft</option><option value="suspended">Suspended</option><option value="archived">Archived</option></select></label></div>
@@ -63,8 +68,9 @@
       <div class="own-onboard-step" data-onboard-indicator="3">3 · Continue setup</div>
     </div>
     <form id="owner-create" data-onboard-step="1">
-      <label>Institution name<input class="own-field" name="displayName" maxlength="120" minlength="3" required autocomplete="organization" placeholder="e.g. Manila Cathedral School"></label>
-      <label>Permanent school ID<input class="own-field" name="schoolId" pattern="[a-z][a-z0-9-]{1,63}" maxlength="64" required placeholder="manila-cathedral-school"></label>
+      <p class="own-muted">A new institution starts with neutral setup only. No other school’s academic, religious, financial, or disciplinary policies are copied. Authorized School Administrators configure and approve their own policies separately.</p>
+      <label>Institution name<input class="own-field" name="displayName" maxlength="120" minlength="3" required autocomplete="organization" placeholder="e.g. Example Learning School"></label>
+      <label>Permanent school ID<input class="own-field" name="schoolId" pattern="[a-z][a-z0-9-]{1,63}" maxlength="64" required placeholder="example-learning-school"></label>
       <span class="own-helper">Adminerva suggests this from the institution name. Change it only if the permanent tenant ID needs a different value.</span>
       <button type="submit" class="own-button">Create school &amp; continue</button>
     </form>
@@ -136,7 +142,7 @@
       <div>
         <p class="own-muted" style="font-weight:800;text-transform:uppercase;letter-spacing:.04em">Standard school setup</p>
         <h3 style="font-weight:800">Setup checklist</h3>
-        <p class="own-muted">Configure the minimum tenant foundation directly. Activation requires an active School Administrator, saved institution profile, and a coherent academic offering whose year, period, program, subject and section are all active and mutually consistent. Staffing, student enrollment, grading policy and daily operations remain School Administration work after activation.</p>
+        <p class="own-muted">Configure the minimum tenant foundation directly. Activation requires an active School Administrator, saved institution profile, and a coherent academic offering whose year, period, program, subject and section are all active and mutually consistent. Staffing, student enrollment, grading policy and daily operations remain School Administration work. Tenant activation does not approve or activate institutional policies.</p>
       </div>
       <button id="owner-setup-refresh" type="button" class="own-button" style="min-height:38px;padding:.45rem .75rem">Refresh setup</button>
     </div>
@@ -348,6 +354,6 @@
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=9f72b85385fb"></script>
 <script defer src="js/core/release-footer.js?v=9f72b85385fb"></script>
 <script src="js/core/adminerva-loader.js?v=9f72b85385fb"></script>
-<script type="module" src="js/core/owner-school-registry.mjs?v=9f72b85385fb"></script>
+<script type="module" src="js/core/owner-school-registry.mjs?v=20261215-lifecycle2"></script>
 </body>
 </html>
