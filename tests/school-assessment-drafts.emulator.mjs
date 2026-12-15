@@ -96,6 +96,17 @@ test("objective lifecycle freezes keys, rejects out-of-scope or stale answers, c
   assert.equal((await examRef.get()).data().revision,1);
   assert.equal((await db.doc(p+"studio_exam_session_events/opened_"+examId+"_1").get()).exists,false);
   await governanceRef.set({...lockedHead,submissionFreeze:{...lockedHead.submissionFreeze,state:"returned",returnDecisionRevision:2,returnedByPersonId:"reviewer"}});
+  // Exact-table returns must carry the matching SIS computation and grade-set evidence.
+  const returned=(await governanceRef.get()).data();
+  const exactHead={...returned,gradeComputation:"exact_table_v1",computationEvidence:{digest:"computation",assignmentRevision:1,schemeId:"scheme",schemeRevision:2},exactAssignmentDigest:"assignment",exactGradeSetDigest:"grades"};
+  const exactLock={...returned.submissionFreeze,computationEvidenceVersion:2,computationEvidenceDigest:"computation",exactAssignmentDigest:"assignment",exactGradeSetDigest:"grades",schemeId:"scheme",schemeRevision:2};
+  for(const bad of [{...exactLock,computationEvidenceDigest:"stale"},{...exactLock,exactGradeSetDigest:"stale"},{...exactLock,schemeRevision:1}]){
+    await governanceRef.set({...exactHead,submissionFreeze:bad});
+    await assert.rejects(assign(req(teacher,"open_exam",{taskId:examId,expectedRevision:1})),{code:"data-loss"});
+    assert.equal((await examRef.get()).data().revision,1);
+    assert.equal((await db.doc(p+"studio_exam_session_events/opened_"+examId+"_1").get()).exists,false);
+  }
+  await governanceRef.set({...exactHead,submissionFreeze:exactLock});
   const opened=await assign(req(teacher,"open_exam",{taskId:examId,expectedRevision:1}));
   assert.equal(opened.manualAccessState,"open");
   await governanceRef.set({...lockedHead,officialRecording:{}});
