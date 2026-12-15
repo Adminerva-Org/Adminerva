@@ -121,12 +121,12 @@ const picker=createTenantSchoolPicker({
     }
     const studentInvite=get("pa-invite-role-student"),inviteForm=get("pa-create-invite");
     get("pa-invite-provision").checked=false;
-    updateProvisionOption();
     if(studentInvite){
       studentInvite.hidden=standardEnrollmentMode;studentInvite.disabled=standardEnrollmentMode;
       if(standardEnrollmentMode&&inviteForm.elements.role.value==="student")
         inviteForm.elements.role.value="teacher";
     }
+    updateProvisionOption();
     if(get("pa-invite-title"))get("pa-invite-title").textContent=
       standardEnrollmentMode?"Create staff invitation":"Create pending invitation";
     if(get("pa-invite-help"))get("pa-invite-help").textContent=standardEnrollmentMode
@@ -1302,7 +1302,9 @@ function renderStaffAppointment(person,appointment,membership){
   const card=get("pa-staff-appointment-card"),form=get("pa-staff-appointment-form"),status=get("pa-staff-appointment-status");
   card.hidden=person.kind!=="staff"||person.status!=="active"||picker.scope.current?.platformOverride===true;
   currentStaffAppointment=card.hidden?null:{personId:person.personId,revision:appointment?.revision||0,status:appointment?.status||"unclassified",membership};
-  if(card.hidden)return;
+  const explanation=get("pa-staff-appointment-unavailable");
+  if(explanation){explanation.hidden=person.kind!=="staff"||person.status!=="active"||(!card.hidden&&picker.scope.current?.schoolState!=="draft");}
+  if(card.hidden||picker.scope.current?.schoolState==="draft"){card.hidden=true;currentStaffAppointment=null;return;}
   form.reset();form.elements.classification.value=appointment?.classification||"";
   form.elements.managementLevel.value=appointment?.managementLevel||"none";
   form.elements.positionTitle.value=appointment?.positionTitle||"";
@@ -1336,7 +1338,7 @@ get("pa-staff-appointment-form").elements.managementLevel.addEventListener("chan
 get("pa-staff-appointment-end").addEventListener("click",()=>void saveStaffAppointment(true));
 async function openPersonDetail(person){
   const run=++detailRun,dialog=get("pa-person-detail-dialog"),lease=picker.scope.lease();
-  currentStaffAppointment=null;get("pa-staff-appointment-card").hidden=true;
+  currentStaffAppointment=null;get("pa-staff-appointment-card").hidden=true;get("pa-staff-appointment-unavailable").hidden=true;
   currentDetailPerson=null;legacyPlacementReview=null;legacyIdentityCandidate=null;recoveryPreview=null;recoveryCanonicalPersonId=null;++recoverySearchRun;
   for(const id of ["pa-account-recovery-card","pa-legacy-identity-card","pa-detail-placement-card"])get(id).hidden=true;
   get("pa-person-detail-account-readiness").textContent="Checking account readiness…";
@@ -1920,6 +1922,7 @@ async function submitForm(form,action,details,{provisionName=""}={}) {
   try {
     const result=await perform(action,details);
     form.reset();
+    if(action==="invite"){form.elements.role.value=details.role;updateProvisionOption();}
     say(action==="invite"?"Pending invitation recorded. Access has not been granted.":
       action==="suspend_access"?"School access suspended. Historical academic records were preserved.":
       action==="restore_access"?"School access restored after identity revalidation. Historical records were unchanged.":
@@ -1931,7 +1934,7 @@ async function submitForm(form,action,details,{provisionName=""}={}) {
       const host=get("pa-invitation-result");
       host.replaceChildren();
       const title=document.createElement("p");
-      title.textContent="Invitation recorded. Staff can sign in with the exact invited email and enter the school ID to confirm their access. No school membership has been granted yet.";
+      title.textContent=details.role==="student"?"Invitation recorded. Give the original invitation link to the intended student. No school membership has been granted yet.":"Invitation recorded. Staff can sign in with the exact invited email and enter the school ID to confirm their access. No school membership has been granted yet.";
       const link=document.createElement("a");
       const url=new URL("join-school.html",location.href);
       url.searchParams.set("schoolId",picker.scope.current.schoolId);
