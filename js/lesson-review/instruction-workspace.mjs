@@ -1,5 +1,5 @@
 /** A shared, class-centered instruction workspace. Existing services remain authoritative. */
-import {mountCurriculumMap} from "./curriculum-map.mjs?v=20261207-4";
+import {mountCurriculumMap} from "./curriculum-map.mjs?v=20261215-1";
 import {mountDeliveryLedger,mountDeliveryReport} from "./instruction-delivery.mjs?v=20261208-3";
 import {mountClassAssessmentAlignment} from "./assessment-curriculum.mjs?v=20261207-1";
 import {mountMasteryPanel} from "./competency-mastery.mjs?v=20261208-2";
@@ -52,10 +52,10 @@ export function mountInstructionWorkspace({host,call,isCurrent,offeringId,scope=
  }
  open(buttons.has(initialView)?initialView:"overview");
  function refreshCurriculum(){
-  if(!alive||!current()||!panels.has("curriculum"))return;
+  if(!alive||!current()||!panels.has("curriculum")||curriculum?.hasUnsaved())return;
   curriculum?.dispose();curriculum=mountCurriculumMap({host:panels.get("curriculum"),call,isCurrent:current,offeringId,scope,alignmentEditor});
  }
- return {open,refreshCurriculum,activeView:()=>active,hasUnsaved:()=>Boolean(curriculum?.hasUnsaved()),dispose:()=>{alive=false;for(const dispose of disposers)if(typeof dispose==="function")dispose();host.replaceChildren();}};
+ return {open,refreshCurriculum,activeView:()=>active,isBusy:()=>Boolean(curriculum?.isBusy()),hasUnsaved:()=>Boolean(curriculum?.hasUnsaved()),dispose:()=>{alive=false;for(const dispose of disposers)if(typeof dispose==="function")dispose();host.replaceChildren();}};
 }
 export function mountInstructionChooser({host,call,isCurrent,scope,options,initialOfferingId="",initialView="overview"}){
  let alive=true,workspace=null,selected="",view=initialView;
@@ -63,6 +63,7 @@ export function mountInstructionChooser({host,call,isCurrent,scope,options,initi
  select.add(new Option("Choose a class",""));for(const item of options)select.add(new Option(item.label,item.offeringId));label.append(select);
  host.replaceChildren(label,area);
  function change(){
+  if(workspace?.isBusy()){select.value=selected;return;}
   if(workspace?.hasUnsaved()&&!confirm("Discard unsaved curriculum changes?")){select.value=selected;return;}
   workspace?.dispose();workspace=null;selected=select.value;area.replaceChildren();
   if(!selected){area.textContent="Select a class to inspect its curriculum, teaching and learner support.";return;}
