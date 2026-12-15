@@ -9,32 +9,38 @@ const readinessLabels=Object.freeze({
 });
 const key=scope=>scope?JSON.stringify([scope.schoolId,scope.offeringId,scope.taskId,scope.sessionEpoch,scope.uid,scope.projectId]):"";
 export function createExamNoticeView({scope,read,render,client=()=>undefined,readHost,renderCompanion=()=>{},leaseOptions={},connectionAction,renderConnection=()=>{},now=()=>Date.now(),makeAttemptId=()=>crypto.randomUUID()}){
- let generation=0,activeKey="",eligible=null,connected=null,busy=false,expiry=null;
+ let generation=0,activeKey="",eligible=null,connected=null,pendingAttempt=null,busy=false,expiry=null;
  const stopExpiry=()=>{if(expiry!==null)clearTimeout(expiry);expiry=null;};
- function showConnection(){renderConnection(eligible?{connected:Boolean(connected),busy,kind:eligible.nativeKind}:null);}
+ function showConnection(){renderConnection(eligible?{connected:Boolean(connected),recovering:Boolean(pendingAttempt),busy,kind:eligible.nativeKind}:null);}
  function release(record){if(record&&typeof connectionAction==="function")Promise.resolve().then(()=>connectionAction(record.scope,"exam_companion_disconnect",{connectionId:record.id})).catch(()=>{});}
- function resetConnection(){const old=connected;connected=null;eligible=null;busy=false;stopExpiry();showConnection();release(old);}
+ function resetConnection(){const old=connected;connected=null;pendingAttempt=null;eligible=null;busy=false;stopExpiry();showConnection();release(old);}
  function validReply(reply,expected){const s=reply?.session;return reply?.monitoringActive===false&&reply?.studioBlocked===false&&s?.open===true&&s.schoolId===expected.schoolId&&s.offeringId===expected.offeringId&&s.taskId===expected.taskId&&s.sessionEpoch===expected.sessionEpoch;}
  function validConnection(c,kind){return c?.state==="connected"&&c.nativeKind===kind&&c.nativeLoginVerified===true&&c.deviceAttested===false&&c.monitoringAuthorized===false&&typeof c.connectionId==="string"&&Boolean(c.connectionId)&&Number.isSafeInteger(c.remainingMs)&&c.remainingMs>0&&c.remainingMs<=60000;}
  async function toggleConnection(){
+  refreshScope();
   if(!eligible||busy||typeof connectionAction!=="function"||key(scope())!==activeKey)return;
+  if(!connected&&!lease.current(activeKey))return;
   const turn=generation,current=scope(),old=connected,startedAt=now();busy=true;showConnection();
   try{
    if(old){connected=null;stopExpiry();await connectionAction(current,"exam_companion_disconnect",{connectionId:old.id});if(turn===generation&&key(scope())===activeKey)renderCompanion("Disconnected. Monitoring is off.");return;}
-   const reply=await connectionAction(current,"exam_companion_connect",{confirmConnectionOnly:true,attemptId:makeAttemptId()});
+   const recovering=Boolean(pendingAttempt);
+   const attempt=pendingAttempt||{id:makeAttemptId(),startedAt};
+   pendingAttempt=attempt;
+   const reply=await connectionAction(current,recovering?"exam_companion_connection_check":"exam_companion_connect",recovering?{attemptId:attempt.id}:{confirmConnectionOnly:true,attemptId:attempt.id});
    const c=reply?.connection,record=typeof c?.connectionId==="string"&&c.connectionId?{scope:current,id:c.connectionId}:null;
    if(turn!==generation||key(scope())!==activeKey){release(record);return;}
-   if(!validReply(reply,current)||!validConnection(c,eligible.nativeKind)||!record){release(record);throw Error("Invalid connection response");}
-   const remaining=Math.max(0,c.remainingMs-Math.max(0,now()-startedAt));
+   pendingAttempt=null;
+   if(!validReply(reply,current)||!validConnection(c,eligible.nativeKind)||!record){release(record);eligible=null;renderCompanion("No verified readiness connection. Close and reopen to check again. Monitoring is off.");return;}
+   const remaining=Math.max(0,Math.min(c.remainingMs-Math.max(0,now()-startedAt),60000-Math.max(0,now()-attempt.startedAt)));
    if(!remaining){release(record);throw Error("Connection expired in transit");}
    connected={...record,expiresAt:now()+remaining};
    expiry=setTimeout(()=>{if(turn!==generation)return;connected=null;expiry=null;eligible=null;renderCompanion("Connection expired. Close and reopen to check again. Monitoring is off.");showConnection();},remaining);
    renderCompanion("Connected for exam readiness only. Monitoring is off.");
-  }catch{if(turn===generation&&key(scope())===activeKey){connected=null;stopExpiry();renderCompanion("Connection unavailable or could not be confirmed. Exam access and saving are unchanged.");}}
-  finally{if(turn===generation){busy=false;showConnection();}}
+  }catch{if(turn===generation&&key(scope())===activeKey){connected=null;stopExpiry();if(!pendingAttempt)eligible=null;renderCompanion(pendingAttempt?"Connection result not confirmed. Check the existing attempt; no new connection will be created. Exam access and saving are unchanged.":"Disconnection could not be confirmed; any grant expires automatically. Exam access and saving are unchanged.");}}
+  finally{if(turn===generation){busy=false;if(!connected&&!lease.current(activeKey)){pendingAttempt=null;eligible=null;}showConnection();}}
  }
  const lease=createCompanionReadinessLease({...leaseOptions,onChange:state=>{
-  if(!state&&activeKey&&!connected&&!busy){eligible=null;showConnection();renderCompanion("Native readiness check expired. Close and reopen to check again. Monitoring is off.");}
+  if(!state&&activeKey&&!connected&&!busy){eligible=null;pendingAttempt=null;showConnection();renderCompanion("Native readiness check expired. Close and reopen to check again. Monitoring is off.");}
  }});
  function clear(){generation++;activeKey="";resetConnection();lease.clear();render("");renderCompanion("");}
  function refreshScope(){
