@@ -45,6 +45,7 @@
 [data-home-stable] .avx-operations-workflow>ol{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:.7rem}
 [data-home-stable] .avx-operations-workflow li>a{min-height:44px;display:inline-flex;align-items:center}
 [data-home-stable] .avx-explore-header{margin-bottom:1rem}
+[data-home-stable] .avx-explore-header p{color:#475569;overflow-wrap:anywhere}
 [data-home-stable] #guest-content .av-learning-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,215px),1fr));gap:.75rem}
 [data-home-stable] #guest-content .av-learning-card{min-height:100px}
 [data-home-stable] .av-public-hero{padding:clamp(1rem,3vw,2rem);margin:0 0 1rem;gap:1.25rem;border-radius:12px}

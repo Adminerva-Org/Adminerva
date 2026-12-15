@@ -13,8 +13,9 @@ function canonicalHomeFor(user){
 onAuthStateChanged(auth,user=>{
   if(routed||!user)return;
   routed=true;
-  const home=canonicalHomeFor(user);
+  const home=user.emailVerified?canonicalHomeFor(user):"";
   // Cached role is only a navigation hint. Protected destination guards
   // re-verify authority. If there is no usable hint, login resolves access.
-  location.replace(home||"login.html?continue=1");
+  const target=new URL(home||"login.html?continue=1",location.href);
+  if(target.pathname!==location.pathname)location.replace(target.href);
 });
