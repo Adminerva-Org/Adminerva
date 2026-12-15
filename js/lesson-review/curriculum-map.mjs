@@ -1,4 +1,4 @@
-import {competencyLines,parseCompetencies,validateDraft,summarizeDraft,encodeExchange,decodeExchange,filterAcademicOptions} from "./curriculum-exchange.mjs?v=20261215-1";
+import {competencyLines,parseCompetencies,validateDraft,summarizeDraft,encodeExchange,decodeExchange,filterAcademicOptions,prepareRollover} from "./curriculum-exchange.mjs?v=20261215-3";
 import {mountPacingControl} from "./curriculum-pacing.mjs?v=20261207-1";
 /** Shared curriculum editor/reader. All official wording is entered by authorized staff, not invented by AI. */
 const node=(tag,text="",cls="")=>{const e=document.createElement(tag);e.textContent=text;e.className=cls;return e;};
@@ -125,30 +125,37 @@ export function mountCurriculumMap({host,call,isCurrent,offeringId,scope="teache
   file.type="file";file.accept=".json,application/json";file.setAttribute("aria-label","Import curriculum JSON");
   exchangeStatus.setAttribute("role","status");
   let importSerial=0,pending=null;
+  const keepDates=node("input");keepDates.type="checkbox";keepDates.checked=false;
+  const dateChoice=node("label","","flex items-start gap-2 text-sm");dateChoice.append(keepDates,node("span","Keep explicit target dates (only if valid for the destination academic period).","min-w-0"));
   const apply=btn("Replace working draft with preview",()=>{
    if(!pending||busy||loading||needsRefresh||!current())return;
    if(!confirm("Replace the local working draft with this preview? The official publication and previous versions are unchanged. Review the target context before saving."))return;
-   const content=pending.content;
+   const {content,removedDates}=prepareRollover(pending.content,{clearDates:!keepDates.checked});
    title.value=content.title;source.value=content.source;anchor.value=String(content.pacingStartWeek);rows.splice(0);units.replaceChildren();
    for(const unit of content.units)add(unit);updateCount();pending=null;file.value="";preview.replaceChildren();apply.disabled=true;
-   mark();checkReadiness();exchangeStatus.textContent="Imported into the local working draft only. Review and save explicitly.";
+   mark();checkReadiness();exchangeStatus.textContent="Imported into the local working draft only. "+removedDates+" explicit target date(s) cleared. Review and save explicitly.";
   });
   apply.disabled=true;
+  function showImportPreview(){
+   if(!pending)return;
+   const result=prepareRollover(pending.content,{clearDates:!keepDates.checked}),c=summarizeDraft(result.content);
+   preview.replaceChildren(node("p","Source context: "+(pending.context||"Not supplied")+" · target: "+context.textContent,"text-sm break-words"),node("p",c.units+" units · "+c.occurrences+" competency occurrences · "+c.uniqueCodes+" distinct codes. This replaces "+rows.length+" local unit(s). "+result.removedDates+" explicit date(s) will be cleared.","text-sm"),renderMap(result.content));
+  }
+  keepDates.onchange=showImportPreview;
   file.onchange=async()=>{
    const run=++importSerial;pending=null;apply.disabled=true;preview.replaceChildren();const selected=file.files?.[0];
    if(!selected){exchangeStatus.textContent="";return;}
    if(selected.size>1000000){exchangeStatus.textContent="Choose a JSON file no larger than 1 MB.";return;}
    exchangeStatus.textContent="Validating import…";
    try{const result=decodeExchange(await selected.text());if(!current()||run!==importSerial||!file.isConnected)return;
-    pending=result;const c=summarizeDraft(result.content);
-    preview.replaceChildren(node("p","Source context: "+(result.context||"Not supplied")+" · target: "+context.textContent,"text-sm break-words"),node("p",c.units+" units · "+c.occurrences+" competency occurrences · "+c.uniqueCodes+" distinct codes. This replaces "+rows.length+" local unit(s).","text-sm"),renderMap(result.content));
+    pending=result;keepDates.checked=false;showImportPreview();
     exchangeStatus.textContent="Preview validated locally. No school data has been changed.";apply.disabled=busy||loading||needsRefresh;
    }catch(e){if(current()&&run===importSerial)exchangeStatus.textContent=e.message;}
   };
   const template=btn("Download JSON template",()=>{try{downloadMap({title:"Curriculum title",source:"",pacingStartWeek:1,units:[{unitId:"unit-1",week:1,title:"Unit title",contentStandard:"",performanceStandard:"",competencies:[]}]},context.textContent,"curriculum-template.json");}catch(e){report(e.message);}});
   const exportDraft=btn("Export working draft",()=>{try{downloadMap(readDraft(),context.textContent,"curriculum-working-draft.json");}catch(e){report(e.message);}});
-  exchange.append(node("summary","Import / export curriculum","font-semibold cursor-pointer min-h-11"),node("p","Use the versioned JSON template or export an existing map. Import previews content only; it cannot change school, permissions, grades or published versions. Check that reused units and target dates fit this context.","text-sm"),template,exportDraft,file,exchangeStatus,preview,apply);
-  form.addEventListener("input",event=>{if(event?.target===file)return;mark();});
+  exchange.append(node("summary","Import / export curriculum","font-semibold cursor-pointer min-h-11"),node("p","Use the versioned JSON template or export an existing map. Import previews content only; it cannot change school, permissions, grades or published versions. For academic-year rollover, export the old map and import it into the new eligible context. Explicit target dates are cleared by default; the destination calendar determines new default targets.","text-sm"),template,exportDraft,file,dateChoice,exchangeStatus,preview,apply);
+  form.addEventListener("input",event=>{if(event?.target===file||event?.target===keepDates)return;mark();});
   
   const actions=node("div","","flex flex-wrap gap-2");actions.append(addUnit,save,publish);form.append(exchange,btn("Check publication readiness",checkReadiness),readiness,actions);body.append(form);checkReadiness();
  }
