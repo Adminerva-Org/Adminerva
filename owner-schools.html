@@ -36,7 +36,7 @@
     [hidden]{display:none!important}
     @media(max-width:740px){.own-grid{grid-template-columns:minmax(0,1fr)}.own-onboard-steps{grid-template-columns:1fr}.own-onboard-actions .own-button{width:100%}}
   </style>
-<link rel="stylesheet" href="css/platform-admin-workflow.css?v=9f72b85385fb"><link rel="stylesheet" href="css/home-layout.css?v=20261204-stable2"></head>
+<link rel="stylesheet" href="css/platform-admin-workflow.css?v=20261215-platform-layout1"><link rel="stylesheet" href="css/home-layout.css?v=20261204-stable2"></head>
 <body id="pageBody" class="hidden" style="background:#f1f5f9;color:#0f172a;font-family:system-ui,sans-serif">
 <div id="adminerva-nav" data-module="admin" data-page="owner-schools"></div>
 <main class="own-shell" data-home-experience="platform" data-home-stable>
@@ -52,9 +52,10 @@
    <div class="pa-directory-filters"><label>Find institution<input id="owner-school-search" type="search" placeholder="Name or tenant ID" autocomplete="off"></label><label>State<select id="owner-school-state"><option value="">All states</option><option value="active">Active</option><option value="pilot">Pilot</option><option value="draft">Draft</option><option value="suspended">Suspended</option><option value="archived">Archived</option></select></label></div>
    <p id="owner-school-count" class="own-muted" role="status">Directory not loaded.</p>
    <div id="owner-schools" class="own-list" role="list"></div>
-   <section id="owner-onboarding" class="own-onboard" hidden aria-labelledby="owner-onboarding-title">
+  </section>
+   <section id="owner-onboarding" class="own-onboard own-card" hidden aria-labelledby="owner-onboarding-title">
     <div style="display:flex;justify-content:space-between;gap:.75rem;align-items:flex-start">
-      <div><p class="own-muted" style="font-weight:800;text-transform:uppercase;letter-spacing:.04em">New school</p><h3 id="owner-onboarding-title" style="font-weight:800">Continuous onboarding</h3></div>
+      <div><p class="own-muted" style="font-weight:800;text-transform:uppercase;letter-spacing:.04em">New school</p><h3 id="owner-onboarding-title" style="font-weight:800">Register a school</h3></div>
       <button id="owner-onboarding-close" type="button" class="own-button" style="background:#475569;min-height:36px;padding:.35rem .6rem">Close</button>
     </div>
     <div class="own-onboard-steps" aria-label="School onboarding progress">
@@ -88,7 +89,6 @@
       <p class="own-helper" style="margin:.8rem 0 0">School role preview is a temporary System Admin test session. School changes made while previewing are not saved.</p>
     </section>
    </section>
-  </section>
   <section id="owner-actions" class="own-card" hidden>
    <h2 id="owner-current" style="font-size:1.2rem;font-weight:750"></h2>
    <p id="owner-current-status" class="own-muted"></p>
