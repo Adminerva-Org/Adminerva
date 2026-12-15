@@ -304,3 +304,21 @@ test("explicit classroom public-display targeting is valid but cannot be combine
  assert.throws(()=>content({...payload,publicDisplayTargets:["all","classroom"]}));
  assert.throws(()=>content({...payload,audiences:["teacher"]}));
 });
+
+
+test("demo communications cannot publish or expose school notices; scheduled delivery is blocked",async()=>{
+ const {api,rows,db}=fixture(),at=Date.now()+60000;
+ await api(req("admin","create",{...fields,publish:true,scheduledAt:at}));
+ rows.get("platform_schools/"+school).tenantPurpose="demo";
+ await assert.rejects(api(req("admin","publish",{...fields,expectedRevision:1})),/disabled for demonstration tenants/);
+ await assert.rejects(api(req("student","notifications")),/disabled for demonstration tenants/);
+ assert.equal(await activateScheduledNotice({db,ref:db.doc(path),now:at,stamp:()=>123}),"blocked");
+ assert.equal(rows.get(path).status,"blocked");
+});
+test("public enrollment refuses a designated demo before reading academic or application data",async()=>{
+ const {createPublicSchoolEnrollmentService}=require("../functions/public-school-enrollment.js");
+ const db={doc:path=>({get:async()=>{assert.equal(path,"platform_schools/manila-cathedral-school");return {exists:true,data:()=>({state:"active",compatibilityMode:"v4_only",provisioningMode:"standard",tenantPurpose:"demo"})};}})};
+ const api=createPublicSchoolEnrollmentService({db});
+ for(const action of ["catalog","submit_application"])await assert.rejects(api({data:{action}}),/Online enrollment is not currently open/);
+ await assert.rejects(api({data:{action:"catalog",schoolId:"demo-school"}}),/not enabled/);
+});
