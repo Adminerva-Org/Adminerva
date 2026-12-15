@@ -32,7 +32,7 @@ export function createExamNoticeView({scope,read,render,client=()=>undefined,rea
    pendingAttempt=null;
    if(!validReply(reply,current)||!validConnection(c,eligible.nativeKind)||!record){release(record);eligible=null;renderCompanion("No verified readiness connection. Close and reopen to check again. Monitoring is off.");return;}
    const remaining=Math.max(0,Math.min(c.remainingMs-Math.max(0,now()-startedAt),60000-Math.max(0,now()-attempt.startedAt)));
-   if(!remaining){release(record);throw Error("Connection expired in transit");}
+   if(!remaining){release(record);eligible=null;renderCompanion("Connection expired in transit. Close and reopen to check again. Monitoring is off.");return;}
    connected={...record,expiresAt:now()+remaining};
    expiry=setTimeout(()=>{if(turn!==generation)return;connected=null;expiry=null;eligible=null;renderCompanion("Connection expired. Close and reopen to check again. Monitoring is off.");showConnection();},remaining);
    renderCompanion("Connected for exam readiness only. Monitoring is off.");
