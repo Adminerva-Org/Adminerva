@@ -13,7 +13,7 @@ async function activateScheduledNotice({db,ref,now=Date.now(),stamp=()=>FieldVal
       if(school){
         const [institution,member,grant]=await Promise.all([tx.get(db.doc("platform_schools/"+row.schoolId)),tx.get(db.doc("schools/"+row.schoolId+"/memberships/"+row.scheduledBy)),tx.get(db.doc("platform_admins/"+row.scheduledBy))]);
         const m=member.data(),g=grant.data();
-        allowed=["active","pilot"].includes(institution.data()?.state)&&m?.schoolId===row.schoolId&&activeRoles(m).includes("school_admin")&&!(g?.status==="active"&&g?.role==="platform_admin");
+        allowed=institution.data()?.tenantPurpose!=="demo"&&["active","pilot"].includes(institution.data()?.state)&&m?.schoolId===row.schoolId&&activeRoles(m).includes("school_admin")&&!(g?.status==="active"&&g?.role==="platform_admin");
       }else if(platform){
         const g=(await tx.get(db.doc("platform_admins/"+row.scheduledBy))).data();
         allowed=g?.status==="active"&&g?.role==="platform_admin";
