@@ -4,6 +4,8 @@ import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs?v=4.0.0
 
 import {filterSections,mountPathwaySuggestions,appendSectionDetails} from "./section-presentation.mjs?v=20261215-1";
 
+import {periodReviewText} from "./academic-period-review.mjs?v=20261215-1";
+
 const el=id=>document.getElementById(id);
 const api=httpsCallable(getFunctions(app,"asia-southeast1"),"schoolAcademics");
 const status=el("as-status"),form=el("as-edit-form");
@@ -121,6 +123,7 @@ function renderCalendar(){
     edit.addEventListener("click",()=>{if(busy||loading)return;currentKind="terms";renderList();openEditor(t.id);});
     row.append(info,edit);host.append(row);
   }
+  if(yearFilter&&programFilter){const review=document.createElement("p");review.className="as-muted";review.textContent=periodReviewText(terms,yearFilter,programFilter);host.prepend(review);}
   if(!visible.length){const p=document.createElement("p");p.className="as-muted";p.textContent="No active academic periods match the selected filters.";host.append(p);}
   el("as-calendar-count").textContent=visible.length+" periods · "+missing+" incomplete dates · "+flagged+" need review"+(calendarIncomplete?" · Catalog may be incomplete.":"");
 }
