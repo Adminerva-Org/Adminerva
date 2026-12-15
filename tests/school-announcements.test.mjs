@@ -7,7 +7,7 @@ const {createSchoolAnnouncementsService,createPlatformAnnouncementsService,conte
 const school="test-school",root="schools/"+school+"/",id="a1234567-1234-4123-8123-123456789abc",path=root+"school_announcements/"+id;
 const req=(uid,action,extra={})=>({auth:{uid,token:{email_verified:true,email:uid+"@example.test"}},data:{schoolId:school,action,...extra}});
 const fields={announcementId:id,title:"School bulletin",body:"No classes tomorrow.",audience:"student"};
-function fixture(){
+function fixture({infoMediaEnabled=()=>false}={}){
  const rows=new Map([["platform_schools/"+school,{state:"active"}],...["admin","student","teacher"].map(uid=>[root+"memberships/"+uid,{schoolId:school,status:"active",roles:[uid==="admin"?"school_admin":uid]}])]);
  const doc=p=>({path:p,id:p.split("/").at(-1),get:async()=>snap(p),collection:n=>collection(p+"/"+n)});
  const snap=p=>({...doc(p),exists:rows.has(p),data:()=>rows.get(p)});
@@ -39,7 +39,7 @@ function fixture(){
    const writes=[];const result=await cb({get:async ref=>ref.query?ref.read():snap(ref.path),create:(ref,value)=>{assert(!rows.has(ref.path));writes.push([ref.path,value]);},set:(ref,value)=>writes.push([ref.path,value])});
    for(const [p,v] of writes)rows.set(p,v);return result;
  }};
- return {rows,db,api:createSchoolAnnouncementsService({db,stamp:()=>({toMillis:()=>123})}),platform:createPlatformAnnouncementsService({db,stamp:()=>({toMillis:()=>123})})};
+ return {rows,db,api:createSchoolAnnouncementsService({db,stamp:()=>({toMillis:()=>123}),infoMediaEnabled}),platform:createPlatformAnnouncementsService({db,stamp:()=>({toMillis:()=>123})})};
 }
 test("draft, publication, immutable published content, archive and revision history",async()=>{
  const {api,rows}=fixture();
@@ -298,9 +298,110 @@ test("department-targeted public notices retain canonical audience and revision 
  assert.equal((await api(req("student","list"))).items.length,0);
 });
 
+test("department notice proposals remain private until exact administrator approval and recheck assignment",async()=>{
+ const {api,rows,platform}=fixture(),personId="staff-person",member=root+"memberships/teacher",appointment=root+"staff_appointments/"+personId;
+ rows.get(member).personId=personId;
+ rows.set(root+"people/"+personId,{schoolId:school,kind:"staff",status:"active",authUid:"teacher"});
+ rows.set(appointment,{schoolId:school,personId,status:"active",classification:"non_teaching",managementLevel:"none",revision:1,displayDepartments:["finance"]});
+ const proposal={announcementId:id,title:"Cashier hours",body:"Use the public queue.",expiresAt:Date.now()+3600000,publicDisplayTargets:["finance"]};
+ const submit=(extra={})=>api(req("teacher","proposal_submit",{...proposal,...extra}));
+ await assert.rejects(api(req("student","proposal_submit",proposal)),/active departmental/);
+ for(const targets of [["all"],["lobby"],["library"],["finance","library"],[],null])await assert.rejects(submit({publicDisplayTargets:targets}));
+ for(const injected of [{publish:true},{audiences:["all"]},{notify:true},{scheduledAt:Date.now()+1000},{publicEvent:{}},{pinned:true}])await assert.rejects(submit(injected),/Unsupported proposal property/);
+ await assert.rejects(submit({expiresAt:1}),/future/);
+ assert.equal((await submit()).status,"pending_review");
+ assert.equal((await submit()).replayed,true);
+ assert.equal(rows.get(path).status,"pending_review");
+ assert.equal(rows.get(path).publishedAt,undefined);
+ assert.deepEqual(rows.get(path).audiences,["public_display"]);
+ assert.equal((await api(req("teacher","proposal_list"))).items[0].status,"pending_review");
+ assert.equal((await api(req("admin","manage",{statusFilter:"pending_review"}))).items[0].departmentProposal,true);
+ assert.equal((await api(req("teacher","list"))).items.length,0);
+ assert.equal((await api(req("teacher","notifications"))).items.length,0);
+ assert.equal((await api(req("teacher","ticker"))).items.length,0);
+ await assert.rejects(api(req("teacher","get",{announcementId:id})),/not found/);
+ await assert.rejects(api(req("teacher","publish",{...proposal,expectedRevision:1})),/Only a School Administrator/);
+ await assert.rejects(api(req("teacher","proposal_approve",{announcementId:id,expectedRevision:1})),/Only a School Administrator/);
+ await assert.rejects(api(req("admin","archive",{announcementId:id,expectedRevision:1})),/explicit proposal/);
+ await assert.rejects(api(req("admin","proposal_approve",{announcementId:id,expectedRevision:2})),/changed/);
+ await assert.rejects(api(req("admin","proposal_approve",{announcementId:id,expectedRevision:1,body:"Changed"})),/Unsupported proposal property/);
+ await assert.rejects(api(req("teacher","proposal_list",{schoolId:"other-school"})),/not active/);
+ await assert.rejects(platform({auth:{uid:"teacher",token:{email_verified:true}},data:{action:"proposal_list"}}),/school membership/);
+ rows.get(appointment).displayDepartments=["library"];
+ await assert.rejects(api(req("admin","proposal_approve",{announcementId:id,expectedRevision:1})),/assignment changed/);
+ assert.equal((await api(req("teacher","proposal_list"))).items.length,0);
+ rows.get(appointment).displayDepartments=["finance"];
+ rows.get(appointment).status="ended";
+ await assert.rejects(api(req("teacher","proposal_list")),/active departmental/);
+ await assert.rejects(api(req("admin","proposal_approve",{announcementId:id,expectedRevision:1})),/assignment changed/);
+ rows.get(appointment).status="active";
+ rows.get(member).roles=["school_admin"];
+ await assert.rejects(api(req("teacher","proposal_approve",{announcementId:id,expectedRevision:1})),/different School Administrator/);
+ rows.get(member).roles=["teacher"];
+ const approved=await api(req("admin","proposal_approve",{announcementId:id,expectedRevision:1}));
+ assert.equal(approved.status,"published");assert.equal(rows.get(path).publishedBy,"admin");assert.equal(rows.get(path).proposalAuthorUid,"teacher");
+ assert.deepEqual(rows.get(path).publicDisplayTargets,["finance"]);assert.equal(rows.get(path).body,proposal.body);
+ assert.equal(rows.get(path+"/revisions/1").status,"pending_review");
+ assert.equal(rows.get(path+"/revisions/2").action,"proposal_approve");
+ assert.equal((await api(req("teacher","proposal_list"))).items[0].reviewOutcome,"approved");
+ assert.equal((await api(req("student","list"))).items.length,0);
+ await assert.rejects(api(req("teacher","proposal_withdraw",{announcementId:id,expectedRevision:2})),/not pending review/);
+});
+
+test("proposal rejection and author withdrawal are immutable, scoped and audit recorded",async()=>{
+ const {api,rows}=fixture(),other="b1234567-1234-4123-8123-123456789abc";
+ for(const uid of ["teacher","other"]){
+  const personId="staff-"+uid;
+  rows.set(root+"memberships/"+uid,{schoolId:school,status:"active",roles:["teacher"],personId});
+  rows.set(root+"people/"+personId,{schoolId:school,kind:"staff",status:"active",authUid:uid});
+  rows.set(root+"staff_appointments/"+personId,{schoolId:school,personId,status:"active",classification:"faculty",managementLevel:"none",revision:1,displayDepartments:["faculty"]});
+ }
+ const fields={title:"Faculty room",body:"Public service notice",expiresAt:Date.now()+3600000,publicDisplayTargets:["faculty"]};
+ await api(req("teacher","proposal_submit",{...fields,announcementId:id}));
+ await api(req("other","proposal_submit",{...fields,announcementId:other}));
+ assert.deepEqual((await api(req("teacher","proposal_list"))).items.map(x=>x.announcementId),[id]);
+ await assert.rejects(api(req("teacher","proposal_list",{cursor:other})),/Refresh your proposals/);
+ await assert.rejects(api(req("teacher","proposal_withdraw",{announcementId:other,expectedRevision:1})),/Only the assigned proposal author/);
+ await assert.rejects(api(req("admin","proposal_reject",{announcementId:id,expectedRevision:1,reason:""})),/Review reason/);
+ await api(req("admin","proposal_reject",{announcementId:id,expectedRevision:1,reason:"Please revise the public wording."}));
+ assert.equal(rows.get(path).status,"archived");assert.equal(rows.get(path+"/revisions/2").reviewOutcome,"rejected");
+ assert.equal((await api(req("teacher","proposal_list"))).items[0].reviewReason,"Please revise the public wording.");
+ await api(req("other","proposal_withdraw",{announcementId:other,expectedRevision:1}));
+ assert.equal(rows.get(root+"school_announcements/"+other).reviewOutcome,"withdrawn");
+ await assert.rejects(api(req("admin","proposal_approve",{announcementId:other,expectedRevision:2})),/not pending review/);
+});
+
 test("explicit classroom public-display targeting is valid but cannot be combined with legacy all",()=>{
  const payload={...fields,audiences:["public_display"],expiresAt:Date.now()+60000,publicDisplayTargets:["classroom"]};
  assert.deepEqual(content(payload).publicDisplayTargets,["classroom"]);
  assert.throws(()=>content({...payload,publicDisplayTargets:["all","classroom"]}));
  assert.throws(()=>content({...payload,audiences:["teacher"]}));
+});
+
+
+test("Info TV poster attachment is admin-only, gate-bound and revalidated at publication",async()=>{
+ const {sanitizePoster}=require("../functions/school-display-media.js"),jpeg=createRequire(new URL("../functions/package.json",import.meta.url))("jpeg-js");
+ const image=await sanitizePoster({mime:"image/jpeg",base64:jpeg.encode({width:32,height:32,data:Buffer.alloc(32*32*4,128)},85).data.toString("base64")});
+ assert.ok(image);const {assetId,width,height,byteLength}=image;let enabled=false;
+ const {api,rows}=fixture({infoMediaEnabled:()=>enabled});
+ const registryPath=root+"configuration/display_media",blobPath=root+"display_media_bytes/"+assetId;
+ const asset={assetId,title:"School poster",status:"reviewed",byteLength,width,height};
+ rows.set(registryPath,{schoolId:school,revision:1,assets:[asset]});
+ rows.set(blobPath,{schoolId:school,assetId,sanitizer:"jpeg-js-0.4.4-v1",image:{mime:image.mime,base64:image.base64}});
+ const payload={...fields,audiences:["public_display"],publicDisplayTargets:["finance"],expiresAt:Date.now()+3600000,mediaAssetId:assetId,publish:false};
+ await assert.rejects(api(req("admin","create",payload)),/not enabled/);
+ enabled=true;
+ await assert.rejects(api(req("teacher","create",payload)),/School Administrator/);
+ for(const extra of [{audiences:["student"]},{publicDisplayTargets:["classroom"]},{scheduledAt:Date.now()+60000},{publicDisplayTargets:null}])await assert.rejects(api(req("admin","create",{...payload,...extra})),/information-display destinations/);
+ await assert.rejects(api(req("admin","create",{...payload,mediaAssetId:"a".repeat(64)})),/no longer reviewed/);
+ await api(req("admin","create",payload));assert.equal(rows.get(path).mediaAssetId,assetId);
+ assert.equal((await api(req("admin","manage"))).mediaCatalog[0].assetId,assetId);
+ assert.equal((await api(req("teacher","list"))).mediaCatalog,undefined);
+ const {mediaAssetId:_omit,...legacy}=payload;
+ await assert.rejects(api(req("admin","publish",{...legacy,expectedRevision:1})),/Review or remove/);
+ rows.set(registryPath,{schoolId:school,revision:2,assets:[{...asset,status:"retired"}]});
+ await assert.rejects(api(req("admin","publish",{...payload,expectedRevision:1})),/no longer reviewed/);
+ enabled=false;await api(req("admin","update",{...payload,mediaAssetId:null,expectedRevision:1}));
+ assert.equal(rows.get(path).mediaAssetId,null);assert.equal(rows.get(path+"/revisions/1").mediaAssetId,assetId);
+ await api(req("admin","publish",{...legacy,expectedRevision:2}));assert.equal(rows.get(path).status,"published");
 });

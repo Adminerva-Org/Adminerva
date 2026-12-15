@@ -3,7 +3,7 @@ const modes={information_tv:"Information TV",operational_tv:"Operational TV",int
 function element(tag,text,classes=""){
  const node=document.createElement(tag);node.textContent=text;node.className=classes;return node;
 }
-export function createDisplayChannelManager({host,launch,dialog,status,list,form,name,location,type,mode,save,cancel,reload,close,call}){
+export function createDisplayChannelManager({host,launch,dialog,status,list,form,name,location,type,mode,save,cancel,reload,close,call,operatorOnly=false}){
  let school=null,turn=0,busy=false,types=[],rows=[],editing=null,ready=false,activationAvailable=false,departmentActivationAvailable=false,queueAvailable=false;
  const buttonClass="av-btn min-h-[44px] whitespace-normal";
  function message(text){status.textContent=text;}
@@ -13,11 +13,12 @@ export function createDisplayChannelManager({host,launch,dialog,status,list,form
  function state(value){
   busy=value;
   dialog.setAttribute("aria-busy",String(value));
-  reload.disabled=value;close.disabled=value;cancel.disabled=value;
-  for(const control of form.elements)control.disabled=value||!ready;
+  reload.disabled=value;close.disabled=value;if(cancel)cancel.disabled=value;
+  for(const control of form?.elements||[])control.disabled=value||!ready;
   for(const control of list.querySelectorAll("button,input,select"))control.disabled=value||!ready||control.dataset.queueDisabled==="true";
  }
  function resetEditor(row=null){
+  if(operatorOnly)return;
   editing=row;name.value=row?.name||"";location.value=row?.location||"";
   type.replaceChildren();
   for(const option of types)type.append(new Option(option.label,option.channelType));
@@ -44,7 +45,7 @@ export function createDisplayChannelManager({host,launch,dialog,status,list,form
  }
  function render(){
   list.replaceChildren();
-  if(!rows.length){list.append(element("p","No departmental channel drafts yet.","text-sm text-slate-600"));return;}
+  if(!rows.length){list.append(element("p",operatorOnly?"No active information displays are available for your assigned departments.":"No departmental channel drafts yet.","text-sm text-slate-600"));return;}
   for(const row of rows){
    const card=element("article","","border rounded-lg p-3 space-y-2 break-words");
    const label=types.find(item=>item.channelType===row.channelType)?.label||"Planned channel";
@@ -55,7 +56,7 @@ export function createDisplayChannelManager({host,launch,dialog,status,list,form
    const edit=element("button","Edit draft",buttonClass);edit.type="button";edit.onclick=()=>{if(!busy&&ready){resetEditor(row);name.focus();}};
    const archive=element("button","Archive draft",buttonClass);archive.type="button";
    archive.onclick=()=>{if(!busy&&ready&&window.confirm("Archive this inactive channel draft?"))void change("archive_display_channel_draft",{channelId:row.channelId,expectedRevision:row.revision});};
-   if(row.status==="draft")actions.append(edit,archive);
+   if(!operatorOnly&&row.status==="draft")actions.append(edit,archive);
    const data={channelId:row.channelId,expectedRevision:row.revision};
    const control=(text,handler)=>{const button=element("button",text,buttonClass);button.type="button";button.onclick=handler;actions.append(button);return button;};
    if(eligible(row)){
@@ -98,7 +99,7 @@ export function createDisplayChannelManager({host,launch,dialog,status,list,form
      control("Service information",()=>{if(busy||!ready)return;servicePanel.hidden=!servicePanel.hidden;if(!servicePanel.hidden)hours.focus();});
      card.append(servicePanel);
    }
-   if(eligible(row)&&canActivate(row)&&["draft","disabled"].includes(row.status)){
+   if(!operatorOnly&&eligible(row)&&canActivate(row)&&["draft","disabled"].includes(row.status)){
      control(row.channelType==="lobby"?"Activate lobby TV":"Activate information TV",()=>{if(!busy&&ready&&window.confirm("Activate this public information display and generate its access code?"))void change("activate_display_channel",data);});
    }
    if(queueAvailable&&row.enabled&&row.status==="active"&&["registrar","finance","canteen","library","school_store","school_admin"].includes(row.channelType)&&row.displayMode==="information_tv"){
@@ -106,7 +107,7 @@ export function createDisplayChannelManager({host,launch,dialog,status,list,form
      control("Anonymous queue",()=>{if(busy||!ready)return;if(!queuePanel.hidden){queuePanel.hidden=true;queuePanel.replaceChildren();return;}void queueAction(row,queuePanel);});
      card.append(queuePanel);
    }
-   if(eligible(row)&&row.status==="active"){
+   if(!operatorOnly&&eligible(row)&&row.status==="active"){
      if(canActivate(row)){
        const output=element("output","","block font-mono text-lg break-all");output.dataset.displayCode="";output.hidden=true;
        const reveal=control("Show / hide access code",()=>{if(!busy&&ready){if(!output.hidden){clearCodes();return;}void showCode(row,output,copy);}});
@@ -154,7 +155,7 @@ export function createDisplayChannelManager({host,launch,dialog,status,list,form
      btn("Open queue",()=>{if(window.confirm("Open an anonymous queue for this display? Ticket numbering starts at Q001."))invoke("display_queue_open",{expiresAtMs:(Number.isSafeInteger(result.serverNow)?result.serverNow:Date.now())+Number(duration.value)*3600000});});
    }
    message(action==="display_queue_issue"?"Ticket issued. Give the displayed number to the visitor.":"Queue updated.");
-  }catch{if(current(s,g)){panel.replaceChildren(element("p","Queue state could not be confirmed. Refresh before issuing another ticket.","text-sm"));const retry=element("button","Refresh queue",buttonClass);retry.type="button";retry.onclick=()=>void queueAction(row,panel);panel.append(retry);message("Queue update could not be confirmed.");}}
+  }catch(error){if(current(s,g)){if(["functions/permission-denied","functions/unauthenticated"].includes(error?.code)){ready=false;list.replaceChildren();message("Display access changed. Refresh to verify your assignment.");return;}panel.replaceChildren(element("p","Queue state could not be confirmed. Refresh before issuing another ticket.","text-sm"));const retry=element("button","Refresh queue",buttonClass);retry.type="button";retry.onclick=()=>void queueAction(row,panel);panel.append(retry);message("Queue update could not be confirmed.");}}
   finally{if(current(s,g))state(false);}
  }
  async function showDevices(row,panel,deviceId=null){
@@ -204,11 +205,12 @@ export function createDisplayChannelManager({host,launch,dialog,status,list,form
    const result=await call(s,"display_channel_catalog");
    if(!current(s,g))return;
    if(result?.schoolId!==s||typeof result.activationAvailable!=="boolean"||!Array.isArray(result.types)||!Array.isArray(result.channels))throw Error("Invalid directory");
-   activationAvailable=result.activationAvailable;departmentActivationAvailable=result.departmentActivationAvailable===true;queueAvailable=result.queueAvailable===true;
+   if(operatorOnly?result.access!=="department_operator":result.access==="department_operator")throw Error("Unexpected directory authority");
+   activationAvailable=!operatorOnly&&result.activationAvailable;departmentActivationAvailable=!operatorOnly&&result.departmentActivationAvailable===true;queueAvailable=result.queueAvailable===true;
    types=result.types.filter(row=>row?.channelType!=="classroom"&&Array.isArray(row.modes));
    rows=result.channels.filter(row=>row&&types.some(t=>t.channelType===row.channelType)&&((row.enabled===false&&row.status==="draft")||(eligible(row)&&((row.enabled===true&&row.status==="active")||(row.enabled===false&&row.status==="disabled")))));
-   if(rows.length!==result.channels.length)throw Error("Unexpected channel state");
-   ready=true;render();resetEditor();message(departmentActivationAvailable?"Manage public-only school and departmental information TVs. Operational displays and kiosks remain drafts.":activationAvailable?"Manage lobby information TVs. Other departmental channels remain drafts.":"Plan department TVs and kiosks here. Activation is not yet available.");
+   if(rows.length!==result.channels.length||operatorOnly&&rows.some(row=>!row.enabled||row.status!=="active"||!eligible(row)||["lobby","school_admin"].includes(row.channelType)))throw Error("Unexpected channel state");
+   ready=true;render();resetEditor();message(operatorOnly?(result.departmentOperationsAvailable===true?"Operate public information and anonymous queues for your assigned departments.":"Department display operations are not available yet."):departmentActivationAvailable?"Manage public-only school and departmental information TVs. Operational displays and kiosks remain drafts.":activationAvailable?"Manage lobby information TVs. Other departmental channels remain drafts.":"Plan department TVs and kiosks here. Activation is not yet available.");
   }catch{if(current(s,g)){rows=[];list.replaceChildren();message("Channel directory unavailable. Refresh to retry.");}}
   finally{if(current(s,g))state(false);}
  }
@@ -224,6 +226,7 @@ export function createDisplayChannelManager({host,launch,dialog,status,list,form
   }catch(error){
    if(current(s,g)){
     ready=false;
+    if(["functions/permission-denied","functions/unauthenticated"].includes(error?.code)){list.replaceChildren();message("Display access changed. Refresh to verify your assignment.");return;}
     message(error?.code==="functions/failed-precondition"?"Channel changed. Refresh before editing again.":"Save could not be confirmed. Refresh the directory before retrying.");
    }
   }finally{if(current(s,g))state(false);}
@@ -231,11 +234,10 @@ export function createDisplayChannelManager({host,launch,dialog,status,list,form
  launch.onclick=()=>{if(!school||dialog.open)return;++turn;dialog.showModal();void load();};
  reload.onclick=()=>void load();
  close.onclick=()=>{if(!busy)dialog.close();};
- cancel.onclick=()=>resetEditor();
- type.onchange=()=>updateModes();
+ if(!operatorOnly){cancel.onclick=()=>resetEditor();type.onchange=()=>updateModes();}
  dialog.addEventListener("cancel",event=>{if(busy)event.preventDefault();});
  dialog.addEventListener("close",()=>{if(dialog.open)return;++turn;ready=false;activationAvailable=false;departmentActivationAvailable=false;queueAvailable=false;clearCodes();types=[];rows=[];list.replaceChildren();resetEditor();state(false);message("");});
- form.onsubmit=event=>{
+ if(!operatorOnly)form.onsubmit=event=>{
   event.preventDefault();
   if(!ready||busy)return;
   const data={name:name.value,location:location.value,channelType:type.value,displayMode:mode.value,expectedRevision:editing?.revision??0};

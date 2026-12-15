@@ -1294,6 +1294,7 @@ function renderStaffAppointment(person,appointment,membership){
   form.reset();form.elements.classification.value=appointment?.classification||"";
   form.elements.managementLevel.value=appointment?.managementLevel||"none";
   form.elements.positionTitle.value=appointment?.positionTitle||"";
+  for(const box of form.querySelectorAll('input[name="displayDepartments"]'))box.checked=appointment?.status==="active"&&Array.isArray(appointment.displayDepartments)&&appointment.displayDepartments.includes(box.value);
   form.elements.positionTitle.required=form.elements.managementLevel.value!=="none";
   get("pa-staff-appointment-end").hidden=appointment?.status!=="active";
   status.textContent=appointment?.status==="active"?"Active appointment · revision "+appointment.revision:
@@ -1305,17 +1306,17 @@ async function saveStaffAppointment(ending=false){
   const form=get("pa-staff-appointment-form"),status=get("pa-staff-appointment-status"),record=currentStaffAppointment;
   if(pendingWrite||!record||currentDetailPerson?.personId!==record.personId||!get("pa-person-detail-dialog").open)return;
   if(!ending&&!form.reportValidity())return;
-  if(ending&&(record.status!=="active"||!confirm("End this official staff appointment? Personnel audience membership will end; account access remains separately managed.")))return;
+  if(ending&&(record.status!=="active"||!confirm("End this official staff appointment? Personnel audience membership and delegated display operations will end; account access remains separately managed.")))return;
   const run=detailRun,person=currentDetailPerson,lease=picker.scope.lease();
   const data=new FormData(form),payload={personId:record.personId,expectedRevision:record.revision};
-  if(!ending)for(const key of ["classification","managementLevel","positionTitle"])payload[key]=String(data.get(key)||"");
+  if(!ending){for(const key of ["classification","managementLevel","positionTitle"])payload[key]=String(data.get(key)||"");payload.displayDepartments=data.getAll("displayDepartments").map(String);}
   pendingWrite=true;for(const field of form.elements)field.disabled=true;status.textContent="Saving staff appointment…";
   try{
     const result=await perform(ending?"end_staff_appointment":"save_staff_appointment",payload);
     picker.scope.assertLease(lease);
     if(run!==detailRun||currentDetailPerson?.personId!==record.personId||!get("pa-person-detail-dialog").open)return;
     renderStaffAppointment(person,result.appointment,record.membership);
-    status.textContent=ending?"Appointment ended. Historical revisions preserved.":"Staff appointment saved. Access roles unchanged.";
+    status.textContent=ending?"Appointment ended. Historical revisions preserved.":"Staff appointment and display-operation assignments saved. Login roles unchanged.";
   }catch(error){if(run===detailRun)status.textContent=error?.message||"Appointment save could not be confirmed.";}
   finally{pendingWrite=false;for(const field of form.elements)field.disabled=false;}
 }
