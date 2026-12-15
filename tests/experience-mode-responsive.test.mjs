@@ -81,7 +81,8 @@ test('authenticated public-root routing uses canonical role Home, not last-works
   assert.ok(page.includes('js/core/public-home-routing.mjs'));
   assert.doesNotMatch(page,/workspace-return\.mjs|data-workspace-return|Return to my workspace/);
   assert.match(routing,/roleHome/);
-  assert.match(routing,/location\.replace\(home\|\|"login\.html\?continue=1"\)/);
+  assert.match(routing,/new URL\(home\|\|"login\.html\?continue=1",location\.href\)/);
+  assert.match(routing,/target\.pathname!==location\.pathname/);
   assert.doesNotMatch(routing,/cachedWorkspaceDestination|Adminerva_last_workspace_/);
 });
 
@@ -107,4 +108,32 @@ test('approved character and official badge are distinct and unapproved pose swa
   assert.match(await text('js/core/notifications.mjs'),/assets\/ui\/bell\.svg/);
   assert.match(await text('js/core/adminerva-nav.js'),/assets\/ui\/settings\.svg/);
   for(const path of [canonical,badge,'assets/adminerva-notification-badge.png','assets/ui/bell.svg','assets/ui/settings.svg'])await assert.doesNotReject(access(new URL(path,root)));
+});
+
+test('guest home owns its admission and offers only verified school destinations',async()=>{
+  const [page,guest,css]=await Promise.all([text('guest-home.html'),text('js/guests/guest.mjs'),text('css/home-layout.css')]);
+  assert.doesNotMatch(page,/public-home-routing\.mjs/);
+  const home=guest.slice(guest.indexOf('async function publicHome()'),guest.indexOf('field("guest-signout").onclick'));
+  assert.match(home,/staff-session-v4-pilot\.mjs/);
+  assert.match(home,/sessionDestination\("",access,\{uid:user.uid\}\)/);
+  assert.match(home,/v4MembershipLookupAvailable===false/);
+  assert.match(home,/link.hidden=Boolean\(user\?\.emailVerified\)/);
+  assert.match(home,/if\(!current\(\)\)return/);
+  assert.doesNotMatch(home,/location\.(replace|assign)\(/);
+  assert.match(css,/\.avx-explore-header p\{[^}]*color:#475569/);
+});
+test('root router never reloads Explore and sends unverified identities to verification',async()=>{
+  const {runInNewContext}=await import('node:vm');
+  const source=(await text('js/core/public-home-routing.mjs')).replace(/^import .*;$/gm,'');
+  function navigate(path,role,user){
+    const calls=[],url=new URL('https://example.test/Adminerva/'+path);
+    runInNewContext(source,{auth:{},URL,location:{href:url.href,pathname:url.pathname,replace:target=>calls.push(target)},localStorage:{getItem:()=>role},roleHome:r=>r==='guest'?'guest-home.html':r==='schooladmin'?'school-admin.html':'',onAuthStateChanged:(_auth,fn)=>fn(user)});
+    return calls;
+  }
+  const verified={uid:'demo',emailVerified:true};
+  assert.deepEqual(navigate('guest-home.html','guest',verified),[]);
+  assert.deepEqual(navigate('index.html','guest',verified),['https://example.test/Adminerva/guest-home.html']);
+  assert.deepEqual(navigate('index.html','schooladmin',verified),['https://example.test/Adminerva/school-admin.html']);
+  assert.deepEqual(navigate('index.html','schooladmin',{uid:'demo',emailVerified:false}),['https://example.test/Adminerva/login.html?continue=1']);
+  assert.deepEqual(navigate('index.html','guest',null),[]);
 });

@@ -62,28 +62,42 @@ function tools(uid){
 async function publicHome(){
   let stop=()=>{},generation=0;
   onAuthStateChanged(auth,async user=>{
-    const version=++generation;stop();allowed=false;currentUid=user?.uid||"";
+    const version=++generation;stop();stop=()=>{};allowed=false;currentUid=user?.uid||"";
+    field("guest-retry")?.remove();field("guest-request").onsubmit=null;
+    const current=()=>version===generation&&auth.currentUser?.uid===user?.uid;
+    for(const link of document.querySelectorAll("#adminerva-public-nav [data-workspace-return]")){
+      link.hidden=Boolean(user?.emailVerified);link.textContent=user?"Verify email →":"Sign in →";
+    }
     field("guest-content").hidden=false;field("guest-signout").hidden=!user;field("guest-account-request").hidden=true;field("guest-approved").hidden=true;field("guest-signin-link").hidden=Boolean(user?.emailVerified);
     field("guest-identity").textContent=user?"Signed in as "+(user.displayName||user.email||"your account"):"No account needed for public learning tools.";
-    if(!user?.emailVerified){status("Explore freely. Sign in with your verified school email when you need class access.");return;}
+    field("guest-signin-link").textContent=user?"Verify your email →":"Sign in for school access →";
+    if(!user?.emailVerified){status(user?"Your account is signed in. Verify your email before requesting school access.":"Explore freely. Sign in with your verified school email when you need class access.");return;}
+    status("Signed in. Checking school access…");
     try{
-      const access=await resolveAccountAccess(user);if(version!==generation||auth.currentUser?.uid!==user.uid)return;
-      if(access.staffLookupUnavailable)throw Error("School access is temporarily unavailable.");
-      const destination=admissionDestination(access);
-      if(destination!=="guest-home.html"){field("guest-approved").href=destination;field("guest-approved").hidden=false;status("Your school workspace is ready. Public learning tools remain available above.");return;}
+      const [{resolveAccountAccess:resolveVerifiedAccess},{sessionDestination}]=await Promise.all([
+        import("../core/staff-session-v4-pilot.mjs?v=4.0.1"),
+        import("../core/session-destination-v4-pilot.mjs?v=20261213-platform-home")
+      ]);
+      if(!current())return;
+      const access=await resolveVerifiedAccess(user);if(!current())return;
+      const verifiedSchool=Boolean(access.platformAdmin||access.schoolAdmin||access.schoolRegistrar||access.schoolTeacher||access.schoolStudent);
+      if(!verifiedSchool&&(access.staffLookupUnavailable||access.v4MembershipLookupAvailable===false))throw Error("School access is temporarily unavailable.");
+      const destination=sessionDestination("",access,{uid:user.uid});
+      if(destination!=="guest-home.html"){field("guest-approved").href=destination;field("guest-approved").hidden=false;status("Your school workspace is ready. Open it below when you are ready.");return;}
       field("guest-account-request").hidden=false;
       const ref=doc(db,"account_requests",user.uid);
       stop=onSnapshot(ref,snapshot=>{
-        if(version!==generation)return;const request=snapshot.data();allowed=!request||request.status==="pending";
+        if(!current())return;const request=snapshot.data();allowed=!request||request.status==="pending";
+        field("guest-approved").hidden=true;
         field("guest-account-request").hidden=Boolean(request)&&request.status!=="pending";
         if(request?.requestedRole)field("guest-role").value=request.requestedRole;
-        if(request?.status==="approved"){field("guest-approved").href=request.approvedRole==="teacher"?"teacher-home.html":"student-home.html";field("guest-approved").hidden=false;status("Your request was approved. Open your school workspace when ready.");}
-        else status(request?.status==="rejected"?"Your access request was not approved. Contact your school administrator. You can still use the public tools above.":request?"Your access request is awaiting school review. You can update the requested role below.":"Select the school role you need and save your request.");
-      },()=>connectionFailure("School access status could not load. The public learning tools above are still available."));
+        if(request?.status==="approved"){field("guest-approved").href="login.html?continue=1";field("guest-approved").hidden=false;status("Your request was approved. Recheck your school access to open the assigned workspace.");}
+        else status(request?.status==="rejected"?"Your access request was not approved. Contact your school administrator. You can still use the public tools above.":request?.requestedRole==="guest"?"Signed in as a guest. No school membership is assigned yet.":request?"Your access request is awaiting school review. You can update the requested role below.":"Signed in as a guest. Request a school role if needed.");
+      },()=>{if(!current())return;allowed=false;field("guest-account-request").hidden=true;field("guest-approved").hidden=true;connectionFailure("School access status could not load. The public learning tools above are still available.");});
       field("guest-request").onsubmit=async event=>{
         event.preventDefault();if(!allowed||auth.currentUser?.uid!==user.uid)return;const button=event.currentTarget.querySelector("button");button.disabled=true;const end=window.beginLoading?.("Saving school access request…")||(()=>{});
-        try{const requested=field("guest-role").value,existing=await getDoc(ref);if(existing.exists())await updateDoc(ref,{requestedRole:requested,updatedAt:serverTimestamp()});else await ensureGuestRequest(user,requested);status("Access request saved. Your school administrator will review it.");}
-        catch{status("The request could not save. Check your connection and try again.");}finally{button.disabled=false;end();}
+        try{const requested=field("guest-role").value,existing=await getDoc(ref);if(!current()||!allowed)return;if(existing.exists())await updateDoc(ref,{requestedRole:requested,updatedAt:serverTimestamp()});else await ensureGuestRequest(user,requested);if(current())status(requested==="guest"?"Guest access saved.":"Access request saved. Your school administrator will review it.");}
+        catch{if(current())status("The request could not save. Check your connection and try again.");}finally{button.disabled=false;end();}
       };
     }catch{if(version===generation)connectionFailure("Your account stays signed in. School access could not be checked; public tools remain available.");}
   });
