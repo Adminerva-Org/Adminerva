@@ -29,6 +29,11 @@
     .as-status{border:1px solid #bae6fd;background:#f0f9ff;color:#0c4a6e;border-radius:.75rem;padding:.7rem .8rem}
     [hidden]{display:none!important}
     @media(max-width:640px){.as-grid{grid-template-columns:1fr}.as-row{flex-direction:column}.as-row button{width:100%}.as-shell{padding:.7rem}}
+      .academic-section-details{font-size:.78rem;margin-top:.35rem;color:#475569}
+    .academic-section-details summary{cursor:pointer;min-height:24px;width:fit-content}
+    .academic-section-details code{overflow-wrap:anywhere;display:block}
+    .as-row>div:first-child{min-width:0;overflow-wrap:anywhere}
+    .academic-section-filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:.65rem;margin-top:1rem}
   </style>
   <link rel="stylesheet" href="css/school-admin-workflow.css?v=2bd0b0c85656">
 <link rel="stylesheet" href="css/workspace-landmarks.css?v=2bd0b0c85656">
@@ -70,7 +75,8 @@
       <div><h2 id="as-list-title" class="text-lg font-extrabold">School Years</h2><p class="as-muted">Choose a record to edit.</p></div>
       <button id="as-refresh" class="as-btn" type="button">Refresh</button>
     </div>
-    <div id="as-list" class="as-list mt-4"></div>
+    <div id="as-section-filters" class="academic-section-filters" hidden><label class="text-sm font-bold">Division<select id="as-section-filter-division" class="as-input mt-1"><option value="">All divisions</option></select></label><label class="text-sm font-bold">Find section<input id="as-section-filter-query" class="as-input mt-1" type="search" placeholder="Name, grade or pathway"></label><p id="as-section-filter-count" class="as-muted" role="status"></p></div>
+      <div id="as-list" class="as-list mt-4"></div>
   </section>
 
   <section id="academic-calendar" class="as-panel" style="scroll-margin-top:7rem">
@@ -128,7 +134,9 @@
           <label class="text-sm font-bold">Grade / school level<select name="gradeLevel" class="as-input mt-1"></select></label>
         </div>
         <label id="as-pathway-wrap" class="text-sm font-bold" hidden>Track / Strand / Pathway
+          <select id="as-pathway-suggestions" class="as-input mt-1" aria-label="Suggested track, strand or pathway"></select>
           <input name="pathway" maxlength="80" class="as-input mt-1" placeholder="e.g. ICT, STEM, HUMSS, ABM, TVL-ICT">
+          <span class="as-muted block mt-1">Optional label suggestions only. Use your school’s own wording when needed; this does not assign curriculum or restrict elective choices.</span>
           <span class="as-muted block mt-1">Available only for Senior High School sections.</span>
         </label>
       </div>
@@ -142,7 +150,7 @@
 <script src="js/core/adminerva-loader.js?v=2bd0b0c85656"></script>
 <script defer src="js/core/adminerva-nav.js?v=2bd0b0c85656"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=2bd0b0c85656"></script>
-<script type="module" src="js/school-admin/academic-structure.mjs?v=20261121-pr215-merge1"></script>
+<script type="module" src="js/school-admin/academic-structure.mjs?v=20261215-academic-setup2"></script>
 <script type="module" src="js/school-admin/workflow-shell.mjs?v=2bd0b0c85656"></script>
 </body>
 </html>
