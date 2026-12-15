@@ -700,7 +700,7 @@ function deploymentClassRow(task){
             stop.disabled=true;check.disabled=true;pendingWrite=true;
             try{
               const stopped=await performScoped(scopedAssessmentApi,"exam_companion_stop_session",{taskId:task.taskId,offeringId:task.offeringId,examRole:"teacher",expectedSessionEpoch:result.session.sessionEpoch});
-              if(row.isConnected&&stopped?.connectionPilotStopped===true&&stopped.session?.taskId===task.taskId&&stopped.session.offeringId===task.offeringId&&stopped.session.sessionEpoch===result.session.sessionEpoch){renderPreparation({...result,releaseReadiness:{...gates,connectionPilotStopped:true,canStopConnectionPilot:false,connectionGrantSummary:undefined}});readiness.textContent="Companion connections stopped for this session. Exam access and saving are unchanged.";}
+              if(row.isConnected&&stopped?.connectionPilotStopped===true&&stopped.session?.taskId===task.taskId&&stopped.session.offeringId===task.offeringId&&stopped.session.sessionEpoch===result.session.sessionEpoch){renderPreparation({...result,releaseReadiness:{...gates,connectionPilotStopped:true,connectionPilotState:"stopped",canStopConnectionPilot:false,connectionGrantSummary:undefined}});readiness.textContent="Companion connections stopped for this session. Exam access and saving are unchanged.";}
               else if(row.isConnected)readiness.textContent="Stop could not be confirmed. Refresh readiness.";
             }catch(error){if(row.isConnected)readiness.textContent=error?.message||"Stop could not be confirmed. Refresh readiness.";}
             finally{pendingWrite=false;check.disabled=false;stop.disabled=false;}
