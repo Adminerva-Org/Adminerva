@@ -253,11 +253,11 @@ test("shared instruction workspace retains context and lazily mounts detailed vi
  try{
   const {mountInstructionWorkspace}=await import("../js/lesson-review/instruction-workspace.mjs");
   const host=new Node("div"),calls=[];
-  const call=async(action,fields)=>{calls.push([action,fields]);if(action==="get_curriculum_pacing")return {pacing:null};if(action==="list_class_assessment_alignment")return {assessments:[]};if(action==="list_interventions")return {summary:{planned:0,delivered:0,closed:0,olderVersion:0}};if(action==="list_delivery")return {records:[],nextCursor:null};throw Error("Unexpected action "+action);};
+  const call=async(action,fields)=>{calls.push([action,fields]);if(action==="get_curriculum_planning_coverage")return {planned:{approvedOccurrences:2,totalOccurrences:4,pendingOccurrences:1},scope:"map"};if(action==="get_curriculum_pacing")return {pacing:null};if(action==="list_class_assessment_alignment")return {assessments:[]};if(action==="list_interventions")return {summary:{planned:0,delivered:0,closed:0,olderVersion:0}};if(action==="list_delivery")return {records:[],nextCursor:null};throw Error("Unexpected action "+action);};
   const workspace=mountInstructionWorkspace({host,call,isCurrent:()=>true,offeringId:"class-a",scope:"coordinator"});
   await new Promise(resolve=>setImmediate(resolve));
   assert.equal(workspace.activeView(),"overview");
-  assert.equal(calls.length,3);
+  assert.equal(calls.length,4);assert.ok(host.textContent.includes("50% · Approved planned alignment"));
   assert.ok(calls.every(([,fields])=>fields.offeringId==="class-a"&&fields.scope==="coordinator"));
   assert.equal(calls.find(([action])=>action==="list_interventions")[1].summaryOnly,true);
   workspace.open("delivery");await new Promise(resolve=>setImmediate(resolve));
@@ -266,4 +266,132 @@ test("shared instruction workspace retains context and lazily mounts detailed vi
   assert.equal(calls.filter(([action])=>action==="list_delivery").length,1);
   workspace.dispose();assert.equal(host.children.length,0);
  }finally{globalThis.document=prior;}
+});
+
+test("curriculum editor retains draft on refresh and uncertain mutation failures",async()=>{
+ const prior=globalThis.document,priorConfirm=globalThis.confirm;
+ class Node {
+  constructor(tag){this.tagName=tag;this.children=[];this.value="";this.disabled=false;this.isConnected=true;this.events={};this._text="";}
+  set textContent(v){this._text=String(v);this.children=[];}
+  get textContent(){return this._text+this.children.map(x=>x.textContent).join("");}
+  append(...nodes){for(const n of nodes)n.parent=this;this.children.push(...nodes);}
+  replaceChildren(...nodes){this._text="";this.children=[];this.append(...nodes);}
+  before(n){const i=this.parent.children.indexOf(this);n.parent=this.parent;this.parent.children.splice(i,0,n);}
+  setAttribute(){}
+  addEventListener(name,fn){this.events[name]=fn;}
+  querySelectorAll(selector){return this.children.flatMap(n=>[...(selector.split(",").includes(n.tagName)?[n]:[]),...n.querySelectorAll(selector)]);}
+ }
+ globalThis.document={createElement:tag=>new Node(tag)};globalThis.confirm=()=>true;
+ try{
+  const {mountCurriculumMap}=await import("../js/lesson-review/curriculum-map.mjs");
+  const host=new Node("div"),calls=[];
+  const snapshot={subjectName:"Science",scope:{gradeLevel:"6"},revision:1,publishedVersion:0,canPublish:true,draft:{title:"Original",source:"Official",units:[{unitId:"u1",week:1,title:"Unit A",contentStandard:"",performanceStandard:"",competencies:[{code:"C1",description:"First line\nSecond line"}]}]}};
+  let failRead=false,failWrite=true;
+  const call=async(action,fields)=>{calls.push([action,fields]);if(action==="get_curriculum_map"){if(failRead)throw Error("Network unavailable");return snapshot;}if(action==="save_curriculum_map"){if(failWrite)throw Error("Connection lost");return {revision:2};}throw Error("Unexpected action "+action);};
+  const editor=mountCurriculumMap({host,call,isCurrent:()=>true,offeringId:"class-a",scope:"school"});
+  await new Promise(resolve=>setImmediate(resolve));
+  const getButton=name=>host.querySelectorAll("button").find(n=>n.textContent===name);
+  const title=host.querySelectorAll("input").find(n=>n.value==="Original");
+  title.value="Edited title";
+  title.parent.parent.events.input();
+  failRead=true;await getButton("Refresh curriculum").onclick();
+  assert.equal(title.value,"Edited title");assert.ok(host.textContent.includes("Existing content is retained"));assert.equal(editor.hasUnsaved(),true);
+  await getButton("Save curriculum draft").onclick();
+  const request=calls.find(([a])=>a==="save_curriculum_map")[1];
+  assert.equal(request.expectedRevision,1);assert.equal(request.content.title,"Edited title");
+  assert.equal(request.content.units[0].competencies[0].description,"First line\nSecond line");
+  assert.equal(getButton("Save curriculum draft").disabled,true);assert.equal(getButton("Publish saved draft").disabled,true);
+  await getButton("Save curriculum draft").onclick();assert.equal(calls.filter(([a])=>a==="save_curriculum_map").length,1);
+  failRead=false;await getButton("Refresh curriculum").onclick();
+  assert.equal(editor.hasUnsaved(),false);assert.equal(getButton("Save curriculum draft").disabled,false);
+  editor.dispose();
+ }finally{globalThis.document=prior;globalThis.confirm=priorConfirm;}
+});
+
+test("curriculum exchange round trips without transferring authority or changing wording",async()=>{
+ const {encodeExchange,decodeExchange,validateDraft,summarizeDraft,competencyLines,parseCompetencies}=await import("../js/lesson-review/curriculum-exchange.mjs");
+ const unit={unitId:"u1",week:1,title:"Energy",contentStandard:"Content",performanceStandard:"Performance",competencies:[{code:"S1",description:"Exact wording\nSecond line"}]};
+ const content={title:"Science",source:"Approved school source",pacingStartWeek:1,units:[unit]};
+ const validated=validateDraft(content,{publish:true});
+ assert.deepEqual(decodeExchange(encodeExchange(content,"Grade 6 Science")).content,validated);
+ const malicious=JSON.parse(encodeExchange(content));malicious.schoolId="foreign";malicious.content.scope={schoolId:"foreign"};malicious.content.units[0].offeringId="foreign-class";
+ const decoded=decodeExchange(JSON.stringify(malicious));
+ assert.deepEqual(decoded.content,validated);assert.equal(Object.hasOwn(decoded,"schoolId"),false);
+ assert.deepEqual(parseCompetencies(competencyLines(unit.competencies),unit.competencies),unit.competencies);
+ assert.deepEqual(parseCompetencies("A\tFirst wording\r\nB | Second | wording"),[{code:"A",description:"First wording"},{code:"B",description:"Second | wording"}]);
+ assert.deepEqual(parseCompetencies("A | Wording\twith tab"),[{code:"A",description:"Wording\twith tab"}]);
+ assert.deepEqual(summarizeDraft(validated),{units:1,occurrences:1,uniqueCodes:1});
+ assert.throws(()=>decodeExchange("{broken"),/Invalid JSON/);
+ assert.throws(()=>decodeExchange(JSON.stringify({...malicious,version:2})),/Unsupported/);
+ assert.throws(()=>decodeExchange("x".repeat(1000001)),/1 MB/);
+ assert.throws(()=>validateDraft({...content,units:[unit,{...unit}]}),/duplicate unit/);
+ assert.throws(()=>validateDraft({...content,units:[{...unit,competencies:[...unit.competencies,{code:"s1",description:"Other"}]}]}),/duplicate competency/);
+ assert.throws(()=>validateDraft({...content,units:[unit,{...unit,unitId:"u2",competencies:[{code:"s1",description:"Other"}]}]}),/conflicting wording/);
+ assert.throws(()=>validateDraft({...content,units:[{...unit,targetDate:"2026-02-30"}]}),/invalid target/);
+ assert.throws(()=>validateDraft({...content,source:""},{publish:true}),/Official source/);
+ assert.throws(()=>validateDraft({...content,units:[{...unit,competencies:[]}]},{publish:true}),/1–40/);
+});
+test("academic search retains selected verified class and never invents options",async()=>{
+ const {filterAcademicOptions}=await import("../js/lesson-review/curriculum-exchange.mjs");
+ const options=[{offeringId:"a",label:"Science · Grade 6 · Sampaguita"},{offeringId:"b",label:"Math · Grade 9 · Amethyst"}];
+ assert.deepEqual(filterAcademicOptions(options,"grade 9 MATH"),[options[1]]);
+ assert.deepEqual(filterAcademicOptions(options,"science","b"),options);
+ assert.deepEqual(filterAcademicOptions(options,"nonexistent","foreign"),[]);
+ assert.deepEqual(filterAcademicOptions(options,""),options);
+});
+
+test("curriculum rollover resets explicit dates without mutating source and retains standards",async()=>{
+ const {prepareRollover}=await import("../js/lesson-review/curriculum-exchange.mjs");
+ const unit={unitId:"u1",week:1,title:"Energy",targetDate:"2026-12-16",contentStandard:"Standard",performanceStandard:"Performance",competencies:[{code:"A",description:"Exact wording"}]};
+ const source={title:"Science",source:"Official",pacingStartWeek:1,units:[unit]};
+ const result=prepareRollover(source);
+ assert.equal(result.removedDates,1);assert.equal(Object.hasOwn(result.content.units[0],"targetDate"),false);
+ assert.equal(result.content.units[0].contentStandard,"Standard");assert.equal(source.units[0].targetDate,"2026-12-16");
+ assert.equal(prepareRollover(source,{clearDates:false}).content.units[0].targetDate,"2026-12-16");
+});
+test("review search and coverage indicators use known evidence only",async()=>{
+ const {matchesReview,coverageRatio}=await import("../js/lesson-review/curriculum-exchange.mjs");
+ const row={title:"Lesson 1",ownerName:"Teacher A",lessonSummary:{subject:"Science",week:"Week 4",term:"Term 1"}};
+ assert.equal(matchesReview(row,"science week 4"),true);
+ assert.equal(matchesReview(row,"math"),false);
+ assert.deepEqual(coverageRatio(2,4),{reported:2,total:4,percent:50});
+ assert.deepEqual(coverageRatio(0,4),{reported:0,total:4,percent:0});
+ for(const [a,b] of [[0,0],[5,4],[-1,4],[null,4],[2,undefined]])assert.equal(coverageRatio(a,b),null);
+});
+
+test("spreadsheet curriculum import handles quoted fields and rejects conflicting rows",async()=>{
+ const {CSV_COLUMNS,parseCurriculumCsv}=await import("../js/lesson-review/curriculum-exchange.mjs");
+ const header=CSV_COLUMNS.join(","),meta={title:"Science",source:"Official source",pacingStartWeek:1};
+ const first='u1,1,Energy,,"Content, standard",Performance,A,"Exact ""wording""\nSecond line"';
+ const second='u1,1,Energy,,"Content, standard",Performance,B,Second';
+ const result=parseCurriculumCsv("\uFEFF"+header+"\r\n"+first+"\r\n"+second,meta);
+ assert.equal(result.units.length,1);assert.equal(result.units[0].competencies.length,2);
+ assert.equal(result.units[0].contentStandard,"Content, standard");
+ assert.equal(result.units[0].competencies[0].description,'Exact "wording"\nSecond line');
+ assert.throws(()=>parseCurriculumCsv(header+"\n"+first+"\n"+second.replace(",1,Energy",",2,Energy"),meta),/inconsistent unit/);
+ assert.throws(()=>parseCurriculumCsv(header+"\n"+first+"\n"+first,meta),/duplicate competency/);
+ assert.throws(()=>parseCurriculumCsv(header+'\nu1,1,"broken',meta),/Unclosed/);
+ assert.throws(()=>parseCurriculumCsv("invalid,header\n1,2",meta),/exact column headers/);
+ assert.throws(()=>parseCurriculumCsv(header+"\nu1,1,Energy,,,,A",meta),/eight columns/);
+});
+test("school curriculum library groups equivalent sections but not different academic scopes",async()=>{
+ const {groupCurriculumContexts}=await import("../js/lesson-review/curriculum-exchange.mjs");
+ const context={programId:"p",programName:"Elementary",gradeLevel:"6",subjectId:"science",subjectName:"Science",yearId:"y",yearName:"2026–27",termId:"t",termName:"Term 1"};
+ const result=groupCurriculumContexts([{...context,offeringId:"a"},{...context,offeringId:"b"},{...context,offeringId:"c",yearId:"next"},{...context,offeringId:"d",gradeLevel:"5"},{offeringId:"incomplete"}]);
+ assert.equal(result.length,3);assert.equal(result.find(x=>x.offeringId==="a").sectionCount,2);
+ assert.ok(!result.some(x=>x.offeringId==="b"||x.offeringId==="incomplete"));
+});
+
+test("curriculum readiness counts only verified map states and retains pathway context",async()=>{
+ const {groupCurriculumContexts,summarizeReadiness}=await import("../js/lesson-review/curriculum-exchange.mjs");
+ const context={programId:"p",programName:"SHS",gradeLevel:"11",subjectId:"math",subjectName:"Math",yearId:"y",yearName:"2026–27",termId:"t",termName:"Term 1"};
+ const groups=groupCurriculumContexts([{...context,offeringId:"a",pathway:"Academic",rosterMode:"section"},{...context,offeringId:"b",pathway:"TechPro",rosterMode:"selective"},{...context,offeringId:"c",gradeLevel:"12"}]);
+ assert.equal(groups.length,2);
+ assert.deepEqual(groups.find(x=>x.offeringId==="a").pathwayLabels,["Academic","TechPro"]);
+ assert.deepEqual(groups.find(x=>x.offeringId==="a").rosterModes,["section","selective"]);
+ const states=new Map([["a",{state:"unpublished_changes"}]]);
+ const totals=summarizeReadiness(groups,states);
+ assert.equal(totals.unpublished_changes,1);
+ assert.equal(totals.unchecked,1);
+ assert.equal(totals.published,0);
 });

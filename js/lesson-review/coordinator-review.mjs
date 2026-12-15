@@ -1,7 +1,7 @@
 import {app,auth} from "../core/firebase-core.js?v=1.3.0";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
-import {mountInstructionChooser} from "./instruction-workspace.mjs?v=20261208-1";
-import {createLessonReviewQueue} from "./lesson-review-queue.mjs?v=20261207-3";
+import {mountInstructionChooser} from "./instruction-workspace.mjs?v=20261215-4";
+import {createLessonReviewQueue} from "./lesson-review-queue.mjs?v=20261215-3";
 const api=httpsCallable(getFunctions(app,"asia-southeast1"),"schoolPlanning");
 const panel=document.getElementById("plannerCoordinatorReview"),host=panel?.querySelector("[data-coordinator-review-host]");
 let active=null,dispose=null,generation=0,workspace=null,workspaceRun=0;
