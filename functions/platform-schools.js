@@ -25,6 +25,15 @@ function governanceRoleId(value){
     fail("invalid-argument","Governance role ID must use 2–64 lowercase letters, digits or hyphens.");
   return role;
 }
+function isDemoTenant(data){return data?.tenantPurpose==="demo";}
+function assertNonDemoActivation(data){
+  if(isDemoTenant(data))fail("failed-precondition","Demo tenant activation is not available until isolation safeguards have been verified. Standard production and legacy pilot activation are not permitted.");
+}
+function assertDemoDesignation(data){
+  if(data?.state!=="draft"||data.productionAuthorized!==false||data.compatibilityMode!=="v4_only"||
+    data.provisioningMode!=="standard"||data.activatedAt||data.activatedByUid||data.pilot||data.tenantPurpose&&data.tenantPurpose!=="demo")
+    fail("failed-precondition","Only a never-activated standard draft with no pilot history can be designated for demonstration.");
+}
 async function standardSetupStatus({db,schoolId,schoolData}){
   const prefix="schools/"+schoolId+"/";
   const firstAdminUid=schoolData.firstAdminUid||null;
@@ -82,13 +91,15 @@ async function standardSetupStatus({db,schoolId,schoolData}){
           ?"Active class offerings exist, but none of the reviewed offerings has a fully active and internally consistent academic context."
           :"Connect a subject, section and academic period in a course offering."}
   ];
+  if(isDemoTenant(schoolData))checks.push({id:"demo_isolation",ok:false,label:"Demo activation safeguards",
+    detail:"Demonstration tenant. Production activation is blocked; reporting, communications and test-account isolation must be verified before controlled demo access."});
   if(catalogCapped)checks.push({
     id:"setup_review_capacity",ok:false,label:"Setup validation capacity",
     detail:"The draft school already exceeds the bounded setup-validation sample. Reduce duplicate setup records or use a paginated activation review before production authorization."
   });
   return {schoolId,ready:checks.every(check=>check.ok),checks,firstAdminUid,firstAdminActive,
     coherentOfferingId:coherentOffering?.id||null,
-    state:schoolData.state,compatibilityMode:schoolData.compatibilityMode||"legacy_allowed",
+    state:schoolData.state,tenantPurpose:schoolData.tenantPurpose||null,compatibilityMode:schoolData.compatibilityMode||"legacy_allowed",
     provisioningMode:schoolData.provisioningMode||
       ((schoolData.compatibilityMode||"legacy_allowed")==="v4_only"?"standard":"legacy_migration")};
 }
@@ -162,6 +173,7 @@ function createPlatformSchoolService({db,auth=getAuth()}) {
         provisioningMode:doc.data().provisioningMode||
           ((doc.data().compatibilityMode||"legacy_allowed")==="v4_only"?"standard":"legacy_migration"),
         productionAuthorized:doc.data().productionAuthorized===true,
+        tenantPurpose:doc.data().tenantPurpose||null,
         archivedFromState:doc.data().archivedFromState||null,
         pilot:doc.data().pilot?{
           status:doc.data().pilot.status||null,
@@ -361,6 +373,7 @@ function createPlatformSchoolService({db,auth=getAuth()}) {
       const school=await schoolRef.get();
       if(!school.exists)fail("not-found","The school does not exist.");
       const data=school.data();
+      assertNonDemoActivation(data);
       if(data.revision!==expectedRevision)
         fail("failed-precondition","The school changed after you reviewed setup. Refresh before activating.");
       const mode=data.provisioningMode||
@@ -376,6 +389,7 @@ function createPlatformSchoolService({db,auth=getAuth()}) {
         const current=await tx.get(schoolRef);
         if(!current.exists||current.data().state!=="draft")
           fail("failed-precondition","The school state changed. Refresh before activating.");
+        assertNonDemoActivation(current.data());
         if(current.data().revision!==expectedRevision)
           fail("failed-precondition","The school changed after setup review. Refresh before activating.");
         const now=FieldValue.serverTimestamp();
@@ -484,6 +498,29 @@ function createPlatformSchoolService({db,auth=getAuth()}) {
         tx.create(auditRef,{actorUid:uid,action:"school_draft_created",schoolId,createdAt:FieldValue.serverTimestamp()});
       });
       return {schoolId,state:"draft"};
+    }
+    if(action==="designate_demo"){
+      const reason=phrase(input.reason,12,500,"Demo designation reason"),
+        expectedRevision=Number(input.expectedRevision);
+      if(input.confirmSyntheticOnly!==true||input.confirmSchoolId!==schoolId)
+        fail("invalid-argument","Confirm the exact tenant ID and synthetic-only use.");
+      if(!Number.isSafeInteger(expectedRevision)||expectedRevision<1)
+        fail("invalid-argument","Refresh the school before designating it.");
+      let result;
+      await db.runTransaction(async tx=>{
+        const school=await tx.get(schoolRef);
+        if(!school.exists)fail("not-found","The school does not exist.");
+        const data=school.data();
+        if(data.revision!==expectedRevision)fail("failed-precondition","The school changed. Refresh before designating it.");
+        assertDemoDesignation(data);
+        if(isDemoTenant(data)){result={schoolId,state:"draft",tenantPurpose:"demo",revision:expectedRevision};return;}
+        const now=FieldValue.serverTimestamp(),revision=expectedRevision+1;
+        tx.update(schoolRef,{tenantPurpose:"demo",productionAuthorized:false,revision,
+          demoDesignatedAt:now,demoDesignatedByUid:uid,updatedAt:now});
+        tx.create(auditRef,{schoolId,actorUid:uid,action:"school_demo_designated",reason,createdAt:now});
+        result={schoolId,state:"draft",tenantPurpose:"demo",revision};
+      });
+      return result;
     }
     if(action==="update_registry"){
       const displayName=phrase(input.displayName,3,120,"Registry display name"),
@@ -690,6 +727,7 @@ function createPlatformSchoolService({db,auth=getAuth()}) {
         const school=await tx.get(schoolRef);
         if(!school.exists||school.data().state!=="draft")
           fail("failed-precondition","Only a draft school can enter controlled pilot mode.");
+        assertNonDemoActivation(school.data());
         if(school.data().revision!==expectedRevision)
           fail("failed-precondition","The school changed after you reviewed it. Refresh before starting the pilot.");
         const adminUid=school.data().firstAdminUid;
@@ -741,6 +779,7 @@ function createPlatformSchoolService({db,auth=getAuth()}) {
         const school=await tx.get(schoolRef);
         if(!school.exists||!["draft","pilot"].includes(school.data().state))
           fail("failed-precondition","Only a draft or controlled-pilot institution can be activated.");
+        assertNonDemoActivation(school.data());
         if(school.data().revision!==expectedRevision)
           fail("failed-precondition","The school changed after you reviewed it. Refresh before activation.");
         const adminUid=school.data().firstAdminUid;
@@ -804,6 +843,7 @@ function createPlatformSchoolService({db,auth=getAuth()}) {
              Date.now()-recordedAt>MCS_CUTOVER_PACKAGE_MAX_AGE_MS)
             fail("failed-precondition","The recorded MCS cutover package changed or expired. Regenerate it before cutover.");
         }
+        assertNonDemoActivation(school.data());
         const before=school.data().compatibilityMode||"legacy_allowed";
         if(before===mode)return;
         const now=FieldValue.serverTimestamp();
@@ -872,6 +912,7 @@ function createPlatformSchoolService({db,auth=getAuth()}) {
         const school=await tx.get(schoolRef);
         if(!school.exists||school.data().state!=="suspended")
           fail("failed-precondition","Only a suspended school can be restored.");
+        assertNonDemoActivation(school.data());
         if(school.data().revision!==input.expectedRevision)
           fail("failed-precondition","The school changed. Refresh before restoring access.");
         if(school.data().productionAuthorized!==true)
@@ -909,4 +950,4 @@ function createPlatformSchoolService({db,auth=getAuth()}) {
     fail("invalid-argument","Unknown platform school operation.");
   };
 }
-module.exports={addSchoolAdminRole,createPlatformSchoolService,ownerContext,standardSetupStatus};
+module.exports={addSchoolAdminRole,createPlatformSchoolService,ownerContext,standardSetupStatus,isDemoTenant,assertDemoDesignation,assertNonDemoActivation};

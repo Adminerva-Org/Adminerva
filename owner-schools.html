@@ -118,6 +118,18 @@
       <label>Change reason<input class="own-field" name="reason" minlength="12" maxlength="500" required></label>
       <button type="submit" class="own-button">Save registry label</button>
     </form>
+    <section id="owner-demo-notice" hidden style="margin-top:1rem;border:1px solid #cbd5e1;padding:1rem;border-radius:.75rem">
+      <h4 style="font-weight:800">Demonstration tenant · Draft</h4>
+      <p class="own-muted">This tenant is designated for synthetic data only. Standard production activation and legacy pilot activation are blocked until controlled demo access and isolation safeguards are implemented and verified.</p>
+    </section>
+    <form id="owner-designate-demo" hidden style="margin-top:1rem;border-top:1px solid #bae6fd;padding-top:1rem">
+      <h4 style="font-weight:800">Designate demonstration tenant</h4>
+      <p class="own-muted">Only a never-activated standard draft is eligible. This designation is not reversible here, does not create accounts or change school records, and does not activate the tenant. Use only synthetic data.</p>
+      <label>Confirm permanent tenant ID<input class="own-field" name="confirmSchoolId" autocomplete="off" required></label>
+      <label class="own-confirm"><input name="confirmSyntheticOnly" type="checkbox" required> I have reviewed the tenant and confirm it is intended for synthetic demonstration data only.</label>
+      <label>Designation reason<input class="own-field" name="reason" minlength="12" maxlength="500" required></label>
+      <button type="submit" class="own-button">Designate demo (keep draft)</button>
+    </form>
     <form id="owner-archive-school" hidden style="margin-top:1rem;border-top:1px solid #fed7aa;padding-top:1rem">
       <h4 style="font-weight:800">Retire institution tenant</h4>
       <p class="own-muted">Retirement preserves the tenant, memberships, school data and audit history while removing the school from normal verified school selection. Active schools must be suspended first; pilot schools must exit pilot first.</p>
@@ -348,6 +360,6 @@
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=fafce214bb7b"></script>
 <script defer src="js/core/release-footer.js?v=fafce214bb7b"></script>
 <script src="js/core/adminerva-loader.js?v=fafce214bb7b"></script>
-<script type="module" src="js/core/owner-school-registry.mjs?v=fafce214bb7b"></script>
+<script type="module" src="js/core/owner-school-registry.mjs?v=20261215-demo-tenant1"></script>
 </body>
 </html>
