@@ -78,3 +78,8 @@ test("new login email provisioning uses existing platform account authority and 
  assert.match(platform,/await sendPasswordResetEmail\(auth,createdEmail\)/);
  assert.match(join,/Invitation ID \(optional for staff\)/);
 });
+
+test("narrow school directory release deploys both callable consumers",()=>{
+ const workflow=readFileSync(new URL("../.github/workflows/firebase-deploy.yml",import.meta.url),"utf8");
+ assert.match(workflow,/scope == 'school_directory'\n\s+run: .*--only functions:peopleDirectory,functions:acceptSchoolInvitation --non-interactive/);
+});
