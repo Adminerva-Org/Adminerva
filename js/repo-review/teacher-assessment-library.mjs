@@ -691,7 +691,7 @@ function deploymentClassRow(task){
         const pilotState=Object.hasOwn(readinessStates,gates.connectionPilotState)?readinessStates[gates.connectionPilotState]:"Readiness pilot status unavailable.";
         const state=document.createElement("p");state.className="tl-muted";state.textContent=(gates.informationalNoticePrepared?"Informational notice ready.":"Informational notice not prepared.")+" "+pilotState+" Monitoring is off. Readiness grants are not live presence or cheating evidence. Use Class save history for confirmed code checkpoints.";preparation.append(state);
         const grants=gates.connectionGrantSummary;
-        if(grants?.state==="snapshot"&&Number.isSafeInteger(grants.unexpiredGrants)&&grants.unexpiredGrants>=0){
+        if(grants?.state==="snapshot"&&Number.isSafeInteger(grants.unexpiredGrants)&&grants.unexpiredGrants>=0&&Number.isSafeInteger(grants.checkedAtMs)&&grants.checkedAtMs>0&&grants.checkedAtMs<=8640000000000000){
           const count=document.createElement("p");count.className="tl-muted";count.textContent=grants.unexpiredGrants+" unexpired readiness grant"+(grants.unexpiredGrants===1?"":"s")+" at last check. Not live attendance, device presence or monitoring. Refresh readiness for a new snapshot.";preparation.append(count);
         }else if(grants?.state==="unavailable"){const unavailable=document.createElement("p");unavailable.className="tl-muted";unavailable.textContent="Readiness grant summary unavailable for this class. Exam controls and saving are unchanged.";preparation.append(unavailable);}
         if(gates.canStopConnectionPilot===true&&result.session.open){
