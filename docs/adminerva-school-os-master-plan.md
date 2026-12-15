@@ -1885,6 +1885,9 @@ AI authoring priorities approved by owner: (1) improve wording, (2) improve or r
 
 **2026-12-15 — Objective reflective working text integration (#523 / #568):** Prior Matching candidate run 49327294941 passed. Reconcile pinned main `7381ebc8` including the teacher-authored temporary narrative and TV updates; preserve existing objective results and review cleanup. Carry the verified receipt row limit (100 ordinary, 200 objective) into draft narrative validation, reject oversized summaries and retain school/account/task lease, temporary-only text, no grade or remediation authorization. Add focused narrative regressions and refresh caches. SIS governance and fresh integrated validation remain pending; no production activation or data changes.
 
+**2026-12-15 — Exact-table submission-fence alignment (#523 / #568):** Adopt the byte-identical shared grade-write fence from SIS #526 `f95ce1d0`, including computation evidence v2, assignment and grade-set digest, scheme and revision checks for exact-table submission freezes. No new policy or freeze writer introduced; existing assessment transactions remain the authority. Extend actual Studio exam callable fixture to reject stale computation digest, grade-set digest and scheme revision without task/event mutation, accept the matching returned window, and preserve existing official-lock replay and closure checks. Full SIS Class Record integration and fresh CI remain outstanding; no production deployment, school data or grade changes.
+
+
 
 
 
@@ -1926,3 +1929,5 @@ AI authoring priorities approved by owner: (1) improve wording, (2) improve or r
 **2026-12-14 — Matching reflective report validation (#568):** Inherit objective reflection compatibility from parent `aef49142`, retaining Matching Gradebook controls. Include focused read-only reflection regression in existing dedicated candidate workflow. No production activation or grade changes.
 
 **2026-12-15 — Matching narrative reconciliation (#568):** Inherit parent `8a506a12`, preserve Matching response and Gradebook controls, run both report preview and narrative regressions in dedicated candidate workflow. Keep school/account/task scope and temporary text only. No merge to main, deployment or activation.
+
+**2026-12-15 — Matching exact-table fence reconciliation (#568):** Inherit parent `35a6d146` and SIS exact-table computation evidence guard with callable regression; preserve Matching-specific evidence tests. New SIS policies remain inactive; full governance integration and validation pending.
