@@ -8,7 +8,7 @@ const readinessLabels=Object.freeze({
  "eligible":"Optional readiness connection available; account access is rechecked when you connect."
 });
 const key=scope=>scope?JSON.stringify([scope.schoolId,scope.offeringId,scope.taskId,scope.sessionEpoch,scope.uid,scope.projectId]):"";
-export function createExamNoticeView({scope,read,render,client=()=>undefined,readHost,renderCompanion=()=>{},leaseOptions={},connectionAction,renderConnection=()=>{},now=()=>Date.now(),makeAttemptId=()=>crypto.randomUUID()}){
+export function createExamNoticeView({scope,read,render,client=()=>undefined,readHost,renderCompanion=()=>{},renderIntegrity=()=>{},leaseOptions={},connectionAction,renderConnection=()=>{},now=()=>Date.now(),makeAttemptId=()=>crypto.randomUUID()}){
  let generation=0,activeKey="",eligible=null,connected=null,pendingAttempt=null,busy=false,expiry=null;
  const stopExpiry=()=>{if(expiry!==null)clearTimeout(expiry);expiry=null;};
  function showConnection(){renderConnection(eligible?{connected:Boolean(connected),recovering:Boolean(pendingAttempt),busy,kind:eligible.nativeKind}:null);}
@@ -42,7 +42,7 @@ export function createExamNoticeView({scope,read,render,client=()=>undefined,rea
  const lease=createCompanionReadinessLease({...leaseOptions,onChange:state=>{
   if(!state&&activeKey&&!connected&&!busy){eligible=null;pendingAttempt=null;showConnection();renderCompanion("Native readiness check expired. Close and reopen to check again. Monitoring is off.");}
  }});
- function clear(){generation++;activeKey="";resetConnection();lease.clear();render("");renderCompanion("");}
+ function clear(){generation++;activeKey="";resetConnection();lease.clear();render("");renderCompanion("");renderIntegrity("");}
  function refreshScope(){
   if(activeKey&&activeKey!==key(scope()))clear();
   else if(activeKey){lease.current(activeKey);if(connected&&now()>=connected.expiresAt){connected=null;eligible=null;stopExpiry();renderCompanion("Connection expired. Close and reopen to check again. Monitoring is off.");showConnection();}}
@@ -59,22 +59,23 @@ export function createExamNoticeView({scope,read,render,client=()=>undefined,rea
     const c=reply?.connection;
     if(!validReply(reply,current)||!validConnection(c,eligible?.nativeKind)||c.connectionId!==old.id||now()>=old.expiresAt||c.remainingMs<=Math.max(0,now()-startedAt))throw Error("Connection unavailable");
     renderCompanion("Connected for exam readiness only. Monitoring is off.");
-   }catch{if(turn===generation&&connected===old){resetConnection();renderCompanion("Connection no longer verified. Close and reopen to check availability. Monitoring is off.");}}
+   }catch{if(turn===generation&&connected===old){resetConnection();renderIntegrity("Integrity status could not be reverified. No observation is started by this check.");renderCompanion("Connection no longer verified. Close and reopen to check availability.");}}
    finally{if(turn===generation){busy=false;showConnection();}}
    return;
   }
   clear();
   const current=scope();
   if(!current){render("School notice is available once the exam session is verified.");return;}
-  const turn=++generation;activeKey=key(current);render("Checking the school notice…");
+  const turn=++generation;activeKey=key(current);render("Checking the school notice…");renderIntegrity("Checking examination integrity status…");
   try{
    const result=await read(current);
    if(turn!==generation||key(scope())!==activeKey)return;
    const session=result?.session;
    if(result?.monitoringActive!==false||session?.open!==true||session.schoolId!==current.schoolId||
       session.offeringId!==current.offeringId||session.taskId!==current.taskId||session.sessionEpoch!==current.sessionEpoch){
-    render("School notice could not be verified. Exam controls are unchanged.");return;
+    render("School notice could not be verified. Exam controls are unchanged.");renderIntegrity("Integrity status could not be verified. No observation is started by this check.");return;
    }
+   renderIntegrity("Monitoring off · readiness is not observation. The integrity incident review interface is not available for this session.");
    const notice=result.notice;
    if(notice?.informationalOnly===true&&notice.sessionEpoch===current.sessionEpoch&&Number.isSafeInteger(notice.draftRevision)&&notice.draftRevision>0&&typeof notice.text==="string"&&notice.text.length>0&&notice.text.length<=2000)
     render("School notice · informational only (revision "+notice.draftRevision+")\n"+notice.text);
@@ -97,7 +98,7 @@ export function createExamNoticeView({scope,read,render,client=()=>undefined,rea
     }catch{/* An absent or failed host leaves the conservative unavailable state. */}
    }
   }catch{
-   if(turn===generation&&key(scope())===activeKey)render("School notice unavailable. Close and reopen to retry. Exam controls are unchanged.");
+   if(turn===generation&&key(scope())===activeKey){render("School notice unavailable. Close and reopen to retry. Exam controls are unchanged.");renderIntegrity("Integrity status unavailable. No observation is started by this check.");}
   }
  }
  return {open,clear,dismiss,refreshScope,toggleConnection};

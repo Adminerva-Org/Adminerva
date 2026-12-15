@@ -8,7 +8,7 @@ import {createProjectStudio} from "./project-studio.mjs?v=20261208-offline-recov
 import {formatJavaSource} from "./studio-formatter.mjs?v=1.0.0";
 import {currentV4StudioSchool,retryV4StudioSchool,listV4StudioAssignments,getV4StudioExamSession,v4StudioBridgeState} from "./v4-studio-service.mjs?v=20261204-receipt-1";
 import {chooseCompilerEntry} from "./playground-entry.mjs?v=2.1.3";
-import {createExamNoticeView} from "./exam-notice-view.mjs?v=20261215-companion-readiness1";
+import {createExamNoticeView} from "./exam-notice-view.mjs?v=20261215-companion-session3";
 import {createCodeProject,saveCodeProject} from "./code-projects.mjs?v=2.1.0";
 import {installStudioRuntime} from "./studio-runtime-integration.mjs?v=20261123-java-diagnostics-1";
 import {CheerpjStudioClient,CHEERPJ_STUDIO_RUNNER_URL,validateCheerpjRunnerUrl} from "./cheerpj-studio-client.mjs?v=4";
@@ -2740,7 +2740,9 @@ function initializeMobileStudio(){
     const connectCompanion=document.createElement("button");connectCompanion.type="button";connectCompanion.hidden=true;
     connectCompanion.style.cssText="width:100%;white-space:normal;min-height:44px;padding:.35rem .65rem;border:1px solid currentColor;border-radius:.5rem";
     connectCompanion.addEventListener("click",event=>{event.stopPropagation();void studentExamNoticeView?.toggleConnection();});
-    examTooltip.append(approvedNotice,companionStatus,connectCompanion);
+    const integrityStatus=document.createElement("p");
+    integrityStatus.id="studioIntegrityStatus";integrityStatus.hidden=true;integrityStatus.setAttribute("role","status");
+    examTooltip.append(approvedNotice,integrityStatus,companionStatus,connectCompanion);
     const noticeApi=httpsCallable(getFunctions(app,'asia-southeast1'),'schoolAssessments',{timeout:10000});
     studentExamNoticeView=createExamNoticeView({
       scope:()=>{
@@ -2764,6 +2766,7 @@ function initializeMobileStudio(){
       client:()=>window.adminervaClient,
       readHost:()=>window.adminervaClient?.getCompanionStatus?.(),
       renderCompanion:text=>{companionStatus.textContent=text;companionStatus.hidden=!text;},
+      renderIntegrity:text=>{integrityStatus.textContent=text;integrityStatus.hidden=!text;},
       connectionAction:async(scope,action,details)=>{
         const school=await currentV4StudioSchool();
         if(school?.schoolId!==scope.schoolId||auth.currentUser?.uid!==scope.uid)throw Error("School context changed.");

@@ -734,6 +734,14 @@ function deploymentClassRow(task){
         const notice=document.createElement("p");notice.className="tl-muted";notice.style.whiteSpace="pre-wrap";notice.style.overflowWrap="anywhere";notice.textContent=candidate.notice;preparation.append(notice);
         const approval=document.createElement("p");approval.className="tl-muted";approval.textContent=candidate.approvedNotice?"Approved for informational display only.":"Unapproved draft — not visible to students.";preparation.append(approval);
         const retention=document.createElement("p");retention.className="tl-muted";retention.textContent="Proposed retention: "+candidate.retentionDays+" days · not enforced.";preparation.append(retention);
+        const plan=candidate.planningSnapshot;
+        const planLabel=document.createElement("p");planLabel.className="tl-muted";
+        if(plan?.observationAuthorized===false&&plan.draftRevision===candidate.draftRevision&&["none","in_app_status"].includes(plan.proposedProfile)){
+          const keys=["noticeAndChoice","accommodations","retentionAndAccess","humanReviewAndAppeal"];
+          const count=keys.filter(key=>plan.safeguardPlan?.[key]===true).length;
+          planLabel.textContent=(info.canPrepare?"Proposed preparation":"Frozen session preparation")+" · "+(plan.proposedProfile==="in_app_status"?"In-app signals proposed":"No observation proposed")+" · "+count+" of 4 safeguards addressed. Planning only; observation not authorized.";
+        }else planLabel.textContent="No verified planning snapshot for this preparation. Monitoring is off.";
+        preparation.append(planLabel);
       }
       if(info.canPrepare&&candidate){
         const prepare=actionButton(info.prepared?"Correct preparation":"Prepare notice for next session",async()=>{

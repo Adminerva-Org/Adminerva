@@ -46,6 +46,42 @@ function summarizeProposedInAppBatch(input,profile){
   chronologyVerified:false,deviceAttested:false,reviewDisposition:"unreviewed",
   automaticFinding:false,gradeEffect:false};
 }
+// A bounded, non-persisting review workspace. The caller supplies one already
+// scoped session and its batches; this helper does not authenticate the caller,
+// prove identity, authorize collection, or establish chronology.
+const MAX_REVIEW_BATCHES=10;
+function summarizeProposedReviewWindow({taskId,sessionEpoch,batches}={},profile){
+ if(typeof taskId!=="string"||!ID.test(taskId)||!Number.isSafeInteger(sessionEpoch)||sessionEpoch<1||
+    !Array.isArray(batches)||batches.length<1||batches.length>MAX_REVIEW_BATCHES)
+  throw TypeError("Invalid bounded review window.");
+ const unique=new Map(),counts={lifecycle:0,visibility:0,focus:0,connectivity:0};
+ let reportedEvents=0;
+ for(const item of batches){
+  if(!item||typeof item.batchId!=="string"||!ID.test(item.batchId))throw TypeError("Invalid review batch identifier.");
+  const normalized=normalizeProposedInAppBatch(item,profile);
+  if(normalized.taskId!==taskId||normalized.sessionEpoch!==sessionEpoch)throw TypeError("Mismatched review session.");
+  const signature=JSON.stringify(normalized);
+  if(unique.has(item.batchId)){
+   if(unique.get(item.batchId)!==signature)throw TypeError("Conflicting review batch.");
+   continue;
+  }
+  unique.set(item.batchId,signature);
+  const summary=summarizeProposedInAppBatch(normalized,profile);
+  reportedEvents+=summary.reportedEvents;
+  for(const key of Object.keys(counts))counts[key]+=summary.counts[key];
+ }
+ return {taskId,sessionEpoch,source:"browser",scope:"bounded-review-window",batchCount:unique.size,
+  reportedEvents,counts,chronologyVerified:false,deviceAttested:false,reviewDisposition:"unreviewed",
+  automaticFinding:false,gradeEffect:false};
+}
+// Reviewer intent vocabulary only. A future authorized service must enforce
+// reviewer identity, evidence scope, revisions, student explanation and appeal.
+// A disposition is triage, never a cheating verdict or a grade mutation.
+const REVIEW_DISPOSITIONS=Object.freeze(["needs_context","technical_interruption","no_further_action","refer_for_human_review"]);
+function validateProposedReviewDisposition(value){
+ if(!REVIEW_DISPOSITIONS.includes(value))throw TypeError("Unsupported review disposition.");
+ return {reviewDisposition:value,automaticFinding:false,gradeEffect:false,adjudicationComplete:false};
+}
 function cleanApp(value){
  if(typeof value!=="string")throw TypeError("Invalid application name.");
  const label=value.trim();
@@ -63,4 +99,4 @@ function normalizeCompanionObservation(input){
  }
  return result;
 }
-module.exports={BROWSER_KINDS,COMPANION_KINDS,MAX_EVENTS,normalizeBrowserBatch,normalizeCompanionObservation,OBSERVATION_PROFILES,validateObservationProfile,normalizeProposedInAppBatch,summarizeProposedInAppBatch};
+module.exports={BROWSER_KINDS,COMPANION_KINDS,MAX_EVENTS,normalizeBrowserBatch,normalizeCompanionObservation,OBSERVATION_PROFILES,validateObservationProfile,normalizeProposedInAppBatch,summarizeProposedInAppBatch,MAX_REVIEW_BATCHES,summarizeProposedReviewWindow,REVIEW_DISPOSITIONS,validateProposedReviewDisposition};

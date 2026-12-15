@@ -55,7 +55,7 @@ test("canonical Assessment Studio separates archived blueprint restore from depl
   assert.match(library,/openBlueprintLifecycle\(item,"archive"\)/);
   assert.match(library,/await perform\(action,\{resourceId:item\.id,expectedRevision:item\.contentRevision,reason\}\)/);
   assert.match(library,/performScoped\(scopedAssessmentApi,action,details\)/);
-  assert.match(shell,/teacher-assessment-library\.mjs\?v=20261215-companion-integrity2/);
+  assert.match(shell,/teacher-assessment-library\.mjs\?v=20261215-companion-session3/);
 });
 
 test("blueprint archival automatically audits the action and retains original history",()=>{
@@ -144,4 +144,11 @@ test("teacher integrity overview separates readiness from observation and incide
  assert.match(library,/addStatus\("Incident review","Not available · no observation data"\)/);
  assert.match(library,/Not live attendance, device presence, monitoring or cheating evidence/);
  assert.match(library,/exam_companion_stop_session/);
+});
+
+test("teacher separates frozen exam preparation from current school planning",()=>{
+ assert.match(library,/candidate\.planningSnapshot/);
+ assert.match(library,/Frozen session preparation/);
+ assert.match(library,/Planning only; observation not authorized/);
+ assert.match(library,/No verified planning snapshot/);
 });
