@@ -1,6 +1,6 @@
 /** A shared, class-centered instruction workspace. Existing services remain authoritative. */
 import {mountCurriculumMap} from "./curriculum-map.mjs?v=20261215-4";
-import {filterAcademicOptions,coverageRatio,groupCurriculumContexts} from "./curriculum-exchange.mjs?v=20261215-4";
+import {filterAcademicOptions,coverageRatio,groupCurriculumContexts,READINESS_LABELS,summarizeReadiness} from "./curriculum-exchange.mjs?v=20261215-5";
 import {mountDeliveryLedger,mountDeliveryReport} from "./instruction-delivery.mjs?v=20261208-3";
 import {mountClassAssessmentAlignment} from "./assessment-curriculum.mjs?v=20261207-1";
 import {mountMasteryPanel} from "./competency-mastery.mjs?v=20261208-2";
@@ -67,9 +67,40 @@ export function mountInstructionChooser({host,call,isCurrent,scope,options,initi
  const library=el("details","","border rounded-lg p-3 space-y-2"),librarySelect=el("select","","w-full border rounded p-2 min-h-11"),librarySearch=el("input","","w-full border rounded p-2 min-h-11"),libraryStatus=el("p","","text-sm");
  const groups=scope==="school"?groupCurriculumContexts(options):[];
  librarySearch.type="search";librarySearch.placeholder="Find program, grade, subject, year or period";librarySearch.setAttribute("aria-label","Search curriculum contexts");librarySelect.setAttribute("aria-label","Curriculum map context");
- const filterLibrary=()=>{const list=filterAcademicOptions(groups,librarySearch.value);librarySelect.replaceChildren(new Option("Choose curriculum context",""),...list.map(g=>new Option(g.label+" · "+g.sectionCount+" section offering(s)",g.offeringId)));libraryStatus.textContent=list.length+" / "+groups.length+" eligible map contexts · publication status appears when opened.";};
- librarySearch.oninput=filterLibrary;filterLibrary();
- library.append(el("summary","Curriculum library · academic contexts","font-semibold cursor-pointer min-h-11"),el("p","One map per program, grade, subject, year and period. Sections sharing these coordinates use the same map.","text-sm"),librarySearch,librarySelect,libraryStatus,button("Open curriculum map",()=>{
+ const readinessResults=new Map(),readinessFilter=el("select","","w-full border rounded p-2 min-h-11"),readinessSummary=el("div","","grid grid-cols-2 sm:grid-cols-3 gap-2"),scopeNote=el("p","","text-sm break-words");
+ readinessFilter.setAttribute("aria-label","Filter curriculum publication readiness");
+ readinessFilter.replaceChildren(new Option("All publication states",""),...Object.entries(READINESS_LABELS).map(([state,label])=>new Option(label,state)));
+ readinessSummary.setAttribute("aria-live","polite");
+ const filterLibrary=()=>{
+  const previous=librarySelect.value,list=filterAcademicOptions(groups,librarySearch.value).filter(g=>!readinessFilter.value||(readinessResults.get(g.offeringId)?.state||"unchecked")===readinessFilter.value);
+  librarySelect.replaceChildren(new Option("Choose curriculum context",""),...list.map(g=>new Option(g.label+" · "+g.sectionCount+" section offering(s) · "+(READINESS_LABELS[readinessResults.get(g.offeringId)?.state]||"Not checked"),g.offeringId)));
+  if(list.some(g=>g.offeringId===previous))librarySelect.value=previous;
+  libraryStatus.textContent=list.length+" / "+groups.length+" eligible map contexts. Readiness is a point-in-time check.";
+  const group=groups.find(g=>g.offeringId===librarySelect.value);
+  scopeNote.textContent=group?("Existing section pathway labels: "+(group.pathwayLabels.join(", ")||"None recorded")+". Roster modes: "+(group.rosterModes.join(", ")||"Not recorded")+". "+(group.pathwayLabels.length>1?"Multiple pathway labels share this map context; confirm whether separate curricula are needed. ":"")+"These labels do not establish an approved curriculum version, elective requirement or prerequisite."):"";
+ };
+ const updateReadiness=()=>{
+  const counts=summarizeReadiness(groups,readinessResults);readinessSummary.replaceChildren(...Object.entries(READINESS_LABELS).map(([state,label])=>{const card=el("div","","border rounded p-2 min-w-0");card.append(el("p",String(counts[state]),"text-lg font-bold"),el("p",label,"text-xs break-words"));return card;}));filterLibrary();
+ };
+ const refreshReadiness=button("Check curriculum readiness",async()=>{
+  if(!alive||!isCurrent()||!groups.length)return;
+  refreshReadiness.disabled=true;readinessResults.clear();updateReadiness();
+  try{
+   for(let i=0;i<groups.length;i+=25){
+    if(!alive||!isCurrent())return;
+    const batch=groups.slice(i,i+25),ids=batch.map(g=>g.offeringId);
+    try{
+     const response=await call("get_curriculum_readiness",{scope:"school",offeringIds:ids});
+     if(!alive||!isCurrent())return;
+     for(const id of ids){const row=response.rows?.find(r=>r.offeringId===id);readinessResults.set(id,row&&Object.hasOwn(READINESS_LABELS,row.state)?row:{state:"unavailable"});}
+    }catch{if(!alive||!isCurrent())return;for(const id of ids)readinessResults.set(id,{state:"unavailable"});}
+    updateReadiness();
+   }
+  }finally{if(alive&&isCurrent())refreshReadiness.disabled=false;}
+ });
+ readinessFilter.onchange=filterLibrary;librarySelect.onchange=filterLibrary;
+ librarySearch.oninput=filterLibrary;updateReadiness();
+ library.append(el("summary","Curriculum library · academic contexts","font-semibold cursor-pointer min-h-11"),el("p","One map per program, grade, subject, year and period. Sections sharing these coordinates use the same map.","text-sm"),refreshReadiness,readinessSummary,readinessFilter,librarySearch,librarySelect,libraryStatus,scopeNote,button("Open curriculum map",()=>{
   if(!librarySelect.value||workspace?.isBusy())return;
   const target=librarySelect.value;
   if(target===selected){workspace?.open("curriculum");return;}
