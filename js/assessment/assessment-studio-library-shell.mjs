@@ -448,5 +448,5 @@ if(host){
 
   `;
 
-  await import("../repo-review/teacher-assessment-library.mjs?v=20261212-question-content");
+  await import("../repo-review/teacher-assessment-library.mjs?v=20261215-companion-readiness1");
 }
