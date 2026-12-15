@@ -134,7 +134,7 @@ test("approved notice correction preserves history and displays only during its 
 });
 
 function connectionFixture(options={}){
- const x=fixture(options),notice={schoolId,draftRevision:1,notice:"Optional native connection; no monitoring.",retentionDays:7,enabled:false};
+ const x=fixture({schoolPilotEnabled:()=>true,...options}),notice={schoolId,draftRevision:1,notice:"Optional native connection; no monitoring.",retentionDays:7,enabled:false};
  x.rows.set(prefix+"exam_integrity_config/approved_notice",{...notice,status:"approved_notice",informationalOnly:true});
  x.rows.set(prefix+"exam_integrity_preparations/"+taskId+"/sessions/3",{...notice,offeringId,taskId,sessionEpoch:3,status:"prepared_notice"});
  return x;
@@ -263,4 +263,48 @@ test("Companion rollout requires verified edge controls, school, account and exp
  }
  assert.equal(pilotConnectionAllowed({...android,kind:"web"},env),false);
  assert.equal(schoolConnectionPilotEnabled(schoolId,{...env,ADMINERVA_NATIVE_EDGE_CONTROLS_VERIFIED:"false"}),false);
+});
+
+test("Android password login honors original authentication time and current linked password identity",()=>{
+ const {nativeLogin,nativeAccountCurrent}=require("../functions/school-exam-integrity.js");
+ const token={...nativeRequest.auth.token,auth_time:200,adminerva_native_password:1,adminerva_native_password_at:100,email_verified:true,email:"learner@example.edu"};
+ const login=nativeLogin({auth:{uid,token}},uid);
+ assert.equal(login.originalAuthTime,100);assert.equal(login.authTime,200);
+ const person={uid,emailVerified:true,email:"LEARNER@example.edu",providerData:[{providerId:"password"}]};
+ assert.equal(nativeAccountCurrent(person,uid,login),true);
+ for(const patch of [{tokensValidAfterTime:new Date(150000).toISOString()},{tokensValidAfterTime:new Date(100000).toISOString()},{providerData:[]},{email:"other@example.edu"},{disabled:true},{emailVerified:false}]){
+  assert.equal(nativeAccountCurrent({...person,...patch},uid,login),false);
+ }
+ for(const patch of [{adminerva_native_password_at:201},{adminerva_native_password_at:0},{adminerva_native_password_at:undefined},{adminerva_native_password:2},{adminerva_native_kind:"ios"},{email_verified:false},{email:undefined}]){
+  assert.equal(nativeLogin({auth:{uid,token:{...token,...patch}}},uid),null);
+ }
+ const ordinary=nativeLogin(nativeRequest,uid);
+ assert.equal(ordinary.originalAuthTime,ordinary.authTime);
+ assert.equal(nativeAccountCurrent({uid,emailVerified:true},uid,ordinary),true);
+});
+
+test("readiness states distinguish disabled pilot, missing notice, ineligible client, eligible and stopped without exposing scope lists",async()=>{
+ let pilot=false,allowed=false;
+ const x=connectionFixture({schoolPilotEnabled:()=>pilot,connectionAllowed:()=>allowed,verifyAccount:async()=>true});
+ const student=()=>x.call("student",uid,{},nativeRequest);
+ const teacherStatus=()=>x.call("teacher",teacher);
+ assert.deepEqual((await student()).connectionReadiness,{state:"pilot-disabled",monitoringActive:false});
+ assert.equal((await teacherStatus()).releaseReadiness.connectionPilotState,"pilot-disabled");
+ assert.equal((await x.call()).connectionReadiness,undefined);
+ pilot=true;
+ const approval=x.rows.get(prefix+"exam_integrity_config/approved_notice");
+ approval.status="withdrawn_notice";
+ assert.equal((await student()).connectionReadiness.state,"notice-required");
+ assert.equal((await teacherStatus()).releaseReadiness.connectionPilotState,"notice-required");
+ approval.status="approved_notice";
+ assert.equal((await student()).connectionReadiness.state,"client-not-eligible");
+ assert.equal((await student()).connectionPilot,undefined);
+ allowed=true;
+ assert.equal((await student()).connectionReadiness.state,"eligible");
+ assert.equal((await teacherStatus()).releaseReadiness.connectionPilotState,"eligible-clients-only");
+ await x.call("teacher",teacher,{action:"exam_companion_stop_session",expectedSessionEpoch:3});
+ assert.equal((await student()).connectionReadiness.state,"stopped");
+ assert.equal((await student()).connectionPilot,undefined);
+ assert.equal((await teacherStatus()).releaseReadiness.connectionPilotState,"stopped");
+ assert.equal([...x.rows.keys()].some(k=>k.includes("/exam_companion_connections/")),false);
 });
