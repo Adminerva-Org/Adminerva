@@ -1,4 +1,5 @@
 import {app,auth} from "./firebase-core.js?v=1.3.0";
+import {sendPasswordResetEmail} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 
 const el=id=>document.getElementById(id);
@@ -402,7 +403,7 @@ consentApply.addEventListener("click",()=>void runConsent(true));
 
 el("pu-create").addEventListener("click",()=>{
   if(busy)return;
-  el("pu-create-form").reset();el("pu-create-output").hidden=true;el("pu-create-link").value="";el("pu-create-status").textContent="";
+  el("pu-create-form").reset();el("pu-create-submit").hidden=false;el("pu-create-output").hidden=true;el("pu-create-link").value="";el("pu-create-status").textContent="";
   createDialog.showModal();
 });
 el("pu-detail-close").addEventListener("click",()=>{++detailRun;currentAccount=null;currentMemberships=[];currentTestAccount={active:false,status:"none",revision:0};dialog.close();});
@@ -482,12 +483,19 @@ el("pu-create-form").addEventListener("submit",async event=>{
   try{
     const result=(await api({action:"create",displayName,email,reason})).data;
     replaceItem(result.account);render();
-    if(result.setupLink){
-      el("pu-create-link").value=result.setupLink;el("pu-create-output").hidden=false;
-      el("pu-create-status").textContent="Account created. Copy the setup link and share it only through a trusted channel.";
-    }else{
-      el("pu-create-status").textContent="Account created. A setup link could not be generated; use the account detail reset action.";
+    const createdEmail=result.account?.email;
+    el("pu-create-output").hidden=true;el("pu-create-link").value="";
+    // Firebase delivers the password setup message. The Auth creation is already
+    // committed, so a mail failure must never invite a second account creation.
+    try{
+      if(!createdEmail||createdEmail.toLowerCase()!==email.toLowerCase())throw Error("Account email mismatch");
+      await sendPasswordResetEmail(auth,createdEmail);
+      el("pu-create-status").textContent="Account created. Firebase accepted the password setup email request. Ask the recipient to check their inbox and spam folder; mailbox verification is still required.";
+    }catch{
+      if(result.setupLink){el("pu-create-link").value=result.setupLink;el("pu-create-output").hidden=false;}
+      el("pu-create-status").textContent="Account created, but email delivery could not be requested. Do not create it again. Use Forgot password with the exact address, or the private setup link if shown.";
     }
+    el("pu-create-submit").hidden=true;
     status.textContent=directoryLoaded?items.length+" platform accounts loaded, including the newly created account.":"Account created. Refresh to load the complete directory.";
   }catch(error){el("pu-create-status").textContent=error?.message||"The login account could not be created.";}
   finally{setBusy(false);}

@@ -1,7 +1,9 @@
 import {app,auth} from "../core/firebase-core.js?v=1.3.0";
+import {sendPasswordResetEmail} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs";
 const api=httpsCallable(getFunctions(app,"asia-southeast1"),"peopleDirectory");
+const platformUserApi=httpsCallable(getFunctions(app,"asia-southeast1"),"platformUsers");
 const rosterSourceApi=httpsCallable(getFunctions(app,"asia-southeast1"),"schoolRosterSource");
 const get=id=>document.getElementById(id);
 const academicsApi=httpsCallable(getFunctions(app,"asia-southeast1"),"schoolAcademics");
@@ -118,11 +120,13 @@ const picker=createTenantSchoolPicker({
       location.replace("school-classes.html");return;
     }
     const studentInvite=get("pa-invite-role-student"),inviteForm=get("pa-create-invite");
+    get("pa-invite-provision").checked=false;
     if(studentInvite){
       studentInvite.hidden=standardEnrollmentMode;studentInvite.disabled=standardEnrollmentMode;
       if(standardEnrollmentMode&&inviteForm.elements.role.value==="student")
         inviteForm.elements.role.value="teacher";
     }
+    updateProvisionOption();
     if(get("pa-invite-title"))get("pa-invite-title").textContent=
       standardEnrollmentMode?"Create staff invitation":"Create pending invitation";
     if(get("pa-invite-help"))get("pa-invite-help").textContent=standardEnrollmentMode
@@ -223,8 +227,16 @@ async function loadInvitePeople(){
     throw error;
   }
 }
-get("pa-create-invite").elements.role.addEventListener("change",()=>
-  void loadInvitePeople().catch(error=>say(error.message||"Invitation person list unavailable.")));
+function updateProvisionOption(){
+  const staff=["teacher","registrar"].includes(get("pa-create-invite").elements.role.value);
+  const allowed=staff&&picker.scope.current?.platformOverride===true&&assistMode()==="assist";
+  get("pa-invite-provision-wrap").hidden=!allowed;
+  get("pa-invite-provision").disabled=!allowed;
+  if(!allowed)get("pa-invite-provision").checked=false;
+}
+get("pa-create-invite").elements.role.addEventListener("change",()=>{
+  updateProvisionOption();void loadInvitePeople().catch(error=>say(error.message||"Invitation person list unavailable."));
+});
 
 
 function parseCsv(text){
@@ -1290,7 +1302,9 @@ function renderStaffAppointment(person,appointment,membership){
   const card=get("pa-staff-appointment-card"),form=get("pa-staff-appointment-form"),status=get("pa-staff-appointment-status");
   card.hidden=person.kind!=="staff"||person.status!=="active"||picker.scope.current?.platformOverride===true;
   currentStaffAppointment=card.hidden?null:{personId:person.personId,revision:appointment?.revision||0,status:appointment?.status||"unclassified",membership};
-  if(card.hidden)return;
+  const explanation=get("pa-staff-appointment-unavailable");
+  if(explanation){explanation.hidden=person.kind!=="staff"||person.status!=="active"||(!card.hidden&&picker.scope.current?.schoolState!=="draft");}
+  if(card.hidden||picker.scope.current?.schoolState==="draft"){card.hidden=true;currentStaffAppointment=null;return;}
   form.reset();form.elements.classification.value=appointment?.classification||"";
   form.elements.managementLevel.value=appointment?.managementLevel||"none";
   form.elements.positionTitle.value=appointment?.positionTitle||"";
@@ -1324,7 +1338,7 @@ get("pa-staff-appointment-form").elements.managementLevel.addEventListener("chan
 get("pa-staff-appointment-end").addEventListener("click",()=>void saveStaffAppointment(true));
 async function openPersonDetail(person){
   const run=++detailRun,dialog=get("pa-person-detail-dialog"),lease=picker.scope.lease();
-  currentStaffAppointment=null;get("pa-staff-appointment-card").hidden=true;
+  currentStaffAppointment=null;get("pa-staff-appointment-card").hidden=true;get("pa-staff-appointment-unavailable").hidden=true;
   currentDetailPerson=null;legacyPlacementReview=null;legacyIdentityCandidate=null;recoveryPreview=null;recoveryCanonicalPersonId=null;++recoverySearchRun;
   for(const id of ["pa-account-recovery-card","pa-legacy-identity-card","pa-detail-placement-card"])get(id).hidden=true;
   get("pa-person-detail-account-readiness").textContent="Checking account readiness…";
@@ -1901,13 +1915,14 @@ get("pa-person-search").addEventListener("input",()=>{
   peopleSearchTimer=setTimeout(()=>{after=null;void loadPeople(false);},250);
 });
 get("pa-person-search").addEventListener("change",()=>{after=null;void loadPeople(false);});
-async function submitForm(form,action,details) {
+async function submitForm(form,action,details,{provisionName=""}={}) {
   if(pendingWrite)return null;
-  const button=form.querySelector('button[type="submit"]');
+  const button=form.querySelector('button[type="submit"]'),lease=picker.scope.lease(),actorUid=auth.currentUser?.uid;
   pendingWrite=true;button.disabled=true;say("Saving within your verified school…");
   try {
     const result=await perform(action,details);
     form.reset();
+    if(action==="invite"){form.elements.role.value=details.role;updateProvisionOption();}
     say(action==="invite"?"Pending invitation recorded. Access has not been granted.":
       action==="suspend_access"?"School access suspended. Historical academic records were preserved.":
       action==="restore_access"?"School access restored after identity revalidation. Historical records were unchanged.":
@@ -1919,7 +1934,7 @@ async function submitForm(form,action,details) {
       const host=get("pa-invitation-result");
       host.replaceChildren();
       const title=document.createElement("p");
-      title.textContent="Invitation recorded. Give this link only to the intended account holder:";
+      title.textContent=details.role==="student"?"Invitation recorded. Give the original invitation link to the intended student. No school membership has been granted yet.":"Invitation recorded. Staff can sign in with the exact invited email and enter the school ID to confirm their access. No school membership has been granted yet.";
       const link=document.createElement("a");
       const url=new URL("join-school.html",location.href);
       url.searchParams.set("schoolId",picker.scope.current.schoolId);
@@ -1927,7 +1942,30 @@ async function submitForm(form,action,details) {
       link.href=url.href;link.textContent=url.href;link.style.cssText="overflow-wrap:anywhere;color:#1d4ed8;text-decoration:underline";
       const hint=document.createElement("p");hint.className="pa-muted";
       hint.textContent="The invited person's verified email must match. This link is not a public school signup.";
-      host.append(title,link,hint);
+      host.append(title);
+      const schoolLink=document.createElement("a"),schoolUrl=new URL("join-school.html",location.href);
+      schoolUrl.searchParams.set("schoolId",lease.schoolId);
+      schoolLink.href=schoolUrl.href;schoolLink.textContent="Join school by verified email (staff)";
+      if(["teacher","registrar"].includes(details.role))host.append(schoolLink);
+      const fallback=document.createElement("details"),summary=document.createElement("summary");
+      summary.textContent="Original invitation link (manual fallback)";fallback.append(summary,link,hint);host.append(fallback);
+      if(provisionName){
+        const progress=document.createElement("p");host.append(progress);
+        let created=false;
+        try{
+          picker.scope.assertLease(lease);
+          if(auth.currentUser?.uid!==actorUid||picker.scope.current?.platformOverride!==true||assistMode()!=="assist"||!["teacher","registrar"].includes(details.role))throw Error("Authority changed");
+          progress.textContent="Creating the new login…";
+          const result=(await platformUserApi({action:"create",email:details.email,displayName:provisionName,reason:"Prepare explicitly invited "+details.role+" login for school "+lease.schoolId+"."})).data;
+          created=true;picker.scope.assertLease(lease);
+          if(auth.currentUser?.uid!==actorUid||result.account?.email?.toLowerCase()!==details.email.toLowerCase())throw Error("Account context changed");
+          await sendPasswordResetEmail(auth,result.account.email);
+          picker.scope.assertLease(lease);
+          progress.textContent="Login created; Firebase accepted the password setup email request. The recipient must set a password, verify the mailbox, and confirm the school invitation. Delivery is not independently confirmed.";
+        }catch(error){
+          progress.textContent=created?"Login created, but setup email was not confirmed. Do not recreate the account; use Forgot password with the exact email.":"Invitation saved. Login creation was not confirmed (an account may already exist). Check System Users before retrying. No existing password was reset.";
+        }
+      }
     }
     const personWrite=["create_person","update_person","archive_person","restore_person"].includes(action);
     const refreshes=await Promise.allSettled(personWrite
@@ -1950,10 +1988,12 @@ get("pa-add-person").addEventListener("submit",event=>{
 });
 get("pa-create-invite").addEventListener("submit",event=>{
   event.preventDefault();const values=new FormData(event.currentTarget);
-  void submitForm(event.currentTarget,"invite",{
-    email:String(values.get("email")||""),role:String(values.get("role")||""),
+  const form=event.currentTarget,provision=get("pa-invite-provision");
+  const provisionName=provision.checked&&!provision.disabled?form.elements.personId.selectedOptions[0]?.textContent.trim()||"":"";
+  void submitForm(form,"invite",{
+    email:String(values.get("email")||"").trim(),role:String(values.get("role")||""),
     personId:String(values.get("personId")||"")
-  }).then(result=>{if(result)void loadInvitePeople().catch(()=>{});});
+  },{provisionName}).then(result=>{if(result)void loadInvitePeople().catch(()=>{});});
 });
 try{
   await picker.load();

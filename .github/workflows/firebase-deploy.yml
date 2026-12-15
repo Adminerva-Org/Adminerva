@@ -259,9 +259,9 @@ jobs:
       - name: Deploy research module consumers
         if: steps.deploy_scope.outputs.scope == 'operations_research'
         run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:platformPilotResearchOverview,functions:schoolPilotResearch,functions:pilotResearchRetention --non-interactive
-      - name: Deploy school directory overview only
+      - name: Deploy school directory and invitation acceptance callable consumers
         if: steps.deploy_scope.outputs.scope == 'school_directory'
-        run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:peopleDirectory --non-interactive
+        run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:peopleDirectory,functions:acceptSchoolInvitation --non-interactive
       - name: Deploy historical assessment recovery callable only
         if: steps.deploy_scope.outputs.scope == 'historical_repository_recovery'
         run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:schoolAssessmentMigration --non-interactive
