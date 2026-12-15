@@ -232,7 +232,7 @@ function createExamIntegrityStatusService({db,serverTimestamp=()=>require("fireb
    const preparation={targetEpoch,assessmentRevision,preparationRevision,prepared:view(frozen),candidate:canPrepare?view(draft):null,canPrepare};
    if(!prepare){
     const pilot=schoolPilotEnabled(schoolId);
-    const releaseReadiness=teacherReleaseReadiness(preparation,{stopped,pilot,open,canStop:open&&!stopped&&pilot});
+    const releaseReadiness=teacherReleaseReadiness(preparation,{stopped,pilot,open,canStop:open&&!stopped&&pilot,draft:validDraft?draft:null});
     if(open&&pilot&&!stopped&&preparation.prepared?.approvedNotice===true){
      const clock=now(),limit=100;
      // Bounded, on-demand aggregate of existing grants only, not a device inventory,
@@ -276,21 +276,35 @@ function createExamIntegrityStatusService({db,serverTimestamp=()=>require("fireb
    }else tx.create(snapshotRef,row);
    tx.create(db.collection(prefix+"assessment_audit").doc(),{schoolId,offeringId,taskId,actorUid:uid,action:frozen?"exam_notice_preparation_corrected":"exam_notice_draft_prepared",sessionEpoch:targetEpoch,draftRevision:draft.revision,preparationRevision:row.preparationRevision,createdAt:serverTimestamp()});
    const saved={...preparation,preparationRevision:row.preparationRevision,prepared:view(row),candidate:null,canPrepare:false};
-   return {...result,preparation:saved,releaseReadiness:teacherReleaseReadiness(saved,{pilot:schoolPilotEnabled(schoolId),open})};
+   return {...result,preparation:saved,releaseReadiness:teacherReleaseReadiness(saved,{pilot:schoolPilotEnabled(schoolId),open,draft:validDraft?draft:null})};
   });
  };
 }
 
 /** Teacher-facing release boundary: no client inventory or student observation. */
-function teacherReleaseReadiness(preparation,{stopped=false,pilot=false,open=false,canStop=false}={}){
+function teacherReleaseReadiness(preparation,{stopped=false,pilot=false,open=false,canStop=false,draft=null}={}){
  const noticeReady=preparation.prepared?.approvedNotice===true;
  const connectionPilotState=stopped?"stopped":!pilot?"pilot-disabled":!noticeReady?"notice-required":!open?"waiting-session":"eligible-clients-only";
+ const plan=validateSafeguardPlan(draft?.safeguardPlan);
+ // Planning summary is school-draft-only and never a frozen session policy.
  return {informationalNoticePrepared:noticeReady,connectionPilotState,
+  observationPlanning:{proposedProfile:draft?.observationProfile||"none",draftRevision:draft?.revision||0,
+   safeguardsAddressed:Object.values(plan).filter(Boolean).length,safeguardsTotal:SAFEGUARD_PLAN_KEYS.length,observationAuthorized:false},
   nativeDistribution:"not-released",monitoringAuthorization:"not-configured",
   companionConnection:"not-authorized",evidenceRetention:"not-enforced",
   monitoringActive:false,studentConnectionCountsAvailable:false,connectionPilotStopped:stopped,canStopConnectionPilot:canStop};
 }
 
+// Revision-bound planning checklist, not evidence of institutional approval.
+// Older drafts and clients default to unchecked; nothing here can start observation.
+const SAFEGUARD_PLAN_KEYS=Object.freeze(["noticeAndChoice","accommodations","retentionAndAccess","humanReviewAndAppeal"]);
+function validateSafeguardPlan(value){
+ if(value!==undefined&&(!value||typeof value!=="object"||Array.isArray(value)||
+    Object.keys(value).some(key=>!SAFEGUARD_PLAN_KEYS.includes(key))||
+    SAFEGUARD_PLAN_KEYS.some(key=>Object.hasOwn(value,key)&&typeof value[key]!=="boolean")))
+  throw new TenantAccessError("invalid-argument","Choose only the supported draft safeguard planning items.");
+ return Object.fromEntries(SAFEGUARD_PLAN_KEYS.map(key=>[key,value?.[key]===true]));
+}
 /** Institutional draft only: not a monitoring policy or evidence of consent. */
 function validateExamPolicyDraft(input){
  const notice=typeof input.notice==="string"?input.notice.trim():"";
@@ -300,7 +314,8 @@ function validateExamPolicyDraft(input){
   throw new TenantAccessError("invalid-argument","Provide a draft notice and proposed retention of 1–30 days. Monitoring must remain disabled.");
  let observationProfile;
  try{observationProfile=validateObservationProfile(input.observationProfile);}catch{throw new TenantAccessError("invalid-argument","Choose no observation or a proposed in-app status scope. Screen and other application observation are not available.");}
- return {notice,retentionDays:input.retentionDays,observationProfile,status:"draft",enabled:false};
+ const safeguardPlan=validateSafeguardPlan(input.safeguardPlan);
+ return {notice,retentionDays:input.retentionDays,observationProfile,safeguardPlan,status:"draft",enabled:false};
 }
 function validNotice(row){try{validateExamPolicyDraft(row);return true;}catch{return false;}}
 function matchesApproval(approval,schoolId,revision,row){
@@ -328,7 +343,8 @@ function createExamPolicyDraftService({db,serverTimestamp=()=>require("firebase-
    if(approval&&(approval.schoolId!==schoolId||!["approved_notice","withdrawn_notice"].includes(approval.status)||approval.enabled!==false||approval.informationalOnly!==true||!Number.isSafeInteger(approval.draftRevision)||approval.draftRevision<1||!validNotice(approval)))
     throw new TenantAccessError("failed-precondition","The notice approval requires reconciliation.");
    const view=row=>({schoolId,revision:row?.revision||0,notice:row?.notice||"",
-     retentionDays:row?.retentionDays||7,observationProfile:row?.observationProfile||"none",status:"draft",enabled:false,monitoringActive:false,
+     retentionDays:row?.retentionDays||7,observationProfile:row?.observationProfile||"none",safeguardPlan:validateSafeguardPlan(row?.safeguardPlan),
+     status:"draft",enabled:false,monitoringActive:false,observationAuthorized:false,
      approvedRevision:approval?.status==="approved_notice"?approval.draftRevision:0,
      lastApprovedRevision:approval?.draftRevision||0});
    if(approving||withdrawing){
