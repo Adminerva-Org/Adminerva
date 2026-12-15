@@ -7,7 +7,7 @@ const {today}=require("./school-instruction-delivery.js");
 const {getSchoolContext,TenantAccessError}=require("./tenant-access.js");
 const {authorizeCoordinator,scopeKey}=require("./school-planning-coordinators.js");
 const {requireReviewRole}=require("./school-planning-review.js");
-const ACTIONS=new Set(["get_curriculum_map","save_curriculum_map","publish_curriculum_map","get_curriculum_version","curriculum_coordinator_options","get_curriculum_planning_coverage","get_curriculum_delivery_coverage","get_curriculum_pacing","compare_curriculum_pacing"]);
+const ACTIONS=new Set(["get_curriculum_readiness","get_curriculum_map","save_curriculum_map","publish_curriculum_map","get_curriculum_version","curriculum_coordinator_options","get_curriculum_planning_coverage","get_curriculum_delivery_coverage","get_curriculum_pacing","compare_curriculum_pacing"]);
 const deny=(code,message)=>{throw new TenantAccessError(code,message);};
 function id(value){if(typeof value!=="string"||!/^[-A-Za-z0-9_]{1,330}$/.test(value))deny("invalid-argument","Select a verified academic record.");return value;}
 function text(value,max,label,required=false){
@@ -41,9 +41,48 @@ function validateMap(input,{publish=false}={}){
 function revision(value){if(!Number.isSafeInteger(value)||value<0)deny("invalid-argument","Current curriculum revision is required.");return value;}
 function publicationNumber(value){if(!Number.isSafeInteger(value)||value<1)deny("invalid-argument","Choose a published curriculum version.");return value;}
 function active(doc,schoolId){return doc.exists&&doc.data().schoolId===schoolId&&doc.data().status==="active";}
+function mapReadiness(data,publication,mapId,schoolId){
+ if(!data)return {state:"missing",publishedVersion:0};
+ if(data.schoolId!==schoolId||data.mapId!==mapId||!Number.isSafeInteger(data.revision)||data.revision<1||!Number.isSafeInteger(data.publishedVersion)||data.publishedVersion<0||!Number.isSafeInteger(data.publishedFromRevision)||data.publishedFromRevision<0||data.publishedFromRevision>data.revision)return {state:"unavailable",publishedVersion:null};
+ if(!data.publishedVersion)return {state:"draft_only",publishedVersion:0};
+ if(!publication||publication.schoolId!==schoolId||publication.mapId!==mapId||publication.version!==data.publishedVersion)return {state:"unavailable",publishedVersion:null};
+ return {state:data.publishedFromRevision===data.revision?"published":"unpublished_changes",publishedVersion:data.publishedVersion};
+}
+async function curriculumReadiness({db,ctx,prefix,input}){
+ if(ctx.platformOverride)deny("permission-denied","Active school administrator membership required.");
+ if(!Array.isArray(input.offeringIds)||!input.offeringIds.length||input.offeringIds.length>25)deny("invalid-argument","Select 1–25 eligible class contexts.");
+ const ids=[...new Set(input.offeringIds.map(id))];
+ return db.runTransaction(async tx=>{
+  const [school,member]=await Promise.all([tx.get(db.doc("platform_schools/"+ctx.schoolId)),tx.get(db.doc(prefix+"memberships/"+ctx.uid))]);
+  requireReviewRole(school.data(),member.data(),ctx.schoolId,"school_admin");
+  const cache=new Map(),read=path=>{if(!cache.has(path))cache.set(path,tx.get(db.doc(prefix+path)));return cache.get(path);};
+  const rows=await Promise.all(ids.map(async offeringId=>{
+   const unavailable={offeringId,state:"unavailable",publishedVersion:null};
+   const offering=await read("course_offerings/"+offeringId);
+   if(!active(offering,ctx.schoolId))return unavailable;
+   const row=offering.data();
+   let scope,refs;
+   try{scope={programId:id(row.programId),subjectId:id(row.subjectId),yearId:id(row.yearId),termId:id(row.termId)};
+    refs=["sections/"+id(row.sectionId),"academic_programs/"+scope.programId,"subjects/"+scope.subjectId,"academic_years/"+scope.yearId,"terms/"+scope.termId];
+   }catch{return unavailable;}
+   const [section,program,subject,year,term]=await Promise.all(refs.map(read));
+   if(![section,program,subject,year,term].every(d=>active(d,ctx.schoolId))||section.data().programId!==scope.programId||term.data().programId!==scope.programId||term.data().yearId!==scope.yearId)return unavailable;
+   let mapId;try{scope.gradeLevel=text(section.data().gradeLevel,80,"Grade level",true);mapId=mapKey(scope);}catch{return unavailable;}
+   const mapPath="curriculum_maps/"+mapId,map=await read(mapPath),data=map.data();
+   if(data){try{if(mapKey(data.scope)!==mapId)return unavailable;}catch{return unavailable;}}
+   const publication=data?.schoolId===ctx.schoolId&&Number.isSafeInteger(data.publishedVersion)&&data.publishedVersion>0?(await read(mapPath+"/versions/"+data.publishedVersion)).data():null;
+   return {offeringId,mapId,...mapReadiness(data,publication,mapId,ctx.schoolId)};
+  }));
+  return {rows};
+ });
+}
 async function handleCurriculum({db,request,FieldValue}){
  const input=request.data||{},action=input.action,mode=input.scope==="school"?"school":input.scope==="coordinator"?"coordinator":"teacher";
  const role=mode==="school"?"school_admin":"teacher",ctx=await getSchoolContext({db,request,schoolId:input.schoolId,roles:[role]}),prefix="schools/"+ctx.schoolId+"/";
+ if(action==="get_curriculum_readiness"){
+  if(mode!=="school")deny("permission-denied","School administrator access required.");
+  return curriculumReadiness({db,ctx,prefix,input});
+ }
  if(action==="curriculum_coordinator_options"){
   if(mode!=="coordinator")deny("permission-denied","Coordinator appointment required.");
   const scope={subjectId:id(input.subjectId),yearId:id(input.yearId),termId:id(input.termId)};
@@ -195,4 +234,4 @@ function deliveryCoverage(publication,records,{schoolId,offeringId}){
  }
  return {totalOccurrences:allowed.size,reportedOccurrences:covered.size,conductedMeetings,olderVersionMeetings,unmappedMeetings};
 }
-module.exports={ACTIONS,handleCurriculum,mapKey,validateMap,planningCoverage,deliveryCoverage};
+module.exports={mapReadiness,ACTIONS,handleCurriculum,mapKey,validateMap,planningCoverage,deliveryCoverage};
