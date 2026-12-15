@@ -3,7 +3,7 @@ import test from "node:test";
 import {createRequire} from "node:module";
 const require=createRequire(import.meta.url);
 const helpers={...require("../functions/school-academic-transmutation.js"),...require("../functions/school-exact-computation-receipt.js"),...require("../functions/school-exact-finalization.js"),...require("../functions/school-grade-write-fence.js")};
-function checks({candidateDigest,exactGradeEvidence,buildExactFinalization:build,exactFinalizationRecordsMatch:verify,writeExactFinalization:write,exactOfficialFinalizationEnabled,exactSubmissionEvidenceMatches,exactSubmissionBinding,submissionBindingMatches,freezeMatches},assert){
+function checks({candidateDigest,exactGradeEvidence,buildExactFinalization:build,exactFinalizationRecordsMatch:verify,writeExactFinalization:write,exactOfficialFinalizationEnabled,exactSubmissionEvidenceMatches,exactSubmissionBinding,submissionBindingMatches,freezeMatches,exactRecordingEvidenceMatches,exactRecordedSubmissionMatches,exactReleaseReceipt,exactReleasedRecordsMatch},assert){
  const scope={schoolId:"school",offeringId:"class",yearId:"year",programId:"program",termId:"term",sectionId:"section",subjectId:"subject",periodType:"quarter"};
  const academicTable={version:1,precision:2,inputRounding:"floor",gradeFloor:70,bands:[{from:0,to:5999,grade:60},{from:6000,to:10000,grade:75}]};
  const categoryWeights=[{category:"Written",weight:100}],policy={source:"Synthetic reference only",academicTable,categoryWeights,baseComputation:"raw_weighted",applicability:{subjectId:"subject",programId:"program",periodTypes:["quarter"]}};
@@ -40,6 +40,24 @@ function checks({candidateDigest,exactGradeEvidence,buildExactFinalization:build
  assert.equal(freezeMatches({...head,submissionFreeze:{...lock,exactGradeSetDigest:"wrong"}},scope.schoolId,scope.offeringId,"s",sourceDigest),false);
  assert.equal(freezeMatches({...head,submissionFreeze:{...lock,subjectAssignmentRevision:3}},scope.schoolId,scope.offeringId,"s",sourceDigest),false);
 
+ const recording={schoolId:scope.schoolId,offeringId:scope.offeringId,submissionId:require("node:crypto").createHash("sha256").update(JSON.stringify([scope.offeringId,1])).digest("hex"),finalizationRevision:1,sourceDigest,computationEvidenceDigest:header.computationEvidence.digest,...binding,policyRevision:1,recordedByPersonId:"registrar",recordedByUid:"registrar"};
+ const recorded={...head,officialRecording:recording};
+ const submission={...scope,finalizationRevision:1,sheetRevision:5,studentCount:2,sourceDigest,computationEvidenceDigest:header.computationEvidence.digest,...binding,state:"officially_recorded",approval:{policyRevision:1,officialRecordingEnabled:true,submissionFreezeEnabled:true},officialRecording:recording};
+ assert.equal(exactRecordingEvidenceMatches(head,scope.schoolId,scope.offeringId),false);assert.equal(exactRecordingEvidenceMatches(recorded,scope.schoolId,scope.offeringId),true);
+ assert.equal(exactRecordingEvidenceMatches(recorded,"foreign",scope.offeringId),false);assert.equal(exactRecordedSubmissionMatches(recorded,submission),true);
+ assert.equal(exactRecordedSubmissionMatches(recorded,{...submission,state:"approval_chain_complete"}),false);assert.equal(exactRecordedSubmissionMatches(recorded,{...submission,exactGradeSetDigest:"wrong"}),false);
+ assert.equal(exactRecordedSubmissionMatches(recorded,{...submission,officialRecording:{...recording,recordedByPersonId:"other"}}),false);
+ const releaseArgs={head:recorded,header,grades:rows,submission,actorUid:"teacher"};
+ const release=exactReleaseReceipt(releaseArgs),released={...recorded,releasedRevision:1,exactReleasedEvidenceDigest:release.digest};
+ assert.equal(release.kind,"exact_grade_release");assert.equal(exactReleasedRecordsMatch({header,grades:rows,head:released,release}),true);
+ assert.equal(exactReleasedRecordsMatch({header,grades:[...rows].reverse(),head:released,release}),true);
+ assert.equal(exactReleasedRecordsMatch({header,grades:rows,head:{...released,revision:2,officialRecording:null},release}),true);
+ assert.equal(exactReleasedRecordsMatch({header,grades:[rows[0]],head:released,release}),false);
+ assert.equal(exactReleasedRecordsMatch({header,grades:rows,head:{...released,releasedRevision:0},release}),false);
+ assert.equal(exactReleasedRecordsMatch({header,grades:rows,head:{...released,academicRecordReview:true},release}),false);
+ assert.equal(exactReleasedRecordsMatch({header,grades:rows,head:released,release:{...release,recordedByPersonId:"other"}}),false);
+ assert.equal(exactReleasedRecordsMatch({header,grades:rows,head:{...released,exactReleasedEvidenceDigest:"wrong"},release}),false);
+ assert.throws(()=>exactReleaseReceipt({...releaseArgs,head}));assert.throws(()=>exactReleaseReceipt({...releaseArgs,grades:[rows[0]]}));assert.throws(()=>exactReleaseReceipt({...releaseArgs,head:{...recorded,academicRecordReview:true}}));
  const prefix="schools/school/",db={doc:path=>({path})},auditRef=db.doc(prefix+"class_record_audit/audit");
  const stored=new Map();const commit=(recordSet,p=prefix)=>{const staged=new Map();write({db,tx:{create(ref,value){if(stored.has(ref.path)||staged.has(ref.path))throw Error("Duplicate immutable or current record");staged.set(ref.path,value);}},prefix:p,...recordSet,auditRef});for(const [k,v] of staged)stored.set(k,v);};
  commit(records);assert.equal(stored.size,7);assert.equal(stored.get(prefix+"class_record_finalizations/class").exactGradeSetDigest,header.exactGradeSetDigest);assert.equal(stored.get(prefix+"class_record_finalizations/class/revisions/1").computationEvidence.digest,header.computationEvidence.digest);
