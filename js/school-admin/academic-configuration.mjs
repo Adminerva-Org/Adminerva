@@ -2,6 +2,8 @@ import {app} from "../core/firebase-core.js?v=1.3.0";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs?v=4.0.0";
 
+import {suggestedSectionId,filterSections,mountPathwaySuggestions,appendSectionDetails} from "./section-presentation.mjs?v=20261215-1";
+
 const el=id=>document.getElementById(id);
 const api=httpsCallable(getFunctions(app,"asia-southeast1"),"schoolAcademics");
 const status=el("ac-status");
@@ -151,6 +153,7 @@ function renderList(host,items,meta,kind){
     const name=document.createElement("strong");name.textContent=item.name||item.id;
     const detail=document.createElement("p");detail.className="ac-muted";detail.textContent=meta(item);
     left.append(name,detail);
+    if(kind==="sections")appendSectionDetails(left,item.id);
     const actions=document.createElement("div");actions.className="ac-row-actions";
     const state=document.createElement("span");state.className="ac-state";
     state.dataset.state=item.status||"active";state.textContent=item.status||"active";actions.append(state);
@@ -445,12 +448,10 @@ function updateSectionPathwayVisibility(){
   if(!shs&&form.elements.pathway)form.elements.pathway.value="";
 }
 function updateSectionCode(force=false){
-  const form=el("ac-section-form"),program=programShortCode(form.elements.programId.value),
-    level=levelMeta(form.elements.programId.value,form.elements.gradeLevel.value),
-    levelCode=level?.code||String(form.elements.gradeLevel.value||"").trim(),
-    pathway=isSeniorHighProgram(form.elements.programId.value)?compactSectionToken(form.elements.pathway?.value||""):"",
-    name=compactSectionToken(form.elements.name.value);
-  const generated=[program,levelCode,pathway,name].filter(Boolean).join("_").slice(0,80);
+  const form=el("ac-section-form"),field=form.elements.recordId;
+  if(editingCatalog?.kind==="sections"){field.value=editingCatalog.item.id;field.readOnly=true;return;}
+  const programId=form.elements.programId.value,level=levelMeta(programId,form.elements.gradeLevel.value);
+  const generated=suggestedSectionId({programId,programCode:programShortCode(programId),levelCode:level?.code||form.elements.gradeLevel.value,name:form.elements.name.value},allCatalog.sections);
   setAuto(form,"recordId",generated,force);
 }
 function yearRange(item){
@@ -563,6 +564,16 @@ function updateOfferingPreview(){
   const list=document.createElement("p");list.textContent=ids.map(id=>get(subjects,id)).join(", ");
   host.append(title,meta,list);
 }
+function renderSectionDirectory(){
+  const select=el("ac-section-filter-division"),prior=select.value;
+  select.replaceChildren(new Option("All divisions",""));
+  for(const program of allCatalog.academic_programs)select.add(new Option(program.name||program.id,program.id));
+  select.value=allCatalog.academic_programs.some(item=>item.id===prior)?prior:"";
+  const programName=id=>findCatalog("academic_programs",id)?.name||id||"Unassigned program";
+  const rows=filterSections(allCatalog.sections,{division:select.value,query:el("ac-section-filter-query").value,programName,levelName:levelLabel});
+  el("ac-section-filter-count").textContent=rows.length+" of "+allCatalog.sections.length+" sections";
+  renderList(el("ac-sections"),rows,item=>[programName(item.programId),item.gradeLevel?levelLabel(item.programId,item.gradeLevel):null,item.pathway||null].filter(Boolean).join(" · "),"sections");
+}
 function renderCatalog(){
   renderList(el("ac-years"),allCatalog.academic_years,item=>{
     const dates=item.startDate&&item.endDate?dateText(item.startDate)+" → "+dateText(item.endDate):
@@ -577,11 +588,7 @@ function renderCatalog(){
     return [program,year,item.periodType,item.sequence?"#"+item.sequence:null,dates].filter(Boolean).join(" · ");
   },"terms");
   renderList(el("ac-subjects"),allCatalog.subjects,item=>"ID: "+item.id,"subjects");
-  renderList(el("ac-sections"),allCatalog.sections,item=>{
-    const program=findCatalog("academic_programs",item.programId)?.name||item.programId||"Unassigned program";
-    const level=item.gradeLevel?levelLabel(item.programId,item.gradeLevel):null;
-    return [program,level,item.pathway||null,"ID: "+item.id].filter(Boolean).join(" · ");
-  },"sections");
+  renderSectionDirectory();
 
   const termForm=el("ac-term-form"),sectionForm=el("ac-section-form"),offeringForm=el("ac-offering-form");
   const preferredYear=currentYearId();
@@ -832,7 +839,9 @@ el("ac-year-form").elements.endDate.addEventListener("change",()=>updateYearSugg
 el("ac-program-form").elements.name.addEventListener("input",()=>updateSimpleCode(el("ac-program-form")));
 el("ac-subject-form").elements.name.addEventListener("input",()=>updateSimpleCode(el("ac-subject-form")));
 el("ac-section-form").elements.name.addEventListener("input",()=>updateSectionCode());
-el("ac-section-form").elements.pathway.addEventListener("input",()=>updateSectionCode());
+mountPathwaySuggestions(el("ac-pathway-suggestions"),el("ac-section-form").elements.pathway);
+el("ac-section-filter-query").addEventListener("input",renderSectionDirectory);
+el("ac-section-filter-division").addEventListener("change",renderSectionDirectory);
 el("ac-section-form").elements.gradeLevel.addEventListener("change",()=>updateSectionCode());
 el("ac-section-form").elements.programId.addEventListener("change",()=>{
   updateSectionGradeOptions();
@@ -935,7 +944,7 @@ picker=createTenantSchoolPicker({
     if(busy||loading)throw Error("Finish the academic operation before switching schools.");
     catalogReady=false;years=[];programs=[];terms=[];subjects=[];sections=[];offerings=[];
     allCatalog={academic_years:[],academic_programs:[],terms:[],subjects:[],sections:[]};
-    editingCatalog=null;lifecycleChange=null;currentStep=1;wizardInitialized=false;offeringSelectionContext="";el("ac-offering-subject-list").replaceChildren();setBusy(false);
+    editingCatalog=null;lifecycleChange=null;currentStep=1;wizardInitialized=false;offeringSelectionContext="";el("ac-section-filter-query").value="";el("ac-section-filter-division").value="";el("ac-offering-subject-list").replaceChildren();renderSectionDirectory();setBusy(false);
   },
   onReady:scope=>{
     if(!scope.current?.roles.includes("school_admin")){
