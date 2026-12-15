@@ -47,3 +47,23 @@ test("review projection separates reported connectivity, visibility, focus and l
  assert.throws(()=>summarizeProposedInAppBatch(input,"none"));
  assert.throws(()=>summarizeProposedInAppBatch({...input,events:[{kind:"capture_started",clientAt:1}]},"in_app_status"));
 });
+
+test("bounded review window deduplicates exact retries and rejects cross-session and conflicting batches",()=>{
+ const {summarizeProposedReviewWindow,MAX_REVIEW_BATCHES}=require("../functions/exam-monitoring-model.js");
+ const first={taskId:"exam",sessionEpoch:3,batchId:"batch-a",events:[{kind:"network_offline",clientAt:100},{kind:"page_hidden",clientAt:110}]};
+ const second={taskId:"exam",sessionEpoch:3,batchId:"batch-b",events:[{kind:"window_focused",clientAt:80}]};
+ const window={taskId:"exam",sessionEpoch:3,batches:[first,{...first,events:first.events.map(e=>({...e,url:"discarded"}))},second]};
+ const result=summarizeProposedReviewWindow(window,"in_app_status");
+ assert.equal(result.batchCount,2);assert.equal(result.reportedEvents,3);
+ assert.deepEqual(result.counts,{lifecycle:0,visibility:1,focus:1,connectivity:1});
+ assert.equal(result.chronologyVerified,false);assert.equal(result.automaticFinding,false);assert.equal(result.gradeEffect,false);
+ for(const batches of [[],Array(MAX_REVIEW_BATCHES+1).fill(first),[first,{...first,sessionEpoch:4}],[first,{...first,taskId:"other"}],[first,{...first,events:second.events}],[{...first,batchId:"../bad"}]]){
+  assert.throws(()=>summarizeProposedReviewWindow({...window,batches},"in_app_status"));
+ }
+ assert.throws(()=>summarizeProposedReviewWindow(window,"none"));
+});
+test("review dispositions express triage, never a verdict, authorization or grade change",()=>{
+ const {REVIEW_DISPOSITIONS,validateProposedReviewDisposition}=require("../functions/exam-monitoring-model.js");
+ for(const disposition of REVIEW_DISPOSITIONS)assert.deepEqual(validateProposedReviewDisposition(disposition),{reviewDisposition:disposition,automaticFinding:false,gradeEffect:false,adjudicationComplete:false});
+ for(const value of ["cheating_confirmed","automatic_failure","authorized",null,{}])assert.throws(()=>validateProposedReviewDisposition(value));
+});
