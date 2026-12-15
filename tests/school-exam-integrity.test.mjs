@@ -354,3 +354,26 @@ test("password grants remain bound to authentication provenance and are excluded
  await x.call("student",uid,{...check,action:"exam_companion_disconnect"},request);
  assert.equal(x.rows.has(grantPath),false);
 });
+
+test("interrupted connection can be recovered by exact attempt, without creating or extending a grant",async()=>{
+ let clock=100000,issued=0;
+ const x=connectionFixture({now:()=>clock,connectionAllowed:()=>true,verifyAccount:async()=>true,newConnectionId:()=>String(++issued)});
+ const invoke=input=>x.call("student",uid,input,nativeRequest);
+ const lookup={action:"exam_companion_connection_check",expectedSessionEpoch:3,attemptId:connect.attemptId};
+ assert.equal((await invoke(lookup)).connection.state,"unavailable");
+ assert.equal(issued,0);
+ const first=await invoke(connect);
+ clock+=10000;
+ const recovered=await invoke(lookup);
+ assert.equal(recovered.connection.connectionId,first.connection.connectionId);
+ assert.equal(recovered.connection.expiresAtMs,first.connection.expiresAtMs);
+ assert.equal(recovered.connection.remainingMs,50000);
+ assert.equal((await invoke({...lookup,attemptId:"other"})).connection.state,"unavailable");
+ await assert.rejects(invoke({...lookup,connectionId:first.connection.connectionId}),{code:"invalid-argument"});
+ await assert.rejects(invoke({...lookup,expectedSessionEpoch:4}),{code:"failed-precondition"});
+ const otherSession={auth:{uid,token:{...nativeRequest.auth.token,auth_time:101}}};
+ assert.equal((await x.call("student",uid,lookup,otherSession)).connection.state,"unavailable");
+ clock=160000;
+ assert.equal((await invoke(lookup)).connection.state,"unavailable");
+ assert.equal(issued,1);
+});
