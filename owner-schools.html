@@ -36,7 +36,7 @@
     [hidden]{display:none!important}
     @media(max-width:740px){.own-grid{grid-template-columns:minmax(0,1fr)}.own-onboard-steps{grid-template-columns:1fr}.own-onboard-actions .own-button{width:100%}}
   </style>
-<link rel="stylesheet" href="css/platform-admin-workflow.css?v=9f72b85385fb"><link rel="stylesheet" href="css/home-layout.css?v=20261204-stable2"></head>
+<link rel="stylesheet" href="css/platform-admin-workflow.css?v=20261215-platform-layout1"><link rel="stylesheet" href="css/home-layout.css?v=20261204-stable2"></head>
 <body id="pageBody" class="hidden" style="background:#f1f5f9;color:#0f172a;font-family:system-ui,sans-serif">
 <div id="adminerva-nav" data-module="admin" data-page="owner-schools"></div>
 <main class="own-shell" data-home-experience="platform" data-home-stable>
@@ -52,9 +52,10 @@
    <div class="pa-directory-filters"><label>Find institution<input id="owner-school-search" type="search" placeholder="Name or tenant ID" autocomplete="off"></label><label>State<select id="owner-school-state"><option value="">All states</option><option value="active">Active</option><option value="pilot">Pilot</option><option value="draft">Draft</option><option value="suspended">Suspended</option><option value="archived">Archived</option></select></label></div>
    <p id="owner-school-count" class="own-muted" role="status">Directory not loaded.</p>
    <div id="owner-schools" class="own-list" role="list"></div>
-   <section id="owner-onboarding" class="own-onboard" hidden aria-labelledby="owner-onboarding-title">
+  </section>
+   <section id="owner-onboarding" class="own-onboard own-card" hidden aria-labelledby="owner-onboarding-title">
     <div style="display:flex;justify-content:space-between;gap:.75rem;align-items:flex-start">
-      <div><p class="own-muted" style="font-weight:800;text-transform:uppercase;letter-spacing:.04em">New school</p><h3 id="owner-onboarding-title" style="font-weight:800">Continuous onboarding</h3></div>
+      <div><p class="own-muted" style="font-weight:800;text-transform:uppercase;letter-spacing:.04em">New school</p><h3 id="owner-onboarding-title" style="font-weight:800">Register a school</h3></div>
       <button id="owner-onboarding-close" type="button" class="own-button" style="background:#475569;min-height:36px;padding:.35rem .6rem">Close</button>
     </div>
     <div class="own-onboard-steps" aria-label="School onboarding progress">
@@ -88,7 +89,6 @@
       <p class="own-helper" style="margin:.8rem 0 0">School role preview is a temporary System Admin test session. School changes made while previewing are not saved.</p>
     </section>
    </section>
-  </section>
   <section id="owner-actions" class="own-card" hidden>
    <h2 id="owner-current" style="font-size:1.2rem;font-weight:750"></h2>
    <p id="owner-current-status" class="own-muted"></p>
@@ -97,8 +97,8 @@
     <a href="#owner-pilot-command">Lifecycle</a>
     <a href="#owner-standard-setup">Setup</a>
     <a href="#owner-admin-list-section">Administrators</a>
-    <a href="#owner-audit-section">Audit &amp; governance</a>
     <a href="#owner-cutover-readiness-section" data-legacy-provisioning>Legacy migration</a>
+    <a href="#owner-audit-section">Audit &amp; governance</a>
    </nav>
    <section id="owner-pilot-command" style="margin-top:1rem;padding:1rem;border:2px solid #0891b2;border-radius:12px;background:#ecfeff">
     <p class="own-muted" style="font-weight:750;text-transform:uppercase;letter-spacing:.04em">School lifecycle</p>
@@ -131,6 +131,46 @@
       <button type="submit" class="own-button">Restore retired school</button>
     </form>
    </section>
+   <form id="owner-start-pilot" data-legacy-provisioning hidden>
+    <h3 style="font-weight:750;margin:1.5rem 0 .5rem">Set school to pilot</h3>
+    <p class="own-muted">Legacy pilot state is retained for the historical MCS migration tenant. New standard schools do not use this step.</p>
+    <label>Pilot scope reference<input class="own-field" name="scopeReference" minlength="8" maxlength="240" required value="MCS Adminerva pilot"></label>
+    <label class="own-confirm"><input name="limitedScopeReviewed" type="checkbox" required> The limited pilot cohort and academic scope have been reviewed.</label>
+    <label class="own-confirm"><input name="legacyCompatibilityRequired" type="checkbox" required> Legacy 3.x compatibility must remain available during the pilot.</label>
+    <label class="own-confirm"><input name="productionNotAuthorized" type="checkbox" required> This pilot is not institutional production authorization.</label>
+    <label>Pilot reason<input class="own-field" name="reason" minlength="12" maxlength="500" required></label>
+    <button type="submit" class="own-button">Set school to pilot</button>
+   </form>
+   <form id="owner-end-pilot" data-legacy-provisioning hidden>
+    <h3 style="font-weight:750;margin:1.5rem 0 .5rem">Return school to draft</h3>
+    <p class="own-muted">Returns the institution to draft access while preserving canonical pilot data and legacy compatibility.</p>
+    <label>Close reason<input class="own-field" name="reason" minlength="12" maxlength="500" required></label>
+    <button type="submit" class="own-button warn">Return school to draft</button>
+   </form>
+   <form id="owner-activate" data-legacy-provisioning hidden>
+    <h3 style="font-weight:750;margin:1.5rem 0 .5rem">Activate institution</h3>
+    <p class="own-muted">All confirmations require external verification, not just checking the boxes.</p>
+    <label class="own-confirm"><input name="institutionalDataAuthority" type="checkbox" required> Institutional authorization for data and identity is documented.</label>
+    <label class="own-confirm"><input name="provenanceVerified" type="checkbox" required> Legacy data provenance and ownership are verified (or no legacy data are being migrated).</label>
+    <label class="own-confirm"><input name="calendarConfigured" type="checkbox" required> Academic year/term and operational policies are configured.</label>
+    <label class="own-confirm"><input name="privacyPolicyApproved" type="checkbox" required> Privacy, retention and student data policies are approved.</label>
+    <label>Activation reason<input class="own-field" name="reason" minlength="12" maxlength="500" required></label>
+    <button type="submit" class="own-button">Activate verified school</button>
+   </form>
+   <form id="owner-suspend" hidden>
+    <h3 style="font-weight:750;margin:1.5rem 0 .5rem">Suspend active school</h3>
+    <p class="own-muted">Suspension immediately denies new v4 school data calls. It does not delete students or grades.</p>
+    <label>Reason<input class="own-field" name="reason" minlength="12" maxlength="500" required></label>
+    <button type="submit" class="own-button warn">Suspend school</button>
+   </form>
+   <form id="owner-resume" hidden>
+    <h3 style="font-weight:750;margin:1.5rem 0 .5rem">Restore suspended school</h3>
+    <p class="own-muted">Restores institution-level access after review. Existing membership suspensions, school policies and compatibility settings remain unchanged.</p>
+    <div id="owner-resume-readiness" class="own-muted" role="status" aria-live="polite">Checking recovery requirements…</div>
+    <button id="owner-resume-refresh" type="button" class="own-button" style="margin:.65rem 0">Refresh recovery checks</button>
+    <label>Recovery reason<input class="own-field" name="reason" minlength="12" maxlength="500" required></label>
+    <button id="owner-resume-submit" type="submit" class="own-button">Restore school access</button>
+   </form>
    <section id="owner-standard-setup" hidden style="margin-top:1rem;padding:1rem;border:1px solid #bfdbfe;border-radius:12px;background:#f8fbff">
     <div style="display:flex;gap:.75rem;align-items:flex-start;justify-content:space-between;flex-wrap:wrap">
       <div>
@@ -186,54 +226,6 @@
       <button type="submit" class="own-button">Record successful cutover package</button>
     </form>
    </section>
-   <details id="owner-audit-section" style="margin-top:1rem;padding:1rem;border:1px solid #cbd5e1;border-radius:12px;background:#fff">
-    <summary style="font-weight:750;cursor:pointer">Recent platform audit history</summary>
-    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:.75rem;flex-wrap:wrap;margin-top:.75rem">
-      <p class="own-muted">Recent System Admin lifecycle, access, governance and compatibility actions for this institution. School-private academic content is not included.</p>
-      <button id="owner-audit-refresh" type="button" class="own-button" style="min-height:38px;padding:.45rem .75rem">Refresh history</button>
-    </div>
-    <div id="owner-audit-list" style="display:grid;gap:.55rem;margin-top:.75rem"></div>
-    <p id="owner-audit-status" class="own-muted" role="status" aria-live="polite">Select a school to load platform audit history.</p>
-   </details>
-   <details style="margin-top:1rem;padding:1rem;border:1px solid #cbd5e1;border-radius:12px;background:#fff">
-    <summary style="font-weight:750;cursor:pointer">Platform governance roles</summary>
-    <p class="own-muted">Governance roles document policy responsibility only. They do not grant teacher, School Admin, or Platform Admin permissions.</p>
-    <p id="owner-governance-status" class="own-muted">Select a school to review governance roles.</p>
-    <form id="owner-governance-create" style="margin-top:.75rem">
-      <label>Role ID<input class="own-field" name="roleId" pattern="[a-z][a-z0-9-]{1,63}" maxlength="64" required placeholder="e.g. data-protection-officer"></label>
-      <label>Display name<input class="own-field" name="displayName" minlength="3" maxlength="120" required></label>
-      <label>Description<textarea class="own-field" name="description" maxlength="500" rows="2"></textarea></label>
-      <div style="display:flex;gap:.5rem;flex-wrap:wrap">
-        <button id="owner-governance-create-submit" type="submit" class="own-button">Create governance role</button>
-        <button id="owner-governance-edit-cancel" type="button" class="own-button" style="background:#475569" hidden>Cancel edit</button>
-      </div>
-    </form>
-    <div style="margin-top:1rem">
-      <h4 style="font-weight:800">Governance role catalog</h4>
-      <div id="owner-governance-catalog-list" style="display:grid;gap:.55rem;margin-top:.55rem"></div>
-    </div>
-    <form id="owner-governance-assign" style="margin-top:1rem">
-      <label>Governance role<select class="own-field" name="roleId" id="owner-governance-role-select" required></select></label>
-      <label>Assignment reason<input class="own-field" name="reason" minlength="12" maxlength="500" required></label>
-      <button type="submit" class="own-button">Assign role to selected school</button>
-    </form>
-    <div style="margin-top:1rem">
-      <h4 style="font-weight:800">Selected school assignments</h4>
-      <div id="owner-governance-assignment-list" style="display:grid;gap:.55rem;margin-top:.55rem"></div>
-    </div>
-   </details>
-   <dialog id="owner-governance-lifecycle-dialog" aria-labelledby="owner-governance-lifecycle-title" style="width:min(500px,calc(100vw - 1rem));border:0;border-radius:14px;padding:1.25rem">
-    <form id="owner-governance-lifecycle-form">
-      <h3 id="owner-governance-lifecycle-title" style="font-size:1.15rem;font-weight:800">Update governance lifecycle</h3>
-      <p id="owner-governance-lifecycle-target" class="own-muted"></p>
-      <p id="owner-governance-lifecycle-help" class="own-muted"></p>
-      <label>Reason<input class="own-field" name="reason" minlength="12" maxlength="500" required></label>
-      <div style="display:flex;gap:.5rem;flex-wrap:wrap">
-        <button id="owner-governance-lifecycle-confirm" type="submit" class="own-button warn">Confirm</button>
-        <button id="owner-governance-lifecycle-cancel" type="button" class="own-button" style="background:#475569">Cancel</button>
-      </div>
-    </form>
-   </dialog>
    <section id="owner-cutover-decisions-section" data-legacy-provisioning hidden style="margin-top:1rem;padding:1rem;border:1px solid #cbd5e1;border-radius:12px;background:#fff">
     <h3 style="font-weight:750">Legacy cutover owner decisions</h3>
     <p class="own-muted">These references are required before V4-only readiness can pass. They document the approved MCS operating decisions without storing student records in the owner console.</p>
@@ -301,46 +293,54 @@
       <button type="submit" class="own-button">Restore school administrator</button>
     </form>
    </details>
-   <form id="owner-start-pilot" data-legacy-provisioning hidden>
-    <h3 style="font-weight:750;margin:1.5rem 0 .5rem">Set school to pilot</h3>
-    <p class="own-muted">Legacy pilot state is retained for the historical MCS migration tenant. New standard schools do not use this step.</p>
-    <label>Pilot scope reference<input class="own-field" name="scopeReference" minlength="8" maxlength="240" required value="MCS Adminerva pilot"></label>
-    <label class="own-confirm"><input name="limitedScopeReviewed" type="checkbox" required> The limited pilot cohort and academic scope have been reviewed.</label>
-    <label class="own-confirm"><input name="legacyCompatibilityRequired" type="checkbox" required> Legacy 3.x compatibility must remain available during the pilot.</label>
-    <label class="own-confirm"><input name="productionNotAuthorized" type="checkbox" required> This pilot is not institutional production authorization.</label>
-    <label>Pilot reason<input class="own-field" name="reason" minlength="12" maxlength="500" required></label>
-    <button type="submit" class="own-button">Set school to pilot</button>
-   </form>
-   <form id="owner-end-pilot" data-legacy-provisioning hidden>
-    <h3 style="font-weight:750;margin:1.5rem 0 .5rem">Return school to draft</h3>
-    <p class="own-muted">Returns the institution to draft access while preserving canonical pilot data and legacy compatibility.</p>
-    <label>Close reason<input class="own-field" name="reason" minlength="12" maxlength="500" required></label>
-    <button type="submit" class="own-button warn">Return school to draft</button>
-   </form>
-   <form id="owner-activate" data-legacy-provisioning hidden>
-    <h3 style="font-weight:750;margin:1.5rem 0 .5rem">Activate institution</h3>
-    <p class="own-muted">All confirmations require external verification, not just checking the boxes.</p>
-    <label class="own-confirm"><input name="institutionalDataAuthority" type="checkbox" required> Institutional authorization for data and identity is documented.</label>
-    <label class="own-confirm"><input name="provenanceVerified" type="checkbox" required> Legacy data provenance and ownership are verified (or no legacy data are being migrated).</label>
-    <label class="own-confirm"><input name="calendarConfigured" type="checkbox" required> Academic year/term and operational policies are configured.</label>
-    <label class="own-confirm"><input name="privacyPolicyApproved" type="checkbox" required> Privacy, retention and student data policies are approved.</label>
-    <label>Activation reason<input class="own-field" name="reason" minlength="12" maxlength="500" required></label>
-    <button type="submit" class="own-button">Activate verified school</button>
-   </form>
-   <form id="owner-suspend" hidden>
-    <h3 style="font-weight:750;margin:1.5rem 0 .5rem">Suspend active school</h3>
-    <p class="own-muted">Suspension immediately denies new v4 school data calls. It does not delete students or grades.</p>
-    <label>Reason<input class="own-field" name="reason" minlength="12" maxlength="500" required></label>
-    <button type="submit" class="own-button warn">Suspend school</button>
-   </form>
-   <form id="owner-resume" hidden>
-    <h3 style="font-weight:750;margin:1.5rem 0 .5rem">Restore suspended school</h3>
-    <p class="own-muted">Restores institution-level access after review. Existing membership suspensions, school policies and compatibility settings remain unchanged.</p>
-    <div id="owner-resume-readiness" class="own-muted" role="status" aria-live="polite">Checking recovery requirements…</div>
-    <button id="owner-resume-refresh" type="button" class="own-button" style="margin:.65rem 0">Refresh recovery checks</button>
-    <label>Recovery reason<input class="own-field" name="reason" minlength="12" maxlength="500" required></label>
-    <button id="owner-resume-submit" type="submit" class="own-button">Restore school access</button>
-   </form>
+   <details id="owner-audit-section" style="margin-top:1rem;padding:1rem;border:1px solid #cbd5e1;border-radius:12px;background:#fff">
+    <summary style="font-weight:750;cursor:pointer">Recent platform audit history</summary>
+    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:.75rem;flex-wrap:wrap;margin-top:.75rem">
+      <p class="own-muted">Recent System Admin lifecycle, access, governance and compatibility actions for this institution. School-private academic content is not included.</p>
+      <button id="owner-audit-refresh" type="button" class="own-button" style="min-height:38px;padding:.45rem .75rem">Refresh history</button>
+    </div>
+    <div id="owner-audit-list" style="display:grid;gap:.55rem;margin-top:.75rem"></div>
+    <p id="owner-audit-status" class="own-muted" role="status" aria-live="polite">Select a school to load platform audit history.</p>
+   </details>
+   <details style="margin-top:1rem;padding:1rem;border:1px solid #cbd5e1;border-radius:12px;background:#fff">
+    <summary style="font-weight:750;cursor:pointer">Platform governance roles</summary>
+    <p class="own-muted">Governance roles document policy responsibility only. They do not grant teacher, School Admin, or Platform Admin permissions.</p>
+    <p id="owner-governance-status" class="own-muted">Select a school to review governance roles.</p>
+    <form id="owner-governance-create" style="margin-top:.75rem">
+      <label>Role ID<input class="own-field" name="roleId" pattern="[a-z][a-z0-9-]{1,63}" maxlength="64" required placeholder="e.g. data-protection-officer"></label>
+      <label>Display name<input class="own-field" name="displayName" minlength="3" maxlength="120" required></label>
+      <label>Description<textarea class="own-field" name="description" maxlength="500" rows="2"></textarea></label>
+      <div style="display:flex;gap:.5rem;flex-wrap:wrap">
+        <button id="owner-governance-create-submit" type="submit" class="own-button">Create governance role</button>
+        <button id="owner-governance-edit-cancel" type="button" class="own-button" style="background:#475569" hidden>Cancel edit</button>
+      </div>
+    </form>
+    <div style="margin-top:1rem">
+      <h4 style="font-weight:800">Governance role catalog</h4>
+      <div id="owner-governance-catalog-list" style="display:grid;gap:.55rem;margin-top:.55rem"></div>
+    </div>
+    <form id="owner-governance-assign" style="margin-top:1rem">
+      <label>Governance role<select class="own-field" name="roleId" id="owner-governance-role-select" required></select></label>
+      <label>Assignment reason<input class="own-field" name="reason" minlength="12" maxlength="500" required></label>
+      <button type="submit" class="own-button">Assign role to selected school</button>
+    </form>
+    <div style="margin-top:1rem">
+      <h4 style="font-weight:800">Selected school assignments</h4>
+      <div id="owner-governance-assignment-list" style="display:grid;gap:.55rem;margin-top:.55rem"></div>
+    </div>
+   </details>
+   <dialog id="owner-governance-lifecycle-dialog" aria-labelledby="owner-governance-lifecycle-title" style="width:min(500px,calc(100vw - 1rem));border:0;border-radius:14px;padding:1.25rem">
+    <form id="owner-governance-lifecycle-form">
+      <h3 id="owner-governance-lifecycle-title" style="font-size:1.15rem;font-weight:800">Update governance lifecycle</h3>
+      <p id="owner-governance-lifecycle-target" class="own-muted"></p>
+      <p id="owner-governance-lifecycle-help" class="own-muted"></p>
+      <label>Reason<input class="own-field" name="reason" minlength="12" maxlength="500" required></label>
+      <div style="display:flex;gap:.5rem;flex-wrap:wrap">
+        <button id="owner-governance-lifecycle-confirm" type="submit" class="own-button warn">Confirm</button>
+        <button id="owner-governance-lifecycle-cancel" type="button" class="own-button" style="background:#475569">Cancel</button>
+      </div>
+    </form>
+   </dialog>
   </section>
  </div>
 </main>
