@@ -38,7 +38,7 @@ export function mountAlignmentEditor({host,model,api,current}){
   select.add(new Option("All weeks",""));for(const w of weeks)select.add(new Option("Week "+w,String(w)));
   select.value=weekFilter==null?"":String(weekFilter);select.onchange=()=>{weekFilter=select.value?Number(select.value):null;render();};list.append(select);
   const search=n("input","","block w-full border rounded p-2 min-h-11");search.type="search";search.value=query;search.placeholder="Search code, competency or topic";search.setAttribute("aria-label","Search published competencies");
-  search.onchange=()=>{query=search.value;render();};list.append(search,button("Filter competencies",()=>{query=search.value;render();}));
+  search.onkeydown=event=>{if(event.key==="Enter"){event.preventDefault();query=search.value;render();}};list.append(search,button("Filter competencies",()=>{query=search.value;render();}));
   const tokens=query.toLocaleLowerCase().trim().split(/\s+/).filter(Boolean),visible=[];
   for(const unit of version.content.units){
    if(weekFilter!==null&&unit.week!==weekFilter)continue;
@@ -71,7 +71,7 @@ export function mountAlignmentEditor({host,model,api,current}){
  async function initialize(){
   if(saved?.mapId===model.mapId&&saved.version!==model.publishedVersion){
    const turn=++run;try{const result=await api("get_curriculum_version",{version:saved.version});if(!active()||turn!==run)return;version=result.published;}
-   catch(error){if(active()&&turn===run){initializing=false;status.textContent="Earlier publication could not be loaded. "+error.message;}return;}
+   catch(error){if(active()&&turn===run){initializing=false;version=null;status.textContent="Earlier publication could not be loaded. "+error.message;}return;}
   }
   if(saved?.mapId===model.mapId&&saved.version===version?.version)chosen=new Set(saved.selections.map(s=>key(s.unitId,s.code)));
   else if(version){const match=String(document.getElementById("lpCourseWeek")?.value||"").match(/\bweek\s*(\d+)/i);if(match&&version.content.units.some(u=>u.week===Number(match[1])))weekFilter=Number(match[1]);}
