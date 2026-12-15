@@ -113,9 +113,19 @@ export function groupCurriculumContexts(options){
  const groups=new Map();
  for(const item of options){
   if(!item.offeringId||![item.programId,item.gradeLevel,item.subjectId,item.yearId,item.termId].every(v=>typeof v==="string"&&v))continue;
-  const key=JSON.stringify([item.programId,item.gradeLevel,item.subjectId,item.yearId,item.termId]);
-  if(!groups.has(key))groups.set(key,{offeringId:item.offeringId,label:[item.programName,item.gradeLevel,item.subjectName,item.yearName,item.termName].filter(Boolean).join(" · "),key,sectionCount:0});
-  groups.get(key).sectionCount++;
+  const grade=item.gradeLevel.trim();if(!grade)continue;
+  const key=JSON.stringify([item.programId,grade,item.subjectId,item.yearId,item.termId]);
+  if(!groups.has(key))groups.set(key,{offeringId:item.offeringId,label:[item.programName,item.gradeLevel,item.subjectName,item.yearName,item.termName].filter(Boolean).join(" · "),key,sectionCount:0,pathwayLabels:[],rosterModes:[]});
+  const group=groups.get(key);group.sectionCount++;
+  const pathway=String(item.pathway||"").trim();if(pathway&&!group.pathwayLabels.includes(pathway))group.pathwayLabels.push(pathway);
+  if(item.rosterMode&&!group.rosterModes.includes(item.rosterMode))group.rosterModes.push(item.rosterMode);
  }
  return [...groups.values()].sort((a,b)=>a.label.localeCompare(b.label));
+}
+
+export const READINESS_LABELS={published:"Published",unpublished_changes:"Published · draft changes",draft_only:"Draft only",missing:"No map",unavailable:"Unable to verify",unchecked:"Not checked"};
+export function summarizeReadiness(groups,results){
+ const counts=Object.fromEntries(Object.keys(READINESS_LABELS).map(k=>[k,0]));
+ for(const group of groups){const state=results.get(group.offeringId)?.state||"unchecked";counts[Object.hasOwn(counts,state)?state:"unavailable"]++;}
+ return counts;
 }
