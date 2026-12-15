@@ -1,14 +1,26 @@
-import {competencyLines,parseCompetencies,validateDraft,summarizeDraft,encodeExchange,decodeExchange,filterAcademicOptions,prepareRollover} from "./curriculum-exchange.mjs?v=20261215-3";
+import {competencyLines,parseCompetencies,validateDraft,summarizeDraft,encodeExchange,decodeExchange,filterAcademicOptions,prepareRollover,parseCurriculumCsv,CSV_COLUMNS} from "./curriculum-exchange.mjs?v=20261215-4";
 import {mountPacingControl} from "./curriculum-pacing.mjs?v=20261207-1";
 /** Shared curriculum editor/reader. All official wording is entered by authorized staff, not invented by AI. */
 const node=(tag,text="",cls="")=>{const e=document.createElement(tag);e.textContent=text;e.className=cls;return e;};
 const label=(name,input)=>{const l=node("label",name,"block text-sm font-semibold");l.append(input);return l;};
 const box=(value="",area=false)=>{const e=node(area?"textarea":"input","","block w-full border rounded-lg p-2 mt-1 min-h-11 font-normal");e.value=value;if(area)e.rows=3;return e;};
 const btn=(text,run)=>{const e=node("button",text,"av-secondary-button min-h-11");e.type="button";e.onclick=run;return e;};
-function downloadMap(content,context,filename){
- const url=URL.createObjectURL(new Blob([encodeExchange(content,context)],{type:"application/json"}));
+function downloadFile(value,filename,type){
+ const url=URL.createObjectURL(new Blob([value],{type}));
  try{const link=document.createElement("a");link.href=url;link.download=filename;document.body.append(link);link.click();link.remove();}
  finally{setTimeout(()=>URL.revokeObjectURL(url),1000);}
+}
+function downloadMap(content,context,filename){downloadFile(encodeExchange(content,context),filename,"application/json");}
+function printMap(content,context,state){
+ const popup=window.open("","_blank");
+ if(!popup)throw Error("Allow the print window in your browser and try again.");
+ popup.opener=null;
+ const doc=popup.document;doc.title="Curriculum map · "+state;
+ const style=doc.createElement("style");style.textContent="body{font:11pt Arial,sans-serif;color:#111;margin:24px;line-height:1.45}h1{font-size:20pt}h2{font-size:14pt;break-after:avoid}h3{font-size:12pt;break-after:avoid}p,li{white-space:pre-wrap;overflow-wrap:anywhere}li{margin-bottom:4pt}section{border-top:1px solid #aaa;margin-top:14pt}button{padding:8px 12px}@media print{button{display:none}body{margin:0}@page{margin:15mm}}";doc.head.append(style);
+ const add=(parent,tag,value)=>{const e=doc.createElement(tag);e.textContent=value;parent.append(e);return e;};
+ const print=add(doc.body,"button","Print / save as PDF");print.onclick=()=>popup.print();
+ add(doc.body,"h1",content.title);add(doc.body,"p",state+" · "+context);add(doc.body,"p","Source: "+(content.source||"Not supplied"));add(doc.body,"p","First pacing week: "+(content.pacingStartWeek??1));
+ for(const unit of content.units){const section=add(doc.body,"section","");add(section,"h2","Week "+unit.week+" · "+unit.title);if(unit.targetDate)add(section,"p","Explicit target: "+unit.targetDate);if(unit.contentStandard)add(section,"p","Content standard: "+unit.contentStandard);if(unit.performanceStandard)add(section,"p","Performance standard: "+unit.performanceStandard);add(section,"h3","Learning competencies");const list=add(section,"ul","");for(const c of unit.competencies)add(list,"li",c.code+" — "+c.description);}
 }
 function renderMap(content){
  const view=node("div","","space-y-3");
@@ -26,7 +38,7 @@ function renderMap(content){
  }
  return view;
 }
-export function mountCurriculumMap({host,call,isCurrent,offeringId,scope="teacher",alignmentEditor=null}){
+export function mountCurriculumMap({host,call,isCurrent,offeringId,scope="teacher",alignmentEditor=null,curriculumSources=[]}){
  let alive=true,serial=0,model=null,busy=false,dirty=false,needsRefresh=false,loading=false;
  const current=()=>alive&&isCurrent(),status=node("p","","text-sm text-slate-600"),context=node("p","","text-sm font-semibold break-words"),body=node("div","","space-y-3");
  status.setAttribute("role","status");status.setAttribute("aria-live","polite");
@@ -52,7 +64,7 @@ export function mountCurriculumMap({host,call,isCurrent,offeringId,scope="teache
    const open=btn("View version",async()=>{open.disabled=true;try{const data=await api("get_curriculum_version",{version:Number(v.value)});if(current()&&past.isConnected)past.replaceChildren(node("h4","Version "+data.published.version,"font-bold"),renderMap(data.published.content));}catch(e){report(e.message);}finally{open.disabled=false;}});
    published.append(v,open,past);
   }
-  if(model.published?.content)published.append(btn("Export published map",()=>{try{downloadMap(model.published.content,context.textContent,"curriculum-published-v"+model.publishedVersion+".json");}catch(e){report(e.message);}}));
+  if(model.published?.content)published.append(btn("Export published map",()=>{try{downloadMap(model.published.content,context.textContent,"curriculum-published-v"+model.publishedVersion+".json");}catch(e){report(e.message);}}),btn("Print published map",()=>{try{printMap(model.published.content,context.textContent,"Published version "+model.publishedVersion);}catch(e){report(e.message);}}));
   body.append(published);
   if(model.publishedVersion){
    const coverage=node("section","","rounded-lg border p-3 space-y-2"),result=node("p","","text-sm whitespace-pre-wrap"),loadCoverage=btn("Check planned coverage",async()=>{
@@ -122,7 +134,7 @@ export function mountCurriculumMap({host,call,isCurrent,offeringId,scope="teache
   publish.hidden=!model.canPublish;publish.disabled=!model.revision||model.publishedFromRevision===model.revision||!savedReady();
   readiness.setAttribute("role","status");
   const exchange=node("details","","border rounded-lg p-3 space-y-2"),file=node("input","","block w-full min-w-0 text-sm"),preview=node("div","","space-y-2"),exchangeStatus=node("p","","text-sm break-words");
-  file.type="file";file.accept=".json,application/json";file.setAttribute("aria-label","Import curriculum JSON");
+  file.type="file";file.accept=".json,.csv,application/json,text/csv";file.setAttribute("aria-label","Import curriculum JSON or CSV");
   exchangeStatus.setAttribute("role","status");
   let importSerial=0,pending=null;
   const keepDates=node("input");keepDates.type="checkbox";keepDates.checked=false;
@@ -147,14 +159,34 @@ export function mountCurriculumMap({host,call,isCurrent,offeringId,scope="teache
    if(!selected){exchangeStatus.textContent="";return;}
    if(selected.size>1000000){exchangeStatus.textContent="Choose a JSON file no larger than 1 MB.";return;}
    exchangeStatus.textContent="Validating import…";
-   try{const result=decodeExchange(await selected.text());if(!current()||run!==importSerial||!file.isConnected)return;
+   try{const metadata={title:title.value,source:source.value,pacingStartWeek:Number(anchor.value)};const value=await selected.text();const result=/\.csv$/i.test(selected.name)?{context:"CSV · current draft title, source and pacing start",content:parseCurriculumCsv(value,metadata)}:decodeExchange(value);if(!current()||run!==importSerial||!file.isConnected)return;
     pending=result;keepDates.checked=false;showImportPreview();
     exchangeStatus.textContent="Preview validated locally. No school data has been changed.";apply.disabled=busy||loading||needsRefresh;
    }catch(e){if(current()&&run===importSerial)exchangeStatus.textContent=e.message;}
   };
+  const csvTemplate=btn("Download CSV template",()=>downloadFile(CSV_COLUMNS.join(",")+"\r\nunit-1,1,Unit title,,,,,\r\n","curriculum-template.csv","text/csv;charset=utf-8"));
+  const printDraft=btn("Print working draft",()=>{try{printMap(readDraft(),context.textContent,"WORKING DRAFT · NOT PUBLISHED");}catch(e){report(e.message);}});
   const template=btn("Download JSON template",()=>{try{downloadMap({title:"Curriculum title",source:"",pacingStartWeek:1,units:[{unitId:"unit-1",week:1,title:"Unit title",contentStandard:"",performanceStandard:"",competencies:[]}]},context.textContent,"curriculum-template.json");}catch(e){report(e.message);}});
   const exportDraft=btn("Export working draft",()=>{try{downloadMap(readDraft(),context.textContent,"curriculum-working-draft.json");}catch(e){report(e.message);}});
-  exchange.append(node("summary","Import / export curriculum","font-semibold cursor-pointer min-h-11"),node("p","Use the versioned JSON template or export an existing map. Import previews content only; it cannot change school, permissions, grades or published versions. For academic-year rollover, export the old map and import it into the new eligible context. Explicit target dates are cleared by default; the destination calendar determines new default targets.","text-sm"),template,exportDraft,file,dateChoice,exchangeStatus,preview,apply);
+  exchange.append(node("summary","Import / export curriculum","font-semibold cursor-pointer min-h-11"),node("p","Use the versioned JSON or CSV template, or export an existing map. CSV imports use the current draft title, source and first pacing week; enter these before preview. Import previews content only; it cannot change school, permissions, grades or published versions. For academic-year rollover, export the old map and import it into the new eligible context. Explicit target dates are cleared by default; the destination calendar determines new default targets.","text-sm"),template,csvTemplate,exportDraft,printDraft,file,dateChoice,exchangeStatus,preview,apply);
+  if(scope==="school"&&curriculumSources.some(o=>o.offeringId!==offeringId)){
+   const sourceSearch=node("input","","block w-full border rounded p-2 min-h-11"),sourceSelect=node("select","","block w-full border rounded p-2 min-h-11");
+   sourceSearch.type="search";sourceSearch.placeholder="Search source subject, year or period";sourceSearch.setAttribute("aria-label","Search source curriculum");sourceSelect.setAttribute("aria-label","Choose source curriculum");
+   const filterSources=()=>{const list=filterAcademicOptions(curriculumSources.filter(o=>o.offeringId!==offeringId),sourceSearch.value);sourceSelect.replaceChildren(new Option("Choose an eligible source map",""),...list.map(o=>new Option(o.label,o.offeringId)));};
+   sourceSearch.oninput=filterSources;filterSources();
+   const fetchSource=btn("Preview published source",async()=>{
+    if(busy||loading||needsRefresh||!current()||!sourceSelect.value)return;
+    const sourceId=sourceSelect.value,run=++importSerial;pending=null;apply.disabled=true;preview.replaceChildren();file.value="";fetchSource.disabled=true;exchangeStatus.textContent="Loading published source…";
+    try{const data=await api("get_curriculum_map",{offeringId:sourceId});if(!current()||run!==importSerial||!exchange.isConnected)return;
+     if(!data.published?.content)throw Error("The selected source has no published curriculum.");
+     if(data.schoolId!==model.schoolId||data.mapId===model.mapId)throw Error("Choose a different curriculum context in this school.");
+     pending={context:[data.programName,data.scope.gradeLevel,data.subjectName,data.yearName,data.termName,"Published version "+data.publishedVersion].filter(Boolean).join(" · "),content:validateDraft(data.published.content)};
+     keepDates.checked=false;showImportPreview();exchangeStatus.textContent="Published source preview loaded. No school data changed.";apply.disabled=busy||loading||needsRefresh;
+    }catch(e){if(current()&&run===importSerial)exchangeStatus.textContent=e.message;}finally{fetchSource.disabled=false;}
+   });
+   const sourceTools=node("div","","border rounded p-2 space-y-2");sourceTools.append(node("h5","Reuse a published curriculum in this school","font-semibold text-sm"),sourceSearch,sourceSelect,fetchSource);exchange.append(sourceTools);
+   form.addEventListener("input",event=>{if(event?.target===sourceSearch||event?.target===sourceSelect)event.stopImmediatePropagation?.();});
+  }
   form.addEventListener("input",event=>{if(event?.target===file||event?.target===keepDates)return;mark();});
   
   const actions=node("div","","flex flex-wrap gap-2");actions.append(addUnit,save,publish);form.append(exchange,btn("Check publication readiness",checkReadiness),readiness,actions);body.append(form);checkReadiness();
