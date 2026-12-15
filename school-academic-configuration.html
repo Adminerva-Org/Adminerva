@@ -87,6 +87,11 @@
       .ac-wizard-nav .ac-back{grid-column:1;grid-row:2}
       .ac-wizard-nav .ac-next{grid-column:2;grid-row:2}
     }
+      .academic-section-details{font-size:.78rem;margin-top:.35rem;color:#475569}
+    .academic-section-details summary{cursor:pointer;min-height:24px;width:fit-content}
+    .academic-section-details code{overflow-wrap:anywhere;display:block}
+    .ac-row>div:first-child{min-width:0;overflow-wrap:anywhere}
+    .academic-section-filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:.65rem;margin-top:1rem}
   </style>
   <link rel="stylesheet" href="css/school-admin-workflow.css?v=2bd0b0c85656">
 <link rel="stylesheet" href="css/workspace-landmarks.css?v=2bd0b0c85656">
@@ -253,7 +258,9 @@
           </label>
         </div>
         <label id="ac-section-pathway-wrap" class="text-sm font-bold" hidden>Track / Strand / Pathway
+          <select id="ac-pathway-suggestions" class="ac-input mt-1" aria-label="Suggested track, strand or pathway"></select>
           <input name="pathway" class="ac-input mt-1" maxlength="80" placeholder="e.g. ICT, STEM, HUMSS, ABM, TVL-ICT">
+          <span class="ac-muted block mt-1">Optional label suggestions only. Use your school’s own wording when needed; this does not assign curriculum or restrict elective choices.</span>
           <span class="ac-helper">Shown only for Senior High School. Leave blank if the section is not grouped by a track, strand or pathway.</span>
         </label>
         <label class="text-sm font-bold">Section name<input name="name" class="ac-input mt-1" maxlength="140" required placeholder="St. Isidore of Seville"></label>
@@ -264,6 +271,7 @@
         </details>
         <button class="ac-btn primary" type="submit">Add section</button>
       </form>
+      <div id="ac-section-filters" class="academic-section-filters"><label class="text-sm font-bold">Division<select id="ac-section-filter-division" class="ac-input mt-1"><option value="">All divisions</option></select></label><label class="text-sm font-bold">Find section<input id="ac-section-filter-query" class="ac-input mt-1" type="search" placeholder="Name, grade or pathway"></label><p id="ac-section-filter-count" class="ac-muted" role="status"></p></div>
       <div id="ac-sections" class="ac-list"></div>
     </article>
 
@@ -351,7 +359,7 @@
 <script src="js/core/adminerva-loader.js?v=2bd0b0c85656"></script>
 <script defer src="js/core/adminerva-nav.js?v=2bd0b0c85656"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=2bd0b0c85656"></script>
-<script type="module" src="js/school-admin/academic-configuration.mjs?v=20261215-bulk-offerings1"></script>
+<script type="module" src="js/school-admin/academic-configuration.mjs?v=20261215-academic-setup2"></script>
 <script type="module" src="js/school-admin/workflow-shell.mjs?v=2bd0b0c85656"></script>
 </body>
 </html>
