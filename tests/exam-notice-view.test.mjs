@@ -129,3 +129,38 @@ test("student sees fixed readiness explanations and contradictory server status 
   await view.toggleConnection();assert.equal(writes,0);view.clear();
  }
 });
+
+test("lost connect response offers read-only recovery for the same attempt",async()=>{
+ const states=[],calls=[],statuses=[];
+ const host={protocol:1,connection:"unavailable",reason:"monitoring-not-released",monitoringActive:false,captureActive:false,permissionsRequested:false};
+ let clock=100;
+ const view=createExamNoticeView({scope:()=>scope,read:async()=>({...response,connectionPilot:{eligible:true,nativeKind:"android",monitoringAuthorized:false}}),render:()=>{},client:()=>({kind:"android",protocol:1,channel:"restricted-pilot"}),readHost:async()=>host,renderConnection:s=>states.push(s),renderCompanion:s=>statuses.push(s),makeAttemptId:()=>"original-attempt",now:()=>clock,
+ connectionAction:async(s,action,details)=>{
+  calls.push({action,details});
+  if(action==="exam_companion_connect")throw Error("lost response");
+  return {...response,studioBlocked:false,connection:{state:"connected",connectionId:"id",nativeKind:"android",nativeLoginVerified:true,deviceAttested:false,monitoringAuthorized:false,remainingMs:50000}};
+ }});
+ await view.open();await view.toggleConnection();
+ assert.equal(states.at(-1).recovering,true);assert.equal(states.at(-1).connected,false);
+ assert.match(statuses.at(-1),/no new connection/);
+ clock+=10000;await view.toggleConnection();
+ assert.equal(states.at(-1).connected,true);assert.equal(states.at(-1).recovering,false);
+ assert.deepEqual(calls.map(c=>c.action),["exam_companion_connect","exam_companion_connection_check"]);
+ assert.deepEqual(calls[1].details,{attemptId:"original-attempt"});
+ view.clear();await Promise.resolve();
+});
+
+test("unconfirmed recovery does not issue another connection and context change clears the attempt",async()=>{
+ const host={protocol:1,connection:"unavailable",reason:"monitoring-not-released",monitoringActive:false,captureActive:false,permissionsRequested:false};
+ for(const changeScope of [false,true]){
+  let current=scope;const states=[],calls=[];
+  const view=createExamNoticeView({scope:()=>current,read:async()=>({...response,connectionPilot:{eligible:true,nativeKind:"android",monitoringAuthorized:false}}),render:()=>{},client:()=>({kind:"android",protocol:1,channel:"restricted-pilot"}),readHost:async()=>host,renderConnection:s=>states.push(s),makeAttemptId:()=>"original-attempt",
+   connectionAction:async(s,action)=>{calls.push(action);if(action==="exam_companion_connect")throw Error("lost response");return {...response,studioBlocked:false,connection:{state:"unavailable"}};}});
+  await view.open();await view.toggleConnection();
+  if(changeScope)current={...scope,uid:"another"};
+  await view.toggleConnection();await view.toggleConnection();
+  assert.equal(states.at(-1),null);
+  assert.deepEqual(calls,changeScope?["exam_companion_connect"]:["exam_companion_connect","exam_companion_connection_check"]);
+  view.clear();
+ }
+});
