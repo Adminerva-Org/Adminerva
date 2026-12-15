@@ -1,5 +1,6 @@
 /** A shared, class-centered instruction workspace. Existing services remain authoritative. */
-import {mountCurriculumMap} from "./curriculum-map.mjs?v=20261215-1";
+import {mountCurriculumMap} from "./curriculum-map.mjs?v=20261215-2";
+import {filterAcademicOptions} from "./curriculum-exchange.mjs?v=20261215-1";
 import {mountDeliveryLedger,mountDeliveryReport} from "./instruction-delivery.mjs?v=20261208-3";
 import {mountClassAssessmentAlignment} from "./assessment-curriculum.mjs?v=20261207-1";
 import {mountMasteryPanel} from "./competency-mastery.mjs?v=20261208-2";
@@ -59,13 +60,14 @@ export function mountInstructionWorkspace({host,call,isCurrent,offeringId,scope=
 }
 export function mountInstructionChooser({host,call,isCurrent,scope,options,initialOfferingId="",initialView="overview"}){
  let alive=true,workspace=null,selected="",view=initialView;
- const select=el("select","","block w-full border rounded-lg p-2 min-h-11"),label=el("label","Class / academic context","block font-semibold text-sm"),area=el("div","","mt-3 min-w-0");
- select.add(new Option("Choose a class",""));for(const item of options)select.add(new Option(item.label,item.offeringId));label.append(select);
- host.replaceChildren(label,area);
+ const select=el("select","","block w-full border rounded-lg p-2 min-h-11"),search=el("input","","block w-full border rounded-lg p-2 min-h-11"),matches=el("p","","text-sm text-slate-600"),label=el("label","Class / academic context","block font-semibold text-sm"),area=el("div","","mt-3 min-w-0");
+ search.type="search";search.placeholder="Search subject, section, grade or period";search.setAttribute("aria-label","Search eligible classes");matches.setAttribute("role","status");
+ const filter=()=>{const list=filterAcademicOptions(options,search.value,selected);select.replaceChildren(new Option("Choose a class",""),...list.map(item=>new Option(item.label,item.offeringId)));select.value=selected;matches.textContent=list.length+" / "+options.length+" eligible classes"+(selected&&search.value?" · current selection retained":"");};search.oninput=filter;filter();label.append(select);
+ host.replaceChildren(search,matches,label,area);
  function change(){
   if(workspace?.isBusy()){select.value=selected;return;}
   if(workspace?.hasUnsaved()&&!confirm("Discard unsaved curriculum changes?")){select.value=selected;return;}
-  workspace?.dispose();workspace=null;selected=select.value;area.replaceChildren();
+  workspace?.dispose();workspace=null;selected=select.value;filter();area.replaceChildren();
   if(!selected){area.textContent="Select a class to inspect its curriculum, teaching and learner support.";return;}
   const option=options.find(o=>o.offeringId===selected);workspace=mountInstructionWorkspace({host:area,call,isCurrent:()=>alive&&isCurrent(),scope,offeringId:selected,label:option?.label,initialView:view,onViewChange:v=>{view=v;}});
  }
