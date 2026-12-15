@@ -703,6 +703,15 @@ function deploymentClassRow(task){
         addStatus("Observation","Off");
         addStatus("Incident review","Not available · no observation data");
         preparation.append(overview);
+        const planning=gates.observationPlanning;
+        if(planning?.observationAuthorized===false&&Number.isSafeInteger(planning.draftRevision)&&planning.draftRevision>0&&
+          ["none","in_app_status"].includes(planning.proposedProfile)&&planning.safeguardsTotal===4&&
+          Number.isSafeInteger(planning.safeguardsAddressed)&&planning.safeguardsAddressed>=0&&planning.safeguardsAddressed<=4){
+          const summary=document.createElement("p");summary.className="tl-muted";
+          summary.textContent="School draft revision "+planning.draftRevision+" · "+(planning.proposedProfile==="in_app_status"?"Proposed in-app signals":"No observation proposed")+
+            " · "+planning.safeguardsAddressed+" of 4 planning items addressed. Draft only; not institutional authorization, consent or this session's policy.";
+          preparation.append(summary);
+        }
         if(grants?.state==="snapshot"&&Number.isSafeInteger(grants.unexpiredGrants)&&grants.unexpiredGrants>=0&&Number.isSafeInteger(grants.checkedAtMs)&&grants.checkedAtMs>0&&grants.checkedAtMs<=8640000000000000){
           const count=document.createElement("p");count.className="tl-muted";count.textContent=grants.unexpiredGrants+" unexpired readiness grant"+(grants.unexpiredGrants===1?"":"s")+" at "+new Date(grants.checkedAtMs).toLocaleString()+". Snapshot only; grants expire within 60 seconds. Not live attendance, device presence, monitoring or cheating evidence. Refresh readiness for a new snapshot.";preparation.append(count);
         }else if(grants?.state==="unavailable"){const unavailable=document.createElement("p");unavailable.className="tl-muted";unavailable.textContent="Readiness grant summary unavailable for this class. Exam controls and saving are unchanged.";preparation.append(unavailable);}
