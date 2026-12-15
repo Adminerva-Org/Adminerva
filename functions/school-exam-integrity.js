@@ -14,14 +14,32 @@ const listed=(value,id)=>String(value||"").split(",").map(item=>item.trim()).fil
 // Match the native sign-in rollout switches without importing its rate-limit
 // secret into the schoolAssessments service. Login claims and account revocation
 // are checked independently before any connection grant can be created.
-function schoolConnectionPilotEnabled(schoolId,env=process.env){
+function readinessScopeAllowed(schoolId,env){
  return env.ADMINERVA_EXAM_COMPANION_CONNECTION_ENABLED==="true"&&
-  env.ADMINERVA_NATIVE_AUTH_HANDOFF_ENABLED==="true"&&
   env.ADMINERVA_NATIVE_EDGE_CONTROLS_VERIFIED==="true"&&
   listed(env.ADMINERVA_EXAM_COMPANION_PILOT_SCHOOLS,schoolId);
 }
-function pilotConnectionAllowed({schoolId,uid,kind},env=process.env){
- return schoolConnectionPilotEnabled(schoolId,env)&&
+function passwordPilotAccounts(env){
+ const entries=typeof env.ADMINERVA_EXAM_COMPANION_ANDROID_PASSWORD_PILOT_UIDS==="string"?
+  env.ADMINERVA_EXAM_COMPANION_ANDROID_PASSWORD_PILOT_UIDS.split(",").map(v=>v.trim()).filter(Boolean):[];
+ return entries.length>0&&entries.length<=20&&entries.every(v=>/^[A-Za-z0-9_-]{1,128}$/.test(v))?new Set(entries):new Set();
+}
+function passwordReadinessEnabled(env){
+ return env.ADMINERVA_EXAM_COMPANION_ANDROID_PASSWORD_ENABLED==="true"&&
+  env.ADMINERVA_NATIVE_ANDROID_PASSWORD_ENABLED==="true"&&
+  env.ADMINERVA_NATIVE_ANDROID_SCHOOL_PASSWORD_ENABLED==="true"&&passwordPilotAccounts(env).size>0;
+}
+function schoolConnectionPilotEnabled(schoolId,env=process.env){
+ return readinessScopeAllowed(schoolId,env)&&
+  (env.ADMINERVA_NATIVE_AUTH_HANDOFF_ENABLED==="true"||passwordReadinessEnabled(env));
+}
+function pilotConnectionAllowed({schoolId,uid,kind,password=false},env=process.env){
+ if(!readinessScopeAllowed(schoolId,env))return false;
+ // Independent opt-in for the direct password exchange. Never enable the
+ // anonymous browser-pairing gate merely to test Companion on Android.
+ if(password===true)return kind==="android"&&passwordReadinessEnabled(env)&&passwordPilotAccounts(env).has(uid);
+ if(password!==false)return false;
+ return env.ADMINERVA_NATIVE_AUTH_HANDOFF_ENABLED==="true"&&
   listed(env.ADMINERVA_NATIVE_PILOT_UIDS,uid)&&
   (kind==="desktop"&&env.ADMINERVA_NATIVE_DESKTOP_PILOT_ENABLED==="true"||
    kind==="android"&&env.ADMINERVA_NATIVE_ANDROID_PILOT_ENABLED==="true"||
@@ -69,7 +87,7 @@ function createExamIntegrityStatusService({db,serverTimestamp=()=>require("fireb
   const {schoolId,uid}=ctx,prefix="schools/"+schoolId+"/";
   const login=connectionAction?nativeLogin(request,uid):null;
   const disconnect=input.action==="exam_companion_disconnect";
-  if(connectionAction&&(!login||!disconnect&&(!connectionAllowed({schoolId,uid,kind:login.kind})||await verifyAccount(uid,login)!==true)))deny();
+  if(connectionAction&&(!login||!disconnect&&(!connectionAllowed({schoolId,uid,kind:login.kind,password:login.password})||await verifyAccount(uid,login)!==true)))deny();
   if(connectionAction&&(!Number.isSafeInteger(input.expectedSessionEpoch)||input.expectedSessionEpoch<1))throw new TenantAccessError("invalid-argument","Choose the current exam session.");
   if(connectionAction&&input.action==="exam_companion_connect"){
    if(input.confirmConnectionOnly!==true)throw new TenantAccessError("failed-precondition","Confirm the optional connection only; no observation is enabled.");
@@ -140,7 +158,7 @@ function createExamIntegrityStatusService({db,serverTimestamp=()=>require("fireb
      const native=nativeLogin(request,uid);
      if(native){
       const state=stopped?"stopped":!schoolPilotEnabled(schoolId)?"pilot-disabled":
-       !approvedNotice?"notice-required":!connectionAllowed({schoolId,uid,kind:native.kind})?"client-not-eligible":"eligible";
+       !approvedNotice?"notice-required":!connectionAllowed({schoolId,uid,kind:native.kind,password:native.password})?"client-not-eligible":"eligible";
       // Presentation only; Connect still checks current account revocation and
       // every authoritative scope again. Never disclose allowlist contents.
       result.connectionReadiness={state,monitoringActive:false};
@@ -156,6 +174,7 @@ function createExamIntegrityStatusService({db,serverTimestamp=()=>require("fireb
     const clock=now();
     const exact=previous&&previous.schoolId===schoolId&&previous.offeringId===offeringId&&previous.taskId===taskId&&
       previous.sessionEpoch===sessionEpoch&&previous.uid===uid&&previous.kind===login.kind&&previous.authTime===login.authTime&&
+      (previous.password??false)===login.password&&(!login.password||previous.originalAuthTime===login.originalAuthTime)&&
       previous.monitoringActive===false&&typeof previous.connectionId==="string";
     const matches=exact&&input.connectionId===previous.connectionId;
     const view=(state,row)=>({...result,connection:{state,connectionId:row?.connectionId||null,expiresAtMs:row?.expiresAtMs||null,remainingMs:row?Math.max(0,row.expiresAtMs-clock):0,
@@ -164,7 +183,7 @@ function createExamIntegrityStatusService({db,serverTimestamp=()=>require("fireb
      if(matches)tx.delete(ref);
      return view("disconnected",null);
     }
-    if(stopped||!approvedNotice||!open||!connectionAllowed({schoolId,uid,kind:login.kind}))throw new TenantAccessError("failed-precondition","The connection pilot or prepared informational notice is not available.");
+    if(stopped||!approvedNotice||!open||!connectionAllowed({schoolId,uid,kind:login.kind,password:login.password}))throw new TenantAccessError("failed-precondition","The connection pilot or prepared informational notice is not available.");
     if(input.action==="exam_companion_connection_check"){
      if(!matches||previous.expiresAtMs<=clock||previous.noticeRevision!==prepared.draftRevision)return view("unavailable",null);
      return view("connected",previous);
@@ -176,6 +195,7 @@ function createExamIntegrityStatusService({db,serverTimestamp=()=>require("fireb
     // Fixed short lifetime and one record per enrollment/session. No event history,
     // hardware identifier, foreground activity, grades or screenshot data.
     const row={schoolId,offeringId,taskId,sessionEpoch,uid,kind:login.kind,authTime:login.authTime,
+      ...(login.password?{password:true,originalAuthTime:login.originalAuthTime}:{}),
       noticeRevision:prepared.draftRevision,attemptId:input.attemptId,connectionId:newConnectionId(),expiresAtMs:clock+CONNECTION_MS,
       expiresAt:new Date(clock+CONNECTION_MS),monitoringActive:false};
     tx.set(ref,row);
@@ -218,7 +238,9 @@ function createExamIntegrityStatusService({db,serverTimestamp=()=>require("fireb
         typeof row.uid==="string"&&/^[A-Za-z0-9_-]{1,128}$/.test(row.uid)&&
         doc.id===rowKey(row.uid,offeringId)&&Object.hasOwn(counts,row.kind)&&row.monitoringActive===false&&
         row.noticeRevision===frozen.draftRevision&&Number.isSafeInteger(row.expiresAtMs)&&row.expiresAtMs>clock&&
-        row.expiresAtMs<=clock+CONNECTION_MS&&connectionAllowed({schoolId,uid:row.uid,kind:row.kind});
+        row.expiresAtMs<=clock+CONNECTION_MS&&
+        (row.password===undefined||row.password===false||row.password===true&&row.kind==="android"&&Number.isSafeInteger(row.originalAuthTime)&&row.originalAuthTime>0&&row.originalAuthTime<=row.authTime)&&
+        connectionAllowed({schoolId,uid:row.uid,kind:row.kind,password:row.password??false});
       });
       // Recheck canonical school membership and enrollment; never trust a cached grant as a roster.
       const identities=await Promise.all(eligible.map(async doc=>{
