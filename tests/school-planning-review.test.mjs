@@ -253,11 +253,11 @@ test("shared instruction workspace retains context and lazily mounts detailed vi
  try{
   const {mountInstructionWorkspace}=await import("../js/lesson-review/instruction-workspace.mjs");
   const host=new Node("div"),calls=[];
-  const call=async(action,fields)=>{calls.push([action,fields]);if(action==="get_curriculum_pacing")return {pacing:null};if(action==="list_class_assessment_alignment")return {assessments:[]};if(action==="list_interventions")return {summary:{planned:0,delivered:0,closed:0,olderVersion:0}};if(action==="list_delivery")return {records:[],nextCursor:null};throw Error("Unexpected action "+action);};
+  const call=async(action,fields)=>{calls.push([action,fields]);if(action==="get_curriculum_planning_coverage")return {planned:{approvedOccurrences:2,totalOccurrences:4,pendingOccurrences:1},scope:"map"};if(action==="get_curriculum_pacing")return {pacing:null};if(action==="list_class_assessment_alignment")return {assessments:[]};if(action==="list_interventions")return {summary:{planned:0,delivered:0,closed:0,olderVersion:0}};if(action==="list_delivery")return {records:[],nextCursor:null};throw Error("Unexpected action "+action);};
   const workspace=mountInstructionWorkspace({host,call,isCurrent:()=>true,offeringId:"class-a",scope:"coordinator"});
   await new Promise(resolve=>setImmediate(resolve));
   assert.equal(workspace.activeView(),"overview");
-  assert.equal(calls.length,3);
+  assert.equal(calls.length,4);assert.ok(host.textContent.includes("50% · Approved planned alignment"));
   assert.ok(calls.every(([,fields])=>fields.offeringId==="class-a"&&fields.scope==="coordinator"));
   assert.equal(calls.find(([action])=>action==="list_interventions")[1].summaryOnly,true);
   workspace.open("delivery");await new Promise(resolve=>setImmediate(resolve));
@@ -338,4 +338,23 @@ test("academic search retains selected verified class and never invents options"
  assert.deepEqual(filterAcademicOptions(options,"science","b"),options);
  assert.deepEqual(filterAcademicOptions(options,"nonexistent","foreign"),[]);
  assert.deepEqual(filterAcademicOptions(options,""),options);
+});
+
+test("curriculum rollover resets explicit dates without mutating source and retains standards",async()=>{
+ const {prepareRollover}=await import("../js/lesson-review/curriculum-exchange.mjs");
+ const unit={unitId:"u1",week:1,title:"Energy",targetDate:"2026-12-16",contentStandard:"Standard",performanceStandard:"Performance",competencies:[{code:"A",description:"Exact wording"}]};
+ const source={title:"Science",source:"Official",pacingStartWeek:1,units:[unit]};
+ const result=prepareRollover(source);
+ assert.equal(result.removedDates,1);assert.equal(Object.hasOwn(result.content.units[0],"targetDate"),false);
+ assert.equal(result.content.units[0].contentStandard,"Standard");assert.equal(source.units[0].targetDate,"2026-12-16");
+ assert.equal(prepareRollover(source,{clearDates:false}).content.units[0].targetDate,"2026-12-16");
+});
+test("review search and coverage indicators use known evidence only",async()=>{
+ const {matchesReview,coverageRatio}=await import("../js/lesson-review/curriculum-exchange.mjs");
+ const row={title:"Lesson 1",ownerName:"Teacher A",lessonSummary:{subject:"Science",week:"Week 4",term:"Term 1"}};
+ assert.equal(matchesReview(row,"science week 4"),true);
+ assert.equal(matchesReview(row,"math"),false);
+ assert.deepEqual(coverageRatio(2,4),{reported:2,total:4,percent:50});
+ assert.deepEqual(coverageRatio(0,4),{reported:0,total:4,percent:0});
+ for(const [a,b] of [[0,0],[5,4],[-1,4],[null,4],[2,undefined]])assert.equal(coverageRatio(a,b),null);
 });
