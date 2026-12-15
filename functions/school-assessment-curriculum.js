@@ -203,7 +203,7 @@ async function handleAssessmentAlignment({db,request,FieldValue}){
      if(prior&&(prior.ownerUid!==ctx.uid||interventions.OPEN.has(prior.status)))deny("failed-precondition","A current follow-up already exists for a selected learner or is owned by another teacher.");
      if(!Number.isSafeInteger(item.expectedRevision)||item.expectedRevision!==(prior?.revision||0))deny("failed-precondition","Intervention changed. Refresh the group.");
      const baseline=interventions.baselineFor(l,policy,asOf),now=FieldValue.serverTimestamp();
-     const patch={schoolId:ctx.schoolId,offeringId,personId:pid,mapId,version:publishedVersion,unitId:chosen.unitId,code:chosen.code,description:unit.description,ownerUid:ctx.uid,...plan,status:"planned",baseline,cycle:(prior?.cycle||0)+1,deliveredAt:null,closureType:null,reviewNote:null,reviewEvidence:[],reviewPolicyRevision:null,reviewAsOf:null,createdAt:now};
+     const patch={schoolId:ctx.schoolId,offeringId,personId:pid,mapId,version:publishedVersion,unitId:chosen.unitId,code:chosen.code,description:unit.description,ownerUid:ctx.uid,...plan,frequency:plan.frequency??null,status:"planned",baseline,cycle:(prior?.cycle||0)+1,deliveredAt:null,deliveryNote:null,closureType:null,reviewNote:null,reviewEvidence:[],reviewPolicyRevision:null,reviewAsOf:null,createdAt:now};
      prepared.push({ref,prior,patch});
     }
     const results=[];

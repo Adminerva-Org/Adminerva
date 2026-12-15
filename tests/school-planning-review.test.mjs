@@ -216,6 +216,18 @@ test("remediation suggestions distinguish missing evidence from learning difficu
  assert.notEqual(caseId("class","person","map",1,"unit","M1"),caseId("class","person","map",2,"unit","M1"));
  assert.throws(()=>cleanPlan({type:"reteach",activity:"",targetDate:"2026-02-30"}),{code:"invalid-argument"});
 });
+test("remediation log timeframe and delivery narrative are bounded optional fields",()=>{
+ const plan={type:"reteach",activity:"Practice example",targetDate:"2026-12-16"};
+ assert.equal(cleanPlan({...plan,frequency:" Twice a week "}).frequency,"Twice a week");
+ assert.equal(cleanPlan({...plan,frequency:" "}).frequency,null);
+ assert.equal(Object.hasOwn(cleanPlan(plan),"frequency"),false);
+ assert.throws(()=>cleanPlan({...plan,frequency:"x".repeat(161)}),{code:"invalid-argument"});
+ const record={status:"planned",frequency:"Twice a week"};
+ assert.deepEqual(transition(record,{transition:"delivered",deliveryNote:" Practice completed. "},null,{revision:0},1000),{status:"delivered",deliveryNote:"Practice completed."});
+ assert.equal(transition(record,{transition:"delivered"},null,{revision:0},1000).deliveryNote,null);
+ assert.throws(()=>transition(record,{transition:"delivered",deliveryNote:"x".repeat(601)},null,{revision:0},1000),{code:"invalid-argument"});
+ assert.throws(()=>transition({...record,status:"delivered"},{transition:"delivered",deliveryNote:"Again"},null,{revision:0},1000),{code:"failed-precondition"});
+});
 test("intervention closure is teacher-confirmed, ignores prior tasks and retains evidence references",()=>{
  const row={status:"delivered",deliveredAt:1000,baseline:{sources:[{taskId:"old"}]}},policy={revision:2};
  const indicator={evidence:[{taskId:"old",publishedAt:2000,gradeRevision:2,mappingRevision:1},{taskId:"before",publishedAt:900,gradeRevision:1,mappingRevision:1},{taskId:"new",publishedAt:3000,gradeRevision:1,mappingRevision:1}]};

@@ -16,13 +16,18 @@ function recommendation(status,mapped){
  if(status==="consistent_at_target")return {type:"enrichment",label:"Consider extension or enrichment",reason:"Recent results consistently meet the configured target."};
  return {type:"evidence_check",label:"Review evidence",reason:"No reliable classification."};
 }
+function optionalInstructionText(value,max,label){
+ if(value===undefined||value===null)return null;
+ if(typeof value!=="string"||value.length>max||/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(value))deny("invalid-argument",label+" must be plain text of at most "+max+" characters.");
+ return value.trim()||null;
+}
 function cleanPlan(input){
  if(!TYPES.has(input.type))deny("invalid-argument","Choose an instructional action.");
  const activity=typeof input.activity==="string"?input.activity.trim():"";
  if(!activity||activity.length>600)deny("invalid-argument","Describe the learning action in 1–600 characters.");
  const targetDate=input.targetDate||null;
  if(targetDate&&(typeof targetDate!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(targetDate)||!Number.isFinite(Date.parse(targetDate+"T00:00:00Z"))||new Date(targetDate+"T00:00:00Z").toISOString().slice(0,10)!==targetDate))deny("invalid-argument","Choose a valid follow-up date.");
- return {type:input.type,activity,targetDate};
+ return {type:input.type,activity,targetDate,...(Object.hasOwn(input,"frequency")?{frequency:optionalInstructionText(input.frequency,160,"Frequency / timeframe")}: {})};
 }
 function baselineFor(indicator,policy,asOf){
  return {status:indicator.status,policyRevision:policy.revision,asOf,assessmentCount:indicator.assessments,sources:(indicator.evidence||[]).map(e=>({taskId:e.taskId,gradeRevision:e.gradeRevision,mappingRevision:e.mappingRevision,publishedAt:e.publishedAt}))};
@@ -42,7 +47,7 @@ function transition(record,input,indicator,policy,asOf){
  }
  if(action==="delivered"){
   if(record.status!=="planned")deny("failed-precondition","This instructional action is already recorded as delivered.");
-  return {status:"delivered"};
+  return {status:"delivered",deliveryNote:optionalInstructionText(input.deliveryNote,600,"Delivery narrative")};
  }
  if(action==="close"){
   if(record.status!=="delivered")deny("failed-precondition","Record delivery before completing a review.");
