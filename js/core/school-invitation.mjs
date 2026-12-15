@@ -39,7 +39,9 @@ if(!auth.currentUser){
   link.textContent=rosterMode?"Sign in to activate your school account":"Sign in to accept your invitation";
   account.append(" ",link);
 }else if(!auth.currentUser.emailVerified){
-  account.textContent="Verify your account email before continuing.";
+  account.textContent="Verify your account email before continuing. ";
+  const verifyLink=document.createElement("a");verifyLink.href="login.html?returnTo="+encodeURIComponent("join-school.html"+location.search);
+  verifyLink.textContent="Open account verification";account.append(verifyLink);
 }else{
   account.textContent=rosterMode
     ?"Signed in with a verified account. Adminerva will match this email to the active Manila Cathedral School enrollment roster."
