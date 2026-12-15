@@ -6,10 +6,10 @@ const types={evidence_check:"Collect / verify evidence",reteach:"Reteach",guided
 const states={not_assessed:"No eligible evidence",evidence_only:"Policy disabled",insufficient_evidence:"Insufficient recent evidence",below_target:"Consistently below target",mixed_evidence:"Mixed performance",consistent_at_target:"Consistently at target"};
 const statuses={planned:"Planned",delivered:"Delivered · review pending",closed:"Closed",cancelled:"Cancelled"};
 function planFields(existing={}){
- const type=n("select"),activity=n("textarea"),date=n("input");for(const [value,label] of Object.entries(types))type.add(new Option(label,value));type.value=existing.type||"evidence_check";
+ const type=n("select"),activity=n("textarea"),date=n("input"),frequency=n("input");frequency.type="text";frequency.maxLength=160;frequency.value=existing.frequency||"";for(const [value,label] of Object.entries(types))type.add(new Option(label,value));type.value=existing.type||"evidence_check";
  activity.rows=2;activity.maxLength=600;activity.value=existing.activity||"";date.type="date";date.value=existing.targetDate||"";
- const host=n("div","","space-y-2");host.append(field("Instructional action",type),field("Learning activity / support plan",activity),field("Follow-up date (optional)",date),n("p","Instructional details only. Do not enter health, guidance, discipline or unrelated personal information.","text-xs text-slate-600"));
- return {host,type,activity,date,value:()=>({type:type.value,activity:activity.value,targetDate:date.value||null})};
+ const host=n("div","","space-y-2");host.append(field("Instructional action",type),field("Learning activity / support plan",activity),field("Frequency / timeframe (optional)",frequency),field("Follow-up date (optional)",date),n("p","Instructional details only. Do not enter health, guidance, discipline or unrelated personal information.","text-xs text-slate-600"));
+ return {host,type,activity,date,value:()=>({type:type.value,activity:activity.value,targetDate:date.value||null,frequency:frequency.value})};
 }
 export function mountRemediationGroup({host,api,current,competency,onSaved}){
  let serial=0,busy=false,model=null;const status=n("p","","text-sm"),body=n("div","","space-y-2");status.setAttribute("role","status");
@@ -69,6 +69,8 @@ export function mountInterventionLedger({host,api,current,scope}){
   for(const row of rows.filter(r=>filter.value==="all"||filter.value==="open"&&["planned","delivered"].includes(r.status)||filter.value===r.status)){
    const card=n("article","","border rounded-lg p-3 space-y-2"),editor=n("div","","space-y-2");
    card.append(n("h5",row.studentName+" · "+row.code,"font-semibold text-sm break-words"),n("p",row.description,"text-xs break-words"),n("p",(statuses[row.status]||row.status)+" · cycle "+row.cycle+" · r"+row.revision+" · curriculum v"+row.version+(row.version!==version?" (older)":"")+(row.targetDate?" · follow-up "+row.targetDate:""),"text-sm"),n("p",types[row.type]+" — "+row.activity,"text-sm whitespace-pre-wrap break-words"),n("p","Baseline: "+(states[row.baseline?.status]||"Unavailable")+" · "+(row.baseline?.assessmentCount||0)+" recent distinct result(s) · policy r"+(row.baseline?.policyRevision||0),"text-xs"));
+   if(row.frequency)card.append(n("p","Frequency / timeframe: "+row.frequency,"text-sm whitespace-pre-wrap break-words"));
+   if(row.deliveryNote)card.append(n("p","Delivery narrative: "+row.deliveryNote,"text-sm whitespace-pre-wrap break-words"));
    if(row.closureType)card.append(n("p",row.closureType==="reviewed_with_later_publication"?"Reviewed with later published evidence":"Closed without later eligible evidence","text-xs"));
    if(row.reviewNote)card.append(n("p",row.reviewNote,"text-sm whitespace-pre-wrap break-words"));
    async function update(transition,fields={}){
@@ -78,14 +80,14 @@ export function mountInterventionLedger({host,api,current,scope}){
    }
    const actions=n("div","","flex flex-wrap gap-2");
    if(row.status==="planned"&&row.version===version){
-    actions.append(btn("Edit plan",()=>{const fields=planFields(row);editor.replaceChildren(fields.host,btn("Save changes",()=>update("edit",fields.value())));}),btn("Mark delivered",()=>update("delivered")));
+    actions.append(btn("Edit plan",()=>{const fields=planFields(row);editor.replaceChildren(fields.host,btn("Save changes",()=>update("edit",fields.value())));}),btn("Record delivery",()=>{const note=n("textarea");note.rows=3;note.maxLength=600;editor.replaceChildren(field("Brief instructional delivery narrative (optional)",note),btn("Confirm delivery",()=>update("delivered",{deliveryNote:note.value})));}));
    }
    if(row.status==="delivered"&&row.version===version)actions.append(btn("Review and close",()=>{
     const note=n("textarea"),check=n("input");note.rows=2;note.maxLength=600;check.type="checkbox";const l=n("label","","flex gap-2 text-sm");l.append(check,n("span","Allow closure without later eligible published evidence (if none is available)."));
     editor.replaceChildren(n("p","The server checks later eligible published results. A later publication does not prove learning occurred after intervention. Record your instructional conclusion.","text-xs"),field("Review conclusion",note),l,btn("Close follow-up",()=>update("close",{note:note.value,confirmWithoutEvidence:check.checked})));
    }));
    if(["planned","delivered"].includes(row.status))actions.append(btn("Cancel",()=>{const note=n("textarea");note.rows=2;note.maxLength=600;editor.replaceChildren(field("Cancellation reason",note),btn("Confirm cancellation",()=>update("cancel",{note:note.value})));}));
-   actions.append(btn("History",async()=>{editor.textContent="Loading history…";try{const result=await api("intervention_history",{interventionId:row.interventionId});if(!current()||!editor.isConnected)return;editor.replaceChildren();if(result.limited){editor.textContent="History exceeds current capacity.";return;}if(!result.entries.length)editor.textContent="No previous revisions.";for(const old of result.entries)editor.append(n("p","r"+old.revision+" · cycle "+old.cycle+" · "+statuses[old.status]+" · "+old.activity+(old.reviewNote?" · "+old.reviewNote:""),"text-sm break-words"));}catch(e){if(current())editor.textContent=e.message;}}));
+   actions.append(btn("History",async()=>{editor.textContent="Loading history…";try{const result=await api("intervention_history",{interventionId:row.interventionId});if(!current()||!editor.isConnected)return;editor.replaceChildren();if(result.limited){editor.textContent="History exceeds current capacity.";return;}if(!result.entries.length)editor.textContent="No previous revisions.";for(const old of result.entries)editor.append(n("p","r"+old.revision+" · cycle "+old.cycle+" · "+statuses[old.status]+" · "+old.activity+(old.frequency?" · "+old.frequency:"")+(old.deliveryNote?" · "+old.deliveryNote:"")+(old.reviewNote?" · "+old.reviewNote:""),"text-sm break-words"));}catch(e){if(current())editor.textContent=e.message;}}));
    card.append(actions,editor);list.append(card);
   }
   if(!list.children.length)list.append(n("p","No records match this filter.","text-sm"));
