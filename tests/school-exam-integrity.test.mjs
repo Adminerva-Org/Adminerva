@@ -390,3 +390,41 @@ test("assigned teacher receives only a draft safeguard summary, never monitoring
  const other=await x.call("teacher",teacher);
  assert.deepEqual(other.releaseReadiness.observationPlanning,{proposedProfile:"none",draftRevision:0,safeguardsAddressed:0,safeguardsTotal:4,observationAuthorized:false});
 });
+
+test("session preparation freezes proposed safeguards without authorizing observation",async()=>{
+ const x=fixture(),task=x.rows.get(prefix+"assessments/"+taskId);
+ task.manualAccessState="closed";task.revision=5;
+ const draft={schoolId,status:"draft",enabled:false,revision:1,notice:"Proposed instructions",retentionDays:7,observationProfile:"in_app_status",safeguardPlan:{noticeAndChoice:true,accommodations:true,retentionAndAccess:true,humanReviewAndAppeal:true}};
+ x.rows.set(prefix+"exam_integrity_config/policy_draft",draft);
+ const path=prefix+"exam_integrity_preparations/"+taskId+"/sessions/4";
+ const input={action:"exam_integrity_prepare_notice",expectedSessionEpoch:4,expectedAssessmentRevision:5,expectedDraftRevision:1,expectedPreparationRevision:0};
+ const prepared=await x.call("teacher",teacher,input);
+ assert.equal(prepared.preparation.prepared.planningSnapshot.proposedProfile,"in_app_status");
+ assert.equal(prepared.preparation.prepared.planningSnapshot.observationAuthorized,false);
+ assert.equal(x.rows.get(path).enabled,false);
+ assert.equal(x.rows.get(path).planningSnapshot.draftRevision,1);
+ task.manualAccessState="open";task.manualSessionEpoch=4;
+ Object.assign(draft,{revision:2,observationProfile:"none",safeguardPlan:{}});
+ const status=await x.call("teacher",teacher);
+ assert.equal(status.preparation.prepared.planningSnapshot.proposedProfile,"in_app_status");
+ assert.equal(status.releaseReadiness.observationPlanning.proposedProfile,"none");
+ assert.equal(status.preparation.canPrepare,false);
+ assert.equal(status.monitoringActive,false);
+ const student=await x.call();
+ assert.equal(student.preparation,undefined);
+ assert.equal(student.monitoringActive,false);
+ await assert.rejects(x.call("teacher",teacher,input),{code:"failed-precondition"});
+});
+
+test("legacy prepared notices never infer a planning snapshot during an open exam",async()=>{
+ const x=connectionFixture({connectionAllowed:()=>true,verifyAccount:async()=>true});
+ const path=prefix+"exam_integrity_preparations/"+taskId+"/sessions/3";
+ x.rows.set(prefix+"exam_integrity_config/policy_draft",{schoolId,status:"draft",enabled:false,revision:1,notice:x.rows.get(path).notice,retentionDays:7,observationProfile:"in_app_status",safeguardPlan:{noticeAndChoice:true}});
+ const status=await x.call("teacher",teacher);
+ assert.equal(status.preparation.prepared.planningSnapshot,null);
+ assert.equal(status.preparation.canPrepare,false);
+ assert.equal((await x.call()).notice.informationalOnly,true);
+ assert.equal(x.rows.get(path).planningSnapshot,undefined);
+ x.rows.get(path).planningSnapshot={draftRevision:1,proposedProfile:"in_app_status",safeguardPlan:{},observationAuthorized:true};
+ assert.equal((await x.call("teacher",teacher)).preparation.prepared.planningSnapshot,null);
+});
