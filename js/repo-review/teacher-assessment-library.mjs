@@ -679,18 +679,30 @@ function deploymentClassRow(task){
   more.append(extra,context);
   if(lifecycle==="active"&&task.published&&task.manualOpenRequired&&task.submissionSource==="studio"){
     const readiness=document.createElement("p");readiness.className="tl-muted";readiness.setAttribute("role","status");
-    const preparation=document.createElement("div");preparation.hidden=true;preparation.className="space-y-2";
+    const preparation=document.createElement("section");preparation.hidden=true;preparation.className="space-y-3 rounded-xl border border-slate-300 p-3";preparation.setAttribute("aria-label","Exam Integrity and Companion");
     function renderPreparation(result){
       preparation.replaceChildren();preparation.hidden=false;
       const info=result.preparation;
       if(!info){preparation.hidden=true;return;}
-      const heading=document.createElement("strong");heading.className="text-sm";heading.textContent="Session "+info.targetEpoch+" · examination readiness";preparation.append(heading);
+      const heading=document.createElement("strong");heading.className="text-sm";heading.textContent="Exam Integrity · session "+info.targetEpoch;preparation.append(heading);
       const gates=result.releaseReadiness;
       if(gates?.monitoringActive===false){
         const readinessStates={"pilot-disabled":"Readiness pilot is not enabled for this school.","notice-required":"Prepare the approved informational notice before testing readiness.","waiting-session":"Notice prepared; open the test session to check readiness.","eligible-clients-only":"Eligible native clients may request a short readiness-only connection.","stopped":"Readiness connections stopped for this session."};
         const pilotState=Object.hasOwn(readinessStates,gates.connectionPilotState)?readinessStates[gates.connectionPilotState]:"Readiness pilot status unavailable.";
         const state=document.createElement("p");state.className="tl-muted";state.textContent=(gates.informationalNoticePrepared?"Informational notice ready.":"Informational notice not prepared.")+" "+pilotState+" Monitoring is off. Readiness grants are not live presence or cheating evidence. Use Class save history for confirmed code checkpoints.";preparation.append(state);
         const grants=gates.connectionGrantSummary;
+        const overview=document.createElement("dl");overview.className="grid grid-cols-1 sm:grid-cols-2 gap-2";
+        const addStatus=(label,value)=>{
+          const card=document.createElement("div");card.className="min-w-0 rounded-lg border border-slate-300 p-2";
+          const title=document.createElement("dt");title.className="tl-muted";title.textContent=label;
+          const detail=document.createElement("dd");detail.className="text-sm font-semibold break-words";detail.textContent=value;
+          card.append(title,detail);overview.append(card);
+        };
+        addStatus("Exam access",result.session.open?"Open":"Not open");
+        addStatus("School notice",gates.informationalNoticePrepared?"Prepared · informational only":"Not prepared");
+        addStatus("Observation","Off");
+        addStatus("Incident review","Not available · no observation data");
+        preparation.append(overview);
         if(grants?.state==="snapshot"&&Number.isSafeInteger(grants.unexpiredGrants)&&grants.unexpiredGrants>=0&&Number.isSafeInteger(grants.checkedAtMs)&&grants.checkedAtMs>0&&grants.checkedAtMs<=8640000000000000){
           const count=document.createElement("p");count.className="tl-muted";count.textContent=grants.unexpiredGrants+" unexpired readiness grant"+(grants.unexpiredGrants===1?"":"s")+" at "+new Date(grants.checkedAtMs).toLocaleString()+". Snapshot only; grants expire within 60 seconds. Not live attendance, device presence, monitoring or cheating evidence. Refresh readiness for a new snapshot.";preparation.append(count);
         }else if(grants?.state==="unavailable"){const unavailable=document.createElement("p");unavailable.className="tl-muted";unavailable.textContent="Readiness grant summary unavailable for this class. Exam controls and saving are unchanged.";preparation.append(unavailable);}
