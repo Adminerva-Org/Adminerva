@@ -2727,16 +2727,18 @@ function initializeMobileStudio(){
     const examTooltip=document.createElement('div');
     examTooltip.id='studioExamIndicatorTooltip';
     examTooltip.className='studio-exam-tooltip';
-    examTooltip.setAttribute('role','tooltip');
+    // This disclosure includes interactive readiness controls, not just a tooltip.
+    examTooltip.setAttribute('role','region');
+    examTooltip.setAttribute('aria-label','Exam restrictions and Companion readiness');
     examTooltip.innerHTML='<strong id="studioExamIndicatorTitle">Exam restrictions active</strong><p id="studioExamIndicatorText">Code copying/pasting, imports, previous versions and the AI helper are disabled for this practical exam.</p><a href="student-assessments.html">Open My Assessments</a>';
     const approvedNotice=document.createElement('p');
     approvedNotice.id='studioApprovedExamNotice';approvedNotice.hidden=true;
     approvedNotice.setAttribute('role','status');
     approvedNotice.style.cssText='max-height:min(12rem,35dvh);overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere';
     const companionStatus=document.createElement("p");
-    companionStatus.id="studioCompanionStatus";companionStatus.hidden=true;
+    companionStatus.id="studioCompanionStatus";companionStatus.hidden=true;companionStatus.setAttribute("role","status");
     const connectCompanion=document.createElement("button");connectCompanion.type="button";connectCompanion.hidden=true;
-    connectCompanion.style.cssText="width:100%;white-space:normal;min-height:36px;padding:.35rem .65rem;border:1px solid currentColor;border-radius:.5rem";
+    connectCompanion.style.cssText="width:100%;white-space:normal;min-height:44px;padding:.35rem .65rem;border:1px solid currentColor;border-radius:.5rem";
     connectCompanion.addEventListener("click",event=>{event.stopPropagation();void studentExamNoticeView?.toggleConnection();});
     examTooltip.append(approvedNotice,companionStatus,connectCompanion);
     const noticeApi=httpsCallable(getFunctions(app,'asia-southeast1'),'schoolAssessments',{timeout:10000});
