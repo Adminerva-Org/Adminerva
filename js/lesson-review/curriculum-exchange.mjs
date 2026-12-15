@@ -9,10 +9,11 @@ export function competencyLines(competencies=[]){
  return competencies.map(c=>c.code+" | "+flatten(c.description)).join("\n");
 }
 export function parseCompetencies(value,original=[]){
+ if(value===competencyLines(original))return original.map(c=>({code:c.code,description:c.description}));
  return value.split(/\r\n?|\n/).filter(line=>line.trim()).map((line,index)=>{
   const untouched=original.find(c=>line===c.code+" | "+flatten(c.description));
   if(untouched)return {code:untouched.code,description:untouched.description};
-  const i=line.includes("\t")?line.indexOf("\t"):line.indexOf("|");
+  const separators=[line.indexOf("\t"),line.indexOf("|")].filter(i=>i>=0),i=separators.length?Math.min(...separators):-1;
   if(i<1)fail("Competency row "+(index+1)+": enter code and wording separated by a tab or |.");
   return {code:bounded(line.slice(0,i).trim(),100,"Competency code",true),description:bounded(line.slice(i+1).trim(),2000,"Competency wording",true)};
  });
