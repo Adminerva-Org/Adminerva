@@ -1,5 +1,5 @@
-import {mountInstructionWorkspace} from "./instruction-workspace.mjs?v=20261208-1";
-import {setCoordinatorReviewScope,clearCoordinatorReviewScope,coordinatorCurriculumUnsaved} from "./coordinator-review.mjs?v=20261208-3";
+import {mountInstructionWorkspace} from "./instruction-workspace.mjs?v=20261215-2";
+import {setCoordinatorReviewScope,clearCoordinatorReviewScope,coordinatorCurriculumUnsaved} from "./coordinator-review.mjs?v=20261215-2";
 import {mountAlignmentEditor} from "./curriculum-alignment.mjs?v=20261207-2";
 import {finishPlannerSchoolLookup,refreshPlanningMode} from "./school-planning-client.mjs?v=20261207-2";
 import {app,auth} from "../core/firebase-core.js?v=1.3.0";
