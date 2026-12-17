@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {validateQuestionEnhancement,constrainQuestionProposal,inspectQuestionDrafts,shouldPreselectLearningSupport,resolveReviewedLearningSupport} from "../js/assessment/question-ai-enhancement.mjs";
+import {validateQuestionEnhancement,constrainQuestionProposal,inspectQuestionDrafts,shouldPreselectLearningSupport,resolveReviewedLearningSupport,normalizeQuestionSetRequest,questionSetPayload,validateQuestionSet,summarizeQuestionSet} from "../js/assessment/question-ai-enhancement.mjs";
 import {
   assessmentDraftKey,draftPayload,sameDraftPayload,readDeviceAssessmentDraft,
   writeDeviceAssessmentDraft,preserveRecoveryAssessmentDraft,readRecoveryAssessmentDraft,
@@ -194,4 +194,31 @@ test("assessment AI review requires explicit key choice and emits draft input af
  assert.match(source,/resolveReviewedLearningSupport\(before,fields\.map/);
  assert.match(source,/resolveReviewedLearningSupport\(original\.support,chosen\.map/);
  assert.match(source,/answers\.querySelector\("textarea"\)\?\.dispatchEvent/);
+});
+
+
+test("question-set generation enforces the requested distribution and objective references",()=>{
+ const request={topic:"Fractions",objectives:["Compare fractions","Solve problems"],counts:{foundational:1,intermediate:1,advanced:0}};
+ const rows=[{prompt:"Which fraction equals one half?",options:["1/2","1/3","1/4","2/3"],correctIndex:0,level:"foundational",objectiveIndex:0},{prompt:"Which expression represents the problem?",options:["1+2","1-2","1/2+1/4","1/2-1/4"],correctIndex:2,level:"intermediate",objectiveIndex:1}];
+ const valid=validateQuestionSet({questions:rows},request);
+ assert.equal(valid.length,2);
+ assert.deepEqual(summarizeQuestionSet(valid,2),{count:2,levels:{foundational:1,intermediate:1,advanced:0},objectives:[1,1]});
+ assert.throws(()=>validateQuestionSet({questions:rows.slice(0,1)},request),/question count/);
+ assert.throws(()=>validateQuestionSet({questions:[rows[0],{...rows[1],level:"advanced"}]},request),/difficulty distribution/);
+ assert.throws(()=>validateQuestionSet({questions:[rows[0],{...rows[1],objectiveIndex:2}]},request),/unknown learning objective/);
+ assert.throws(()=>validateQuestionSet({questions:rows},request,[" WHICH FRACTION EQUALS ONE HALF? "]),/duplicates/);
+ assert.throws(()=>validateQuestionSet({questions:[rows[0],{...rows[1],prompt:rows[0].prompt}]},request),/duplicates/);
+ assert.throws(()=>validateQuestionSet({questions:[rows[0],{...rows[1],correctIndex:4}]},request),/answer key/);
+ assert.throws(()=>normalizeQuestionSetRequest({...request,counts:{foundational:12,intermediate:1,advanced:0}}),/1–12/);
+ assert.throws(()=>normalizeQuestionSetRequest({...request,counts:{foundational:"1",intermediate:1,advanced:0}}),/whole question counts/);
+ assert.throws(()=>normalizeQuestionSetRequest({...request,objectives:["Same"," same "]}),/distinct/);
+ assert.match(questionSetPayload(request).contents[0].parts[0].text,/not measured difficulty/);
+ assert.deepEqual(summarizeQuestionSet(valid.slice(1),2).objectives,[0,1]);
+});
+test("generated questions remain private, explicitly reviewed and append-only",()=>{
+ const source=readFileSync(new URL("../js/repo-review/teacher-assessment-library.mjs",import.meta.url),"utf8");
+ assert.match(source,/I reviewed this question and its proposed key; add it/);
+ assert.match(source,/snapshot\(\)!==fingerprint/);
+ assert.match(source,/const chosen=questions\.filter\(\(_,index\)=>selected\[index\]\.checked\)/);
+ assert.match(source,/appendChoiceQuestion\(\{id:choiceId\(\),prompt:q\.prompt,points:1,options,correctOptionId:options\[q\.correctIndex\]\.id\},true\)/);
 });
