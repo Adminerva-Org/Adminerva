@@ -2,7 +2,7 @@ import {createMatchingResponse,publicMatchingPreview} from "../student/matching-
 import {createMatchingEditor,readMatchingDraft} from "../assessment/matching-editor.mjs?v=1";
 import {teacherDraftFields,readTeacherDraftRecovery,writeTeacherDraftRecovery,clearTeacherDraftRecovery} from "../assessment/teacher-draft-recovery.mjs?v=2";
 import {readDeploymentRecovery,writeDeploymentRecovery,clearDeploymentRecovery} from "../assessment/teacher-deployment-recovery.mjs?v=20261214-matching";
-import {questionEnhancementPayload,parseQuestionEnhancement,validateQuestionEnhancement,constrainQuestionProposal,DETAILS_FIELDS,detailsEnhancementPayload,parseDetailsProposal,validateDetailsProposal,inspectQuestionDrafts,qualityInspectionPayload,parseQualityInspection,SUPPORT_FIELDS,learningSupportPayload,parseLearningSupportProposal,identificationEnhancementPayload,parseIdentificationProposal,validateIdentificationProposal,validateIdentificationAcceptedAnswers,identificationMatchValue,shouldPreselectLearningSupport,resolveReviewedLearningSupport} from "../assessment/question-ai-enhancement.mjs?v=5";
+import {questionEnhancementPayload,parseQuestionEnhancement,validateQuestionEnhancement,constrainQuestionProposal,DETAILS_FIELDS,detailsEnhancementPayload,parseDetailsProposal,validateDetailsProposal,inspectQuestionDrafts,qualityInspectionPayload,parseQualityInspection,SUPPORT_FIELDS,learningSupportPayload,parseLearningSupportProposal,identificationEnhancementPayload,parseIdentificationProposal,validateIdentificationProposal,validateIdentificationAcceptedAnswers,identificationMatchValue,shouldPreselectLearningSupport,resolveReviewedLearningSupport,QUESTION_SET_LEVELS,normalizeQuestionSetRequest,questionSetPayload,parseQuestionSet,summarizeQuestionSet} from "../assessment/question-ai-enhancement.mjs?v=6";
 import {createAssessmentContentEditor,renderAssessmentContent} from "../assessment/question-content.mjs?v=20261213-draft-snapshot";
 import {app,auth} from "../core/firebase-core.js?v=1.3.0";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
@@ -1341,8 +1341,8 @@ async function loadMoreArchived(){
 // General details and inspection never mutate the blueprint until ordinary Save.
 function clearAuthoringAI(){
  aiEditorEpoch++;
- for(const id of ["tl-ai-details-panel","tl-ai-quality-panel"]){const panel=el(id);if(panel){panel.hidden=true;panel.replaceChildren();}}
- for(const id of ["tl-ai-details","tl-ai-quality"]){const button=el(id);if(button)button.disabled=false;}
+ for(const id of ["tl-ai-details-panel","tl-ai-quality-panel","tl-ai-question-set-panel"]){const panel=el(id);if(panel){panel.hidden=true;panel.replaceChildren();}}
+ for(const id of ["tl-ai-details","tl-ai-quality","tl-ai-question-set"]){const button=el(id);if(button)button.disabled=false;}
 }
 function detailsSnapshot(){return Object.fromEntries(Object.keys(DETAILS_FIELDS).map(key=>[key,form.elements[key].value]));}
 function aiPanelStatus(panel,message){panel.hidden=false;panel.replaceChildren(choiceControl("p",{className:"text-sm",textContent:message}));}
@@ -1397,6 +1397,69 @@ function renderQualityFinding(host,finding,source){
  row.append(choiceControl("p",{className:"text-sm min-w-0 break-words",textContent:source+" · Question "+number+": "+finding.message}));
  row.append(actionButton("Go to question",()=>{if(target?.isConnected){target.scrollIntoView({block:"nearest"});target.querySelector("[data-choice-prompt]").focus({preventScroll:true});}},true));host.append(row);
 }
+
+function openQuestionSetGenerator(){
+ if(pendingWrite||!editorDialog.open||form.elements.defaultSubmissionSource.value!=="multiple_choice")return;
+ const panel=el("tl-ai-question-set-panel"),host=el("tl-choice-questions"),epoch=aiEditorEpoch,lease=picker.scope.lease();
+ const current=()=>aiActionCurrent(epoch,lease)&&form.elements.defaultSubmissionSource.value==="multiple_choice";
+ const snapshot=()=>JSON.stringify({details:detailsSnapshot(),type:form.elements.assessmentType.value,questions:[...host.children].map(row=>row.snapshotRecovery())});
+ aiPanelStatus(panel,"Generate a private batch of multiple-choice proposals. No existing questions are replaced. Review every answer key before adding.");
+ const field=(label,control)=>{const wrap=choiceControl("label",{className:"block text-sm font-semibold",textContent:label});control.setAttribute("aria-label",label);wrap.append(control);panel.append(wrap);return control;};
+ const topic=field("Topic or teaching instructions",choiceControl("textarea",{className:"tl-input",rows:3,maxLength:2000,placeholder:"Describe the content and intended learners. Do not include student information."}));
+ const objectives=field("Learning objectives (optional, one per line)",choiceControl("textarea",{className:"tl-input",rows:3,maxLength:2408,placeholder:"Copy the exact relevant objectives from your curriculum map."}));
+ const inputs={};
+ for(const level of QUESTION_SET_LEVELS)inputs[level]=field(level[0].toUpperCase()+level.slice(1)+" questions",choiceControl("input",{className:"tl-input",type:"number",min:"0",max:"12",step:"1",value:level==="foundational"?"2":level==="intermediate"?"2":"1"}));
+ panel.append(choiceControl("p",{className:"text-xs text-slate-600",textContent:"1–12 questions per request, four options and one point each. Cognitive-demand labels are AI estimates, not measured difficulty. Objectives are supplied by you, not verified curriculum links."}));
+ const status=choiceControl("p",{className:"text-sm"});status.setAttribute("role","status");
+ const preview=choiceControl("div",{className:"space-y-2"});
+ const readRequest=()=>normalizeQuestionSetRequest({topic:topic.value,objectives:objectives.value.split(/\r?\n/).map(v=>v.trim()).filter(Boolean),counts:Object.fromEntries(QUESTION_SET_LEVELS.map(level=>[level,inputs[level].value===""?NaN:Number(inputs[level].value)]))});
+ const generate=actionButton("Generate proposals",()=>void(async()=>{
+  if(pendingWrite||generate.disabled)return;
+  let fingerprint,request;
+  try{
+   if(!current()||!panel.contains(generate))return;
+   request=readRequest();fingerprint=snapshot();
+   const prompts=qualityRows().map(row=>row.prompt);
+   generate.disabled=true;preview.replaceChildren();status.textContent="Generating question proposals…";
+   const response=await performScoped(schoolAIApi,"generate",{purpose:"assessment_authoring",requestId:choiceId(),payload:questionSetPayload(request)});
+   if(!current()||!panel.contains(generate))return;
+   if(snapshot()!==fingerprint||JSON.stringify(readRequest())!==JSON.stringify(request))throw Error("Draft or request changed. Generate a fresh proposal.");
+   const questions=parseQuestionSet(response,request,prompts);
+   const selected=[];
+   const summary=choiceControl("div",{className:"rounded border bg-white p-2 space-y-1"});
+   function renderSummary(){
+    const chosen=questions.filter((_,index)=>selected[index]?.checked),stats=summarizeQuestionSet(chosen,request.objectives.length);
+    summary.replaceChildren(choiceControl("p",{className:"font-semibold text-sm",textContent:"Provisional specification · "+stats.count+" of "+questions.length+" selected"}));
+    summary.append(choiceControl("p",{className:"text-sm",textContent:QUESTION_SET_LEVELS.map(level=>level+": "+stats.levels[level]+" / "+request.counts[level]).join(" · ")}));
+    request.objectives.forEach((objective,index)=>summary.append(choiceControl("p",{className:"text-xs break-words",textContent:"Objective "+(index+1)+" · "+stats.objectives[index]+" selected: "+objective})));
+   }
+   preview.append(summary);
+   for(const [index,q] of questions.entries()){
+    const card=choiceControl("div",{className:"rounded-lg border bg-white p-3 space-y-1 min-w-0"});
+    card.append(choiceControl("p",{className:"font-bold text-sm break-words",textContent:(index+1)+". "+q.prompt}));
+    card.append(choiceControl("p",{className:"text-xs text-slate-600 break-words",textContent:q.level+(q.objectiveIndex>=0?" · Objective "+(q.objectiveIndex+1):"")}));
+    q.options.forEach((option,i)=>card.append(choiceControl("p",{className:"text-sm break-words"+(i===q.correctIndex?" font-semibold text-emerald-800":""),textContent:String.fromCharCode(65+i)+". "+option+(i===q.correctIndex?" (proposed key)":"")})));
+    const accept=choiceControl("input",{type:"checkbox"}),label=choiceControl("label",{className:"flex items-center gap-2 text-sm font-semibold",textContent:"I reviewed this question and its proposed key; add it"});label.prepend(accept);accept.addEventListener("change",renderSummary);selected.push(accept);card.append(label);preview.append(card);
+   }
+   renderSummary();status.textContent="Review the proposed questions and select the ones to add. Nothing has changed in your draft.";
+   preview.append(actionButton("Add reviewed questions",()=>{
+    if(pendingWrite)return;
+    try{
+     if(!current()||!panel.contains(generate)||snapshot()!==fingerprint||JSON.stringify(readRequest())!==JSON.stringify(request))throw Error("Draft or request changed. Generate a fresh proposal.");
+     const chosen=questions.filter((_,index)=>selected[index].checked);if(!chosen.length)throw Error("Select at least one reviewed question.");
+     const total=[...host.children].reduce((sum,row)=>sum+Number(row.querySelector("[data-choice-points]").value),0);
+     if(!Number.isFinite(total)||total+chosen.length>2000)throw Error("Review existing points; the assessment cannot exceed 2,000 points.");
+     for(const q of chosen){const options=q.options.map(text=>({id:choiceId(),text}));appendChoiceQuestion({id:choiceId(),prompt:q.prompt,points:1,options,correctOptionId:options[q.correctIndex].id},true);}
+     updateChoiceTotal();preview.replaceChildren();status.textContent=chosen.length+" reviewed questions added to the private draft. Existing questions were retained; save when ready.";
+    }catch(error){status.textContent=error?.message||"Unable to add proposals.";}
+   },true));
+  }catch(error){if(epoch===aiEditorEpoch&&panel.contains(generate))status.textContent=error?.message||"AI generation unavailable. No questions changed.";}
+  finally{if(panel.contains(generate))generate.disabled=false;}
+ })(),true);
+ const close=actionButton("Close",()=>{panel.hidden=true;panel.replaceChildren();},true);
+ const actions=choiceControl("div",{className:"flex flex-wrap gap-2"});actions.append(generate,close);panel.append(actions,status,preview);
+}
+
 function inspectQuality(){
  if(pendingWrite||!editorDialog.open||form.elements.defaultSubmissionSource.value!=="multiple_choice")return;
  const panel=el("tl-ai-quality-panel"),rows=qualityRows(),fingerprint=JSON.stringify(rows),epoch=aiEditorEpoch,lease=picker.scope.lease();
@@ -1404,6 +1467,7 @@ function inspectQuality(){
  for(const target of targets){try{target.readAIQuestion();plain.push(rows.find(q=>q.id===target.dataset.questionId));}catch{/* Media/formatting excluded from provider requests. */}}
  aiPanelStatus(panel,"Quality inspection · local checks across "+rows.length+" questions. Findings are advisory, not automatic edits.");
  const local=inspectQuestionDrafts(rows);
+ panel.append(choiceControl("p",{className:"text-sm font-semibold",textContent:rows.length+" questions · "+new Set(local.map(f=>f.id)).size+" with structural findings · "+local.length+" findings · "+plain.length+" eligible for AI text review"}));
  if(!local.length)panel.append(choiceControl("p",{className:"text-sm",textContent:"No basic structural issues found."}));
  for(const finding of local)renderQualityFinding(panel,finding,"Local check");
  const controls=choiceControl("div",{className:"flex flex-wrap gap-2"}),range=choiceControl("select",{className:"tl-input"});range.setAttribute("aria-label","Plain-text question group to inspect");
@@ -1430,6 +1494,7 @@ function inspectQuality(){
  controls.append(range,ai,actionButton("Close inspection",()=>{panel.hidden=true;panel.replaceChildren();},true));panel.append(controls,result);
  if(plain.length!==rows.length)panel.append(choiceControl("p",{className:"text-xs",textContent:(rows.length-plain.length)+" image, formatted or unfinished-content questions excluded from AI inspection; review them manually."}));
 }
+el("tl-ai-question-set").addEventListener("click",openQuestionSetGenerator);
 el("tl-ai-details").addEventListener("click",()=>void enhanceDetails());
 el("tl-ai-quality").addEventListener("click",inspectQuality);
 let editorRecovery=null,editorRecoveryTimer=null;
