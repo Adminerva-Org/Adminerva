@@ -21,7 +21,7 @@ export function validateQuestionEnhancement(value,count){
  if(!prompt||prompt.length>2000||!Array.isArray(value.options)||value.options.length!==count||count<2||count>6)
   throw Error("The AI proposal has an invalid question or option count.");
  const options=value.options.map(option=>typeof option==="string"?option.trim():"");
- if(options.some(option=>!option||option.length>500)||new Set(options.map(option=>option.toLowerCase())).size!==options.length)
+ if(options.some(option=>!option||option.length>500)||new Set(options.map(normalizedQuestionText)).size!==options.length)
   throw Error("The AI proposal contains missing, duplicate or oversized options.");
  if(!Number.isInteger(value.correctIndex)||value.correctIndex<0||value.correctIndex>=count)
   throw Error("The AI proposal has no valid answer key.");
@@ -42,7 +42,9 @@ export function constrainQuestionProposal(original,proposal,mode){
  if(mode==="wording")return {...original,prompt:proposal.prompt};
  if(mode==="key")return {...original,correctIndex:proposal.correctIndex};
  if(!Number.isInteger(original.correctIndex)||original.correctIndex<0||original.correctIndex>=original.options.length)throw Error("Select the intended correct answer first.");
- return {...original,options:proposal.options.map((option,index)=>index===original.correctIndex?original.options[index]:option)};
+ const options=proposal.options.map((option,index)=>index===original.correctIndex?original.options[index]:option);
+ validateQuestionEnhancement({prompt:original.prompt,options,correctIndex:original.correctIndex},original.options.length);
+ return {...original,options};
 }
 export const DETAILS_FIELDS=Object.freeze({title:140,description:2000,instructions:20000});
 export function detailsEnhancementPayload(draft){
@@ -61,15 +63,16 @@ export function validateDetailsProposal(value){
  return result;
 }
 export function parseDetailsProposal(response){return validateDetailsProposal(parseProposal(response,100000));}
+export function normalizedQuestionText(value){return value.normalize("NFC").trim().replace(/\s+/g," ").toLowerCase();}
 export function inspectQuestionDrafts(rows){
  const findings=[],seen=new Map();
  for(const [index,q] of rows.entries()){
   const number=index+1,add=(message)=>findings.push({id:q.id,number,message});
-  const prompt=q.prompt.trim().replace(/\s+/g," ").toLowerCase();
+  const prompt=normalizedQuestionText(q.prompt);
   if(!prompt)add("Missing question prompt.");
   else if(seen.has(prompt))add("Question wording duplicates question "+seen.get(prompt)+".");
   else seen.set(prompt,number);
-  const options=q.options.map(text=>text.trim().replace(/\s+/g," ").toLowerCase());
+  const options=q.options.map(normalizedQuestionText);
   if(options.length<2||options.length>6)add("Provide two to six answer options.");
   if(options.some(text=>!text))add("One or more options are empty.");
   if(new Set(options.filter(Boolean)).size!==options.filter(Boolean).length)add("Duplicate answer options.");
@@ -116,6 +119,18 @@ export function learningSupportPayload(draft,support){
  generationConfig:{responseMimeType:"application/json",maxOutputTokens:2048,temperature:0.3,responseSchema:{type:"OBJECT",required:Object.keys(SUPPORT_FIELDS),properties:Object.fromEntries(Object.keys(SUPPORT_FIELDS).map(key=>[key,{type:"STRING"}]))}}};
 }
 export function parseLearningSupportProposal(response){return validateLearningSupportProposal(parseProposal(response));}
+// Empty AI text is an abstention, not a recommendation to delete teacher-authored content.
+export function shouldPreselectLearningSupport(before,after){return typeof after==="string"&&Boolean(after.trim())&&before!==after;}
+export function resolveReviewedLearningSupport(before,fields){
+ const selected=fields.filter(field=>field.selected);
+ if(!selected.length)throw Error("Select at least one support change.");
+ const merged={...before};
+ for(const field of selected){
+  if(!Object.hasOwn(SUPPORT_FIELDS,field.key)||typeof field.value!=="string"||!field.value.trim())throw Error("AI support cannot clear existing text. Edit the draft directly to remove it.");
+  merged[field.key]=field.value;
+ }
+ return validateLearningSupportProposal(merged);
+}
 
 export const IDENTIFICATION_AI_MODES=Object.freeze({
  wording:"Improve wording only. Preserve the expected answer and academic intent.",
