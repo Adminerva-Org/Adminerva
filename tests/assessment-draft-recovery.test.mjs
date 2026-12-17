@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {validateQuestionEnhancement,constrainQuestionProposal,inspectQuestionDrafts,shouldPreselectLearningSupport,resolveReviewedLearningSupport,normalizeQuestionSetRequest,questionSetPayload,validateQuestionSet,summarizeQuestionSet} from "../js/assessment/question-ai-enhancement.mjs";
+import {validateQuestionEnhancement,constrainQuestionProposal,inspectQuestionDrafts,shouldPreselectLearningSupport,resolveReviewedLearningSupport,normalizeQuestionSetRequest,questionSetPayload,validateQuestionSet,summarizeQuestionSet,normalizeRubricGenerationRequest,rubricGenerationPayload,validateRubricGeneration} from "../js/assessment/question-ai-enhancement.mjs";
 import {
   assessmentDraftKey,draftPayload,sameDraftPayload,readDeviceAssessmentDraft,
   writeDeviceAssessmentDraft,preserveRecoveryAssessmentDraft,readRecoveryAssessmentDraft,
@@ -221,4 +221,42 @@ test("generated questions remain private, explicitly reviewed and append-only",(
  assert.match(source,/snapshot\(\)!==fingerprint/);
  assert.match(source,/const chosen=questions\.filter\(\(_,index\)=>selected\[index\]\.checked\)/);
  assert.match(source,/appendChoiceQuestion\(\{id:choiceId\(\),prompt:q\.prompt,points:1,options,correctOptionId:options\[q\.correctIndex\]\.id\},true\)/);
+});
+
+
+test("True/False generation preserves strict Boolean keys and canonical options",()=>{
+ const request={format:"true_false",topic:"Science",objectives:[],counts:{foundational:2,intermediate:0,advanced:0}};
+ const rows=[{prompt:"Water freezes at zero degrees Celsius under standard pressure.",isTrue:true,level:"foundational",objectiveIndex:-1},{prompt:"The Moon is a star.",isTrue:false,level:"foundational",objectiveIndex:-1}];
+ const valid=validateQuestionSet({questions:rows},request);
+ assert.deepEqual(valid.map(row=>row.correctIndex),[0,1]);
+ assert.deepEqual(valid[0].options,["True","False"]);
+ for(const value of ["false",0,null,undefined])assert.throws(()=>validateQuestionSet({questions:[rows[0],{...rows[1],isTrue:value}]},request),/explicit Boolean/);
+ assert.match(questionSetPayload(request).contents[0].parts[0].text,/single unambiguous factual statement/);
+});
+test("Identification generation validates accepted answers under initial matching settings",()=>{
+ const request={format:"identification",topic:"Science",objectives:[],counts:{foundational:1,intermediate:0,advanced:0}};
+ const row={prompt:"Name the process by which liquid becomes gas.",acceptedAnswers:["Vaporization","Vaporisation"],level:"foundational",objectiveIndex:-1};
+ assert.deepEqual(validateQuestionSet({questions:[row]},request)[0].acceptedAnswers,row.acceptedAnswers);
+ for(const answers of [[],[" "],["Answer"," answer "],["a","b","c","d","e","f"]])assert.throws(()=>validateQuestionSet({questions:[{...row,acceptedAnswers:answers}]},request),/accepted answers|nonempty|duplicate/);
+ assert.match(questionSetPayload(request).contents[0].parts[0].text,/genuinely equivalent/);
+});
+test("AI rubric proposals enforce exact totals and canonical criterion syntax",()=>{
+ const request={task:"Compare two sources",count:2,total:30};
+ const criteria=[{name:"Evidence quality",points:20},{name:"Clarity",points:10}];
+ assert.deepEqual(validateRubricGeneration({criteria},request),criteria);
+ assert.throws(()=>validateRubricGeneration({criteria:criteria.slice(0,1)},request),/criterion count/);
+ assert.throws(()=>validateRubricGeneration({criteria:[criteria[0],{name:" evidence  QUALITY ",points:10}]},request),/Duplicate/);
+ for(const points of ["10",null,0,101,10.5])assert.throws(()=>validateRubricGeneration({criteria:[criteria[0],{name:"Clarity",points}]},request),/Invalid rubric/);
+ for(const name of ["A | B","A\nB"," "])assert.throws(()=>validateRubricGeneration({criteria:[criteria[0],{name,points:10}]},request),/Invalid rubric/);
+ assert.throws(()=>validateRubricGeneration({criteria:[criteria[0],{name:"Clarity",points:11}]},request),/requested total/);
+ assert.throws(()=>normalizeRubricGenerationRequest({...request,total:201}),/total points/);
+ assert.match(rubricGenerationPayload(request).contents[0].parts[0].text,/Avoid subjective traits/);
+});
+test("new generation formats reuse private editor gates and rubric replacement requires consent",()=>{
+ const source=readFileSync(new URL("../js/repo-review/teacher-assessment-library.mjs",import.meta.url),"utf8");
+ assert.match(source,/if\(identification&&!identificationDraftReady\)return/);
+ assert.match(source,/acceptedAnswers:q.acceptedAnswers,matching:\{version:1,ignoreCase:true,normalizeWhitespace:true\}/);
+ assert.match(source,/authorize replacing my current private rubric/);
+ assert.match(source,/if\(!reviewed.checked\)throw Error/);
+ assert.match(source,/parseRubric\(text\);rubric.value=text/);
 });
