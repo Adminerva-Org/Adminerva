@@ -2,7 +2,7 @@ import {createMatchingResponse,publicMatchingPreview} from "../student/matching-
 import {createMatchingEditor,readMatchingDraft} from "../assessment/matching-editor.mjs?v=1";
 import {teacherDraftFields,readTeacherDraftRecovery,writeTeacherDraftRecovery,clearTeacherDraftRecovery} from "../assessment/teacher-draft-recovery.mjs?v=2";
 import {readDeploymentRecovery,writeDeploymentRecovery,clearDeploymentRecovery} from "../assessment/teacher-deployment-recovery.mjs?v=20261214-matching";
-import {questionEnhancementPayload,parseQuestionEnhancement,validateQuestionEnhancement,constrainQuestionProposal,DETAILS_FIELDS,detailsEnhancementPayload,parseDetailsProposal,validateDetailsProposal,inspectQuestionDrafts,qualityInspectionPayload,parseQualityInspection,SUPPORT_FIELDS,learningSupportPayload,parseLearningSupportProposal,validateLearningSupportProposal,identificationEnhancementPayload,parseIdentificationProposal,validateIdentificationProposal,validateIdentificationAcceptedAnswers,identificationMatchValue} from "../assessment/question-ai-enhancement.mjs?v=4";
+import {questionEnhancementPayload,parseQuestionEnhancement,validateQuestionEnhancement,constrainQuestionProposal,DETAILS_FIELDS,detailsEnhancementPayload,parseDetailsProposal,validateDetailsProposal,inspectQuestionDrafts,qualityInspectionPayload,parseQualityInspection,SUPPORT_FIELDS,learningSupportPayload,parseLearningSupportProposal,validateLearningSupportProposal,identificationEnhancementPayload,parseIdentificationProposal,validateIdentificationProposal,validateIdentificationAcceptedAnswers,identificationMatchValue,shouldPreselectLearningSupport,resolveReviewedLearningSupport} from "../assessment/question-ai-enhancement.mjs?v=5";
 import {createAssessmentContentEditor,renderAssessmentContent} from "../assessment/question-content.mjs?v=20261213-draft-snapshot";
 import {app,auth} from "../core/firebase-core.js?v=1.3.0";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
@@ -281,25 +281,27 @@ function appendChoiceQuestion(question={},deferTotal=false,afterRow=null){
    const keyLabel=choiceControl("label",{className:"block text-sm font-semibold",textContent:"Correct answer to apply"});
    const key=choiceControl("select",{className:"tl-input"});key.add(new Option("Keep original answer","keep"));
    suggestion.options.forEach((_,index)=>key.add(new Option("Option "+String.fromCharCode(65+index),String(index))));
-   key.value=suggestion.correctIndex<0?"keep":String(suggestion.correctIndex);key.disabled=mode==="wording"||mode==="distractors";keyLabel.append(key);aiPanel.append(keyLabel);
+   key.value="keep";key.disabled=mode==="wording"||mode==="distractors";keyLabel.append(key);aiPanel.append(keyLabel);
+   if(!key.disabled)aiPanel.append(choiceControl("p",{className:"text-xs text-slate-700",textContent:"AI proposes option "+String.fromCharCode(65+suggestion.correctIndex)+". The original key stays selected unless you explicitly choose another answer. Verify against the final wording and options."}));
    const message=choiceControl("p",{className:"text-xs text-slate-700"});message.setAttribute("role","status");
    const apply=actionButton("Apply selected changes",()=>{
     if(pendingWrite)return;
     try{
      picker.scope.assertLease(lease);
      if(epoch!==aiEditorEpoch||!editorDialog.open||!row.isConnected||JSON.stringify(aiSnapshot())!==fingerprint)throw Error("The question changed. Generate a fresh proposal before applying.");
-     const values=fields.map(f=>f.accept.checked?f.value.value:f.before);
+     if(!fields.some(f=>f.accept.checked&&!f.accept.disabled)&&key.value==="keep")throw Error("Select at least one change or explicitly choose an answer key.");
+     const values=fields.map(f=>f.accept.checked&&!f.accept.disabled?f.value.value:f.before);
      const proposedKey=key.value==="keep"?original.correctIndex:Number(key.value);
      // Narrow wording changes may be applied to an otherwise incomplete draft.
      const valid=mode==="wording"?{...original,prompt:values[0].trim()}:
       validateQuestionEnhancement({prompt:values[0],options:values.slice(1),correctIndex:proposedKey},original.options.length);
      if(!valid.prompt||valid.prompt.length>2000)throw Error("Enter a valid question prompt.");
-     if(fields[0].accept.checked){prompt.value=valid.prompt;prompt.dispatchEvent(new Event("input",{bubbles:true}));}
+     if(fields[0].accept.checked&&!fields[0].accept.disabled){prompt.value=valid.prompt;prompt.dispatchEvent(new Event("input",{bubbles:true}));}
      [...options.children].forEach((line,index)=>{
-      if(fields[index+1].accept.checked){
+      if(fields[index+1].accept.checked&&!fields[index+1].accept.disabled){
        const input=line.querySelector('input[type="text"]');input.value=valid.options[index];input.dispatchEvent(new Event("input",{bubbles:true}));
       }
-      if(mode==="all"||mode==="key"){
+      if((mode==="all"||mode==="key")&&key.value!=="keep"){
        const radio=line.querySelector('input[type="radio"]');radio.checked=index===valid.correctIndex;radio.dispatchEvent(new Event("input",{bubbles:true}));
       }
      });
@@ -352,7 +354,7 @@ function appendChoiceQuestion(question={},deferTotal=false,afterRow=null){
    aiPanelStatus(proposals,"Review and edit the proposed changes. Applying a hint does not enable it.");
    for(const [key,maxLength] of Object.entries(SUPPORT_FIELDS)){
     const changed=before[key]!==suggested[key],wrap=choiceControl("div",{className:"rounded-lg border p-2 space-y-1 "+(changed?"bg-amber-50 border-amber-300":"bg-white")});
-    const accept=choiceControl("input",{type:"checkbox",checked:changed}),label=choiceControl("label",{className:"flex gap-2 items-center font-bold text-xs",textContent:supportLabels[key]+" · apply suggestion"});label.prepend(accept);
+    const accept=choiceControl("input",{type:"checkbox",checked:shouldPreselectLearningSupport(before[key],suggested[key])}),label=choiceControl("label",{className:"flex gap-2 items-center font-bold text-xs",textContent:supportLabels[key]+" · apply suggestion"});label.prepend(accept);
     const value=choiceControl("textarea",{className:"tl-input",rows:2,maxLength,value:suggested[key]});value.setAttribute("aria-label",supportLabels[key]+" AI proposal");
     value.addEventListener("input",()=>{accept.checked=true;wrap.classList.add("bg-amber-50","border-amber-300");});
     wrap.append(label,choiceControl("p",{className:"text-xs break-words",textContent:"Original: "+(before[key]||"(empty)")}),value);proposals.append(wrap);fields.push({key,accept,value});
@@ -362,8 +364,8 @@ function appendChoiceQuestion(question={},deferTotal=false,afterRow=null){
     if(pendingWrite||!choiceLearningSupportReady)return;
     try{
      if(!aiActionCurrent(epoch,lease)||!row.isConnected||JSON.stringify([aiSnapshot(),snapshotSupport()])!==fingerprint)throw Error("Question or feedback changed. Generate a fresh proposal.");
-     const valid=validateLearningSupportProposal(Object.fromEntries(fields.map(f=>[f.key,f.accept.checked?f.value.value:before[f.key]])));
-     for(const f of fields)if(f.accept.checked)supportInputs[f.key].value=valid[f.key];
+     const valid=resolveReviewedLearningSupport(before,fields.map(f=>({key:f.key,selected:f.accept.checked,value:f.value.value})));
+     for(const f of fields)if(f.accept.checked){supportInputs[f.key].value=valid[f.key];supportInputs[f.key].dispatchEvent(new Event("input",{bubbles:true}));}
      aiPanelStatus(proposals,"Selected support applied to the draft. Save to keep it.");
     }catch(error){message.textContent=error.message;}
    },true);
@@ -509,7 +511,7 @@ function appendIdentificationQuestion(question={}){
    const fields=[];
    function field(label,before,after,maxLength,key){
     const changed=before!==after,wrap=choiceControl("div",{className:"rounded border p-2 space-y-1 "+(changed?"bg-amber-50 border-amber-300":"bg-white")});
-    const accept=choiceControl("input",{type:"checkbox",checked:changed&&mode!=="answers"&&mode!=="key"});
+    const accept=choiceControl("input",{type:"checkbox",checked:mode==="support"?shouldPreselectLearningSupport(before,after):changed&&mode!=="answers"&&mode!=="key"});
     const title=setting(accept,label+" · apply suggestion");
     const value=choiceControl("textarea",{className:"tl-input",rows:2,maxLength,value:after});value.setAttribute("aria-label",label+" proposal");
     value.addEventListener("input",()=>{accept.checked=true;wrap.classList.add("bg-amber-50","border-amber-300");});
@@ -531,14 +533,14 @@ function appendIdentificationQuestion(question={}){
      if(!current())throw Error("The question changed. Generate a fresh proposal.");
      const chosen=fields.filter(f=>f.accept.checked);
      if(!chosen.length)throw Error("Select at least one change.");
-     if(mode==="wording")prompt.value=validateIdentificationProposal({prompt:chosen[0].value.value},mode).prompt;
+     if(mode==="wording"){prompt.value=validateIdentificationProposal({prompt:chosen[0].value.value},mode).prompt;prompt.dispatchEvent(new Event("input",{bubbles:true}));}
      if(mode==="support"){
-      const valid=validateLearningSupportProposal({...original.support,...Object.fromEntries(chosen.map(f=>[f.key,f.value.value]))});
-      for(const f of chosen)supportInputs[f.key].value=valid[f.key];
+      const valid=resolveReviewedLearningSupport(original.support,chosen.map(f=>({key:f.key,selected:true,value:f.value.value})));
+      for(const f of chosen){supportInputs[f.key].value=valid[f.key];supportInputs[f.key].dispatchEvent(new Event("input",{bubbles:true}));}
      }
      if(mode==="answers"||mode==="key"){
       const combined=validateIdentificationAcceptedAnswers([...original.acceptedAnswers.filter(v=>v.trim()),...chosen.map(f=>f.value.value)],original.matching);
-      answers.replaceChildren();combined.forEach(appendAnswer);
+      answers.replaceChildren();combined.forEach(appendAnswer);answers.querySelector("textarea")?.dispatchEvent(new Event("input",{bubbles:true}));
      }
      aiPanelStatus(aiPanel,"Selected changes applied to the private draft. Save when ready.");
     }catch(error){message.textContent=error.message;}
