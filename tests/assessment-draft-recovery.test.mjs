@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
+import {validateQuestionEnhancement,constrainQuestionProposal,inspectQuestionDrafts,shouldPreselectLearningSupport,resolveReviewedLearningSupport} from "../js/assessment/question-ai-enhancement.mjs";
 import {
   assessmentDraftKey,draftPayload,sameDraftPayload,readDeviceAssessmentDraft,
   writeDeviceAssessmentDraft,preserveRecoveryAssessmentDraft,readRecoveryAssessmentDraft,
@@ -162,4 +163,35 @@ test("explicit device/cloud choice pauses autosave and keeps the chosen response
  conflict(session,{payload:device,pending:true},cloud);
  callbacks[2]();
  assert.equal(session.conflict,false);assert.equal(session.memoryDraft.pending,true);assert.deepEqual(session.memoryDraft.payload,device);assert.deepEqual(backups.at(-1).payload,cloud);assert.equal(scheduled.length,1);
+});
+
+
+test("AI question review rejects normalized duplicate options, including after preserving the correct answer",()=>{
+ const original={prompt:"Choose one",options:["Café","Other","Third"],correctIndex:0};
+ assert.throws(()=>validateQuestionEnhancement({prompt:"Choose one",options:["Café","Cafe\u0301","Third"],correctIndex:0},3),/duplicate/);
+ assert.throws(()=>validateQuestionEnhancement({prompt:"Choose one",options:["New York","New  York","Third"],correctIndex:0},3),/duplicate/);
+ const proposal={prompt:"Choose one",options:["Replacement","Cafe\u0301","Third"],correctIndex:0};
+ assert.throws(()=>constrainQuestionProposal(original,proposal,"distractors"),/duplicate/);
+ assert.deepEqual(constrainQuestionProposal(original,{...proposal,options:["Replacement","Second","Fourth"]},"distractors").options,["Café","Second","Fourth"]);
+ const findings=inspectQuestionDrafts([{id:"q1",prompt:"Café?",options:["One","Two"],correctIndex:0},{id:"q2",prompt:"Cafe\u0301?",options:["One","Two"],correctIndex:0}]);
+ assert.match(findings[0].message,/duplicates question 1/);
+});
+test("AI learning support abstentions never delete teacher content",()=>{
+ const before={hint:"Teacher hint",correctFeedback:"Teacher feedback",incorrectFeedback:"Try again",hintEnabled:true};
+ assert.equal(shouldPreselectLearningSupport(before.hint,""),false);
+ assert.equal(shouldPreselectLearningSupport(before.hint,"   "),false);
+ assert.equal(shouldPreselectLearningSupport(before.hint,before.hint),false);
+ assert.equal(shouldPreselectLearningSupport(before.hint,"New hint"),true);
+ assert.throws(()=>resolveReviewedLearningSupport(before,[{key:"hint",selected:true,value:""}]),/cannot clear/);
+ assert.throws(()=>resolveReviewedLearningSupport(before,[{key:"hint",selected:false,value:""}]),/Select at least one/);
+ assert.throws(()=>resolveReviewedLearningSupport(before,[{key:"hintEnabled",selected:true,value:"false"}]),/cannot clear/);
+ assert.deepEqual(resolveReviewedLearningSupport(before,[{key:"hint",selected:false,value:""},{key:"correctFeedback",selected:true,value:"New feedback"}]),{hint:"Teacher hint",correctFeedback:"New feedback",incorrectFeedback:"Try again"});
+});
+test("assessment AI review requires explicit key choice and emits draft input after support or identification acceptance",()=>{
+ const source=readFileSync(new URL("../js/repo-review/teacher-assessment-library.mjs",import.meta.url),"utf8");
+ assert.match(source,/key\.value="keep";key\.disabled=/);
+ assert.match(source,/\(mode==="all"\|\|mode==="key"\)&&key\.value!=="keep"/);
+ assert.match(source,/resolveReviewedLearningSupport\(before,fields\.map/);
+ assert.match(source,/resolveReviewedLearningSupport\(original\.support,chosen\.map/);
+ assert.match(source,/answers\.querySelector\("textarea"\)\?\.dispatchEvent/);
 });
