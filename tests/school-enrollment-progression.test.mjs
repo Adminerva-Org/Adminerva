@@ -674,3 +674,15 @@ test("cohort page review scopes preview, prevents stale replay and keeps subsequ
   assert.match(ui,/failed or unconfirmed/);
   assert.match(ui,/row\.programId===sourceProgram/);
 });
+
+
+test("cohort apply binds the reviewed scope and validates the exact progression receipt before marking success",()=>{
+  const ui=readFileSync(new URL("../js/school-admin/enrollment.mjs",import.meta.url),"utf8");
+  const block=ui.slice(ui.indexOf('get("en-cohort-apply").addEventListener'),ui.indexOf("function automaticOfferings"));
+  assert.match(block,/lease=picker\.scope\.lease\(\)/);
+  assert.match(block,/picker\.scope\.assertLease\(lease\)/);
+  assert.match(block,/receipt\?\.registrationId!==row\.item\.registrationId/);
+  assert.match(block,/receipt\.targetRegistrationId!==/);
+  assert.match(block,/receipt\.revision!==row\.payload\.expectedRevision\+1/);
+  assert.match(ui,/Review student file/);
+});
