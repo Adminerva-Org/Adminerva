@@ -640,3 +640,13 @@ test("student clearance projection excludes internal references, token and optio
  assert.equal(studentProjection({...args,request:"pending"}).canRequest,false);
  assert.equal(studentProjection({...args,review:{state:"confirmed"}}).canRequest,false);
 });
+
+
+test("clearance confirmation needs exactly one current documented result for every required office",()=>{
+ const {reviewProjection}=require("../functions/school-registration-clearance.js");
+ const scope={schoolId:"s",personId:"p",registrationId:"r",basis:"basis",policy:{revision:1,requiredOffices:["finance","library"]},decision:null};
+ const finance={office:"finance",state:"documented_clear",revision:1,stale:false};
+ const library={...finance,office:"library"};
+ assert.equal(reviewProjection({...scope,items:[finance,library]}).ready,true);
+ for(const items of [[finance],[finance,finance,library],[finance,{...library,revision:0}],[finance,{...library,stale:true}],[finance,{...library,state:"documented_hold"}]])assert.equal(reviewProjection({...scope,items}).ready,false);
+});
