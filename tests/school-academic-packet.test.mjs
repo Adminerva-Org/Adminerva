@@ -205,3 +205,24 @@ test("working draft printing and CSV preserve school-bound document context",()=
  assert.match(ui,/afterprint",clearAcademicPrint/);
  assert.match(html,/body\[data-academic-print\] > :not\(#sr-academic-print-sheet\)/);
 });
+
+
+test("certificate verification binds recorded digest, request reference, type and linked registration",()=>{
+ const {certificateDigest,certificateReference,certificateSnapshotMatches,issuedCertificateMatches}=require("../functions/school-record-credentials.js");
+ const snapshot={registrationId:"reg",type:"transfer_certificate",studentName:"Student"};
+ const row={schoolId:"s",type:"transfer_certificate",generationMode:"institutional",status:"released",credentialState:"issued",requestedRegistrationId:"reg",issuedCertificate:snapshot,issuedDigest:certificateDigest(snapshot),releaseReference:certificateReference("s","request","transfer_certificate")};
+ assert.equal(issuedCertificateMatches(row,"s","request"),true);
+ assert.equal(issuedCertificateMatches({...row,credentialState:"revoked"},"s","request"),true);
+ for(const changed of [{schoolId:"other"},{requestedRegistrationId:"other"},{credentialState:"unknown"},{issuedDigest:"wrong"},{releaseReference:"TRF-WRONG"},{type:"graduation_certificate"},{issuedCertificate:{...snapshot,studentName:"Other"}}])assert.equal(issuedCertificateMatches({...row,...changed},"s","request"),false);
+ assert.equal(issuedCertificateMatches(row,"s","other-request"),false);
+ assert.equal(certificateSnapshotMatches(row,{...snapshot,registrationId:"other"},certificateDigest({...snapshot,registrationId:"other"})),false);
+});
+
+test("graduation certificate requires one exact official graduation decision",()=>{
+ const {graduationAuditMatches}=require("../functions/school-record-credentials.js");
+ const registration={schoolId:"s",personId:"p",status:"ended",endReasonType:"progression",progressionType:"graduation",graduated:true,yearId:"y",programId:"pr",termId:"t",sectionId:"sec"};
+ const audit={schoolId:"s",personId:"p",registrationId:"r",action:"student_registration_progressed",progressionType:"graduation",targetRegistrationId:null,fromYearId:"y",fromProgramId:"pr",fromTermId:"t",fromSectionId:"sec"};
+ const args={schoolId:"s",personId:"p",registrationId:"r",registration,audits:[audit]};
+ assert.equal(graduationAuditMatches(args),true);
+ for(const change of [{audits:[]},{audits:[audit,audit]},{audits:[{...audit,personId:"other"}]},{audits:[{...audit,fromTermId:"other"}]},{registration:{...registration,graduated:false}},{registration:{...registration,progressedToRegistrationId:"other"}}])assert.equal(graduationAuditMatches({...args,...change}),false);
+});
