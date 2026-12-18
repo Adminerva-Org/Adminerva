@@ -512,6 +512,13 @@ function progressionEvidenceToken({schoolId,registrationId,personId,sourceRevisi
   return key("progression_evidence_v1",schoolId,registrationId,personId,sourceRevision,progressionType,target?.registrationId||null,sorted);
 }
 
+function assertReviewOwnership(snapshot,schoolId,expected={}){
+  for(const doc of snapshot.docs){
+    const row=doc.data();
+    if(row.schoolId!==schoolId||Object.entries(expected).some(([field,value])=>row[field]!==value))
+      deny("data-loss","Enrollment review contains records whose ownership or academic scope could not be verified.");
+  }
+}
 function registrationOwnsEnrollment(registrationId,enrollment,offering){
   if(!enrollment||typeof enrollment!=="object")return false;
   if(enrollment.registrationId)return enrollment.registrationId===registrationId;
@@ -747,6 +754,9 @@ function createSchoolEnrollmentService({db}){
         deny("failed-precondition","The student directory record must be active before progression.");
       if(enrollmentSnap.size===251||offeringSnap.size===251||termSnap.size===51)
         deny("resource-exhausted","Progression review requires pagination before this student can be processed safely.");
+      assertReviewOwnership(enrollmentSnap,ctx.schoolId,{personId,status:"active"});
+      assertReviewOwnership(offeringSnap,ctx.schoolId,{yearId:source.yearId,termId:source.termId,sectionId:source.sectionId});
+      assertReviewOwnership(termSnap,ctx.schoolId,{yearId:source.yearId});
       const offeringMap=new Map(offeringSnap.docs.filter(doc=>doc.data().schoolId===ctx.schoolId)
         .map(doc=>[doc.id,doc])),
         sourceEnrollments=enrollmentSnap.docs.filter(doc=>{
@@ -861,6 +871,7 @@ function createSchoolEnrollmentService({db}){
             message:"The target grade requires a student sign-in identity. Prepare the student's activation email or link their verified account in People & Access before progression."});
         const targetOfferingSnap=await read(db.collection(root+"course_offerings").where("sectionId","==",sectionId).where("yearId","==",yearId).where("termId","==",termId).limit(251));
         if(targetOfferingSnap.size===251)deny("resource-exhausted","Target section offering history requires pagination.");
+        assertReviewOwnership(targetOfferingSnap,ctx.schoolId,{yearId,termId,sectionId});
         targetOfferings=targetOfferingSnap.docs.filter(doc=>{
           const row=doc.data();
           return row.schoolId===ctx.schoolId&&row.status==="active"&&row.yearId===yearId&&
@@ -1234,6 +1245,8 @@ function createSchoolEnrollmentService({db}){
         deny("failed-precondition","Only an active student directory record can be placed through Enrollment & Registration.");
       if(registrations.size===51||enrollments.size===251)
         deny("resource-exhausted","This student has too much registration or class-enrollment history for a safe enrollment handoff.");
+      assertReviewOwnership(registrations,ctx.schoolId,{personId,status:"active"});
+      assertReviewOwnership(enrollments,ctx.schoolId,{personId,status:"active"});
       const activeRegistrations=registrations.docs.filter(doc=>{
         const row=doc.data();
         return row.schoolId===ctx.schoolId&&row.status==="active";
@@ -2605,7 +2618,7 @@ module.exports={
   createSchoolEnrollmentService,
   standardSchool,
   gradeRequiresStudentEmail,
-  registrationOwnsEnrollment,planCanonicalSectionChange,progressionEvidenceToken,
+  assertReviewOwnership,registrationOwnsEnrollment,planCanonicalSectionChange,progressionEvidenceToken,
   progressionGradeValid,recordedPlacementReview,validateEffectivePlacementDates,resolveEffectivePlacementOnDate,classifyAnnualPlacementDate,populationEnrollmentCoverage,schoolRegisterCoreIssues,savedAttendanceMembership,compareSavedAttendanceMembership,registrationMovementReview,
   canReviewApplication,
   isReviewedApplicationRevision,
