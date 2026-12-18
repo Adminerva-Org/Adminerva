@@ -498,5 +498,5 @@ if(host){
 
   `;
 
-  await import("../repo-review/teacher-assessment-library.mjs?v=20261214-matching-deploy");
+  await import("../repo-review/teacher-assessment-library.mjs?v=20261218-matching-integration");
 }

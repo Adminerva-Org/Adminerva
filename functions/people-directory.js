@@ -1494,17 +1494,35 @@ function createInvitationAcceptanceService({db}) {
     const schoolId=checkedSchoolId(input.schoolId);
     const email=String(request.auth?.token?.email||"").trim().toLowerCase();
     if(!email)throw new TenantAccessError("unauthenticated","A verified email is required.");
-    const inviteId=id(input.invitationId);
+    const explicitInvitation=input.invitationId!==undefined&&input.invitationId!=="";
+    const requestedId=explicitInvitation?id(input.invitationId):null;
     const schoolRef=db.doc("platform_schools/"+schoolId);
-    const inviteRef=db.doc("schools/"+schoolId+"/invitations/"+inviteId);
     const memberRef=db.doc("schools/"+schoolId+"/memberships/"+uid);
     const indexRef=db.doc("platform_users/"+uid+"/memberships/"+schoolId);
     const auditRef=db.collection("schools/"+schoolId+"/directory_audit").doc();
     let acceptedRole=null;
     await db.runTransaction(async tx=>{
-      const school=await tx.get(schoolRef),invitation=await tx.get(inviteRef);
-      if(!school.exists||!["active","pilot"].includes(school.data().state)||!invitation.exists)
+      const school=await tx.get(schoolRef);
+      if(!school.exists||!["active","pilot"].includes(school.data().state))
         throw new TenantAccessError("permission-denied","This school invitation is unavailable.");
+      let inviteId=requestedId;
+      if(!explicitInvitation){
+        // Same deterministic keys as invite creation. Exact verified email only;
+        // no global search, arbitrary email input, student activation or role inference.
+        const keys=["teacher","registrar"].map(role=>createHash("sha256").update(role+"\0"+email).digest("hex").slice(0,48));
+        const candidates=await Promise.all(keys.map(key=>tx.get(db.doc("schools/"+schoolId+"/invitations/"+key))));
+        const matches=candidates.map((snapshot,index)=>({snapshot,key:keys[index]})).filter(({snapshot})=>{
+          const row=snapshot.data();
+          return snapshot.exists&&row.schoolId===schoolId&&row.email===email&&
+            ["teacher","registrar"].includes(row.requestedRole)&&
+            ((row.status==="pending"&&row.expiresAt?.toMillis?.()>Date.now())||
+             (row.status==="accepted"&&row.acceptedByUid===uid));
+        });
+        if(matches.length!==1)throw new TenantAccessError("failed-precondition","No unique eligible staff invitation was found. Ask your school administrator to review your invitation or use the original invitation link.");
+        inviteId=matches[0].key;
+      }
+      const inviteRef=db.doc("schools/"+schoolId+"/invitations/"+inviteId),invitation=await tx.get(inviteRef);
+      if(!invitation.exists)throw new TenantAccessError("permission-denied","This school invitation is unavailable.");
       const invited=invitation.data();
       if(invited.schoolId!==schoolId||invited.email!==email||
          !["teacher","student","registrar"].includes(invited.requestedRole))
@@ -1517,9 +1535,14 @@ function createInvitationAcceptanceService({db}) {
       if(personRef&&person.exists&&
         (invited.requestedRole==="student"?person.data().kind!=="student":person.data().kind!=="staff"))
         throw new TenantAccessError("failed-precondition","The invitation role does not match the school person record.");
-      if(personRef&&(!person.exists||person.data().schoolId!==schoolId||
-        (person.data().authUid&&person.data().authUid!==uid)))
+      if(!personRef||!person.exists||person.data().schoolId!==schoolId||person.data().status!=="active"||
+        (person.data().authUid&&person.data().authUid!==uid))
         throw new TenantAccessError("failed-precondition","The invitation's person link requires administrator review.");
+      if(member.exists&&(member.data().schoolId!==schoolId||member.data().personId!==invited.personId))
+        throw new TenantAccessError("failed-precondition","Your existing school identity requires administrator review.");
+      const linked=await tx.get(db.collection("schools/"+schoolId+"/people").where("authUid","==",uid).limit(2));
+      if(linked.docs.some(doc=>doc.id!==invited.personId))
+        throw new TenantAccessError("failed-precondition","Your existing school identity requires administrator review.");
       if(invited.status==="accepted"&&invited.acceptedByUid===uid) {
         if(member.exists&&member.data().status==="active"&&
           Array.isArray(member.data().roles)&&member.data().roles.includes(invited.requestedRole)){

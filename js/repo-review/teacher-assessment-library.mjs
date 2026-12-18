@@ -1057,18 +1057,41 @@ function deploymentClassRow(task){
   more.append(extra,context);
   if(lifecycle==="active"&&task.published&&task.manualOpenRequired&&task.submissionSource==="studio"){
     const readiness=document.createElement("p");readiness.className="tl-muted";readiness.setAttribute("role","status");
-    const preparation=document.createElement("div");preparation.hidden=true;preparation.className="space-y-2";
+    const preparation=document.createElement("section");preparation.hidden=true;preparation.className="space-y-3 rounded-xl border border-slate-300 p-3";preparation.setAttribute("aria-label","Exam Integrity and Companion");
     function renderPreparation(result){
       preparation.replaceChildren();preparation.hidden=false;
       const info=result.preparation;
       if(!info){preparation.hidden=true;return;}
-      const heading=document.createElement("strong");heading.className="text-sm";heading.textContent="Session "+info.targetEpoch+" · examination readiness";preparation.append(heading);
+      const heading=document.createElement("strong");heading.className="text-sm";heading.textContent="Exam Integrity · session "+info.targetEpoch;preparation.append(heading);
       const gates=result.releaseReadiness;
       if(gates?.monitoringActive===false){
-        const state=document.createElement("p");state.className="tl-muted";state.textContent=(gates.informationalNoticePrepared?"Informational notice ready.":"Informational notice not prepared.")+" Native distribution and monitoring authorization are pending; live student connection counts are not collected. Use Class save history for confirmed code checkpoints."+(gates.connectionPilotStopped?" Connection-only pilot stopped for this session.":"");preparation.append(state);
+        const readinessStates={"pilot-disabled":"Readiness pilot is not enabled for this school.","notice-required":"Prepare the approved informational notice before testing readiness.","waiting-session":"Notice prepared; open the test session to check readiness.","eligible-clients-only":"Eligible native clients may request a short readiness-only connection.","stopped":"Readiness connections stopped for this session."};
+        const pilotState=Object.hasOwn(readinessStates,gates.connectionPilotState)?readinessStates[gates.connectionPilotState]:"Readiness pilot status unavailable.";
+        const state=document.createElement("p");state.className="tl-muted";state.textContent=(gates.informationalNoticePrepared?"Informational notice ready.":"Informational notice not prepared.")+" "+pilotState+" Monitoring is off. Readiness grants are not live presence or cheating evidence. Use Class save history for confirmed code checkpoints.";preparation.append(state);
         const grants=gates.connectionGrantSummary;
-        if(grants?.state==="snapshot"&&Number.isSafeInteger(grants.unexpiredGrants)&&grants.unexpiredGrants>=0){
-          const count=document.createElement("p");count.className="tl-muted";count.textContent=grants.unexpiredGrants+" unexpired readiness grant"+(grants.unexpiredGrants===1?"":"s")+" at last check. Not live attendance, device presence or monitoring. Refresh readiness for a new snapshot.";preparation.append(count);
+        const overview=document.createElement("dl");overview.className="grid grid-cols-1 sm:grid-cols-2 gap-2";
+        const addStatus=(label,value)=>{
+          const card=document.createElement("div");card.className="min-w-0 rounded-lg border border-slate-300 p-2";
+          const title=document.createElement("dt");title.className="tl-muted";title.textContent=label;
+          const detail=document.createElement("dd");detail.className="text-sm font-semibold break-words";detail.textContent=value;
+          card.append(title,detail);overview.append(card);
+        };
+        addStatus("Exam access",result.session.open?"Open":"Not open");
+        addStatus("School notice",gates.informationalNoticePrepared?"Prepared · informational only":"Not prepared");
+        addStatus("Observation","Off");
+        addStatus("Incident review","Not available · no observation data");
+        preparation.append(overview);
+        const planning=gates.observationPlanning;
+        if(planning?.observationAuthorized===false&&Number.isSafeInteger(planning.draftRevision)&&planning.draftRevision>0&&
+          ["none","in_app_status"].includes(planning.proposedProfile)&&planning.safeguardsTotal===4&&
+          Number.isSafeInteger(planning.safeguardsAddressed)&&planning.safeguardsAddressed>=0&&planning.safeguardsAddressed<=4){
+          const summary=document.createElement("p");summary.className="tl-muted";
+          summary.textContent="School draft revision "+planning.draftRevision+" · "+(planning.proposedProfile==="in_app_status"?"Proposed in-app signals":"No observation proposed")+
+            " · "+planning.safeguardsAddressed+" of 4 planning items addressed. Draft only; not institutional authorization, consent or this session's policy.";
+          preparation.append(summary);
+        }
+        if(grants?.state==="snapshot"&&Number.isSafeInteger(grants.unexpiredGrants)&&grants.unexpiredGrants>=0&&Number.isSafeInteger(grants.checkedAtMs)&&grants.checkedAtMs>0&&grants.checkedAtMs<=8640000000000000){
+          const count=document.createElement("p");count.className="tl-muted";count.textContent=grants.unexpiredGrants+" unexpired readiness grant"+(grants.unexpiredGrants===1?"":"s")+" at "+new Date(grants.checkedAtMs).toLocaleString()+". Snapshot only; grants expire within 60 seconds. Not live attendance, device presence, monitoring or cheating evidence. Refresh readiness for a new snapshot.";preparation.append(count);
         }else if(grants?.state==="unavailable"){const unavailable=document.createElement("p");unavailable.className="tl-muted";unavailable.textContent="Readiness grant summary unavailable for this class. Exam controls and saving are unchanged.";preparation.append(unavailable);}
         if(gates.canStopConnectionPilot===true&&result.session.open){
           const stop=actionButton("Stop Companion connections for this session",async()=>{
@@ -1076,7 +1099,7 @@ function deploymentClassRow(task){
             stop.disabled=true;check.disabled=true;pendingWrite=true;
             try{
               const stopped=await performScoped(scopedAssessmentApi,"exam_companion_stop_session",{taskId:task.taskId,offeringId:task.offeringId,examRole:"teacher",expectedSessionEpoch:result.session.sessionEpoch});
-              if(row.isConnected&&stopped?.connectionPilotStopped===true&&stopped.session?.taskId===task.taskId&&stopped.session.offeringId===task.offeringId&&stopped.session.sessionEpoch===result.session.sessionEpoch){renderPreparation({...result,releaseReadiness:{...gates,connectionPilotStopped:true,canStopConnectionPilot:false,connectionGrantSummary:undefined}});readiness.textContent="Companion connections stopped for this session. Exam access and saving are unchanged.";}
+              if(row.isConnected&&stopped?.connectionPilotStopped===true&&stopped.session?.taskId===task.taskId&&stopped.session.offeringId===task.offeringId&&stopped.session.sessionEpoch===result.session.sessionEpoch){renderPreparation({...result,releaseReadiness:{...gates,connectionPilotStopped:true,connectionPilotState:"stopped",canStopConnectionPilot:false,connectionGrantSummary:undefined}});readiness.textContent="Companion connections stopped for this session. Exam access and saving are unchanged.";}
               else if(row.isConnected)readiness.textContent="Stop could not be confirmed. Refresh readiness.";
             }catch(error){if(row.isConnected)readiness.textContent=error?.message||"Stop could not be confirmed. Refresh readiness.";}
             finally{pendingWrite=false;check.disabled=false;stop.disabled=false;}
@@ -1117,7 +1140,7 @@ function deploymentClassRow(task){
         if(!row.isConnected)return;
         if(result?.session?.taskId!==task.taskId||result.session.offeringId!==task.offeringId||result.monitoringActive!==false)
           throw Error("Integrity readiness could not be verified.");
-        readiness.textContent=(result.session.open?"Open session "+result.session.sessionEpoch:"No open session")+" · Monitoring and Companion off.";
+        readiness.textContent=(result.session.open?"Open session "+result.session.sessionEpoch:"No open session")+" · Monitoring off; see Companion readiness below.";
         renderPreparation(result);
       }catch(error){if(row.isConnected)readiness.textContent="Integrity readiness unavailable. Exam controls and saving are unchanged.";}
       finally{check.disabled=false;}
