@@ -44,6 +44,29 @@ test("pattern incidents use server evidence, deduplicate, revision-check and ret
  assert.equal((await api(request("incident_history",{incidentId:created.id}))).history.length,3);
  assert.equal([...docs.keys()].filter(x=>x.startsWith("platform_operations_incidents/")&&!x.includes("/history/")).length,1);
 });
+test("incident lookup recovers exact historical cases without weakening authority or lifecycle",async()=>{
+ const {api,docs}=fixture();
+ const lookup={fingerprint:PATTERN};
+ await assert.rejects(api(request("incident_history",lookup,"teacher")),/System Administrator/);
+ assert.equal((await api(request("incident_history",lookup))).incident,null);
+ await assert.rejects(api(request("incident_history",{...lookup,incidentId:"other"})),/one valid incident ID/);
+ const fields={title:"Studio cloud failure",description:"Investigate repeated failures.",severity:"high",fingerprint:PATTERN};
+ const row=(await api(request("create_incident",fields))).incident;
+ const key="platform_operations_incidents/"+row.id;
+ await api(request("change_incident",{incidentId:row.id,revision:1,transition:"acknowledge"}));
+ await api(request("change_incident",{incidentId:row.id,revision:2,transition:"investigate"}));
+ await assert.rejects(api(request("change_incident",{incidentId:row.id,revision:3,transition:"acknowledge"})),/not valid/);
+ await api(request("change_incident",{incidentId:row.id,revision:3,transition:"resolve",note:"Verified the recovery evidence."}));
+ const reopened=(await api(request("change_incident",{incidentId:row.id,revision:4,transition:"reopen",note:"The failure has recurred again."}))).incident;
+ assert.equal(reopened.acknowledgedAt,null);assert.equal(reopened.resolvedAt,null);
+ for(let i=0;i<35;i++)docs.set(key+"/history/extra_"+i,{transition:"investigate",at:100+i});
+ const exact=await api(request("incident_history",lookup));
+ assert.equal(exact.incident.id,row.id);assert.equal(exact.incident.revision,5);assert.equal(exact.history.length,30);assert.equal(exact.historyTruncated,true);
+ assert.equal([...docs.values()].some(v=>v.action==="incident_history_viewed"&&v.resourceId===row.id),true);
+ docs.set(key,{...docs.get(key),diagnosticEvidence:{fingerprint:"b".repeat(20)}});
+ await assert.rejects(api(request("incident_history",lookup)),/signature requires/);
+});
+
 test("service probes are rate limited, malformed public status is not healthy, and no provider response payload is returned",async()=>{
  const {api,advance}=fixture();
  const result=await api(request("run_probes"));
