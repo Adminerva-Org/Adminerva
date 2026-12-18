@@ -121,6 +121,14 @@
     <section id="owner-demo-notice" hidden style="margin-top:1rem;border:1px solid #cbd5e1;padding:1rem;border-radius:.75rem">
       <h4 style="font-weight:800">Demonstration tenant · Draft</h4>
       <p class="own-muted">This tenant is designated for synthetic data only. Standard production activation and legacy pilot activation are blocked until controlled demo access and isolation safeguards are implemented and verified.</p>
+      <button id="owner-demo-review" type="button" class="own-button" style="margin-top:.65rem">Review prepared accounts</button>
+      <div id="owner-demo-review-result" class="own-muted" role="status" style="margin-top:.65rem"></div>
+      <button id="owner-demo-candidates" type="button" class="own-button" style="margin-top:.65rem">Review staff admission candidates</button>
+      <p class="own-muted">Review each exact verified synthetic staff login. This records preparation only, not membership or activation.</p>
+      <div id="owner-demo-candidate-result" aria-live="polite" style="display:grid;gap:.6rem;margin-top:.65rem"></div>
+      <button id="owner-demo-students" type="button" class="own-button" style="margin-top:.65rem">Prepare registered student logins</button>
+      <p class="own-muted">Review official student registrations and exact roster email before optional new-login creation. No school access is granted.</p>
+      <div id="owner-demo-student-result" aria-live="polite" style="display:grid;gap:.6rem;margin-top:.65rem"></div>
     </section>
     <form id="owner-designate-demo" hidden style="margin-top:1rem;border-top:1px solid #bae6fd;padding-top:1rem">
       <h4 style="font-weight:800">Designate demonstration tenant</h4>
@@ -360,6 +368,6 @@
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=26d1129f541c"></script>
 <script defer src="js/core/release-footer.js?v=26d1129f541c"></script>
 <script src="js/core/adminerva-loader.js?v=26d1129f541c"></script>
-<script type="module" src="js/core/owner-school-registry.mjs?v=26d1129f541c"></script>
+<script type="module" src="js/core/owner-school-registry.mjs?v=20261219-readiness"></script>
 </body>
 </html>

@@ -14,7 +14,7 @@ const {normalizedRosterEmail,rosterEmailHash}=require("./school-roster-identity.
 const STANDARD_MCS_SCHOOL_ID="manila-cathedral-school";
 
 function enabledStandardMcs(schoolId,school){
-  return schoolId===STANDARD_MCS_SCHOOL_ID &&
+  return schoolId===STANDARD_MCS_SCHOOL_ID && school?.tenantPurpose!=="demo" &&
     school?.compatibilityMode==="v4_only" &&
     (school?.provisioningMode||"standard")==="standard";
 }
