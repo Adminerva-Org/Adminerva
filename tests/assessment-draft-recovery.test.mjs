@@ -88,3 +88,64 @@ test("memory-only draft cannot be discarded by Close or Escape before cloud conf
   assert.match(client,/if\(generalBusy\|\|!mayCloseGeneralSubmission\(\)\)return/);
   assert.match(client,/if\(generalBusy\|\|!mayCloseGeneralSubmission\(\)\)\{event\.preventDefault\(\);return;\}/);
 });
+
+test("identification recovery preserves typed answers without exposing answer keys",()=>{
+ const idContext={...context,source:"identification"};
+ const original={answers:[{questionId:"q1",text:"  Hyper Text Markup Language  "},{questionId:"q2",text:" Pa "}]};
+ assert.deepEqual(draftPayload("identification",{answers:[...original.answers].reverse()}),original);
+ assert.equal(sameDraftPayload("identification",original,{answers:[{questionId:"q1",text:original.answers[0].text.trim()},original.answers[1]]}),false);
+ assert.throws(()=>draftPayload("identification",{answers:[original.answers[0],original.answers[0]]}));
+ assert.throws(()=>draftPayload("identification",{answers:[{questionId:"q1",text:"x".repeat(501)}]}));
+ const db=storage();
+ assert.equal(writeDeviceAssessmentDraft(db,idContext,{payload:original,pending:true,revision:2}),true);
+ assert.deepEqual(readDeviceAssessmentDraft(db,idContext).payload,original);
+ assert.equal(readDeviceAssessmentDraft(db,{...idContext,schoolId:"other"}),null);
+ assert.equal(readDeviceAssessmentDraft(db,{...idContext,source:"multiple_choice"}),null);
+ const saved=readDeviceAssessmentDraft(db,idContext);
+ assert.equal(preserveRecoveryAssessmentDraft(db,idContext,saved),true);
+ clearDeviceAssessmentDraft(db,idContext);
+ assert.deepEqual(readRecoveryAssessmentDraft(db,idContext).payload,original);
+ const service=readFileSync("functions/school-gradebook.js","utf8");
+ assert.match(service,/identification_review","identification_preview"/);
+ assert.match(service,/previewOnly:true/);
+ const student=readFileSync("js/student/v4-assessments.mjs","utf8");
+ assert.match(student,/expectedDraftRevision:session\.revision/);
+ assert.match(student,/data-identification-answer/);
+});
+
+test("delayed response saves cannot acquire another school or login scope",async()=>{
+ const source=readFileSync("js/student/v4-assessments.mjs","utf8");
+ const start=source.indexOf("  async function scopedDraft("),end=source.indexOf("  function setDraftInputsEnabled",start);
+ assert.ok(start>=0&&end>start);
+ const auth={currentUser:{uid:"student"}},lease={schoolId:"school-a"},scope={current:{schoolId:"school-a"},assertLease(value){if(value!==lease)throw Error("Stale lease");}};
+ const calls=[],api=async input=>{calls.push(input);return {data:{revision:1}};};
+ const scoped=new Function("picker","auth","generalSubmissionsApi",source.slice(start,end)+";return scopedDraft;")({scope},auth,api);
+ const session={context:{uid:"student",schoolId:"school-a",taskId:"task-a"},lease};
+ assert.deepEqual(await scoped(session,"save_draft",{schoolId:"other",taskId:"other",answers:[]}),{revision:1});
+ assert.equal(calls[0].schoolId,"school-a");assert.equal(calls[0].taskId,"task-a");
+ scope.current.schoolId="school-b";await assert.rejects(scoped(session,"save_draft"),/school or login changed/);
+ scope.current.schoolId="school-a";auth.currentUser.uid="other";await assert.rejects(scoped(session,"submit"),/school or login changed/);
+ auth.currentUser.uid="student";await assert.rejects(scoped({...session,lease:{}},"save_draft"),/Stale lease/);
+ assert.equal(calls.length,1);
+ assert.equal((source.match(/session\.memoryDraft\|\|readDeviceAssessmentDraft\(deviceDraftStorage,session\.context\)/g)||[]).length,3);
+ assert.match(source,/Submission confirmed; assignment refresh failed/);
+});
+
+test("explicit device/cloud choice pauses autosave and keeps the chosen response when storage fills",()=>{
+ const source=readFileSync("js/student/v4-assessments.mjs","utf8");
+ const start=source.indexOf("  function offerDraftConflict("),end=source.indexOf("  async function restoreGeneralCloudDraft(",start);
+ assert.ok(start>=0&&end>start);
+ const scope={...context,source:"multiple_choice"},device={answers:[{questionId:"p1",optionId:"a"}]},cloud={answers:[{questionId:"p1",optionId:"b"}]};
+ const callbacks=[],backups=[],scheduled=[],enabled=[],messages=[],applied=[],cancelled=[];
+ const node=()=>({addEventListener(event,cb){callbacks.push(cb);}});
+ const conflict=new Function("setDraftInputsEnabled","showDraftStatus","node","preserveRecoveryAssessmentDraft","deviceDraftStorage","applyGeneralPayload","draftPayload","writeDeviceAssessmentDraft","recoveryChoices","scheduleGeneralCloudDraft","clearTimeout",source.slice(start,end)+";return offerDraftConflict;")(
+ value=>enabled.push(value),(session,msg)=>messages.push(msg),node,(db,ctx,row)=>{backups.push(row);return true;},{},(type,payload)=>applied.push(payload),draftPayload,()=>false,{replaceChildren(){}},session=>scheduled.push(session.memoryDraft),id=>cancelled.push(id));
+ const session={context:scope,revision:3,submissionVersion:0,timer:7,conflict:false,remoteVerified:true,memoryDraft:{payload:device,pending:true}};
+ conflict(session,{payload:device,pending:true},cloud);
+ assert.equal(session.conflict,true);assert.equal(session.timer,null);assert.deepEqual(cancelled,[7]);assert.deepEqual(enabled,[false]);assert.equal(scheduled.length,0);
+ callbacks[1]();
+ assert.equal(session.conflict,false);assert.deepEqual(applied.at(-1),cloud);assert.deepEqual(backups.at(-1).payload,device);assert.equal(session.memoryDraft.pending,false);assert.deepEqual(session.memoryDraft.payload,cloud);assert.equal(scheduled.length,0);
+ conflict(session,{payload:device,pending:true},cloud);
+ callbacks[2]();
+ assert.equal(session.conflict,false);assert.equal(session.memoryDraft.pending,true);assert.deepEqual(session.memoryDraft.payload,device);assert.deepEqual(backups.at(-1).payload,cloud);assert.equal(scheduled.length,1);
+});

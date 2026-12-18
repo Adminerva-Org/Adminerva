@@ -20,6 +20,7 @@ const {custodyRef,validCustody,authorizedTeacherCustody,historicalCustodianRecor
 
 const {originalReceipt,originalActivityGrade}=require("./school-legacy-recovery-sources.js");
 const {findGradeBackedOriginalSources}=require("./school-legacy-source-discovery.js");
+const {projectPublishedSchoolGrades}=require("./published-assessment-score.js");
 const MAX_COLUMNS=80;
 const MAX_CLASS_SIZE=100;
 const MAX_SCORE=10000;
@@ -1094,13 +1095,11 @@ function createSchoolClassRecordService({db,resolveUsers=null}){
       const schoolTaskIds=new Set(columns.filter(column=>column.kind==="assessment"&&
         (column.assessmentSource||SCHOOL_SOURCE)===SCHOOL_SOURCE).map(column=>column.taskId));
       const personIds=new Set(roster.map(row=>row.personId));
-      const schoolGrades=gradeSnap.docs.map(doc=>doc.data()).filter(data=>
-        data.schoolId===ctx.schoolId&&data.status==="published"&&
-        schoolTaskIds.has(data.taskId)&&personIds.has(data.personId)
-      ).map(data=>({
+      const schoolGrades=projectPublishedSchoolGrades(gradeSnap.docs.map(doc=>doc.data()),{
+        schoolId:ctx.schoolId,offeringId,taskIds:schoolTaskIds,personIds
+      }).map(data=>({
         sourceType:SCHOOL_SOURCE,taskId:data.taskId,personId:data.personId,
-        awarded:Number(data.awarded)||0,total:Number(data.total)||0,
-        revision:Number(data.revision)||1,publishedAt:millis(data.publishedAt)
+        awarded:data.awarded,total:data.total,revision:data.revision,publishedAt:millis(data.publishedAt)
       }));
       const historicalGradeDiagnostics=[];
       // This exception is limited to the verified legacy migration school
@@ -1584,7 +1583,7 @@ function createSchoolClassRecordService({db,resolveUsers=null}){
             const source=column.assessmentSource||SCHOOL_SOURCE;
             const row=gradeMap.get(source+"::"+column.taskId+"::"+personId);
             if(row&&Number.isFinite(Number(row.awarded))&&
-               (source!==HISTORICAL_SOURCE||Math.abs(Number(row.total)-Number(column.maxPoints))<0.0001))score=Number(row.awarded);
+               (![SCHOOL_SOURCE,HISTORICAL_SOURCE].includes(source)||Math.abs(Number(row.total)-Number(column.maxPoints))<0.000001))score=Number(row.awarded);
           }
         }
         return {
