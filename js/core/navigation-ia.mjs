@@ -382,6 +382,12 @@ export function buildNavigationIA(ctx){
         live("disaster-recovery-readiness","Disaster Recovery Readiness","platform-governance.html?view=disaster","Review recovery dependencies and historical attestations."),
         live("configuration-history","Configuration History","platform-governance.html?view=history","Review existing monitoring flag revision history."),
         live("rollback-preview","Rollback Preview","platform-governance.html?view=rollback","Compare historical monitoring flags without executing changes.")
+      ]),
+      group("Infrastructure & Resources",[
+        live("integration-review","Integration Health & Configuration","platform-governance.html?view=integrations","Review registered adapter configuration and historical service evidence."),
+        live("dependency-review","Infrastructure Dependencies","platform-governance.html?view=dependencies","Review registered dependencies and recorded service checks."),
+        live("capacity-review","Resource Allocation & Capacity","platform-governance.html?view=capacity","Review fixed project-wide resource observations."),
+        live("budget-review","Budget & Usage Limits","platform-governance.html?view=budget","Review reported costs and known application limits.")
       ])
     ]),
     ws("platform-integrations","Integrations","future-workspace.html?workspace=platform-integrations","Platform services, connectors and external systems",[
@@ -389,7 +395,7 @@ export function buildNavigationIA(ctx){
         future("identity","Identity / SSO"),future("github","GitHub"),future("ai","AI Providers"),
         future("email-sms-platform","Email / SMS"),future("payments","Payment Gateways"),
         future("storage","Storage / Backup"),future("api","API / Webhooks"),
-        planned("integration-health","Integration Health","Review provider connectivity, failures and integration configuration.",["View connections","Review failures"])
+        live("integration-health","Integration Health","platform-governance.html?view=integrations&workspace=platform-integrations","Open the canonical read-only integration evidence review.")
       ])
     ]),
     ws("platform-communications","Communications","platform-announcements.html","Platform broadcasts and reviewed public editorial publishing",[
