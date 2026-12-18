@@ -73,7 +73,21 @@ function renderMonitoring(m){
  const s=report.insights.summary,q=report.insights.collection.quotaCoverage;
  add(title+(report.day?" · "+report.day:""),s.recurringPatterns+" recurring patterns · "+s.anomalies+" anomaly leads · "+s.releaseLeads+" emitter-build leads · "+report.incidentsCreatedOrReopened+" incidents opened/reopened");
  if(q)add("Collection limits · "+q.day+" UTC",q.totalCapReached+" total-limit / "+q.normalCapReached+" normal-limit accounts; "+q.accountsWithCounters+" counters present / "+q.accountsSampled+" sampled / "+q.observedAccounts+" observed accounts.");
- if(title==="Latest scan"){const deploy=report.deployments;add("Deployment evidence",deploy?.state==="observed"?"Successful mainline GitHub workflow records; completion is an approximate boundary.":"Deployment evidence unavailable.");for(const row of report.deploymentLeads||[]){const el=node("article","","opc-item"),a=node("a",row.kind+" · "+row.sha.slice(0,12));a.href="https://github.com/Adminerva-Org/Adminerva/actions/runs/"+encodeURIComponent(row.runId);a.target="_blank";a.rel="noopener noreferrer";el.append(a,node("p",when(row.completedAt)+" · "+row.state+" · "+row.beforeSample+" before / "+row.afterSample+" after"+(row.beforeRate==null?"":" · "+(row.beforeRate*100).toFixed(1)+"% → "+(row.afterRate*100).toFixed(1)+"%")));host.append(el);}}
+ if(title==="Latest scan"){
+ const deploy=report.deployments;
+ add("Deployment evidence",deploy?.state==="observed"?"Successful mainline GitHub workflow records. A recognized successful deploy step is evidence of execution, not verification of the live runtime or every service.":"Deployment evidence unavailable.");
+ if(deploy?.state==="observed"&&!deploy.runs?.length)add("Deployment workflows","No matching successful workflows in the returned sample.");
+ const labels={deployment_step_succeeded:"Recognized deployment step succeeded",recognized_steps_skipped:"Recognized deployment steps skipped",deployment_step_not_confirmed:"Deployment step not confirmed",no_recognized_steps:"No recognized deployment steps",incomplete:"Incomplete job evidence",unavailable:"Job evidence unavailable",not_observed:"Deployment steps not observed"};
+ for(const row of report.deploymentLeads||[]){
+  const el=node("article","","opc-item"),a=node("a",row.kind+" · "+row.sha.slice(0,12));a.href="https://github.com/Adminerva-Org/Adminerva/actions/runs/"+encodeURIComponent(row.runId);a.target="_blank";a.rel="noopener noreferrer";
+  const confirmed=row.evidence?.state==="deployment_step_succeeded";
+  el.append(a,node("p",when(row.completedAt)+" · "+(labels[row.evidence?.state]||labels.not_observed)),node("p","Runtime availability not verified."));
+  for(const step of row.evidence?.steps||[])el.append(node("p",step.name+" · "+step.state));
+  if(confirmed)el.append(node("p",row.state+" · "+row.beforeSample+" before / "+row.afterSample+" after"+(row.beforeRate==null?"":" · "+(row.beforeRate*100).toFixed(1)+"% → "+(row.afterRate*100).toFixed(1)+"%")+" · approximate workflow boundary; not proof of causation."));
+  else el.append(node("p","Release correlation withheld until a deployment step is confirmed."));
+  host.append(el);
+ }
+ }
  for(const row of report.jobs||[])if(row.status==="failed"||row.status==="unavailable"||row.stale||row.prolonged)add("Job attention",row.name+" · "+row.status+(row.consecutiveFailures==null?"":" · "+row.consecutiveFailures+" consecutive observed failures"));
  }
 }
