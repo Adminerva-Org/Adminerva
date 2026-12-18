@@ -108,7 +108,7 @@
 
       <section id="clearance" class="av-settings-panel">
         <div class="av-settings-section-head"><div><p class="av-eyebrow">My record</p><h2>Clearance</h2><p>View your required office statuses and ask the Registrar to review them. This does not issue an official certificate.</p></div></div>
-        <button id="studentClearanceLoad" type="button" class="av-secondary-button">Load my registrations</button>
+        <div class="flex flex-wrap gap-2"><button id="studentClearanceLoad" type="button" class="av-secondary-button">Load my registrations</button><button id="studentClearanceRefresh" type="button" class="av-secondary-button" disabled>Refresh selected clearance</button></div>
         <label class="block text-sm font-semibold mt-3">Official registration<select id="studentClearanceRegistration" disabled class="block mt-1 w-full rounded-lg border border-slate-300 p-2"></select></label>
         <div id="studentClearanceItems" class="grid gap-2 mt-3"></div>
         <p id="studentClearanceStatus" class="av-settings-muted mt-3" role="status" aria-live="polite"></p>
@@ -123,7 +123,7 @@
 <script src="js/core/adminerva-loader.js?v=f8de681b727a"></script>
 <script src="js/core/adminerva-nav.js?v=f8de681b727a"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=f8de681b727a"></script>
-<script type="module" src="js/student/school-student-settings.mjs?v=20261212-clearance4"></script>
+<script type="module" src="js/student/school-student-settings.mjs?v=20261219-clearance-refresh1"></script>
 <script type="module" src="js/settings/account-preferences.mjs?v=f8de681b727a"></script>
 </body>
 </html>
