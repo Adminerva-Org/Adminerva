@@ -437,7 +437,7 @@ get("sr-external-form").addEventListener("submit",event=>{
   const details=Object.fromEntries(["sourceSchool","schoolYear","gradeLevel","period","sourceReference"].map(key=>[key,String(data[key]||"").trim()]));details.results=edit.results.map(row=>({...row}));
   void (async()=>{setSaving(true,"Saving previous-school evidence…");try{await perform("save_external_academic_record",{personId,recordId:edit.recordId,expectedRevision:edit.revision,details,reason:String(data.reason||"").trim()});closeExternalEdit();await loadExternal({force:true});status.textContent="Source evidence saved. Verify before using it in academic preparation.";}catch(error){get("sr-external-status").textContent=error?.message||"Source record save failed.";}finally{setSaving(false);}})();
 });
-function resetAcademic(){++academicRun;academicData=null;get("sr-academic-registration-coverage").replaceChildren();get("sr-academic-periods").replaceChildren();get("sr-academic-mappings").replaceChildren();get("sr-academic-aggregation").replaceChildren();get("sr-academic-readiness").replaceChildren();get("sr-academic-results").replaceChildren();get("sr-academic-blockers").replaceChildren();get("sr-academic-export").disabled=true;get("sr-academic-status").textContent="";}
+function resetAcademic(){clearAcademicPrint();++academicRun;academicData=null;get("sr-academic-print").disabled=true;get("sr-academic-registration-coverage").replaceChildren();get("sr-academic-periods").replaceChildren();get("sr-academic-mappings").replaceChildren();get("sr-academic-aggregation").replaceChildren();get("sr-academic-readiness").replaceChildren();get("sr-academic-results").replaceChildren();get("sr-academic-blockers").replaceChildren();get("sr-academic-export").disabled=true;get("sr-academic-status").textContent="";}
 function renderAcademicMappings(data){
  const host=get("sr-academic-mappings");host.replaceChildren();
  const canEdit=picker.scope.current?.roles.includes("school_admin")&&!picker.scope.current?.platformOverride;
@@ -480,7 +480,7 @@ function renderAcademicMappings(data){
       if(result.schoolId!==schoolId||result.mode!==details.mode||result.yearId!==details.yearId||result.programId!==details.programId||result.gradeLevel!==details.gradeLevel)throw Error("Unexpected reporting scope.");
       refresh=true;
      }catch(error){if(run===academicRun){notice.textContent=(error?.message||"Mapping save could not be confirmed.")+" Prepare data again before retrying.";}}
-     finally{setSaving(false);if(run===academicRun){if(refresh)get("sr-academic-form").requestSubmit();else{save.disabled=true;get("sr-academic-export").disabled=true;}}}
+     finally{setSaving(false);if(run===academicRun){if(refresh)get("sr-academic-form").requestSubmit();else{resetAcademic();get("sr-academic-status").textContent="Mapping save was not confirmed. Prepare the packet again before exporting.";}}}
     })();
    });
   }else form.append(textNode("p","Only an authorized School Administrator can change this school-wide mapping.","sr-muted"));
@@ -606,11 +606,67 @@ get("sr-academic-form").addEventListener("submit",event=>{
     }
     if(data.externalRecords?.length){get("sr-academic-results").append(textNode("h3","Verified previous-school records","font-bold"));for(const item of data.externalRecords){const line=document.createElement("div");line.className="sr-row";line.append(textNode("strong",item.sourceSchool),textNode("p",[item.schoolYear,item.gradeLevel,item.period,item.results.map(row=>row.subject+": "+row.result).join(" · ")].join(" · "),"sr-muted"));get("sr-academic-results").append(line);}}
     get("sr-academic-export").disabled=!data.rows.length&&!data.externalRecords?.length;
+    get("sr-academic-print").disabled=get("sr-academic-export").disabled;
     for(const item of data.registrationCoverage||[]){
       const line=document.createElement("div");line.className="sr-row";
       line.append(textNode("strong","Registration "+item.registrationId),textNode("p",item.releasedCount+" released / "+item.linkedCount+" linked · recorded minimum "+(item.expectedCount??"unknown"),"sr-muted"));get("sr-academic-registration-coverage").append(line);
     }
   }catch(error){if(run===academicRun)get("sr-academic-status").textContent=error?.message||"Academic data unavailable.";}})();
+});
+let academicPrintReceipt=null;
+function clearAcademicPrint(){
+  academicPrintReceipt=null;get("sr-academic-print-sheet").replaceChildren();document.body.removeAttribute("data-academic-print");
+}
+window.addEventListener("afterprint",clearAcademicPrint);
+window.addEventListener("pagehide",clearAcademicPrint);
+window.addEventListener("beforeprint",()=>{
+  if(academicPrintReceipt&&!academicPrintReceipt.stillCurrent())
+    get("sr-academic-print-sheet").replaceChildren(textNode("p","Academic draft context expired. Nothing to print."));
+});
+get("sr-academic-print").addEventListener("click",()=>{
+  if(!academicData||saving||!current||!get("sr-academic-dialog").open||(!academicData.rows.length&&!academicData.externalRecords?.length))return;
+  const node=get("sr-academic-status");
+  if(["android","ios"].includes(window.adminervaClient?.kind)){node.textContent="Print from the browser. Working CSV export is available in this app.";return;}
+  try{
+    clearAcademicPrint();
+    const data=academicData,receipt=registrarExportScope(()=>[academicRun,academicData,get("sr-academic-dialog").open,get("sr-academic-mode").value,get("sr-academic-year").value]);
+    const sheet=get("sr-academic-print-sheet");
+    const heading=text=>sheet.append(textNode("h2",text)),line=text=>sheet.append(textNode("p",text));
+    const table=(columns,rows)=>{
+      const element=document.createElement("table"),thead=document.createElement("thead"),tr=document.createElement("tr"),tbody=document.createElement("tbody");
+      for(const label of columns)tr.append(textNode("th",label));thead.append(tr);element.append(thead);
+      for(const values of rows){const r=document.createElement("tr");for(const value of values)r.append(textNode("td",String(value??"—")));tbody.append(r);}
+      element.append(tbody);sheet.append(element);
+    };
+    sheet.append(textNode("h1",(data.mode==="sf9"?"SF9 progress report":"SF10 permanent academic record")+" — working draft"));
+    line("NOT AN OFFICIAL SCHOOL FORM · NOT VALID FOR RELEASE");
+    line("School: "+data.schoolId+" · Student: "+data.studentName+" · Student number: "+(data.studentNumber||"Not recorded"));
+    line("Scope: "+(data.yearId||"All local school years")+" · Prepared: "+fmt(data.generatedAt));
+    line("Diagnostic evidence only. No signature, certification, statutory layout or approval is implied.");
+    if(data.mode==="sf10"&&data.yearId)line("Selected-year extract only — not a complete permanent record.");
+    heading("Academic evidence review");
+    line(data.completeWithinScope?"No source blockers reported in this scope; official readiness is not established.":"Source evidence requires reconciliation.");
+    for(const issue of [...new Set([...(data.blockers||[]),...(data.readiness?.blockers||[]),...(data.readiness?.mappingIssues||[])])])line("REVIEW: "+issue);
+    heading("Registration coverage");
+    table(["Registration","Period","Recorded minimum","Linked classes","Released results"],(data.registrationCoverage||[]).map(r=>[r.registrationId,r.termId,r.expectedCount,r.linkedCount,r.releasedCount]));
+    heading("Released class evidence");
+    table(["Year / period","Subject","Section","Grade","Release revision","Status"],data.rows.map(r=>[[r.yearName,r.termName].filter(Boolean).join(" / "),r.subjectName||r.subjectId,r.sectionName,r.state==="released"?r.finalGrade:null,r.releasedRevision,r.state]));
+    for(const group of data.academicResults||[]){
+      heading("Derived preview · "+group.yearId+" / Grade "+group.gradeLevel);
+      table(["Subject","Period","Preview grade","Status"],group.results.map(r=>[r.label,r.periodId||"Annual",r.grade,r.state]));
+      for(const r of group.averages)line("General average preview · "+r.label+": "+(r.grade??"Review required"));
+      for(const issue of group.issues||[])line("REVIEW: "+issue);
+    }
+    if(data.externalRecords?.length){
+      heading("Verified previous-school evidence (as recorded)");
+      table(["Source school","Year / period","Subject","Recorded result","Reference"],data.externalRecords.flatMap(r=>r.results.map(v=>[r.sourceSchool,[r.schoolYear,r.period].filter(Boolean).join(" / "),v.subject,v.result,r.sourceReference])));
+    }
+    heading("Outstanding official review");
+    for(const issue of data.readiness?.remainingReview||[])line(issue);
+    if(!receipt.stillCurrent()){clearAcademicPrint();return;}
+    academicPrintReceipt=receipt;document.body.setAttribute("data-academic-print","true");
+    window.print();
+  }catch(error){clearAcademicPrint();node.textContent=error?.message||"Print preparation failed.";}
 });
 function csvCell(value){
   let s=String(value??"");if(/^[\s]*[=+@-]/.test(s)||/^[\t\r\n]/.test(s))s="'"+s;return '"'+s.replaceAll('"','""')+'"';
