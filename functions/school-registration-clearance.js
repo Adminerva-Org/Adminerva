@@ -38,8 +38,8 @@ function readPolicy(doc,schoolId){
  return {revision:row.revision,requiredOffices:normalizeRequiredOffices(row.requiredOffices)};
 }
 function reviewProjection({schoolId,personId,registrationId,basis,policy,items,decision}){
- const required=items.filter(item=>policy.requiredOffices.includes(item.office));
- const ready=policy.revision>0&&required.length>0&&required.every(item=>item.state==="documented_clear"&&!item.stale);
+ const required=policy.requiredOffices.map(office=>items.filter(item=>item.office===office));
+ const ready=policy.revision>0&&required.length>0&&required.every(matches=>matches.length===1&&matches[0].state==="documented_clear"&&!matches[0].stale&&Number.isSafeInteger(matches[0].revision)&&matches[0].revision>0);
  const token=digest([schoolId,personId,registrationId,basis,policy.revision,policy.requiredOffices,items.map(item=>[item.office,item.revision,item.state,item.stale])]);
  const revision=decision?.revision||0;
  return {ready,token,revision,state:decision?(ready&&decision.reviewToken===token?"confirmed":"outdated"):(ready?"ready":"pending")};
@@ -174,7 +174,7 @@ async function registrationClearanceAction({db,ctx,input,requireMembership,stude
     review=reviewProjection({schoolId,personId,registrationId,basis,policy,items,decision});
    }
   }
-  if(confirm&&review.state==="confirmed"&&request?.status==="pending"){
+  if(confirm&&review.state==="confirmed"&&request?.status==="pending"&&requestCurrent()){
    const revision=request.revision+1,now=FieldValue.serverTimestamp(),payload={...request,status:"resolved",revision,resolvedAt:now,confirmedReviewRevision:review.revision,resolvedRegistrationBasis:basis,resolvedPolicyRevision:policy.revision};
    tx.update(requestRef,payload);tx.create(requestRef.collection("revisions").doc(String(revision)),payload);request=payload;
   }
@@ -187,8 +187,9 @@ async function listRegistrationClearanceRequests({db,ctx,input,requireMembership
  if(cursor!==undefined&&!valid(cursor))deny("invalid-argument","Invalid clearance request cursor.");
  return db.runTransaction(async tx=>{
   const read=ref=>tx.get(ref);await requireMembership(read);
-  const school=await read(db.doc("platform_schools/"+schoolId));
+  const [school,policyDoc]=await Promise.all([read(db.doc("platform_schools/"+schoolId)),read(db.doc(root+"configuration/registration_clearance"))]);
   if(!school.exists||!["active","pilot"].includes(school.data().state)||schoolEnrollmentMode(school.data())!=="canonical")deny("failed-precondition","Clearance requires an active canonical school.");
+  const policy=readPolicy(policyDoc,schoolId);
   let query=db.collection(root+"registration_clearance_requests").where("status","==","pending").orderBy(FieldPath.documentId()).limit(31);
   if(cursor)query=query.startAfter(cursor);
   const snap=await read(query),page=snap.docs.slice(0,30),items=[];let skipped=0;
@@ -200,7 +201,8 @@ async function listRegistrationClearanceRequests({db,ctx,input,requireMembership
    if(!person.exists||p.schoolId!==schoolId||p.kind!=="student"||p.testAccount===true||p.source==="platform_test_student"||
       !registration.exists||r.schoolId!==schoolId||r.personId!==row.personId||!["active","ended"].includes(r.status)){skipped++;continue;}
    if(p.authUid){if(!valid(p.authUid)){skipped++;continue;}const d=await read(db.doc("platform_test_accounts/"+p.authUid));if(d.data()?.kind==="student"){skipped++;continue;}}
-   items.push({personId:row.personId,registrationId:doc.id,displayName:String(p.displayName||"Student").slice(0,140),status:r.status});
+   items.push({personId:row.personId,registrationId:doc.id,displayName:String(p.displayName||"Student").slice(0,140),status:r.status,
+    requestState:row.registrationBasis===registrationBasis(r)&&row.policyRevision===policy.revision?"pending":"outdated"});
   }
   return {schoolId,items,skipped,nextCursor:snap.size>30?page.at(-1).id:null};
  });
