@@ -269,20 +269,22 @@ function showFileView(view){
 }
 function clearReadiness(){++readinessRun;readinessData=null;get("sr-readiness-list").replaceChildren();get("sr-readiness-status").textContent="";}
 async function loadReadiness(){
-  if(saving||!current)return;const personId=current.person.personId,run=++readinessRun,host=get("sr-readiness-list");host.replaceChildren();get("sr-readiness-status").textContent="Checking canonical records…";
+  if(saving||!current)return;const personId=current.person.personId,run=++readinessRun,host=get("sr-readiness-list");readinessData=null;host.replaceChildren();get("sr-readiness-status").textContent="Checking canonical records…";
   try{
     const data=await perform("student_record_readiness",{personId});if(run!==readinessRun||current?.person.personId!==personId)return;
+    if(data?.personId!==personId||!Array.isArray(data.issues)||typeof data.partial!=="boolean")
+      throw Error("Record check could not be verified. Retry after refreshing the student file.");
     readinessData=data;const conflicts=data.issues.filter(issue=>issue.level==="conflict").length;
-    get("sr-readiness-status").textContent=conflicts+" conflicts · "+(data.issues.length-conflicts)+" items to review"+(data.partial?" · partial scan":"")+" · "+fmt(data.asOf);
-    if(!data.issues.length)empty(host,"No issues found in this record check. Academic evidence is checked separately.");
+    get("sr-readiness-status").textContent=conflicts+" conflicts · "+(data.issues.length-conflicts)+" items to review"+(data.partial?" · INCOMPLETE scan — further review required":"")+" · "+fmt(data.asOf);
+    if(!data.issues.length)empty(host,data.partial?"No issues detected in the checked portion. More records require review.":"No issues found in this record check. This is not academic or document issuance clearance.");
     if(data.identityCandidates?.length){host.append(textNode("h3","Related directory records","font-bold"));for(const candidate of data.identityCandidates){const row=document.createElement("article");row.className="sr-row";const info=document.createElement("div");info.append(textNode("strong",candidate.displayName),textNode("p",[candidate.studentNumber,candidate.reviewedAlias?"Reviewed archived alias":candidate.status,...candidate.matches].filter(Boolean).join(" · "),"sr-muted"));row.append(info);const link=document.createElement("a");link.className="sr-btn secondary";link.textContent="Review file";link.href="school-student-records.html?schoolId="+encodeURIComponent(picker.scope.current.schoolId)+"&personId="+encodeURIComponent(candidate.personId);row.append(link);host.append(row);}}
-    for(const issue of data.issues){
-      const row=document.createElement("article");row.className="sr-row";row.append(textNode("strong",issue.label));
+    for(const issue of [...data.issues].sort((a,b)=>Number(b.level==="conflict")-Number(a.level==="conflict"))){
+      const row=document.createElement("article");row.className="sr-row";const info=document.createElement("div");info.append(textNode("strong",issue.label),textNode("p",issue.level==="conflict"?"Conflict — resolve before relying on this record":"Review required","sr-muted"));row.append(info);
       if(issue.view==="identity"){if(!get("sr-open-people").hidden){const link=document.createElement("a");link.className="sr-btn secondary";link.href=get("sr-open-people").href;link.textContent="Identity & access";row.append(link);}else row.append(textNode("span","School Administrator review","sr-muted"));}
       else row.append(button("Review",{tone:"secondary",onClick:()=>showFileView(issue.view)}));
       host.append(row);
     }
-  }catch(error){if(run===readinessRun)get("sr-readiness-status").textContent=error?.message||"Record check unavailable.";}
+  }catch(error){if(run===readinessRun){readinessData=null;host.replaceChildren();get("sr-readiness-status").textContent=error?.message||"Record check unavailable.";}}
 }
 get("sr-readiness-refresh").addEventListener("click",()=>void loadReadiness());
 get("sr-readiness-academic").addEventListener("click",()=>{if(current&&!saving){showFileView("releasedGrades");academicOptions();get("sr-academic-dialog").showModal();}});
@@ -611,7 +613,7 @@ async function openStudent(personId,{force=false,view=null}={}){
   if(saving&&!force)return;
   if(profileDirty&&!force&&!confirm("Discard unsaved profile changes?"))return;
   clearProfile();resetAcademic();clearReadiness();requestPlacement=null;
-  if(current?.person.personId!==personId){fileView="registrations";fileHost.hidden=true;}
+  if(current?.person.personId!==personId){fileView="registrations";fileHost.hidden=true;current=null;}
   historyBusy=false;const run=++fileRun;status.textContent="Loading student record…";
   try{
     const data=await perform("student_file",{personId});
