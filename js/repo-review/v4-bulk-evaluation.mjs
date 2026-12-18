@@ -2,7 +2,7 @@ import {
   buildGeneralExternalEvaluationData,
   GENERAL_EXTERNAL_EVALUATION_REQUIRED_RULES,
   responseShape
-} from "../assessment/general-external-evaluation.mjs?v=20261207-ui-stability";
+} from "../assessment/general-external-evaluation.mjs?v=20261217-ai-response-integrity";
 
 /**
  * Bulk assessment review on top of the authoritative V4/historical
@@ -1061,7 +1061,7 @@ export function createV4BulkEvaluationController({
     if(!payload.value)return;
     try{
       await navigator.clipboard.writeText(payload.value);
-      appendStatus("External batch package copied. Keep its anonymous references intact.");
+      appendStatus("External batch package copied. Keep its references intact; inspect evidence for identifying content or secrets before sharing with an authorized evaluator.");
     }catch{
       payload.focus();payload.select();
       appendStatus("Clipboard permission unavailable. The package is selected: copy it manually.");

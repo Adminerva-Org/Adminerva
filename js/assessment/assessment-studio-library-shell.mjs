@@ -484,5 +484,5 @@ if(host){
 
   `;
 
-  await import("../repo-review/teacher-assessment-library.mjs?v=20261213-lifecycle-integrity");
+  await import("../repo-review/teacher-assessment-library.mjs?v=20261218-academic-integration");
 }

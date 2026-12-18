@@ -63,7 +63,12 @@ test("phone workspace sheet and School Administration reuse verified controls",(
  assert.match(css,/inset:auto 0 0!important/);
  assert.match(css,/prefers-reduced-motion:reduce/);
  assert.match(admin,/home-layout\.css\?v=20261214-phone-home6/);
- assert.match(admin,/adminerva-nav\.js\?v=20261214-phone-home6/);
+ // The shared navigation cache key changes with release stamping. Verify that
+ // every role Home consumes the same revision rather than pinning an old key.
+ const navRevision=page=>read(page).match(/src="js\/core\/adminerva-nav\.js\?v=([^"]+)"/)?.[1];
+ const revision=navRevision("school-admin.html");
+ assert.ok(revision,"School Administration needs a versioned shared nav");
+ for(const page of ["student-home.html","teacher-home.html"])assert.equal(navRevision(page),revision);
 });
 
 test("native launch branding and credential form keep existing security controls",()=>{
