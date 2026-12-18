@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {createRequire} from "node:module";
+import {readFileSync} from "node:fs";
 const require=createRequire(import.meta.url);
 const {academicPlacementMatches,releasedAcademicEvidence,currentLrnClaim,duplicateReleasedSubjects}=require("../functions/school-record-credentials.js");
 const placement={yearId:"y",termId:"t",sectionId:"s",programId:"p",subjectId:"sub"};
@@ -189,4 +190,18 @@ test("invalid calendar birth date cannot satisfy academic form identity readines
  const args={mode:"sf9",yearId:"y",periods:{groups:[{}],issues:[]},sourceComplete:true,lrnVerified:true,profile:{sex:"female"},externalRecords:[]};
  for(const birthDate of ["2020-02-30","unknown","",null])assert.ok(formReadiness({...args,person:{birthDate}}).blockers.some(x=>x.includes("Birth date")));
  assert.equal(formReadiness({...args,person:{birthDate:"2020-02-29"}}).sourceAndCoverageReady,true);
+});
+
+
+test("working draft printing and CSV preserve school-bound document context",()=>{
+ const ui=readFileSync(new URL("../js/school-admin/student-records.mjs",import.meta.url),"utf8");
+ const html=readFileSync(new URL("../school-student-records.html",import.meta.url),"utf8");
+ assert.match(ui,/data\?\.schoolId!==picker\.scope\.current\?\.schoolId/);
+ assert.match(ui,/data\.officialForm!==false/);
+ assert.match(ui,/NOT AN OFFICIAL SCHOOL FORM · NOT VALID FOR RELEASE/);
+ assert.match(ui,/receipt\.stillCurrent\(\)/);
+ assert.match(ui,/saveSchoolDocument\(blob,/);
+ assert.match(ui,/mountRosterReview/);
+ assert.match(ui,/afterprint",clearAcademicPrint/);
+ assert.match(html,/body\[data-academic-print\] > :not\(#sr-academic-print-sheet\)/);
 });
