@@ -23,10 +23,10 @@ import {readFileSync} from "node:fs";
 const {createInvitationAcceptanceService}=require("../functions/people-directory.js");
 const schoolId="ads",email="demo+teacher1@example.test",uid="teacher-1";
 function invitationKey(role,address=email){return createHash("sha256").update(role+"\0"+address).digest("hex").slice(0,48);}
-function fixture({state="active",personStatus="active",invitationStatus="pending",expired=false,role="teacher",second=false,otherPerson=false,member=null}={}){
+function fixture({state="active",tenantPurpose,personStatus="active",invitationStatus="pending",expired=false,role="teacher",second=false,otherPerson=false,member=null}={}){
  const prefix="schools/"+schoolId+"/",key=invitationKey(role),personId="person1";
  const rows=new Map([
-  ["platform_schools/"+schoolId,{state}],
+  ["platform_schools/"+schoolId,{state,tenantPurpose}],
   [prefix+"people/"+personId,{schoolId,kind:role==="student"?"student":"staff",status:personStatus,displayName:"Demo Teacher",revision:1}],
   [prefix+"invitations/"+key,{schoolId,email,personId,requestedRole:role,status:invitationStatus,expiresAt:{toMillis:()=>Date.now()+(expired?-60000:60000)},revision:1}]
  ]);
@@ -82,4 +82,39 @@ test("new login email provisioning uses existing platform account authority and 
 test("narrow school directory release deploys both callable consumers",()=>{
  const workflow=readFileSync(new URL("../.github/workflows/firebase-deploy.yml",import.meta.url),"utf8");
  assert.match(workflow,/scope == 'school_directory'\n\s+run: .*--only functions:peopleDirectory,functions:acceptSchoolInvitation --non-interactive/);
+});
+
+import {staffOnboardingReadiness} from "../js/school-admin/staff-onboarding-readiness.mjs";
+test("ordinary invitation acceptance refuses a designated demo even with active or pilot state",async()=>{
+ for(const state of ["active","pilot","draft"]){
+  const f=fixture({state,tenantPurpose:"demo"});
+  await assert.rejects(f.accept());await assert.rejects(f.accept({schoolId,invitationId:f.key}));
+  assert.equal(f.writes.length,0);
+ }
+});
+test("demo admission fence covers expedited staff, test-student and restore operations",()=>{
+ const {assertDemoAdmissionBlocked}=require("../functions/people-directory.js");
+ assert.throws(()=>assertDemoAdmissionBlocked({tenantPurpose:"demo",state:"active"}),/Demonstration account admission/);
+ assert.doesNotThrow(()=>assertDemoAdmissionBlocked({state:"active"}));
+ const source=readFileSync(new URL("../functions/people-directory.js",import.meta.url),"utf8");
+ assert.match(source,/DEMO_ADMISSION_ACTIONS=new Set\(\["activate_test_student_access","activate_linked_staff","restore_access"\]\)/);
+ assert.match(source,/const admission=DEMO_ADMISSION_ACTIONS.has\(input.action\);[\s\S]*?assertDemoAdmissionBlocked\(school.data\(\)\)/);
+});
+test("staff readiness distinguishes invitation, directory link, membership and unknown login evidence",()=>{
+ const person={kind:"staff",status:"active",accountLinked:false},now=1000;
+ const read=(changes={})=>staffOnboardingReadiness({person,invitations:[],now,...changes});
+ assert.equal(read().state,"not_linked");
+ assert.match(read({schoolState:"draft"}).message,/invitation acceptance and staff appointments are not available/);
+ assert.equal(read({invitations:[{status:"pending",expiresAt:2000}]}).state,"pending");
+ assert.equal(read({invitations:[{status:"pending",expiresAt:500}]}).state,"expired");
+ assert.equal(read({invitations:[{status:"pending",expiresAt:null}]}).state,"review");
+ assert.equal(read({invitations:[{status:"accepted"}]}).state,"review");
+ assert.equal(read({invitations:null}).state,"unavailable");
+ assert.equal(read({invitations:Array(50).fill({status:"revoked"})}).state,"review");
+ assert.equal(read({person:{...person,accountLinked:true}}).state,"review");
+ assert.equal(read({person:{...person,accountLinked:true},membership:{status:"suspended"}}).state,"member_inactive");
+ const active=read({person:{...person,accountLinked:true},membership:{status:"active"}});
+ assert.equal(active.state,"member_active");
+ assert.match(active.message,/have not been checked/);
+ assert.equal(read({person:{...person,status:"archived"}}).state,"inactive");
 });

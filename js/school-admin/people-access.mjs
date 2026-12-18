@@ -2,6 +2,7 @@ import {app,auth} from "../core/firebase-core.js?v=1.3.0";
 import {sendPasswordResetEmail} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs";
+import {staffOnboardingReadiness} from "./staff-onboarding-readiness.mjs?v=20261218";
 const api=httpsCallable(getFunctions(app,"asia-southeast1"),"peopleDirectory");
 const platformUserApi=httpsCallable(getFunctions(app,"asia-southeast1"),"platformUsers");
 const rosterSourceApi=httpsCallable(getFunctions(app,"asia-southeast1"),"schoolRosterSource");
@@ -1355,7 +1356,7 @@ async function openPersonDetail(person){
     picker.scope.assertLease(lease);
     const p=result.person;if(result.schoolId!==lease.schoolId||p?.personId!==person.personId)throw Error("Person scope could not be verified.");currentDetailPerson=p;
     renderStaffAppointment(p,result.staffAppointment,result.membership);
-    get("pa-person-detail-account-readiness").textContent=p.kind==="student"?accountReadinessLabel(p.accountReadiness)+". School membership does not verify Firebase password or sign-in availability.":"Account setup and recovery depend on the staff membership and verified sign-in.";
+    get("pa-person-detail-account-readiness").textContent=p.kind==="student"?accountReadinessLabel(p.accountReadiness)+". School membership does not verify Firebase password or sign-in availability.":staffOnboardingReadiness({person:p,membership:result.membership,invitations:result.invitations,schoolState:picker.scope.current?.schoolState}).message;
     const personQuery=new URLSearchParams({schoolId:lease.schoolId,personId:p.personId});
     get("pa-person-detail-title").textContent=p.displayName;
     get("pa-person-detail-meta").textContent=p.kind+" · "+p.status+" · directory revision "+p.revision+
@@ -1933,8 +1934,9 @@ async function submitForm(form,action,details,{provisionName=""}={}) {
     if(action==="invite"&&result.invitationId){
       const host=get("pa-invitation-result");
       host.replaceChildren();
-      const title=document.createElement("p");
+      const title=document.createElement("p"),draft=picker.scope.current?.schoolState==="draft";
       title.textContent=details.role==="student"?"Invitation recorded. Give the original invitation link to the intended student. No school membership has been granted yet.":"Invitation recorded. Staff can sign in with the exact invited email and enter the school ID to confirm their access. No school membership has been granted yet.";
+      if(draft)title.textContent+=" Draft school: prepare account setup now, but do not attempt school invitation acceptance until access is authorized.";
       const link=document.createElement("a");
       const url=new URL("join-school.html",location.href);
       url.searchParams.set("schoolId",picker.scope.current.schoolId);
@@ -1961,7 +1963,7 @@ async function submitForm(form,action,details,{provisionName=""}={}) {
           if(auth.currentUser?.uid!==actorUid||result.account?.email?.toLowerCase()!==details.email.toLowerCase())throw Error("Account context changed");
           await sendPasswordResetEmail(auth,result.account.email);
           picker.scope.assertLease(lease);
-          progress.textContent="Login created; Firebase accepted the password setup email request. The recipient must set a password, verify the mailbox, and confirm the school invitation. Delivery is not independently confirmed.";
+          progress.textContent="Login created; Firebase accepted the password setup email request. The recipient must set a password and verify the mailbox. "+(draft?"School invitation acceptance is not available in this draft.":"Then confirm the school invitation.")+" Delivery is not independently confirmed.";
         }catch(error){
           progress.textContent=created?"Login created, but setup email was not confirmed. Do not recreate the account; use Forgot password with the exact email.":"Invitation saved. Login creation was not confirmed (an account may already exist). Check System Users before retrying. No existing password was reset.";
         }

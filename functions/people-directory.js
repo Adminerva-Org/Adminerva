@@ -7,6 +7,10 @@ const {validLegacyStudentId}=require("./legacy-student-identity.js");
 const {readAccountReadiness}=require("./student-account-readiness.js");
 const {readStaffAppointment,changeStaffAppointment,refFor:staffAppointmentRef}=require("./staff-appointments.js");
 function invalid(message){throw new TenantAccessError("invalid-argument",message)}
+function assertDemoAdmissionBlocked(school){
+  if(school?.tenantPurpose==="demo")throw new TenantAccessError("failed-precondition","Demonstration account admission is not enabled. Prepare directory records and invitations without granting school access.");
+}
+const DEMO_ADMISSION_ACTIONS=new Set(["activate_test_student_access","activate_linked_staff","restore_access"]);
 function field(value,max,label) {
   if(typeof value!=="string"||!value.trim()||value.trim().length>max)invalid(label+" is required and must be shorter.");
   return value.trim();
@@ -148,8 +152,15 @@ function createPeopleDirectoryService({db}) {
     const schoolRef=db.doc("platform_schools/"+ctx.schoolId);
     const adminRef=db.doc("schools/"+ctx.schoolId+"/memberships/"+ctx.uid);
     async function requireCurrentAdmin(tx) {
+      const admission=DEMO_ADMISSION_ACTIONS.has(input.action);
+      if(ctx.platformOverride&&!admission)return;
+      const school=await tx.get(schoolRef);
+      if(admission){
+        if(!school.exists)throw new TenantAccessError("permission-denied","School administration access has changed.");
+        assertDemoAdmissionBlocked(school.data());
+      }
       if(ctx.platformOverride)return;
-      const school=await tx.get(schoolRef),member=await tx.get(adminRef);
+      const member=await tx.get(adminRef);
       if(!school.exists||!["draft","active","pilot"].includes(school.data().state)||!member.exists||
          member.data().status!=="active"||member.data().schoolId!==ctx.schoolId||
          !Array.isArray(member.data().roles)||!member.data().roles.includes("school_admin"))
@@ -1505,6 +1516,7 @@ function createInvitationAcceptanceService({db}) {
       const school=await tx.get(schoolRef);
       if(!school.exists||!["active","pilot"].includes(school.data().state))
         throw new TenantAccessError("permission-denied","This school invitation is unavailable.");
+      assertDemoAdmissionBlocked(school.data());
       let inviteId=requestedId;
       if(!explicitInvitation){
         // Same deterministic keys as invite creation. Exact verified email only;
@@ -1571,4 +1583,4 @@ function createInvitationAcceptanceService({db}) {
   };
 }
 
-module.exports={createPeopleDirectoryService,createInvitationAcceptanceService,importIdentity,normalizedImport,invitationIsActivePending,checkedBirthDate,studentIdentityChange};
+module.exports={createPeopleDirectoryService,createInvitationAcceptanceService,importIdentity,normalizedImport,invitationIsActivePending,checkedBirthDate,studentIdentityChange,assertDemoAdmissionBlocked};
