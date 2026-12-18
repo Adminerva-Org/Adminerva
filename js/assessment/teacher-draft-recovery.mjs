@@ -38,6 +38,19 @@ function validate(s,row){
     q.acceptedAnswers.some(a=>!text(a,500))||q.matching?.version!==1||
     typeof q.matching.ignoreCase!=="boolean"||typeof q.matching.normalizeWhitespace!=="boolean")fail();
  }
+ if(row.matchingGroups!==undefined||row.fields.defaultSubmissionSource==="matching"){
+  if(!Array.isArray(row.matchingGroups)||row.matchingGroups.length>200||row.matchingSettings?.version!==1||
+    typeof row.matchingSettings.shuffleQuestions!=="boolean"||typeof row.matchingSettings.shuffleChoices!=="boolean")fail();
+  const groupIds=new Set(),pairIds=new Set();
+  for(const g of row.matchingGroups){
+   if(!g||!id(g.id)||groupIds.has(g.id)||!text(g.prompt,2000)||typeof g.allowReuse!=="boolean"||
+     !Array.isArray(g.options)||g.options.length<2||g.options.length>6||!Array.isArray(g.pairs)||g.pairs.length<2||g.pairs.length>20)fail();
+   groupIds.add(g.id);
+   const ids=new Set();
+   for(const o of g.options){if(!o||!id(o.id)||ids.has(o.id)||!text(o.text,500))fail();ids.add(o.id);}
+   for(const p of g.pairs){if(!p||!id(p.id)||pairIds.has(p.id)||!text(p.prompt,2000)||!text(p.points,40)||!(p.correctOptionId===null||ids.has(p.correctOptionId)))fail();pairIds.add(p.id);}
+  }
+ }
  return row;
 }
 export function readTeacherDraftRecovery(storage,s){

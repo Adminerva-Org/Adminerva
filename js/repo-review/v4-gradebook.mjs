@@ -30,9 +30,9 @@ function make(tag,className,text){
   return element;
 }
 function sourceLabel(source){
-  return ({multiple_choice:"Multiple choice",identification:"Identification",text:"Written response",link:"Submission link",studio:"Adminerva Studio",github:"GitHub / repository evidence"})[source]||"Assessment response";
+  return ({multiple_choice:"Multiple choice",identification:"Identification",matching:"Matching Type",text:"Written response",link:"Submission link",studio:"Adminerva Studio",github:"GitHub / repository evidence"})[source]||"Assessment response";
 }
-const objectiveSource=source=>["multiple_choice","identification"].includes(source);
+const objectiveSource=source=>["multiple_choice","identification","matching"].includes(source);
 function choiceReleaseReady(task){
   if(!objectiveSource(task?.submissionSource))return true;
   return task.lifecycle==="closed"||(!["archived","cancelled"].includes(task.lifecycle)&&
@@ -218,26 +218,22 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
     choiceSummary.hidden=false;choiceSummary.replaceChildren(make("p","text-sm text-slate-600","Loading verified response analysis…"));
     try{
       const identification=task.submissionSource==="identification";
-      const data=await scoped(gradeApi,identification?"identification_review":"choice_summary",{taskId:task.taskId});
+      const matching=task.submissionSource==="matching";
+      const data=await scoped(gradeApi,identification?"identification_review":matching?"matching_summary":"choice_summary",{taskId:task.taskId});
       picker.scope.assertLease(lease);
       if(token!==generation||currentTask?.taskId!==task.taskId)return;
       choiceSummary.replaceChildren(make("h2","text-base font-bold","Response summary"),
         make("p","text-xs text-slate-600","Latest frozen responses, scored against the deployed key. These raw scores are not published grades or teacher adjustments."));
-      if(identification){
-        const count=(data.items||[]).reduce((n,item)=>n+item.unmatched.length,0);
-        const review=make("button","rounded-lg border border-indigo-300 px-3 py-2 text-sm font-bold text-indigo-800","Review other answers ("+count+")");
-        review.type="button";review.disabled=count===0;review.addEventListener("click",()=>void openOtherAnswers(task,token,data));
-        choiceSummary.append(make("p","text-sm",data.responses+" verified responses · "+count+" unmatched answer groups"),review);
-        if(data.approvalCapacityAvailable===false)choiceSummary.append(make("p","text-xs text-amber-900","Read-only review: more than 100 response records. Alternative approval is not available."));
-        return;
-      }
+      // Older Identification backends omit aggregate metrics; retain the review action.
+      const hasMetrics=Number.isFinite(data.maximum)&&data.maximum>0&&Array.isArray(data.distribution);
       const metrics=make("div","grid grid-cols-2 sm:grid-cols-4 gap-2");
       const fmt=n=>n===null?"—":Number(n).toLocaleString(undefined,{maximumFractionDigits:2});
       for(const [name,value] of [["Responses",data.responses],["Average",fmt(data.mean)+" / "+data.maximum],["Lowest",fmt(data.min)],["Highest",fmt(data.max)]]){
         const box=make("div","rounded-lg bg-slate-50 p-3");
         box.append(make("p","text-xs text-slate-600",name),make("p","text-lg font-bold",value));metrics.append(box);
       }
-      choiceSummary.append(metrics);
+      if(hasMetrics)choiceSummary.append(metrics);
+      else choiceSummary.append(make("p","text-sm",data.responses+" verified responses · score statistics unavailable."));
       if(data.excluded)choiceSummary.append(make("p","text-xs text-slate-600",data.excluded+" reopened or non-final records excluded."));
       if(!data.responses){choiceSummary.append(make("p","text-sm text-slate-600","No verified final responses yet."));return;}
       function bar(label,count,denominator,correct=false){
@@ -250,13 +246,25 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
       distribution.append(make("summary","cursor-pointer font-bold text-sm","Score distribution"));
       const hist=make("div","mt-3 space-y-2");
       for(const entry of data.distribution||[])hist.append(bar(entry.score+" / "+data.maximum,entry.count,data.responses));
-      distribution.append(hist);choiceSummary.append(distribution);
-      const questions=new Map((task.multipleChoiceQuestions||[]).map(q=>[q.id,q]));
-      const items=make("details","rounded-lg border p-3");items.append(make("summary","cursor-pointer font-bold text-sm","Question analysis ("+(data.items||[]).length+")"));
+      distribution.append(hist);if(hasMetrics)choiceSummary.append(distribution);
+      if(identification){
+        const count=(data.items||[]).reduce((n,item)=>n+item.unmatched.length,0);
+        const review=make("button","rounded-lg border border-indigo-300 px-3 py-2 text-sm font-bold text-indigo-800","Review other answers ("+count+")");
+        review.type="button";review.disabled=count===0;review.addEventListener("click",()=>void openOtherAnswers(task,token,data));
+        choiceSummary.append(make("p","text-sm",count+" unmatched answer groups"),review);
+        if(data.approvalCapacityAvailable===false)choiceSummary.append(make("p","text-xs text-amber-900","Read-only review: more than 100 response records. Alternative approval is not available."));
+        return;
+      }
+
+      const groups=new Map((task.matchingGroups||[]).map((g,i)=>[g.id,{...g,number:i+1}]));
+      const questions=new Map((matching?(task.matchingGroups||[]).flatMap(g=>g.pairs.map(p=>({...p,options:g.options}))):task.multipleChoiceQuestions||[]).map(q=>[q.id,q]));
+      const items=make("details","rounded-lg border p-3");items.append(make("summary","cursor-pointer font-bold text-sm",(matching?"Matching prompt analysis (":"Question analysis (")+(data.items||[]).length+")"));
       const content=make("div","mt-3 space-y-3");
       for(const item of data.items||[]){
         const q=questions.get(item.questionId),card=make("div","border rounded-lg p-3 space-y-2");
-        card.append(make("h3","font-bold text-sm","Question "+item.number+" · "+item.correct+"/"+data.responses+" correct"));
+        const group=groups.get(item.groupId);
+        card.append(make("h3","font-bold text-sm",(matching?"Group "+(group?.number??"—")+" · Prompt ":"Question ")+item.number+" · "+item.correct+"/"+data.responses+" correct"));
+        if(matching&&group)card.append(make("p","text-xs text-slate-600 break-words",group.prompt));
         if(q){const prompt=make("div","text-sm");renderAssessmentContent(prompt,q.prompt,{contentFormat:q.contentFormat});card.append(prompt);}
         for(const [index,option] of item.options.entries()){
           const label=q?.options?.find(o=>o.id===option.optionId)?.text||"";
@@ -266,7 +274,12 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
       }
       items.append(content);choiceSummary.append(items);
     }catch(error){
-      if(token===generation&&currentTask?.taskId===task.taskId)choiceSummary.replaceChildren(make("p","text-sm text-amber-900","Response analysis unavailable: "+(error?.message||"refresh results")));
+      if(token===generation&&currentTask?.taskId===task.taskId){
+        try{picker.scope.assertLease(lease);}catch{return;}
+        const retry=make("button","rounded-lg border px-3 py-2 text-sm font-semibold","Retry response analysis");retry.type="button";
+        retry.addEventListener("click",()=>{try{picker.scope.assertLease(lease);}catch{return;}if(token===generation&&currentTask?.taskId===task.taskId&&!busy)void loadChoiceSummary(task,token);});
+        choiceSummary.replaceChildren(make("p","text-sm text-amber-900","Response analysis unavailable: "+(error?.message||"refresh results")),retry);
+      }
     }
   }
   const choiceCheck=make("button","rounded-lg bg-indigo-700 text-white px-3 py-2 text-sm font-bold","Check answers");
@@ -629,7 +642,7 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
     ]);
     if(token!==generation)return;
     const v4Items=(result.assessments||[]).filter(item=>
-      ["studio","github","text","link","multiple_choice","identification"].includes(item.submissionSource)&&item.status==="deployed");
+      ["studio","github","text","link","multiple_choice","identification","matching"].includes(item.submissionSource)&&item.status==="deployed");
     const legacyItems=(legacyResult.items||[]).map(item=>({
       taskId:"legacy:"+item.legacyAssessmentId+
         (item.legacyOfferingId?"@"+item.legacyOfferingId:""),
@@ -1098,7 +1111,7 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
   function renderGeneralEvidence(snapshot){
     const isLink=currentTask?.submissionSource==="link",isChoice=objectiveSource(currentTask?.submissionSource);
     const payload=snapshot?.payload||{};
-    document.getElementById("gbV4GeneralHeading").textContent=currentTask?.submissionSource==="identification"?"Frozen identification answers":isChoice?"Frozen multiple-choice answers · original teacher order":isLink?"Frozen submission link":"Frozen written response";
+    document.getElementById("gbV4GeneralHeading").textContent=currentTask?.submissionSource==="matching"?"Frozen matching answers · original teacher order":currentTask?.submissionSource==="identification"?"Frozen identification answers":isChoice?"Frozen multiple-choice answers · original teacher order":isLink?"Frozen submission link":"Frozen written response";
     document.getElementById("gbV4GeneralMeta").textContent=
       "Version "+(snapshot?.version||"—")+" · "+(snapshot?.status||"submitted");
     const link=document.getElementById("gbV4GeneralLink");
@@ -1110,6 +1123,22 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
       body.replaceChildren();const selected=new Map((payload.answers||[]).map(answer=>[answer.questionId,answer.text]));
       for(const [index,question] of (currentTask.identificationQuestions||[]).entries()){
         const section=make("div","rounded-lg border border-slate-200 p-3 mb-2");const prompt=make("div","font-bold break-words",(index+1)+". ");renderAssessmentContent(prompt,question.prompt,question);const text=selected.get(question.id);section.append(prompt,make("p","mt-1 text-sm whitespace-pre-wrap break-words",text===undefined||!text.trim()?"Unanswered":text));body.append(section);
+      }
+    }else if(currentTask?.submissionSource==="matching"){
+      body.replaceChildren();
+      const selected=new Map((payload.answers||[]).map(answer=>[answer.questionId,answer.optionId]));
+      const groups=currentTask.matchingGroups||[];
+      if(!groups.length)body.append(make("p","text-sm text-amber-900","Frozen matching prompts are unavailable. Refresh before reviewing."));
+      for(const [index,group] of groups.entries()){
+        const section=make("section","rounded-lg border border-slate-200 p-3 mb-2 space-y-2 whitespace-normal min-w-0");
+        section.append(make("h3","font-bold break-words","Group "+(index+1)+" · "+group.prompt));
+        for(const [i,pair] of group.pairs.entries()){
+          const optionId=selected.get(pair.id),option=group.options.find(o=>o.id===optionId);
+          const row=make("div","border-t border-slate-100 pt-2 min-w-0");
+          row.append(make("p","font-semibold text-sm break-words",(i+1)+". "+pair.prompt+" · "+pair.points+" pts"),make("p","text-sm break-words",option?"Selected: "+option.text:optionId?"Unrecognized frozen answer · review evidence":"Unanswered"));
+          section.append(row);
+        }
+        body.append(section);
       }
     }else if(isChoice){
       body.replaceChildren();
@@ -1411,7 +1440,7 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
     document.getElementById("gbV4PersonalizedPrompt").textContent="";
     document.getElementById("gbV4PersonalizedNotes").textContent="";
     document.getElementById("gbV4GithubEvidence").classList.toggle("hidden",currentTask.submissionSource!=="github");
-    document.getElementById("gbV4GeneralEvidence").classList.toggle("hidden",!["text","link","multiple_choice","identification"].includes(currentTask.submissionSource));
+    document.getElementById("gbV4GeneralEvidence").classList.toggle("hidden",!["text","link","multiple_choice","identification","matching"].includes(currentTask.submissionSource));
     document.getElementById("gbV4EvidenceType").textContent="Verified "+sourceLabel(currentTask.submissionSource);
     githubVerification=null;if(!dialog.open)dialog.showModal();
     document.getElementById("gbV4ReviewBody").scrollTop=0;

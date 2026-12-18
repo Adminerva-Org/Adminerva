@@ -294,3 +294,162 @@ test("shared grade write fence preserves locked and officially recorded class gr
  await assert.rejects(check({...locked,officialRecording:null}),{code:"failed-precondition"});
  await check({...locked,submissionFreeze:{...locked.submissionFreeze,state:"returned",returnDecisionRevision:2,returnedByPersonId:"sac"}});
 });
+
+
+test("True/False uses canonical private key and scoring",()=>{
+ const draft=[{id:"tf1",prompt:"A square has four sides.",points:2,options:[{id:"t",text:"True"},{id:"f",text:"False"}],correctOptionId:"t"}];
+ const frozen=freezeQuestions(draft);
+ assert.equal(JSON.stringify(frozen.questions).includes("correctOptionId"),false);
+ assert.equal(scoreAnswers(frozen.questions,frozen.key,[{questionId:"tf1",optionId:"t"}],frozen.rubric)[0].awardedPoints,2);
+ assert.equal(scoreAnswers(frozen.questions,frozen.key,[{questionId:"tf1",optionId:"f"}],frozen.rubric)[0].awardedPoints,0);
+ assert.throws(()=>freezeQuestions([{...draft[0],correctOptionId:null}]));
+});
+test("matching freezes private mappings and scores each prompt independently",()=>{
+ const {freezeMatchingQuestions,normalizeMatchingAnswers,checkedMatchingScores}=require("../functions/matching-assessment.js");
+ const draft=[{id:"g1",prompt:"Match each item",options:[{id:"a",text:"Input"},{id:"b",text:"Output"},{id:"c",text:"Storage"}],pairs:[{id:"p1",prompt:"Keyboard",points:2,correctOptionId:"a"},{id:"p2",prompt:"Monitor",points:3,correctOptionId:"b"},{id:"p3",prompt:"Mouse",points:1,correctOptionId:"a"}]}];
+ const before=JSON.stringify(draft),frozen=freezeMatchingQuestions(draft);
+ assert.equal(JSON.stringify(draft),before);
+ assert.equal(JSON.stringify(frozen.questions).includes("correctOptionId"),false);
+ assert.equal(frozen.questions[0].options.length,3);
+ assert.equal(frozen.questions[0].pairs.length,3);
+ const answers=[{questionId:"p3",optionId:"a"},{questionId:"p1",optionId:"a"},{questionId:"p2",optionId:"c"}];
+ assert.deepEqual(normalizeMatchingAnswers(frozen.questions,answers).map(x=>x.questionId),["p1","p2","p3"]);
+ const score=checkedMatchingScores(frozen.questions,frozen.key,answers,frozen.rubric);
+ assert.equal(score.awarded,3);assert.equal(score.total,6);assert.equal(score.pending,0);
+ assert.equal(checkedMatchingScores(frozen.questions,frozen.key,[],frozen.rubric).awarded,0);
+ assert.throws(()=>normalizeMatchingAnswers(frozen.questions,[answers[0],answers[0]]));
+ assert.throws(()=>normalizeMatchingAnswers(frozen.questions,[{questionId:"p1",optionId:"foreign"}]));
+ assert.throws(()=>checkedMatchingScores(frozen.questions,[...frozen.key].reverse(),answers,frozen.rubric));
+ assert.throws(()=>checkedMatchingScores(frozen.questions,frozen.key,answers,frozen.rubric.map(x=>({...x,points:99}))));
+ assert.throws(()=>freezeMatchingQuestions([...draft,...draft]));
+ assert.throws(()=>freezeMatchingQuestions([...draft,{...draft[0],id:"g2"}]));
+ assert.throws(()=>freezeMatchingQuestions([{...draft[0],pairs:[{...draft[0].pairs[0],correctOptionId:"foreign"},draft[0].pairs[1]]}]));
+});
+
+
+test("matching bank reuse is explicit and frozen; presentation is stable and key-free",()=>{
+ const {freezeMatchingQuestions,normalizeMatchingAnswers,checkedMatchingScores,matchingPresentation}=require("../functions/matching-assessment.js");
+ const group={id:"group",prompt:"Match the terms",allowReuse:false,options:[{id:"a",text:"Alpha"},{id:"b",text:"Beta"},{id:"c",text:"Gamma"}],pairs:[{id:"p1",prompt:"First",points:2,correctOptionId:"a"},{id:"p2",prompt:"Second",points:1,correctOptionId:"b"}]};
+ const frozen=freezeMatchingQuestions([group]),identity={schoolId:"school",taskId:"task",personId:"person"};
+ assert.equal(frozen.questions[0].allowReuse,false);
+ const repeated=[{questionId:"p1",optionId:"a"},{questionId:"p2",optionId:"a"}];
+ assert.throws(()=>normalizeMatchingAnswers(frozen.questions,repeated),{code:"invalid-argument"});
+ assert.throws(()=>checkedMatchingScores(frozen.questions,frozen.key,repeated,frozen.rubric),{code:"invalid-argument"});
+ assert.throws(()=>freezeMatchingQuestions([{...group,pairs:group.pairs.map(p=>({...p,correctOptionId:"a"}))}]),{code:"invalid-argument"});
+ assert.throws(()=>freezeMatchingQuestions([{...group,allowReuse:"false"}]),{code:"invalid-argument"});
+ const settings={shuffleQuestions:true,shuffleChoices:true},before=JSON.stringify(frozen);
+ const display=matchingPresentation(frozen.questions,settings,identity);
+ assert.deepEqual(display,matchingPresentation(frozen.questions,settings,identity));
+ assert.equal(JSON.stringify(frozen),before);
+ assert.equal(JSON.stringify(display).includes("correctOptionId"),false);
+ assert.deepEqual(display[0].options.map(o=>o.id).sort(),["a","b","c"]);
+ assert.deepEqual(display[0].pairs.map(p=>p.id).sort(),["p1","p2"]);
+ assert.throws(()=>matchingPresentation(frozen.questions,settings,{...identity,schoolId:""}),{code:"invalid-argument"});
+ assert.throws(()=>normalizeMatchingAnswers([{...frozen.questions[0],options:[null,{id:"b",text:"Beta"}]}],[]),{code:"invalid-argument"});
+ assert.throws(()=>normalizeMatchingAnswers([{...frozen.questions[0],options:[{id:"a",text:"Alpha"},{id:"a",text:"Duplicate"}]}],[]),{code:"invalid-argument"});
+ const responses=display[0].pairs.map(p=>({questionId:p.id,optionId:p.id==="p1"?"a":"b"}));
+ assert.equal(checkedMatchingScores(frozen.questions,frozen.key,responses,frozen.rubric).awarded,3);
+ const reusable=freezeMatchingQuestions([{...group,allowReuse:true}]);
+ assert.equal(normalizeMatchingAnswers(reusable.questions,repeated).length,2);
+});
+
+test("Matching private blueprint uses canonical rubric and no institutional defaults",()=>{
+ const matchingGroups=[{id:"group",prompt:"Match",allowReuse:false,options:[{id:"a",text:"A"},{id:"b",text:"B"}],pairs:[{id:"p1",prompt:"First",points:2,correctOptionId:"a"},{id:"p2",prompt:"Second",points:1,correctOptionId:"b"}]}];
+ const input={title:"Matching",defaultSubmissionSource:"matching",matchingGroups,matchingSettings:{shuffleChoices:true}};
+ const draft=reusableContent(input);
+ assert.equal(draft.defaultSubmissionSource,"matching");assert.deepEqual(draft.matchingGroups,matchingGroups);
+ assert.deepEqual(draft.rubric,[{name:"Question 1",points:2},{name:"Question 2",points:1}]);
+ assert.equal(draft.matchingSettings.shuffleChoices,true);
+ assert.throws(()=>reusableContent({...input,personalization:{enabled:true}}));
+});
+
+test("Matching teacher editor validation and recovery preserve incomplete private work",async()=>{
+ const {readMatchingDraft}=await import("../js/assessment/matching-editor.mjs");
+ const {teacherDraftFields,readTeacherDraftRecovery,writeTeacherDraftRecovery}=await import("../js/assessment/teacher-draft-recovery.mjs");
+ const group={id:"g",prompt:"Match",allowReuse:false,options:[{id:"a",text:"A"},{id:"b",text:"B"}],pairs:[{id:"p1",prompt:"First",points:"2",correctOptionId:"a"},{id:"p2",prompt:"Second",points:"1",correctOptionId:"b"}]};
+ const parsed=readMatchingDraft([group]);
+ assert.equal(parsed[0].pairs[0].points,2);
+ assert.throws(()=>readMatchingDraft([{...group,pairs:group.pairs.map(p=>({...p,correctOptionId:"a"}))}]));
+ assert.throws(()=>readMatchingDraft([{...group,pairs:group.pairs.map(p=>({...p,correctOptionId:null}))}]));
+ const scope={uid:"teacher",schoolId:"school",slot:"new"},values=new Map(),storage={getItem:k=>values.get(k)??null,setItem:(k,v)=>values.set(k,v)};
+ const record={version:1,...scope,revision:0,createKey:null,fields:{...Object.fromEntries(Object.keys(teacherDraftFields).map(k=>[k,""])),defaultSubmissionSource:"matching"},shuffleQuestions:false,shuffleChoices:false,multipleChoiceQuestions:[],identificationQuestions:[],matchingGroups:[{...group,pairs:group.pairs.map(p=>({...p,correctOptionId:null}))}],matchingSettings:{version:1,shuffleQuestions:true,shuffleChoices:false}};
+ writeTeacherDraftRecovery(storage,scope,record);
+ assert.deepEqual(readTeacherDraftRecovery(storage,scope),record);
+ assert.equal(readTeacherDraftRecovery(storage,{...scope,schoolId:"other"}),null);
+ assert.throws(()=>writeTeacherDraftRecovery(storage,scope,{...record,matchingSettings:undefined}));
+});
+
+test("Matching public preview and aggregate analysis share exact IDs and scores",async()=>{
+ const {matchingDeploymentContent,summarizeMatchingResponses}=require("../functions/matching-assessment.js");
+ const {publicMatchingPreview,normalizeMatchingResponse}=await import("../js/student/matching-response.mjs");
+ const draft=[{id:"g",prompt:"Match",allowReuse:false,options:[{id:"a",text:"A"},{id:"b",text:"B"}],pairs:[{id:"p1",prompt:"First",points:2,correctOptionId:"a"},{id:"p2",prompt:"Second",points:1,correctOptionId:"b"}]}];
+ const {publicContent,privateContent}=matchingDeploymentContent(draft,{shuffleChoices:true});
+ assert.deepEqual(publicMatchingPreview(draft),publicContent.matchingGroups);
+ assert.equal(JSON.stringify(publicContent).includes("correctOptionId"),false);
+ assert.equal(publicContent.rubricMax,3);
+ assert.throws(()=>normalizeMatchingResponse(draft,[]));
+ const partial=[{questionId:"p1",optionId:"a"}],complete=[...partial,{questionId:"p2",optionId:"b"}];
+ assert.deepEqual(normalizeMatchingResponse(publicContent.matchingGroups,[...complete].reverse()),complete);
+ assert.throws(()=>normalizeMatchingResponse(publicContent.matchingGroups,[...partial,{questionId:"p2",optionId:"a"}]));
+ assert.throws(()=>normalizeMatchingResponse(publicContent.matchingGroups,[{questionId:"unknown",optionId:"a"}]));
+ const summary=summarizeMatchingResponses(publicContent.matchingGroups,privateContent.matchingKey,publicContent.rubric,[[],partial,complete]);
+ assert.equal(summary.responses,3);assert.equal(summary.maximum,3);assert.equal(summary.mean,5/3);
+ assert.equal(summary.items[0].groupId,"g");assert.equal(summary.items[0].correct,2);assert.equal(summary.items[1].unanswered,2);
+ assert.deepEqual(summary.distribution,[{score:0,count:1},{score:2,count:1},{score:3,count:1}]);
+ assert.throws(()=>summarizeMatchingResponses(publicContent.matchingGroups,privateContent.matchingKey,publicContent.rubric,Array.from({length:201},()=>[])));
+});
+
+test("Matching uses the shared objective dispatcher and result-release fence",()=>{
+ const {MATCHING_SOURCE,isObjectiveSource,freezeObjectiveQuestions,objectiveQuestions,objectiveKey,normalizeObjectiveAnswers,checkedObjectiveScores,choiceReleaseAllowed}=require("../functions/multiple-choice-assessment.js");
+ const groups=[{id:"g",prompt:"Match",allowReuse:false,options:[{id:"a",text:"A"},{id:"b",text:"B"}],pairs:[{id:"p1",prompt:"First",points:2,correctOptionId:"a"},{id:"p2",prompt:"Second",points:1,correctOptionId:"b"}]}];
+ const frozen=freezeObjectiveQuestions(MATCHING_SOURCE,groups);
+ const task={submissionSource:MATCHING_SOURCE,matchingGroups:frozen.questions,lifecycle:"active",dueAt:{toMillis:()=>200},allowLateSubmissions:false};
+ const key={matchingKey:frozen.key};
+ assert.equal(isObjectiveSource(MATCHING_SOURCE),true);
+ assert.equal(isObjectiveSource("text"),false);
+ assert.deepEqual(objectiveQuestions(task),frozen.questions);
+ assert.deepEqual(objectiveKey(MATCHING_SOURCE,key),frozen.key);
+ const answers=[{questionId:"p2",optionId:"b"},{questionId:"p1",optionId:"a"}];
+ assert.deepEqual(normalizeObjectiveAnswers(MATCHING_SOURCE,objectiveQuestions(task),answers),[...answers].reverse());
+ assert.equal(checkedObjectiveScores(MATCHING_SOURCE,objectiveQuestions(task),objectiveKey(MATCHING_SOURCE,key),answers,frozen.rubric).awarded,3);
+ assert.throws(()=>normalizeObjectiveAnswers(MATCHING_SOURCE,frozen.questions,[{questionId:"p1",optionId:"a"},{questionId:"p2",optionId:"a"}]),{code:"invalid-argument"});
+ assert.equal(choiceReleaseAllowed(task,100),false);
+ assert.equal(choiceReleaseAllowed(task,201),true);
+ assert.equal(choiceReleaseAllowed({...task,allowLateSubmissions:true},201),false);
+ assert.equal(choiceReleaseAllowed({...task,lifecycle:"closed"},100),true);
+});
+
+test("Matching deployment journal preserves immutable retry settings and school scope",async()=>{
+ const {readDeploymentRecovery,writeDeploymentRecovery,clearDeploymentRecovery}=await import("../js/assessment/teacher-deployment-recovery.mjs");
+ const map=new Map(),storage={getItem:k=>map.get(k)??null,setItem:(k,v)=>map.set(k,v),removeItem:k=>map.delete(k)};
+ const scope={uid:"teacher",schoolId:"school",blueprintId:"matching"};
+ const row={version:1,uid:scope.uid,schoolId:scope.schoolId,settings:{blueprintId:scope.blueprintId,expectedBlueprintRevision:2,submissionSource:"matching",opensAt:"2026-12-14T00:00:00Z",dueAt:"2026-12-15T00:00:00Z",allowLateSubmissions:false,manualOpenRequired:false},entries:[{offeringId:"class",requestKey:"request",confirmed:false}]};
+ writeDeploymentRecovery(storage,scope,row);
+ assert.equal(readDeploymentRecovery(storage,scope).settings.submissionSource,"matching");
+ assert.equal(readDeploymentRecovery(storage,{...scope,schoolId:"other"}),null);
+ writeDeploymentRecovery(storage,scope,{...row,entries:[{...row.entries[0],confirmed:true}]});
+ writeDeploymentRecovery(storage,scope,row);
+ assert.equal(readDeploymentRecovery(storage,scope).entries[0].confirmed,true);
+ assert.throws(()=>writeDeploymentRecovery(storage,scope,{...row,settings:{...row.settings,expectedBlueprintRevision:3}}));
+ clearDeploymentRecovery(storage,scope,row);
+ assert.equal(readDeploymentRecovery(storage,scope),null);
+});
+
+
+test("Identification analytics use the same frozen key and raw points as objective scoring",()=>{
+ const {freezeIdentificationQuestions,identificationResponseSummary,checkedIdentificationScores}=require("../functions/multiple-choice-assessment.js");
+ const {questions,key,rubric}=freezeIdentificationQuestions([
+  {id:"q1",prompt:"Identify the first answer",points:2,acceptedAnswers:["Alpha"]},
+  {id:"q2",prompt:"Identify the second answer",points:3,acceptedAnswers:["Beta"]}
+ ]);
+ const responses=[[{questionId:"q1",text:" alpha "},{questionId:"q2",text:"Beta"}],[{questionId:"q1",text:"Alpha"},{questionId:"q2",text:"other"}],[],[{questionId:"q2",text:"beta"}]];
+ const s=identificationResponseSummary(questions,key,rubric,responses,{readOnly:true});
+ const scores=responses.map(a=>checkedIdentificationScores(questions,key,a,rubric).awarded);
+ assert.deepEqual(scores,[5,2,0,3]);assert.equal(s.maximum,5);assert.equal(s.responses,4);
+ assert.equal(s.mean,2.5);assert.equal(s.min,0);assert.equal(s.max,5);
+ assert.deepEqual(s.distribution,[{score:0,count:1},{score:2,count:1},{score:3,count:1},{score:5,count:1}]);
+ assert.equal(s.items[0].correct,2);assert.equal(s.items[0].unanswered,2);
+ assert.equal(s.items[1].unmatched[0].count,1);
+ const empty=identificationResponseSummary(questions,key,rubric,[]);
+ assert.equal(empty.maximum,5);assert.equal(empty.mean,null);assert.equal(empty.min,null);assert.equal(empty.max,null);assert.deepEqual(empty.distribution,[]);
+});

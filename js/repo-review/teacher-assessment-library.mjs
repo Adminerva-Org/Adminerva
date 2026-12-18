@@ -1,6 +1,8 @@
-import {teacherDraftFields,readTeacherDraftRecovery,writeTeacherDraftRecovery,clearTeacherDraftRecovery} from "../assessment/teacher-draft-recovery.mjs?v=1";
-import {readDeploymentRecovery,writeDeploymentRecovery,clearDeploymentRecovery} from "../assessment/teacher-deployment-recovery.mjs?v=1";
-import {questionEnhancementPayload,parseQuestionEnhancement,validateQuestionEnhancement,constrainQuestionProposal,DETAILS_FIELDS,detailsEnhancementPayload,parseDetailsProposal,validateDetailsProposal,inspectQuestionDrafts,qualityInspectionPayload,parseQualityInspection,SUPPORT_FIELDS,learningSupportPayload,parseLearningSupportProposal,validateLearningSupportProposal,identificationEnhancementPayload,parseIdentificationProposal,validateIdentificationProposal,validateIdentificationAcceptedAnswers,identificationMatchValue} from "../assessment/question-ai-enhancement.mjs?v=4";
+import {createMatchingResponse,publicMatchingPreview} from "../student/matching-response.mjs?v=1";
+import {createMatchingEditor,readMatchingDraft} from "../assessment/matching-editor.mjs?v=1";
+import {teacherDraftFields,readTeacherDraftRecovery,writeTeacherDraftRecovery,clearTeacherDraftRecovery} from "../assessment/teacher-draft-recovery.mjs?v=2";
+import {readDeploymentRecovery,writeDeploymentRecovery,clearDeploymentRecovery} from "../assessment/teacher-deployment-recovery.mjs?v=20261214-matching";
+import {questionEnhancementPayload,parseQuestionEnhancement,validateQuestionEnhancement,constrainQuestionProposal,DETAILS_FIELDS,detailsEnhancementPayload,parseDetailsProposal,validateDetailsProposal,inspectQuestionDrafts,qualityInspectionPayload,parseQualityInspection,SUPPORT_FIELDS,learningSupportPayload,parseLearningSupportProposal,identificationEnhancementPayload,parseIdentificationProposal,validateIdentificationProposal,validateIdentificationAcceptedAnswers,identificationMatchValue,shouldPreselectLearningSupport,resolveReviewedLearningSupport,QUESTION_SET_LEVELS,normalizeQuestionSetRequest,questionSetPayload,parseQuestionSet,summarizeQuestionSet,normalizeRubricGenerationRequest,rubricGenerationPayload,parseRubricGeneration} from "../assessment/question-ai-enhancement.mjs?v=7";
 import {createAssessmentContentEditor,renderAssessmentContent} from "../assessment/question-content.mjs?v=20261213-draft-snapshot";
 import {app,auth} from "../core/firebase-core.js?v=1.3.0";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
@@ -18,7 +20,7 @@ const requestedFilter=new URL(location.href).searchParams.get("view");
 let requestedDeployment=new URL(location.href).searchParams.get("task")||"";
 let items=[],archivedItems=[],archivedNextCursor=null,archivedLoading=false,archivedEpoch=0,deployments=[],legacyDeploymentHistory=[],legacyDeploymentWarning="",filter=["mine","shared","school","deployed","archived"].includes(requestedFilter)?requestedFilter:"mine",editing=null,sharing=null,deploying=null,
   lifecycleTask=null,lifecycleAction=null,blueprintLifecycle=null,deploymentSettingsTask=null,pendingWrite=false,personalizing=null,personalizationState=null,shareEpoch=0,deployEpoch=0,deployReady=false,recipientsReady=false,finalSaveRefreshTimer=null;
-let choiceContentReady=false,choiceLearningSupportReady=false,identificationDraftReady=false,identificationDeploymentReady=false,aiEditorEpoch=0,editorCreateKey=null;
+let choiceContentReady=false,choiceLearningSupportReady=false,identificationDraftReady=false,identificationDeploymentReady=false,matchingDraftReady=false,matchingDeploymentReady=false,aiEditorEpoch=0,editorCreateKey=null;
 const say=message=>status.textContent=message;
 function editorStatus(message=""){const target=el("tl-editor-status");target.textContent=message;target.hidden=!message;}
 
@@ -26,7 +28,7 @@ const picker=createTenantSchoolPicker({
   host:el("tl-school-switcher"),status,
   onBeforeChange:async()=>{
     if(pendingWrite||editorDialog?.open)throw new Error("Save or close the assessment editor before switching schools.");
-    clearAuthoringAI();choiceContentReady=false;choiceLearningSupportReady=false;identificationDraftReady=false;identificationDeploymentReady=false;form.elements.defaultSubmissionSource.querySelector('option[value="identification"]').disabled=true;++shareEpoch;++deployEpoch;deployReady=false;recipientsReady=false;items=[];archivedItems=[];archivedNextCursor=null;archivedEpoch++;archivedLoading=false;deployments=[];legacyDeploymentHistory=[];legacyDeploymentWarning="";editing=null;sharing=null;deploying=null;
+    clearAuthoringAI();choiceContentReady=false;choiceLearningSupportReady=false;identificationDraftReady=false;identificationDeploymentReady=false;matchingDraftReady=false;matchingDeploymentReady=false;form.elements.defaultSubmissionSource.querySelector('option[value="matching"]').disabled=true;form.elements.defaultSubmissionSource.querySelector('option[value="identification"]').disabled=true;++shareEpoch;++deployEpoch;deployReady=false;recipientsReady=false;items=[];archivedItems=[];archivedNextCursor=null;archivedEpoch++;archivedLoading=false;deployments=[];legacyDeploymentHistory=[];legacyDeploymentWarning="";editing=null;sharing=null;deploying=null;
     if(finalSaveRefreshTimer){clearTimeout(finalSaveRefreshTimer);finalSaveRefreshTimer=null;}
     deployOfferings=[];deploymentOfferingNames.clear();deploySelectedOfferings.clear();deploySucceededOfferings.clear();deployRequestKeys.clear();
     bulkSettingsDialog?.close();bulkSettingsTasks=[];bulkSettingsSucceeded.clear();
@@ -34,7 +36,7 @@ const picker=createTenantSchoolPicker({
     lifecycleTask=null;lifecycleAction=null;blueprintLifecycle=null;deploymentSettingsTask=null;personalizing=null;personalizationState=null;list.replaceChildren();workspace.hidden=true;
     shareDialog.close?.();previewDialog.close?.();personalizationDialog.close?.();legacyDialog?.close?.();editorDialog?.close?.();
     el("tl-deploy-dialog").close?.();el("tl-lifecycle-dialog").close?.();el("tl-deployment-settings-dialog").close?.();
-    form.reset();loadChoiceQuestions();loadIdentificationQuestions();toggleStudioProjectProfile();togglePersonalizationFields();
+    form.reset();loadChoiceQuestions();loadIdentificationQuestions();loadMatchingDraft();toggleStudioProjectProfile();togglePersonalizationFields();
   },
   onReady:scope=>{
     if(!scope.current?.roles.includes("teacher")){
@@ -100,7 +102,7 @@ async function write(action,details,success) {
   }
 }
 function sourceLabel(source){
-  return ({multiple_choice:"Multiple choice",identification:"Identification",text:"Written response",link:"Submission link",studio:"Adminerva Studio",github:"GitHub / repository evidence"})[source]||source||"Assessment response";
+  return ({multiple_choice:"Multiple choice",identification:"Identification",matching:"Matching Type",text:"Written response",link:"Submission link",studio:"Adminerva Studio",github:"GitHub / repository evidence"})[source]||source||"Assessment response";
 }
 function studioProfileLabel(profile){
   return ({
@@ -279,25 +281,27 @@ function appendChoiceQuestion(question={},deferTotal=false,afterRow=null){
    const keyLabel=choiceControl("label",{className:"block text-sm font-semibold",textContent:"Correct answer to apply"});
    const key=choiceControl("select",{className:"tl-input"});key.add(new Option("Keep original answer","keep"));
    suggestion.options.forEach((_,index)=>key.add(new Option("Option "+String.fromCharCode(65+index),String(index))));
-   key.value=suggestion.correctIndex<0?"keep":String(suggestion.correctIndex);key.disabled=mode==="wording"||mode==="distractors";keyLabel.append(key);aiPanel.append(keyLabel);
+   key.value="keep";key.disabled=mode==="wording"||mode==="distractors";keyLabel.append(key);aiPanel.append(keyLabel);
+   if(!key.disabled)aiPanel.append(choiceControl("p",{className:"text-xs text-slate-700",textContent:"AI proposes option "+String.fromCharCode(65+suggestion.correctIndex)+". The original key stays selected unless you explicitly choose another answer. Verify against the final wording and options."}));
    const message=choiceControl("p",{className:"text-xs text-slate-700"});message.setAttribute("role","status");
    const apply=actionButton("Apply selected changes",()=>{
     if(pendingWrite)return;
     try{
      picker.scope.assertLease(lease);
      if(epoch!==aiEditorEpoch||!editorDialog.open||!row.isConnected||JSON.stringify(aiSnapshot())!==fingerprint)throw Error("The question changed. Generate a fresh proposal before applying.");
-     const values=fields.map(f=>f.accept.checked?f.value.value:f.before);
+     if(!fields.some(f=>f.accept.checked&&!f.accept.disabled)&&key.value==="keep")throw Error("Select at least one change or explicitly choose an answer key.");
+     const values=fields.map(f=>f.accept.checked&&!f.accept.disabled?f.value.value:f.before);
      const proposedKey=key.value==="keep"?original.correctIndex:Number(key.value);
      // Narrow wording changes may be applied to an otherwise incomplete draft.
      const valid=mode==="wording"?{...original,prompt:values[0].trim()}:
       validateQuestionEnhancement({prompt:values[0],options:values.slice(1),correctIndex:proposedKey},original.options.length);
      if(!valid.prompt||valid.prompt.length>2000)throw Error("Enter a valid question prompt.");
-     if(fields[0].accept.checked){prompt.value=valid.prompt;prompt.dispatchEvent(new Event("input",{bubbles:true}));}
+     if(fields[0].accept.checked&&!fields[0].accept.disabled){prompt.value=valid.prompt;prompt.dispatchEvent(new Event("input",{bubbles:true}));}
      [...options.children].forEach((line,index)=>{
-      if(fields[index+1].accept.checked){
+      if(fields[index+1].accept.checked&&!fields[index+1].accept.disabled){
        const input=line.querySelector('input[type="text"]');input.value=valid.options[index];input.dispatchEvent(new Event("input",{bubbles:true}));
       }
-      if(mode==="all"||mode==="key"){
+      if((mode==="all"||mode==="key")&&key.value!=="keep"){
        const radio=line.querySelector('input[type="radio"]');radio.checked=index===valid.correctIndex;radio.dispatchEvent(new Event("input",{bubbles:true}));
       }
      });
@@ -350,7 +354,7 @@ function appendChoiceQuestion(question={},deferTotal=false,afterRow=null){
    aiPanelStatus(proposals,"Review and edit the proposed changes. Applying a hint does not enable it.");
    for(const [key,maxLength] of Object.entries(SUPPORT_FIELDS)){
     const changed=before[key]!==suggested[key],wrap=choiceControl("div",{className:"rounded-lg border p-2 space-y-1 "+(changed?"bg-amber-50 border-amber-300":"bg-white")});
-    const accept=choiceControl("input",{type:"checkbox",checked:changed}),label=choiceControl("label",{className:"flex gap-2 items-center font-bold text-xs",textContent:supportLabels[key]+" · apply suggestion"});label.prepend(accept);
+    const accept=choiceControl("input",{type:"checkbox",checked:shouldPreselectLearningSupport(before[key],suggested[key])}),label=choiceControl("label",{className:"flex gap-2 items-center font-bold text-xs",textContent:supportLabels[key]+" · apply suggestion"});label.prepend(accept);
     const value=choiceControl("textarea",{className:"tl-input",rows:2,maxLength,value:suggested[key]});value.setAttribute("aria-label",supportLabels[key]+" AI proposal");
     value.addEventListener("input",()=>{accept.checked=true;wrap.classList.add("bg-amber-50","border-amber-300");});
     wrap.append(label,choiceControl("p",{className:"text-xs break-words",textContent:"Original: "+(before[key]||"(empty)")}),value);proposals.append(wrap);fields.push({key,accept,value});
@@ -360,8 +364,8 @@ function appendChoiceQuestion(question={},deferTotal=false,afterRow=null){
     if(pendingWrite||!choiceLearningSupportReady)return;
     try{
      if(!aiActionCurrent(epoch,lease)||!row.isConnected||JSON.stringify([aiSnapshot(),snapshotSupport()])!==fingerprint)throw Error("Question or feedback changed. Generate a fresh proposal.");
-     const valid=validateLearningSupportProposal(Object.fromEntries(fields.map(f=>[f.key,f.accept.checked?f.value.value:before[f.key]])));
-     for(const f of fields)if(f.accept.checked)supportInputs[f.key].value=valid[f.key];
+     const valid=resolveReviewedLearningSupport(before,fields.map(f=>({key:f.key,selected:f.accept.checked,value:f.value.value})));
+     for(const f of fields)if(f.accept.checked){supportInputs[f.key].value=valid[f.key];supportInputs[f.key].dispatchEvent(new Event("input",{bubbles:true}));}
      aiPanelStatus(proposals,"Selected support applied to the draft. Save to keep it.");
     }catch(error){message.textContent=error.message;}
    },true);
@@ -507,7 +511,7 @@ function appendIdentificationQuestion(question={}){
    const fields=[];
    function field(label,before,after,maxLength,key){
     const changed=before!==after,wrap=choiceControl("div",{className:"rounded border p-2 space-y-1 "+(changed?"bg-amber-50 border-amber-300":"bg-white")});
-    const accept=choiceControl("input",{type:"checkbox",checked:changed&&mode!=="answers"&&mode!=="key"});
+    const accept=choiceControl("input",{type:"checkbox",checked:mode==="support"?shouldPreselectLearningSupport(before,after):changed&&mode!=="answers"&&mode!=="key"});
     const title=setting(accept,label+" · apply suggestion");
     const value=choiceControl("textarea",{className:"tl-input",rows:2,maxLength,value:after});value.setAttribute("aria-label",label+" proposal");
     value.addEventListener("input",()=>{accept.checked=true;wrap.classList.add("bg-amber-50","border-amber-300");});
@@ -529,14 +533,14 @@ function appendIdentificationQuestion(question={}){
      if(!current())throw Error("The question changed. Generate a fresh proposal.");
      const chosen=fields.filter(f=>f.accept.checked);
      if(!chosen.length)throw Error("Select at least one change.");
-     if(mode==="wording")prompt.value=validateIdentificationProposal({prompt:chosen[0].value.value},mode).prompt;
+     if(mode==="wording"){prompt.value=validateIdentificationProposal({prompt:chosen[0].value.value},mode).prompt;prompt.dispatchEvent(new Event("input",{bubbles:true}));}
      if(mode==="support"){
-      const valid=validateLearningSupportProposal({...original.support,...Object.fromEntries(chosen.map(f=>[f.key,f.value.value]))});
-      for(const f of chosen)supportInputs[f.key].value=valid[f.key];
+      const valid=resolveReviewedLearningSupport(original.support,chosen.map(f=>({key:f.key,selected:true,value:f.value.value})));
+      for(const f of chosen){supportInputs[f.key].value=valid[f.key];supportInputs[f.key].dispatchEvent(new Event("input",{bubbles:true}));}
      }
      if(mode==="answers"||mode==="key"){
       const combined=validateIdentificationAcceptedAnswers([...original.acceptedAnswers.filter(v=>v.trim()),...chosen.map(f=>f.value.value)],original.matching);
-      answers.replaceChildren();combined.forEach(appendAnswer);
+      answers.replaceChildren();combined.forEach(appendAnswer);answers.querySelector("textarea")?.dispatchEvent(new Event("input",{bubbles:true}));
      }
      aiPanelStatus(aiPanel,"Selected changes applied to the private draft. Save when ready.");
     }catch(error){message.textContent=error.message;}
@@ -585,13 +589,20 @@ function readIdentificationQuestions(){
  if(new TextEncoder().encode(JSON.stringify({questions,rubric})).length>96*1024)throw Error("Assessment content exceeds the current storage budget.");
  return questions;
 }
+const matchingEditor=createMatchingEditor({host:el("tl-matching-groups"),total:el("tl-matching-total"),add:el("tl-matching-add"),locked:()=>pendingWrite});
+function matchingSettings(){return {version:1,shuffleQuestions:form.elements.matchingShuffleQuestions.checked,shuffleChoices:form.elements.matchingShuffleChoices.checked};}
+function loadMatchingDraft(groups=[],settings={}){matchingEditor.load(groups);form.elements.matchingShuffleQuestions.checked=settings?.shuffleQuestions===true;form.elements.matchingShuffleChoices.checked=settings?.shuffleChoices===true;}
 function toggleChoiceEditor(){
  const choice=form.elements.defaultSubmissionSource.value==="multiple_choice",identification=form.elements.defaultSubmissionSource.value==="identification";
  const host=el("tl-choice-editor"),identificationHost=el("tl-identification-editor");if(!host)return;
- host.hidden=!choice;identificationHost.hidden=!identification;
+ const matching=form.elements.defaultSubmissionSource.value==="matching",matchingHost=el("tl-matching-editor");
+ host.hidden=!choice;identificationHost.hidden=!identification;matchingHost.hidden=!matching;
+ if(matching&&!el("tl-matching-groups").children.length)matchingEditor.add();
+ matchingHost.querySelectorAll("input,textarea,select,button").forEach(control=>{control.disabled=!matching;});
+ if(matching){form.elements.personalizationMode.value="standard";togglePersonalizationFields();}
  identificationHost.querySelectorAll("input,textarea").forEach(control=>{control.disabled=!identification;});
  if(identification)for(const row of el("tl-identification-questions").children)row.syncHintPolicy?.();
- editorDialog?.classList.toggle("tl-choice-mode",choice||identification);el("tl-choice-footer-total").hidden=!choice;el("tl-rubric-section").hidden=choice||identification;el("tl-assessment-mode-section").hidden=choice||identification;
+ editorDialog?.classList.toggle("tl-choice-mode",choice||identification||matching);el("tl-choice-footer-total").hidden=!choice;el("tl-rubric-section").hidden=choice||identification||matching;el("tl-assessment-mode-section").hidden=choice||identification||matching;
  if(identification){form.elements.personalizationMode.value="standard";togglePersonalizationFields();if(!el("tl-identification-questions").children.length)appendIdentificationQuestion();}
  // Hidden numeric controls must not block the ordinary form's validation.
  host.querySelectorAll("input,textarea").forEach(control=>{control.disabled=!choice;});
@@ -689,7 +700,7 @@ function openLifecycle(task,action){
     cancel:["Cancel assessment","Allowed only when no submission, evidence, or grade history exists."]
   };
   el("tl-lifecycle-heading").textContent=labels[action]?.[0]||"Update deployment";
-  const objective=["multiple_choice","identification"].includes(task.submissionSource);
+  const objective=["multiple_choice","identification","matching"].includes(task.submissionSource);
   el("tl-lifecycle-help").textContent=objective&&action==="close"?"Ends the response window, including late submissions. Saved final responses and grades are preserved. Review answers and release scores in Results.":labels[action]?.[1]||"";
   el("tl-lifecycle-task").textContent=task.title+" · current state: "+(task.lifecycle||"active");
   if(action==="reopen"&&task.dueAt&&task.dueAt<=Date.now()){
@@ -928,7 +939,7 @@ function showPreview(item){
   el("tl-preview-description").textContent=item.description||"No description provided.";
   el("tl-preview-instructions").textContent=item.instructions||"No instructions provided.";
   const rubric=el("tl-preview-rubric");rubric.replaceChildren();
-  el("tl-preview-rubric-title").textContent=["multiple_choice","identification"].includes(item.defaultSubmissionSource)?"Questions and teacher-only answer key":"Rubric";
+  el("tl-preview-rubric-title").textContent=["multiple_choice","identification","matching"].includes(item.defaultSubmissionSource)?"Questions and teacher-only answer key":"Rubric";
   if(!item.rubric?.length){
     const li=document.createElement("li");li.textContent="No rubric criteria in this blueprint.";rubric.append(li);
   }else if(item.defaultSubmissionSource==="multiple_choice"){
@@ -940,6 +951,12 @@ function showPreview(item){
     }
   }else if(item.defaultSubmissionSource==="identification"){
     for(const question of item.identificationQuestions||[]){const li=choiceControl("li",{className:"mb-3 break-words"}),prompt=choiceControl("p",{className:"font-bold"});renderAssessmentContent(prompt,question.prompt,question);li.append(prompt,choiceControl("p",{textContent:question.points+" points"}));for(const answer of question.acceptedAnswers)li.append(choiceControl("p",{textContent:"Accepted · "+answer}));rubric.append(li);}
+  }else if(item.defaultSubmissionSource==="matching"){
+    for(const group of item.matchingGroups||[]){
+      const li=choiceControl("li",{className:"mb-3 break-words"});li.append(choiceControl("p",{className:"font-bold",textContent:group.prompt}),choiceControl("p",{textContent:group.allowReuse?"Options may repeat":"Use each option once"}));
+      for(const pair of group.pairs)li.append(choiceControl("p",{textContent:pair.prompt+" → "+(group.options.find(o=>o.id===pair.correctOptionId)?.text||"Missing answer")+" · "+pair.points+" pt(s)"}));
+      rubric.append(li);
+    }
   }else for(const criterion of item.rubric){
     const li=document.createElement("li");li.textContent=criterion.name+" · "+criterion.points+" points";
     rubric.append(li);
@@ -947,6 +964,9 @@ function showPreview(item){
   el("tl-preview-personalization").textContent=item.defaultSubmissionSource==="multiple_choice"?choiceSettingsLabel(item.choiceSettings):personalized(item)
     ?"Personalized Studio assessment · variant count calculated when deployment classes are selected. Private prompts/evaluator notes are not included in shared previews."
     :"Standard assessment · one task for the class.";
+  const matchingPreview=el("tl-preview-matching"),matchingHost=el("tl-preview-matching-response");
+  matchingHost.replaceChildren();matchingPreview.hidden=item.defaultSubmissionSource!=="matching";
+  if(!matchingPreview.hidden){try{createMatchingResponse(matchingHost,publicMatchingPreview(item.matchingGroups));}catch(error){matchingHost.textContent="Preview unavailable: "+error.message;}}
   previewDialog.showModal();
 }
 
@@ -983,9 +1003,9 @@ function deploymentClassRow(task){
   if(lifecycle!=="cancelled"){
     quick.append(deployedActionLink("Review & Grade",
       "school-gradebook.html?view=review&task="+encodeURIComponent(task.taskId),true));
-    if(["multiple_choice","identification"].includes(task.submissionSource))quick.append(deployedActionLink("Results","school-gradebook.html?view=results&task="+encodeURIComponent(task.taskId),true));
+    if(["multiple_choice","identification","matching"].includes(task.submissionSource))quick.append(deployedActionLink("Results","school-gradebook.html?view=results&task="+encodeURIComponent(task.taskId),true));
   }
-  if(["active","closed"].includes(lifecycle)){
+  if(["active","closed"].includes(lifecycle)&&(task.submissionSource!=="matching"||task.published||matchingDeploymentReady)){
     quick.append(actionButton(task.published?"Unpublish":"Publish",
       ()=>void setPublication(task,!task.published),!task.published));
   }
@@ -999,7 +1019,7 @@ function deploymentClassRow(task){
     if(finalSaving)control.title="Previous session's final cloud checkpoints are still being accepted.";
     quick.append(control);
   }
-  const objective=["multiple_choice","identification"].includes(task.submissionSource);
+  const objective=["multiple_choice","identification","matching"].includes(task.submissionSource);
   if(objective&&task.published&&lifecycle==="active"&&!task.choiceResultsReleased){
     quick.append(actionButton("Close responses",()=>openLifecycle(task,"close"),true));
   }
@@ -1303,9 +1323,10 @@ function render(){
       controls.append(actionButton("Restore private draft",()=>openBlueprintLifecycle(item,"restore")));
     }else if(item.canShare){
       controls.append(actionButton("Edit",()=>edit(item),true));
+      if(item.defaultSubmissionSource==="matching")controls.append(actionButton("Make a copy",()=>void write("copy",{resourceId:item.id},"Independent private copy created. The source remains unchanged.").catch(()=>{}),true));
       controls.append(actionButton("Share",()=>void share(item)));
       if(personalized(item))controls.append(actionButton(item.legacyImport?.assessmentId?"New school pool":"Personalization",()=>void loadPersonalization(item)));
-      if(item.defaultSubmissionSource==="identification"&&!identificationDeploymentReady){controls.append(choiceControl("span",{className:"tl-muted",textContent:"Private preparation · deployment pending"}));}
+      if((item.defaultSubmissionSource==="matching"&&!matchingDeploymentReady)||(item.defaultSubmissionSource==="identification"&&!identificationDeploymentReady)){controls.append(choiceControl("span",{className:"tl-muted",textContent:"Private preparation · deployment pending"}));}
       else controls.append(actionButton(item.legacyImport?.assessmentId?"Deploy new":"Deploy",()=>void prepareDeployment(item),true));
       controls.append(actionButton("Archive",()=>openBlueprintLifecycle(item,"archive"),true));
     }else{
@@ -1343,8 +1364,8 @@ async function loadMoreArchived(){
 // General details and inspection never mutate the blueprint until ordinary Save.
 function clearAuthoringAI(){
  aiEditorEpoch++;
- for(const id of ["tl-ai-details-panel","tl-ai-quality-panel"]){const panel=el(id);if(panel){panel.hidden=true;panel.replaceChildren();}}
- for(const id of ["tl-ai-details","tl-ai-quality"]){const button=el(id);if(button)button.disabled=false;}
+ for(const id of ["tl-ai-details-panel","tl-ai-quality-panel","tl-ai-question-set-panel","tl-ai-identification-set-panel","tl-ai-rubric-panel"]){const panel=el(id);if(panel){panel.hidden=true;panel.replaceChildren();}}
+ for(const id of ["tl-ai-details","tl-ai-quality","tl-ai-question-set","tl-ai-identification-set","tl-ai-rubric"]){const button=el(id);if(button)button.disabled=false;}
 }
 function detailsSnapshot(){return Object.fromEntries(Object.keys(DETAILS_FIELDS).map(key=>[key,form.elements[key].value]));}
 function aiPanelStatus(panel,message){panel.hidden=false;panel.replaceChildren(choiceControl("p",{className:"text-sm",textContent:message}));}
@@ -1399,6 +1420,119 @@ function renderQualityFinding(host,finding,source){
  row.append(choiceControl("p",{className:"text-sm min-w-0 break-words",textContent:source+" · Question "+number+": "+finding.message}));
  row.append(actionButton("Go to question",()=>{if(target?.isConnected){target.scrollIntoView({block:"nearest"});target.querySelector("[data-choice-prompt]").focus({preventScroll:true});}},true));host.append(row);
 }
+
+function openQuestionSetGenerator(source="multiple_choice"){
+ if(pendingWrite||!editorDialog.open||form.elements.defaultSubmissionSource.value!==source)return;
+ const identification=source==="identification";
+ if(identification&&!identificationDraftReady)return;
+ const panel=el(identification?"tl-ai-identification-set-panel":"tl-ai-question-set-panel"),host=el(identification?"tl-identification-questions":"tl-choice-questions"),epoch=aiEditorEpoch,lease=picker.scope.lease();
+ const current=()=>aiActionCurrent(epoch,lease)&&form.elements.defaultSubmissionSource.value===source&&(!identification||identificationDraftReady);
+ const snapshot=()=>JSON.stringify({details:detailsSnapshot(),type:form.elements.assessmentType.value,questions:[...host.children].map(row=>row.snapshotRecovery())});
+ aiPanelStatus(panel,"Generate a private question batch. No existing questions are replaced. Review every answer key before adding.");
+ const field=(label,control)=>{const wrap=choiceControl("label",{className:"block text-sm font-semibold",textContent:label});control.setAttribute("aria-label",label);wrap.append(control);panel.append(wrap);return control;};
+ const topic=field("Topic or teaching instructions",choiceControl("textarea",{className:"tl-input",rows:3,maxLength:2000,placeholder:"Describe the content and intended learners. Do not include student information."}));
+ const objectives=field("Learning objectives (optional, one per line)",choiceControl("textarea",{className:"tl-input",rows:3,maxLength:2408,placeholder:"Copy the exact relevant objectives from your curriculum map."}));
+ const format=field("Question format",choiceControl("select",{className:"tl-input"}));
+ if(identification)format.add(new Option("Identification","identification"));
+ else{format.add(new Option("Multiple choice","multiple_choice"));format.add(new Option("True/False","true_false"));}
+ const inputs={};
+ for(const level of QUESTION_SET_LEVELS)inputs[level]=field(level[0].toUpperCase()+level.slice(1)+" questions",choiceControl("input",{className:"tl-input",type:"text",inputMode:"numeric",maxLength:2,value:level==="foundational"?"2":level==="intermediate"?"2":"1"}));
+ panel.append(choiceControl("p",{className:"text-xs text-slate-600",textContent:"1–12 questions per request, one point each. Identification uses case-insensitive and whitespace-normalized answers initially; review the matching settings after adding. Cognitive-demand labels are AI estimates, not measured difficulty. Objectives are supplied by you, not verified curriculum links."}));
+ const status=choiceControl("p",{className:"text-sm"});status.setAttribute("role","status");
+ const preview=choiceControl("div",{className:"space-y-2"});
+ const readRequest=()=>normalizeQuestionSetRequest({format:format.value,topic:topic.value,objectives:objectives.value.split(/\r?\n/).map(v=>v.trim()).filter(Boolean),counts:Object.fromEntries(QUESTION_SET_LEVELS.map(level=>[level,inputs[level].value===""?NaN:Number(inputs[level].value)]))});
+ const generate=actionButton("Generate proposals",()=>void(async()=>{
+  if(pendingWrite||generate.disabled)return;
+  let fingerprint,request;
+  try{
+   if(!current()||!panel.contains(generate))return;
+   request=readRequest();fingerprint=snapshot();
+   const prompts=[...host.children].map(row=>row.snapshotRecovery().prompt);
+   generate.disabled=true;preview.replaceChildren();status.textContent="Generating question proposals…";
+   const response=await performScoped(schoolAIApi,"generate",{purpose:"assessment_authoring",requestId:choiceId(),payload:questionSetPayload(request)});
+   if(!current()||!panel.contains(generate))return;
+   if(snapshot()!==fingerprint||JSON.stringify(readRequest())!==JSON.stringify(request))throw Error("Draft or request changed. Generate a fresh proposal.");
+   const questions=parseQuestionSet(response,request,prompts);
+   const selected=[];
+   const summary=choiceControl("div",{className:"rounded border bg-white p-2 space-y-1"});
+   function renderSummary(){
+    const chosen=questions.filter((_,index)=>selected[index]?.checked),stats=summarizeQuestionSet(chosen,request.objectives.length);
+    summary.replaceChildren(choiceControl("p",{className:"font-semibold text-sm",textContent:"Provisional specification · "+stats.count+" of "+questions.length+" selected"}));
+    summary.append(choiceControl("p",{className:"text-sm",textContent:QUESTION_SET_LEVELS.map(level=>level+": "+stats.levels[level]+" / "+request.counts[level]).join(" · ")}));
+    request.objectives.forEach((objective,index)=>summary.append(choiceControl("p",{className:"text-xs break-words",textContent:"Objective "+(index+1)+" · "+stats.objectives[index]+" selected: "+objective})));
+   }
+   preview.append(summary);
+   for(const [index,q] of questions.entries()){
+    const card=choiceControl("div",{className:"rounded-lg border bg-white p-3 space-y-1 min-w-0"});
+    card.append(choiceControl("p",{className:"font-bold text-sm break-words",textContent:(index+1)+". "+q.prompt}));
+    card.append(choiceControl("p",{className:"text-xs text-slate-600 break-words",textContent:q.level+(q.objectiveIndex>=0?" · Objective "+(q.objectiveIndex+1):"")}));
+    if(identification){card.append(choiceControl("p",{className:"text-xs font-semibold",textContent:"Proposed accepted answers · verify each equivalent"}));q.acceptedAnswers.forEach(answer=>card.append(choiceControl("p",{className:"text-sm break-words text-emerald-800",textContent:answer})));}
+    else q.options.forEach((option,i)=>card.append(choiceControl("p",{className:"text-sm break-words"+(i===q.correctIndex?" font-semibold text-emerald-800":""),textContent:String.fromCharCode(65+i)+". "+option+(i===q.correctIndex?" (proposed key)":"")})));
+    const accept=choiceControl("input",{type:"checkbox"}),label=choiceControl("label",{className:"flex items-center gap-2 text-sm font-semibold",textContent:"I reviewed this question and its proposed key; add it"});label.prepend(accept);accept.addEventListener("change",renderSummary);selected.push(accept);card.append(label);preview.append(card);
+   }
+   renderSummary();status.textContent="Review the proposed questions and select the ones to add. Nothing has changed in your draft.";
+   preview.append(actionButton("Add reviewed questions",()=>{
+    if(pendingWrite)return;
+    try{
+     if(!current()||!panel.contains(generate)||snapshot()!==fingerprint||JSON.stringify(readRequest())!==JSON.stringify(request))throw Error("Draft or request changed. Generate a fresh proposal.");
+     const chosen=questions.filter((_,index)=>selected[index].checked);if(!chosen.length)throw Error("Select at least one reviewed question.");
+     const total=[...host.children].reduce((sum,row)=>sum+Number(row.querySelector(identification?"[data-id-points]":"[data-choice-points]").value),0);
+     if(!Number.isFinite(total)||total+chosen.length>2000)throw Error("Review existing points; the assessment cannot exceed 2,000 points.");
+     for(const q of chosen){if(identification)appendIdentificationQuestion({id:choiceId(),prompt:q.prompt,points:1,acceptedAnswers:q.acceptedAnswers,matching:{version:1,ignoreCase:true,normalizeWhitespace:true}});else{const options=q.options.map(text=>({id:choiceId(),text}));appendChoiceQuestion({id:choiceId(),prompt:q.prompt,points:1,options,correctOptionId:options[q.correctIndex].id},true);}}
+     if(identification)updateIdentificationTotal();else updateChoiceTotal();preview.replaceChildren();status.textContent=chosen.length+" reviewed questions added to the private draft. Existing questions were retained; save when ready.";
+    }catch(error){status.textContent=error?.message||"Unable to add proposals.";}
+   },true));
+  }catch(error){if(epoch===aiEditorEpoch&&panel.contains(generate))status.textContent=error?.message||"AI generation unavailable. No questions changed.";}
+  finally{if(panel.contains(generate))generate.disabled=false;}
+ })(),true);
+ const close=actionButton("Close",()=>{panel.hidden=true;panel.replaceChildren();},true);
+ const actions=choiceControl("div",{className:"flex flex-wrap gap-2"});actions.append(generate,close);panel.append(actions,status,preview);
+}
+
+
+function openRubricGenerator(){
+ const rubric=form.elements.rubric,panel=el("tl-ai-rubric-panel"),epoch=aiEditorEpoch,lease=picker.scope.lease(),source=form.elements.defaultSubmissionSource.value;
+ const permitted=()=>!["multiple_choice","identification","matching"].includes(source);
+ if(pendingWrite||!editorDialog.open||!permitted())return;
+ const current=()=>aiActionCurrent(epoch,lease)&&form.elements.defaultSubmissionSource.value===source&&permitted();
+ const snapshot=()=>JSON.stringify({details:detailsSnapshot(),type:form.elements.assessmentType.value,rubric:rubric.value});
+ aiPanelStatus(panel,"Generate a proposed analytic rubric using the existing criteria format. Nothing is saved automatically.");
+ const field=(label,control)=>{const wrap=choiceControl("label",{className:"block text-sm font-semibold",textContent:label});control.setAttribute("aria-label",label);wrap.append(control);panel.append(wrap);return control;};
+ const task=field("Task and intended performance criteria",choiceControl("textarea",{className:"tl-input",rows:4,maxLength:4000,placeholder:"Describe the required work; do not include student information."}));
+ const count=field("Number of criteria (1–10)",choiceControl("input",{className:"tl-input",type:"text",inputMode:"numeric",maxLength:2,value:"5"}));
+ const total=field("Total points",choiceControl("input",{className:"tl-input",type:"text",inputMode:"numeric",maxLength:4,value:"100"}));
+ const status=choiceControl("p",{className:"text-sm"});status.setAttribute("role","status");
+ const preview=choiceControl("div",{className:"space-y-2"});
+ const request=()=>normalizeRubricGenerationRequest({task:task.value,count:Number(count.value),total:Number(total.value)});
+ const generate=actionButton("Generate rubric proposal",()=>void(async()=>{
+  if(pendingWrite||generate.disabled)return;
+  try{
+   if(!current()||!panel.contains(generate))return;
+   const input=request(),fingerprint=snapshot(),prior=rubric.value;
+   generate.disabled=true;preview.replaceChildren();status.textContent="Preparing rubric proposal…";
+   const response=await performScoped(schoolAIApi,"generate",{purpose:"assessment_authoring",requestId:choiceId(),payload:rubricGenerationPayload(input)});
+   if(!current()||!panel.contains(generate))return;
+   if(snapshot()!==fingerprint||JSON.stringify(request())!==JSON.stringify(input))throw Error("Task or rubric changed. Generate a fresh proposal.");
+   const criteria=parseRubricGeneration(response,input),text=criteria.map(row=>row.name+" | "+row.points).join("\n");
+   preview.append(choiceControl("p",{className:"font-semibold text-sm",textContent:criteria.length+" criteria · "+input.total+" points"}));
+   criteria.forEach(row=>preview.append(choiceControl("p",{className:"rounded border bg-white p-2 text-sm break-words",textContent:row.name+" · "+row.points+" points"})));
+   if(prior.trim())preview.append(choiceControl("p",{className:"text-sm font-semibold text-amber-800",textContent:"Applying this proposal replaces the current private rubric, not any previously deployed rubric. Your existing criteria remain until you explicitly accept."}));
+   const reviewed=choiceControl("input",{type:"checkbox"}),label=choiceControl("label",{className:"flex items-center gap-2 text-sm font-semibold",textContent:prior.trim()?"I reviewed the criteria and authorize replacing my current private rubric":"I reviewed all criteria and points"});label.prepend(reviewed);preview.append(label);
+   preview.append(actionButton("Apply reviewed rubric",()=>{
+    if(pendingWrite)return;
+    try{
+     if(!current()||!panel.contains(generate)||snapshot()!==fingerprint||JSON.stringify(request())!==JSON.stringify(input))throw Error("Task or rubric changed. Generate a fresh proposal.");
+     if(!reviewed.checked)throw Error("Confirm your review before applying.");
+     parseRubric(text);rubric.value=text;rubric.dispatchEvent(new Event("input",{bubbles:true}));preview.replaceChildren();status.textContent="Reviewed rubric applied to your private draft. Edit or save when ready.";
+    }catch(error){status.textContent=error?.message||"Rubric was not applied.";}
+   },true));
+   status.textContent="Review the proposed criteria and point weights before applying.";
+  }catch(error){if(epoch===aiEditorEpoch&&panel.contains(generate))status.textContent=error?.message||"AI generation unavailable. Original rubric retained.";}
+  finally{if(panel.contains(generate))generate.disabled=false;}
+ })(),true);
+ const actions=choiceControl("div",{className:"flex flex-wrap gap-2"});actions.append(generate,actionButton("Close",()=>{panel.hidden=true;panel.replaceChildren();},true));panel.append(actions,status,preview);
+}
+
 function inspectQuality(){
  if(pendingWrite||!editorDialog.open||form.elements.defaultSubmissionSource.value!=="multiple_choice")return;
  const panel=el("tl-ai-quality-panel"),rows=qualityRows(),fingerprint=JSON.stringify(rows),epoch=aiEditorEpoch,lease=picker.scope.lease();
@@ -1406,6 +1540,7 @@ function inspectQuality(){
  for(const target of targets){try{target.readAIQuestion();plain.push(rows.find(q=>q.id===target.dataset.questionId));}catch{/* Media/formatting excluded from provider requests. */}}
  aiPanelStatus(panel,"Quality inspection · local checks across "+rows.length+" questions. Findings are advisory, not automatic edits.");
  const local=inspectQuestionDrafts(rows);
+ panel.append(choiceControl("p",{className:"text-sm font-semibold",textContent:rows.length+" questions · "+new Set(local.map(f=>f.id)).size+" with structural findings · "+local.length+" findings · "+plain.length+" eligible for AI text review"}));
  if(!local.length)panel.append(choiceControl("p",{className:"text-sm",textContent:"No basic structural issues found."}));
  for(const finding of local)renderQualityFinding(panel,finding,"Local check");
  const controls=choiceControl("div",{className:"flex flex-wrap gap-2"}),range=choiceControl("select",{className:"tl-input"});range.setAttribute("aria-label","Plain-text question group to inspect");
@@ -1432,6 +1567,9 @@ function inspectQuality(){
  controls.append(range,ai,actionButton("Close inspection",()=>{panel.hidden=true;panel.replaceChildren();},true));panel.append(controls,result);
  if(plain.length!==rows.length)panel.append(choiceControl("p",{className:"text-xs",textContent:(rows.length-plain.length)+" image, formatted or unfinished-content questions excluded from AI inspection; review them manually."}));
 }
+el("tl-ai-question-set").addEventListener("click",()=>openQuestionSetGenerator("multiple_choice"));
+el("tl-ai-identification-set").addEventListener("click",()=>openQuestionSetGenerator("identification"));
+el("tl-ai-rubric").addEventListener("click",openRubricGenerator);
 el("tl-ai-details").addEventListener("click",()=>void enhanceDetails());
 el("tl-ai-quality").addEventListener("click",inspectQuality);
 let editorRecovery=null,editorRecoveryTimer=null;
@@ -1448,7 +1586,7 @@ function captureEditorRecovery(){
    fields:Object.fromEntries(Object.keys(teacherDraftFields).map(name=>[name,form.elements[name].value])),
    shuffleQuestions:form.elements.shuffleQuestions.checked,shuffleChoices:form.elements.shuffleChoices.checked,
    multipleChoiceQuestions:[...el("tl-choice-questions").children].map(row=>row.snapshotRecovery()),
-   identificationQuestions:[...el("tl-identification-questions").children].map(row=>row.snapshotRecovery())};
+   identificationQuestions:[...el("tl-identification-questions").children].map(row=>row.snapshotRecovery()),matchingGroups:matchingEditor.snapshot(),matchingSettings:matchingSettings()};
   const serialized=JSON.stringify(record);
   if(serialized!==c.last){writeTeacherDraftRecovery(sessionStorage,c.scope,record);c.last=serialized;}
   recoveryNotice("Private recovery copy saved in this tab, not on the server.");
@@ -1484,6 +1622,7 @@ function restoreEditorRecovery(){
  const c=editorRecovery,saved=c?.saved;if(!saved||pendingWrite||!editorDialog.open)return;
  try{
   assertEditorRecovery(c);if(saved.revision!==c.revision)throw Error("Assessment revision changed.");
+  if(saved.fields.defaultSubmissionSource==="matching"&&!matchingDraftReady)throw Error("Matching draft support is unavailable.");
   if(saved.fields.defaultSubmissionSource==="identification"&&!identificationDraftReady)throw Error("Identification draft support is unavailable.");
   for(const name of Object.keys(teacherDraftFields)){
    const control=form.elements[name],value=saved.fields[name];
@@ -1491,7 +1630,7 @@ function restoreEditorRecovery(){
   }
   for(const name of Object.keys(teacherDraftFields))form.elements[name].value=saved.fields[name];
   form.elements.shuffleQuestions.checked=saved.shuffleQuestions;form.elements.shuffleChoices.checked=saved.shuffleChoices;
-  loadChoiceQuestions(saved.multipleChoiceQuestions);loadIdentificationQuestions(saved.identificationQuestions);
+  loadChoiceQuestions(saved.multipleChoiceQuestions);loadIdentificationQuestions(saved.identificationQuestions);loadMatchingDraft(saved.matchingGroups||[],saved.matchingSettings);
   toggleStudioProjectProfile();togglePersonalizationFields();
   editorCreateKey=saved.createKey;c.enabled=true;c.saved=null;
   el("tl-draft-recovery-enabled").checked=true;el("tl-draft-recovery-enabled").disabled=false;
@@ -1527,7 +1666,7 @@ function edit(item){
   form.elements.subject.value=item.subject||"General";
   form.elements.assessmentType.value=item.assessmentType||"Assessment";
   form.elements.defaultSubmissionSource.value=item.defaultSubmissionSource||"text";
-  loadChoiceQuestions(item.multipleChoiceQuestions||[]);loadIdentificationQuestions(item.identificationQuestions||[]);
+  loadChoiceQuestions(item.multipleChoiceQuestions||[]);loadIdentificationQuestions(item.identificationQuestions||[]);loadMatchingDraft(item.matchingGroups||[],item.matchingSettings);
   form.elements.shuffleQuestions.checked=item.choiceSettings?.shuffleQuestions===true;
   form.elements.shuffleChoices.checked=item.choiceSettings?.shuffleChoices===true;
   form.elements.studioProjectProfile.value=item.studioProjectProfile||"auto";
@@ -1543,7 +1682,7 @@ function edit(item){
   form.elements.title.focus();
 }
 function resetEditor({close=true}={}){
-  stopEditorRecovery();clearAuthoringAI();editorCreateKey=null;editing=null;editorStatus();form.reset();loadChoiceQuestions();loadIdentificationQuestions();
+  stopEditorRecovery();clearAuthoringAI();editorCreateKey=null;editing=null;editorStatus();form.reset();loadChoiceQuestions();loadIdentificationQuestions();loadMatchingDraft();
   if(form.elements.studioProjectProfile)form.elements.studioProjectProfile.value="auto";
   toggleStudioProjectProfile();togglePersonalizationFields();
   form.querySelector("h2").textContent="New private blueprint";
@@ -1603,6 +1742,10 @@ async function refresh(){
   ]);
   choiceContentReady=result.choiceContentVersion===1&&deployed.choiceContentVersion===1;
   choiceLearningSupportReady=result.choiceLearningSupportVersion===1&&deployed.choiceLearningSupportVersion===1;
+  matchingDraftReady=result.matchingDraftVersion===1;
+  matchingDeploymentReady=matchingDraftReady&&deployed.matchingDeploymentVersion===1;
+  form.elements.defaultSubmissionSource.querySelector('option[value="matching"]').textContent=matchingDeploymentReady?"Matching Type":"Matching Type · private draft";
+  form.elements.defaultSubmissionSource.querySelector('option[value="matching"]').disabled=!matchingDraftReady;
   identificationDraftReady=result.identificationDraftVersion===1;
   identificationDeploymentReady=identificationDraftReady&&deployed.identificationDeploymentVersion===1;
   const identificationOption=form.elements.defaultSubmissionSource.querySelector('option[value="identification"]');
@@ -1668,13 +1811,14 @@ form.addEventListener("submit",event=>{
   const data=new FormData(form);
   if(!String(data.get("title")||"").trim()){editorStatus("Enter an assessment title.");form.elements.title.setAttribute("aria-invalid","true");form.elements.title.focus();return;}
   if(!String(data.get("subject")||"").trim()){editorStatus("Enter a subject.");form.elements.subject.setAttribute("aria-invalid","true");form.elements.subject.focus();return;}
-  let criteria,choiceQuestions,identificationQuestions;
-  const isChoice=data.get("defaultSubmissionSource")==="multiple_choice",isIdentification=data.get("defaultSubmissionSource")==="identification";
-  try{if(isIdentification&&!identificationDraftReady)throw Error("Identification preparation is not available yet. Refresh and retry.");
-    choiceQuestions=isChoice?readChoiceQuestions():null;identificationQuestions=isIdentification?readIdentificationQuestions():null;criteria=isChoice||isIdentification?[]:parseRubric(data.get("rubric"));
+  let criteria,choiceQuestions,identificationQuestions,matchingGroups;
+  const isChoice=data.get("defaultSubmissionSource")==="multiple_choice",isIdentification=data.get("defaultSubmissionSource")==="identification",isMatching=data.get("defaultSubmissionSource")==="matching";
+  try{if(isMatching&&!matchingDraftReady)throw Error("Matching preparation is not available yet. Refresh and retry.");
+    if(isIdentification&&!identificationDraftReady)throw Error("Identification preparation is not available yet. Refresh and retry.");
+    choiceQuestions=isChoice?readChoiceQuestions():null;identificationQuestions=isIdentification?readIdentificationQuestions():null;matchingGroups=isMatching?readMatchingDraft(matchingEditor.snapshot()):null;criteria=isChoice||isIdentification||isMatching?[]:parseRubric(data.get("rubric"));
     if(isChoice&&!choiceContentReady&&choiceQuestions.some(q=>q.contentFormat||q.image||q.options.some(o=>o.contentFormat||o.image)))throw Error("Formatting service is not available yet. Refresh and retry without losing your draft.");
     if(isChoice&&!choiceLearningSupportReady&&choiceQuestions.some(q=>q.learningSupport))throw Error("Hint and feedback service is not available yet. Refresh and retry without losing your draft.");}
-  catch(error){say(error.message);editorStatus(error.message);if(!isChoice&&!isIdentification)form.elements.rubric.focus();return;}
+  catch(error){say(error.message);editorStatus(error.message);if(!isChoice&&!isIdentification&&!isMatching)form.elements.rubric.focus();return;}
   const isPersonalized=String(data.get("personalizationMode")||"standard")==="personalized";
   const blueprint={
     title:String(data.get("title")||""),description:String(data.get("description")||""),
@@ -1685,6 +1829,7 @@ form.addEventListener("submit",event=>{
     checkingInstructions:String(data.get("checkingInstructions")||""),rubric:criteria,
     ...(isChoice?{multipleChoiceQuestions:choiceQuestions,choiceContentVersion:1,...(choiceLearningSupportReady?{choiceLearningSupportVersion:1}:{}),choiceSettings:{version:1,shuffleQuestions:data.has("shuffleQuestions"),shuffleChoices:data.has("shuffleChoices")}}:{}),
     ...(isIdentification?{identificationQuestions,identificationDraftVersion:1}:{}),
+    ...(isMatching?{matchingGroups,matchingSettings:matchingSettings(),matchingDraftVersion:1}:{}),
     personalization:isPersonalized?{
       enabled:true,mode:"ai_blueprint_pool_v1",
       variantTarget:editing?.personalization?.variantTarget||10,
@@ -1753,6 +1898,7 @@ el("tl-share-form").addEventListener("submit",event=>{
 });
 async function setPublication(task,publish){
   if(pendingWrite)return;
+  if(publish&&task.submissionSource==="matching"&&!matchingDeploymentReady){say("Matching publication is not enabled for this school.");return;}
   const action=publish?"publish":"unpublish";
   if(!confirm(publish?
     "Publish this prepared assessment to enrolled students? Assignment notifications will be sent now.":
@@ -2231,6 +2377,7 @@ function freezeBulkDeploymentSettings(){
 }
 async function prepareDeployment(item){
   if(pendingWrite)return;
+  if(item.defaultSubmissionSource==="matching"&&!matchingDeploymentReady){say("Matching deployment is not enabled for this school. Refresh before retrying.");return;}
   if(item.defaultSubmissionSource==="identification"&&!identificationDeploymentReady){say("Identification deployment is not enabled for this school. Refresh and retry after activation.");return;}
   if(!choiceContentReady&&item.defaultSubmissionSource==="multiple_choice"&&item.multipleChoiceQuestions?.some(q=>q.contentFormat||q.image||q.options?.some(o=>o.contentFormat||o.image))){say("Formatted assessment deployment is not available yet. Refresh and retry.");return;}
   if(!choiceLearningSupportReady&&[...(item.multipleChoiceQuestions||[]),...(item.identificationQuestions||[])].some(q=>q.learningSupport)){say("Hint and feedback deployment is not available yet. Refresh and retry.");return;}
@@ -2247,11 +2394,12 @@ async function prepareDeployment(item){
   deployRequestKeys.clear();deployRun=null;deployAttempted=false;deployTimesEdited=false;deployRangePending=false;
   deployVariantReview=null;deployVariantLoading=false;
   el("tl-deploy-title").textContent=item.title;
-  const shuffleSummary=el("tl-deploy-choice-settings");shuffleSummary.hidden=item.defaultSubmissionSource!=="multiple_choice";shuffleSummary.textContent=choiceSettingsLabel(item.choiceSettings)+". This order policy is frozen for the class deployment.";
+  const shuffleSummary=el("tl-deploy-choice-settings");shuffleSummary.hidden=!["multiple_choice","matching"].includes(item.defaultSubmissionSource);shuffleSummary.textContent=choiceSettingsLabel(item.defaultSubmissionSource==="matching"?item.matchingSettings:item.choiceSettings)+". This order policy is frozen for the class deployment.";
   const form=el("tl-deploy-form");form.reset();
-  form.elements.submissionSource.disabled=personalized(item)||["multiple_choice","identification"].includes(item.defaultSubmissionSource);
+  form.elements.submissionSource.disabled=personalized(item)||["multiple_choice","identification","matching"].includes(item.defaultSubmissionSource);
   form.elements.submissionSource.querySelector('option[value="multiple_choice"]').disabled=item.defaultSubmissionSource!=="multiple_choice";
   form.elements.submissionSource.querySelector('option[value="identification"]').disabled=item.defaultSubmissionSource!=="identification"||!identificationDeploymentReady;
+  form.elements.submissionSource.querySelector('option[value="matching"]').disabled=item.defaultSubmissionSource!=="matching"||!matchingDeploymentReady;
   form.elements.submissionSource.value=personalized(item)?"studio":(item.defaultSubmissionSource||"text");
   for(const name of ["manualOpenRequired","opensAt","dueAt","allowLateSubmissions"])
     form.elements[name].disabled=false;
@@ -2473,6 +2621,7 @@ for(const name of ["opensAt","dueAt"]){
 }
 el("tl-deploy-form").addEventListener("submit",event=>{
   event.preventDefault();if(!deploying||pendingWrite||!deployReady)return;
+  if(deploying.defaultSubmissionSource==="matching"&&!matchingDeploymentReady){el("tl-deploy-feedback").textContent="Matching deployment is not enabled. Refresh before retrying.";return;}
   if(deploying.defaultSubmissionSource==="identification"&&!identificationDeploymentReady){el("tl-deploy-feedback").textContent="Identification deployment is not enabled. Refresh before retrying.";return;}
   const form=event.currentTarget;
   if(!form.reportValidity())return;
@@ -2515,6 +2664,7 @@ el("tl-deploy-form").addEventListener("submit",event=>{
     catch(error){deployRun=null;deployRequestKeys.clear();el("tl-deploy-feedback").textContent="No deployment started. Recovery storage must be available: "+error.message;return;}
   }
   const run=deployRun;
+  if((resource.defaultSubmissionSource==="matching"||run.settings.submissionSource==="matching")&&(!matchingDeploymentReady||resource.defaultSubmissionSource!=="matching"||run.settings.submissionSource!=="matching")){el("tl-deploy-feedback").textContent="Matching deployment recovery does not match the verified format or capability. Review the saved deployment before retrying.";return;}
   try{
     const checkpoint=persistDeploymentRecovery(run);
     for(const entry of checkpoint.entries)if(entry.confirmed){deploySucceededOfferings.add(entry.offeringId);deploySelectedOfferings.delete(entry.offeringId);}
@@ -2568,7 +2718,8 @@ el("tl-deploy-form").addEventListener("submit",event=>{
 form.elements.personalizationMode.addEventListener("change",togglePersonalizationFields);
 form.elements.defaultSubmissionSource.addEventListener("change",toggleStudioProjectProfile);
 el("tl-identification-add").addEventListener("click",()=>{if(!pendingWrite)appendIdentificationQuestion().querySelector("textarea")?.focus();});
-el("tl-choice-add").addEventListener("click",()=>{appendChoiceQuestion();el("tl-choice-questions").lastElementChild?.querySelector("textarea")?.focus();});
+el("tl-choice-add").addEventListener("click",()=>{if(!pendingWrite){appendChoiceQuestion();el("tl-choice-questions").lastElementChild?.querySelector("textarea")?.focus();}});
+el("tl-true-false-add")?.addEventListener("click",()=>{if(pendingWrite)return;const row=appendChoiceQuestion({options:[{id:choiceId(),text:"True"},{id:choiceId(),text:"False"}]});row.querySelector("[data-choice-prompt]")?.focus();});
 el("tl-choice-jump").addEventListener("change",event=>{const row=[...el("tl-choice-questions").children].find(item=>item.dataset.questionId===event.target.value);if(row){row.scrollIntoView({block:"center"});row.querySelector("textarea")?.focus({preventScroll:true});}});
 el("tl-personalization-close").addEventListener("click",()=>{if(!pendingWrite)personalizationDialog.close();});
 personalizationDialog.addEventListener("cancel",event=>{if(pendingWrite)event.preventDefault();});
