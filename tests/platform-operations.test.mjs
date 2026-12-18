@@ -389,3 +389,46 @@ test("session and recovery reviews expose metadata only and reject ambiguous ide
  const absent=fixture({identityLookup:async()=>({users:[],notFound:[{uid:"target"}]})});assert.equal((await absent.api(request("governance_recovery",{targetUid:"target"}))).recoveryState,"identity_not_found");
  await assert.rejects(api(request("governance_session",{targetUid:"target",reviewSchoolId:"school-a"})),/does not accept a school/);
 });
+
+
+test("backup and disaster readiness use exact school-bound receipt metadata without claiming restoration",async()=>{
+ const {EXPORT_SCHEMA,CATEGORY_NAMES}=require("../functions/school-data-export.js");
+ const {api,docs}=fixture(),input={reviewSchoolId:"school-a"},hash="a".repeat(64);
+ docs.set("platform_schools/school-a",{state:"active",firstAdminUid:"school-admin",cutoverAttestations:{continuityBackupCaptured:true}});
+ const path="schools/school-a/private_config/continuity_export";
+ const valid={schema:EXPORT_SCHEMA,schoolId:"school-a",revision:2,bundleSha256:hash,preparedAt:900000,categoryIntegrity:Object.fromEntries(CATEGORY_NAMES.map(key=>[key,{count:0,sha256:hash}]))};
+ for(const action of ["governance_backup","governance_disaster","governance_config_history","governance_rollback_preview"])await assert.rejects(api(request(action,input,"teacher")),/System Administrator/);
+ await assert.rejects(api(request("governance_backup",{...input,schoolId:"school-a"})),/Exit the school/);
+ await assert.rejects(api(request("governance_backup",{reviewSchoolId:"school-b"})),/not registered/);
+ assert.equal((await api(request("governance_backup",input))).receiptState,"not_recorded");
+ docs.set(path,valid);
+ const result=await api(request("governance_backup",input));
+ assert.equal(result.receiptState,"recorded_within_cutover_window");assert.equal(result.categoryCoverage,CATEGORY_NAMES.length);assert.equal(result.backupVerified,false);assert.equal(result.restoreVerified,false);assert.equal(result.executable,false);
+ assert.doesNotMatch(JSON.stringify(result),new RegExp(hash));
+ const disaster=await api(request("governance_disaster",input));assert.equal(disaster.rows.find(row=>row.id==="continuityBackupCaptured").state,"attested");assert.equal(disaster.rows.find(row=>row.id==="restore").state,"not_verified");
+ docs.set(path,{...valid,schoolId:"school-b"});assert.equal((await api(request("governance_backup",input))).receiptState,"invalid");
+ docs.set(path,{...valid,preparedAt:2000000});assert.equal((await api(request("governance_backup",input))).receiptState,"timestamp_unverified");
+ docs.set(path,{...valid,categoryIntegrity:{}});assert.equal((await api(request("governance_backup",input))).receiptState,"invalid");
+ docs.set(path,valid);
+ assert.ok([...docs.values()].some(v=>v.action==="governance_backup_viewed"&&v.schoolId==="school-a"));
+});
+test("monitoring configuration history and rollback preview are revision-fenced and read-only",async()=>{
+ const {api,docs}=fixture(),policyPath="platform_operations/monitoring_policy",auditPath="platform_operations_audit/";
+ const old={revision:1,automatedChecks:true,automaticIncidents:true,dailyDigest:false},current={revision:2,automatedChecks:false,automaticIncidents:false,dailyDigest:false};
+ docs.set(policyPath,current);
+ docs.set(auditPath+"old",{action:"monitoring_policy_changed",createdAt:500000,...old,reason:"private investigation note"});
+ docs.set(auditPath+"current",{action:"monitoring_policy_changed",createdAt:600000,...current});
+ docs.set(auditPath+"bad",{action:"monitoring_policy_changed",createdAt:500000,...old,automatedChecks:false});
+ docs.set(auditPath+"future",{action:"monitoring_policy_changed",createdAt:2000000,...old});
+ const history=await api(request("governance_config_history"));
+ assert.equal(history.current.snapshot.revision,2);assert.equal(history.records.find(v=>v.id==="old").previewAvailable,true);
+ for(const id of ["current","bad","future"])assert.equal(history.records.find(v=>v.id===id).previewAvailable,false);
+ assert.doesNotMatch(JSON.stringify(history),/private investigation note/);
+ const preview=await api(request("governance_rollback_preview",{auditId:"old",expectedRevision:2}));
+ assert.equal(preview.enablesMonitoring,true);assert.equal(preview.executable,false);assert.equal(preview.changes.filter(v=>v.changed).length,2);assert.deepEqual(docs.get(policyPath),current);
+ await assert.rejects(api(request("governance_rollback_preview",{auditId:"old",expectedRevision:3})),/changed or is unverified/);
+ for(const id of ["bad","future","current","missing"])await assert.rejects(api(request("governance_rollback_preview",{auditId:id,expectedRevision:2})),/not a valid earlier/);
+ await assert.rejects(api(request("governance_rollback_preview",{auditId:"../old",expectedRevision:2})),/valid historical/);
+ docs.delete(policyPath);assert.equal((await api(request("governance_config_history"))).current.state,"not_recorded");
+ assert.ok([...docs.values()].some(v=>v.action==="governance_rollback_preview_viewed"&&v.resourceId==="old"));
+});
