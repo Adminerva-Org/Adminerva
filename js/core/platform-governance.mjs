@@ -2,9 +2,9 @@ import {app,auth} from "./firebase-core.js?v=1.3.0";
 import {onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 const $=id=>document.getElementById(id),api=httpsCallable(getFunctions(app,"asia-southeast1"),"platformOperations");
-const views={audit:["Platform Audit Log","Bounded administrative audit metadata; reasons, notes and private payloads are excluded.","governance_audit"],security:["Security Events","Administrative access and account changes only; not a complete sign-in or threat log.","governance_security"],access:["Privileged Access Review","Explicit platform administrator grants and verified identity status; not all effective authority or legacy owner access.","governance_access"],permission:["Permission Inspector","Inspect one exact account and institution. Recorded membership and explicit grants only; not a resource-level access decision.","governance_permission"],session:["Session Review","Recorded authentication timestamps only. Last sign-in and token-valid-after are not live sessions.","governance_session"],recovery:["Account Recovery Review","Review one exact identity before using existing authorized Platform Users recovery controls.","governance_recovery"]};
+const views={audit:["Platform Audit Log","Bounded administrative audit metadata; reasons, notes and private payloads are excluded.","governance_audit"],security:["Security Events","Administrative access and account changes only; not a complete sign-in or threat log.","governance_security"],access:["Privileged Access Review","Explicit platform administrator grants and verified identity status; not all effective authority or legacy owner access.","governance_access"],permission:["Permission Inspector","Inspect one exact account and institution. Recorded membership and explicit grants only; not a resource-level access decision.","governance_permission"],session:["Session Review","Recorded authentication timestamps only. Last sign-in and token-valid-after are not live sessions.","governance_session"],recovery:["Account Recovery Review","Review one exact identity before using existing authorized Platform Users recovery controls.","governance_recovery"],backup:["Backup Evidence","Review one school’s existing continuity export receipt. This is not a backup artifact verification or restore test.","governance_backup"],disaster:["Disaster Recovery Readiness","Review historical continuity evidence and unresolved recovery dependencies for one registered institution.","governance_disaster"],history:["Configuration History","Review bounded changes to the existing scheduled monitoring flags, not all infrastructure configuration.","governance_config_history"],rollback:["Rollback Preview","Compare an earlier recorded monitoring revision with the reviewed current revision. No changes are applied.","governance_config_history"]};
 const requested=new URLSearchParams(location.search).get("view")||"audit",view=Object.hasOwn(views,requested)?requested:null,mode=view?views[view]:null;
-const exact=["permission","session","recovery"].includes(view);
+const exact=["permission","session","recovery"].includes(view),schoolReview=["backup","disaster"].includes(view),configReview=["history","rollback"].includes(view),structured=exact||schoolReview||configReview,needsSchool=view==="permission"||schoolReview;
 let epoch=0,owner="",busy=false,rows=[],page=0;
 const el=(tag,value="")=>{const n=document.createElement(tag);n.textContent=String(value);return n;};
 const human=v=>String(v??"unknown").replaceAll("_"," ");
@@ -12,9 +12,9 @@ const time=v=>Number.isFinite(v)&&v>0?new Date(v).toLocaleString("en-PH",{timeZo
 const status=v=>$("pg-status").textContent=v;
 const admitted=()=>{const d=$("adminerva-nav").dataset;return Boolean(mode&&owner&&auth.currentUser?.uid===owner&&d.verifiedAccountUid===owner&&d.platformAdmin==="true"&&!d.platformViewSchool&&d.platformTestMode!=="true"&&d.platformAssistMode!=="true");};
 function sync(){ $("pg-load").disabled=busy||!admitted();for(const id of ["pg-target","pg-school","pg-reason"])$(id).disabled=busy||!admitted(); }
-function clear(){rows=[];page=0;$("pg-results").hidden=true;$("pg-rows").replaceChildren();$("pg-filter").value="";$("pg-coverage").textContent="";$("pg-page").textContent="";$("pg-exact").replaceChildren();}
+function clear(){rows=[];page=0;$("pg-results").hidden=true;$("pg-rows").replaceChildren();$("pg-filter").value="";$("pg-coverage").textContent="";$("pg-page").textContent="";$("pg-exact").replaceChildren();$("pg-preview").replaceChildren();}
 function render(){
- if(exact)return;
+ if(structured)return;
  const q=$("pg-filter").value.trim().toLowerCase(),filtered=rows.filter(r=>Object.values(r).some(v=>String(v??"").toLowerCase().includes(q))),pages=Math.max(1,Math.ceil(filtered.length/25));
  page=Math.min(page,pages-1);const host=$("pg-rows");host.replaceChildren();
  for(const row of filtered.slice(page*25,(page+1)*25)){
@@ -44,19 +44,64 @@ function renderExact(result,uid,school){
  }
  host.append(row);$("pg-coverage").textContent="Exact recorded evidence; no access or session changes performed.";
 }
+function renderContinuity(result,school){
+ if(!result||result.schoolId!==school||result.mode!==view||result.coverage!=="school_continuity_metadata_only"||result.backupVerified!==false||result.restoreVerified!==false||!Array.isArray(result.rows))throw Error("Continuity scope unavailable");
+ const host=$("pg-exact");
+ const summary=el("article");summary.className="pg-row";
+ summary.append(el("strong","Institution: "+school),el("p","Receipt revision: "+(result.receiptRevision??"not verified")+" · prepared: "+time(result.preparedAt)),el("p","Category metadata: "+(result.categoryCoverage??"unknown")+" / "+result.expectedCategories+" · reviewed "+time(result.observedAt)));
+ host.append(summary);
+ for(const item of result.rows){const row=el("article");row.className="pg-row";row.append(el("strong",item.label+" · "+human(item.state)),el("p",item.detail));host.append(row);}
+ $("pg-coverage").textContent="Metadata review only. Backup availability and restoration remain unverified. No recovery action executed.";
+}
+const flagText=v=>v===true?"Enabled":v===false?"Disabled":"Unknown";
+const flagNames={automatedChecks:"Scheduled checks",automaticIncidents:"Automatic incidents",dailyDigest:"Daily digest"};
+function renderConfiguration(result,reason){
+ if(result?.coverage!=="monitoring_flag_audit_sample"||!Array.isArray(result.records)||!result.current)throw Error("Configuration review unavailable");
+ const host=$("pg-exact"),current=result.current.snapshot,summary=el("article");summary.className="pg-row";
+ summary.append(el("strong","Current monitoring configuration · "+human(result.current.state)));
+ if(current){summary.append(el("p","Revision "+current.revision));for(const [key,label] of Object.entries(flagNames))summary.append(el("p",label+": "+flagText(current[key])));}
+ host.append(summary);
+ const records=view==="rollback"?result.records.filter(row=>row.previewAvailable):result.records;
+ for(const item of records){
+  const row=el("article");row.className="pg-row";row.append(el("strong","Revision "+(item.revision??"unknown")),el("p",time(item.at)));
+  if(item.flags)for(const [key,label] of Object.entries(flagNames))row.append(el("p",label+": "+flagText(item.flags[key])));
+  else row.append(el("p","Historical flags unverified."));
+  if(item.previewAvailable&&current){const button=el("button","Preview rollback to revision "+item.revision);button.type="button";button.addEventListener("click",()=>void previewRollback(item,current.revision,reason));row.append(button);}
+  host.append(row);
+ }
+ if(!records.length)host.append(el("p",view==="rollback"?"No eligible earlier revision in the returned sample.":"No monitoring policy changes in the returned sample."));
+ $("pg-coverage").textContent=result.scanned+" administrative audit records scanned"+(result.truncated?" (newest 100 only)":"")+" · monitoring flags only · reviewed "+time(result.observedAt)+".";
+}
+async function previewRollback(item,revision,reason){
+ if(!admitted()||busy)return;
+ const turn=epoch,uid=owner;busy=true;sync();const host=$("pg-preview");host.replaceChildren(el("p","Loading revision-checked preview…"));status("Checking current configuration…");
+ try{
+  const result=(await api({action:"governance_rollback_preview",reason,auditId:item.id,expectedRevision:revision})).data;
+  if(turn!==epoch||uid!==owner||!admitted())return;
+  if(result?.coverage!=="monitoring_flag_rollback_preview"||result.auditId!==item.id||result.currentRevision!==revision||result.historicalRevision!==item.revision||result.executable!==false||!Array.isArray(result.changes))throw Error("Preview unavailable");
+  const panel=el("article");panel.className="pg-row";panel.append(el("strong","Read-only rollback preview: revision "+result.currentRevision+" → "+result.historicalRevision));
+  for(const change of result.changes)panel.append(el("p",(flagNames[change.key]||change.key)+": "+flagText(change.current)+" → "+flagText(change.proposed)+(change.changed?" · change":" · unchanged")));
+  if(result.enablesMonitoring)panel.append(el("p","Warning: the historical settings would enable one or more automated monitoring functions."));
+  panel.append(el("p","No settings applied. Use the existing revisioned Operations Center policy controls only after independent review."));
+  host.replaceChildren(panel);status("Preview loaded; no changes applied.");host.scrollIntoView({block:"nearest"});
+ }catch(e){if(turn===epoch&&uid===owner){host.replaceChildren(el("p","Preview unavailable. Reload history and review the current revision."));status("Rollback preview not confirmed.");}}
+ finally{if(turn===epoch){busy=false;sync();}}
+}
 if(mode){$("pg-title").textContent=mode[0];$("pg-description").textContent=mode[1];$("pg-"+view+"-tab").setAttribute("aria-current","page");}
-$("pg-target-wrap").hidden=!exact;$("pg-target").required=exact;$("pg-school-wrap").hidden=view!=="permission";$("pg-school").required=view==="permission";$("pg-list-controls").hidden=exact;
+$("pg-target-wrap").hidden=!exact;$("pg-target").required=exact;$("pg-school-wrap").hidden=!needsSchool;$("pg-school").required=needsSchool;$("pg-list-controls").hidden=structured;
 $("pg-reason-wrap").hidden=view==="access";$("pg-reason").required=Boolean(mode&&view!=="access");
 $("pg-form").addEventListener("submit",async e=>{
  e.preventDefault();if(!admitted()||busy)return;
  const reason=$("pg-reason").value.trim();if(view!=="access"&&(reason.length<12||reason.length>300)){status("Enter a 12–300 character investigation reason.");return;}
  const targetUid=$("pg-target").value.trim(),reviewSchoolId=$("pg-school").value.trim();
- if(exact&&(!targetUid||view==="permission"&&!reviewSchoolId)){status("Enter the exact account UID and required institution ID.");return;}
+ if(exact&&!targetUid||needsSchool&&!reviewSchoolId){status("Enter the required exact account or institution ID.");return;}
  const turn=epoch,uid=owner;busy=true;clear();sync();status("Loading audited review…");
  try{
-  const result=(await api({action:mode[2],...(view==="access"?{}:{reason}),...(exact?{targetUid}:{}),...(view==="permission"?{reviewSchoolId}:{})})).data;
+  const result=(await api({action:mode[2],...(view==="access"?{}:{reason}),...(exact?{targetUid}:{}),...(needsSchool?{reviewSchoolId}:{})})).data;
   if(turn!==epoch||uid!==owner||!admitted())return;
   if(exact)renderExact(result,targetUid,reviewSchoolId);
+  else if(schoolReview)renderContinuity(result,reviewSchoolId);
+  else if(configReview)renderConfiguration(result,reason);
   else if(view==="access"){
    if(!Array.isArray(result?.grants))throw Error("Unavailable");
    rows=result.grants;
