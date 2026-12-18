@@ -504,5 +504,14 @@ el("pu-create-form").addEventListener("submit",async event=>{
 try{
   await auth.authStateReady();
   if(!auth.currentUser?.emailVerified)status.textContent="Sign in with a verified System Administrator account.";
-  else await loadAll();
+  else {
+    const uid=new URLSearchParams(location.hash.slice(1)).get("account"),owner=auth.currentUser.uid;
+    await loadAll();
+    // Navigation hint only; exact account must be present in the authorized directory.
+    if(uid&&directoryLoaded&&auth.currentUser?.uid===owner){
+      const item=items.find(row=>row.uid===uid);
+      if(item)await openDetail(item);
+      else status.textContent="The requested account is not in the returned directory. Review the account identity before creating or restoring anything.";
+    }
+  }
 }catch(error){status.textContent=error?.message||"System Admin user directory could not be initialized.";}
