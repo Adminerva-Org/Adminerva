@@ -521,3 +521,12 @@ test("continuity tools use the existing platform governance workspace",()=>{
   assert.notEqual(nav("platform-governance.html","?view="+view,"",{isSchoolAdmin:true}).activeWorkspaceId,"platform-governance");
  }
 });
+
+
+test("resource governance views retain platform-only navigation",()=>{
+ for(const view of ["integrations","dependencies","capacity","budget"]){
+  assert.equal(nav("platform-governance.html","?view="+view,"",{isPlatformOwner:true}).activeWorkspaceId,"platform-governance");
+  assert.notEqual(nav("platform-governance.html","?view="+view,"",{isSchoolAdmin:true}).activeWorkspaceId,"platform-governance");
+ }
+ assert.equal(nav("platform-governance.html","?view=integrations&workspace=platform-integrations","",{isPlatformOwner:true}).activeWorkspaceId,"platform-integrations");
+});
