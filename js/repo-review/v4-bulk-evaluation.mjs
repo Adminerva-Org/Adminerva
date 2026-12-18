@@ -2,7 +2,7 @@ import {
   buildGeneralExternalEvaluationData,
   GENERAL_EXTERNAL_EVALUATION_REQUIRED_RULES,
   responseShape
-} from "../assessment/general-external-evaluation.mjs?v=20261217-ai-response-integrity";
+} from "../assessment/general-external-evaluation.mjs?v=20261218-ai-runtime-evidence";
 
 /**
  * Bulk assessment review on top of the authoritative V4/historical
