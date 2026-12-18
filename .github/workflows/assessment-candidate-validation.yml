@@ -3,6 +3,7 @@ on:
   push:
     branches:
       - assessment/true-false-matching-foundation
+      - assessment/ai-authoring-review-safety
   workflow_dispatch:
 permissions:
   contents: read

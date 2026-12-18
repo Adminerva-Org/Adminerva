@@ -262,7 +262,8 @@ if(host){
           </section>
 
           <section class="tl-section" id="tl-choice-editor" hidden>
-            <div class="flex flex-wrap items-center justify-between gap-2"><h3 class="font-extrabold text-slate-900">2. Questions &amp; answer key</h3><button type="button" class="tl-action alt" id="tl-ai-quality">Quality inspection</button></div>
+            <div class="flex flex-wrap items-center justify-between gap-2"><h3 class="font-extrabold text-slate-900">2. Questions &amp; answer key</h3><div class="flex flex-wrap gap-2"><button type="button" class="tl-action alt" id="tl-ai-question-set">Generate question set with AI</button><button type="button" class="tl-action alt" id="tl-ai-quality">Quality inspection</button></div></div>
+            <section id="tl-ai-question-set-panel" class="rounded-lg border border-indigo-200 bg-indigo-50 p-3 space-y-3 mt-2" hidden aria-label="Review AI generated question set"></section>
             <section id="tl-ai-quality-panel" class="rounded-lg border border-indigo-200 bg-indigo-50 p-3 space-y-3 mt-2" hidden aria-label="Question quality findings"></section>
             <p class="mt-1 mb-3 text-xs text-slate-600">Select one correct answer for each question using the check control. Points are calculated automatically. The answer key stays private.</p>
             <fieldset class="mb-3"><legend class="text-sm font-extrabold text-slate-800">General settings</legend>
@@ -283,6 +284,8 @@ if(host){
               <p id="tl-identification-total" class="text-sm font-bold" aria-live="polite"></p>
             </div>
             <p id="tl-identification-description" class="mt-1 mb-3 text-xs text-slate-600">Prepare private questions and accepted answers. Deployment is not yet enabled for this school.</p>
+            <button type="button" class="tl-action alt mb-3" id="tl-ai-identification-set">Generate identification questions with AI</button>
+            <section id="tl-ai-identification-set-panel" class="rounded-lg border border-indigo-200 bg-indigo-50 p-3 space-y-3 mb-3" hidden aria-label="Review generated identification questions"></section>
             <div id="tl-identification-questions" class="space-y-3"></div>
             <button type="button" class="tl-action alt mt-3" id="tl-identification-add">Add question</button>
           </section>
@@ -298,7 +301,8 @@ if(host){
             <p id="tl-matching-total" class="text-sm font-bold mt-2" aria-live="polite"></p>
           </section>
           <section class="tl-section" id="tl-rubric-section">
-            <h3 class="font-extrabold text-slate-900">2. Rubric</h3>
+            <div class="flex flex-wrap items-center justify-between gap-2"><h3 class="font-extrabold text-slate-900">2. Rubric</h3><button type="button" class="tl-action alt" id="tl-ai-rubric">Generate rubric with AI</button></div>
+            <section id="tl-ai-rubric-panel" class="rounded-lg border border-indigo-200 bg-indigo-50 p-3 space-y-3 mt-2" hidden aria-label="Review AI rubric proposal"></section>
             <p class="mt-1 mb-3 text-xs text-slate-500">Use one criterion per line in the format <strong>Criterion | points</strong>.</p>
             <label class="text-sm font-bold text-slate-700">Published evaluation criteria
               <textarea name="rubric" class="tl-input font-mono text-sm" rows="7" maxlength="4000" placeholder="Task requirements | 10&#10;Correctness | 10&#10;Clarity | 5"></textarea>
@@ -498,5 +502,5 @@ if(host){
 
   `;
 
-  await import("../repo-review/teacher-assessment-library.mjs?v=20261218-matching-integration");
+  await import("../repo-review/teacher-assessment-library.mjs?v=20261218-ai-integration");
 }
