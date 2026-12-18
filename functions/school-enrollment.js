@@ -1027,10 +1027,12 @@ function createSchoolEnrollmentService({db}){
         if(personId){
           const placements=await tx.get(db.collection(root+"student_registrations").where("personId","==",personId).limit(101));
           if(placements.size===101)deny("resource-exhausted","Review student registration history before starting another application.");
+          assertReviewOwnership(placements,ctx.schoolId,{personId});
           if(placements.docs.some(doc=>doc.data().schoolId===ctx.schoolId&&doc.data().yearId===yearId&&doc.data().termId===termId&&doc.data().status==="active"))
             deny("failed-precondition","The student is already enrolled for this academic period.");
           const history=await tx.get(db.collection(root+"enrollment_applications").where("personId","==",personId).limit(101));
           if(history.size===101)deny("resource-exhausted","Review existing applications before creating another.");
+          assertReviewOwnership(history,ctx.schoolId,{personId});
           if(history.docs.some(doc=>doc.id!==applicationId&&doc.data().schoolId===ctx.schoolId&&doc.data().yearId===yearId&&
             !["rejected","withdrawn","enrolled"].includes(doc.data().status)))
             deny("already-exists","This student has an open application for this school year. Review the existing application.");
@@ -1233,10 +1235,11 @@ function createSchoolEnrollmentService({db}){
     if(input.action==="student_candidate"){
       const personId=checkId(input.personId,"Person ID",128),
         personRef=db.doc(root+"people/"+personId);
-      const [person,registrations,enrollments]=await Promise.all([
+      const [person,registrations,enrollments,applicationHistory]=await Promise.all([
         personRef.get(),
         db.collection(root+"student_registrations").where("personId","==",personId).where("status","==","active").limit(51).get(),
-        db.collection(root+"enrollments").where("personId","==",personId).where("status","==","active").limit(251).get()
+        db.collection(root+"enrollments").where("personId","==",personId).where("status","==","active").limit(251).get(),
+        db.collection(root+"enrollment_applications").where("personId","==",personId).limit(101).get()
       ]);
       if(!person.exists||person.data().schoolId!==ctx.schoolId)
         deny("not-found","The student is not in this school directory.");
@@ -1247,6 +1250,11 @@ function createSchoolEnrollmentService({db}){
         deny("resource-exhausted","This student has too much registration or class-enrollment history for a safe enrollment handoff.");
       assertReviewOwnership(registrations,ctx.schoolId,{personId,status:"active"});
       assertReviewOwnership(enrollments,ctx.schoolId,{personId,status:"active"});
+      assertReviewOwnership(applicationHistory,ctx.schoolId,{personId});
+      if(applicationHistory.size===101)deny("resource-exhausted","Review the student's application history before preparing another application.");
+      const openApplications=applicationHistory.docs.filter(doc=>!["rejected","withdrawn","enrolled"].includes(doc.data().status))
+        .map(doc=>({applicationId:doc.id,reference:applicationReference(doc),yearId:doc.data().yearId||null,
+          status:doc.data().status||"unknown"}));
       const activeRegistrations=registrations.docs.filter(doc=>{
         const row=doc.data();
         return row.schoolId===ctx.schoolId&&row.status==="active";
@@ -1269,7 +1277,7 @@ function createSchoolEnrollmentService({db}){
           accountLinked:Boolean(data.authUid),activationReady:Boolean(data.activationEmailHash),
           revision:Number(data.revision)||1
         },
-        activeRegistrations,
+        activeRegistrations,openApplications,
         activeLegacyEnrollments:enrollments.docs.filter(doc=>{
           const row=doc.data();
           return row.schoolId===ctx.schoolId&&row.status==="active";
