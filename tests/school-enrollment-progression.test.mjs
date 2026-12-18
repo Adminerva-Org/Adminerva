@@ -627,3 +627,31 @@ test("school population review surfaces class-reference exceptions without discl
   result=await h.call("historical_school_population_review",{date:"2020-06-10"});
   assert.deepEqual(result.items.find(item=>item.personId==="learner").enrollmentCoverage,{state:"scope_conflict"});
 });
+
+
+test("enrollment review fails closed on school, person and academic-coordinate conflicts",()=>{
+  const {assertReviewOwnership}=require("../functions/school-enrollment.js");
+  const row={schoolId:"school",personId:"student",status:"active",yearId:"year",termId:"term",sectionId:"section"};
+  const snap=(...rows)=>({docs:rows.map(value=>({data:()=>value}))});
+  assert.doesNotThrow(()=>assertReviewOwnership(snap(row),"school",{personId:"student",status:"active"}));
+  for(const bad of [{schoolId:"other"},{personId:"other"},{status:"ended"},{yearId:"other"},{termId:"other"},{sectionId:"other"}]){
+    const {schoolId,...expected}=row;
+    assert.throws(()=>assertReviewOwnership(snap(row,{...row,...bad}),schoolId,expected),/ownership or academic scope could not be verified/);
+  }
+  const candidate=source.slice(source.indexOf('if(input.action==="student_candidate")'),source.indexOf("async function readStudentHistory"));
+  assert.match(candidate,/assertReviewOwnership\(registrations,ctx\.schoolId,\{personId,status:"active"\}\)/);
+  assert.match(candidate,/assertReviewOwnership\(enrollments,ctx\.schoolId,\{personId,status:"active"\}\)/);
+  const progression=source.slice(source.indexOf("async function reviewProgression"),source.indexOf('if(input.action==="registrar_overview")'));
+  assert.match(progression,/assertReviewOwnership\(enrollmentSnap/);
+  assert.match(progression,/assertReviewOwnership\(offeringSnap/);
+  assert.match(progression,/assertReviewOwnership\(termSnap/);
+  assert.match(progression,/assertReviewOwnership\(targetOfferingSnap/);
+});
+
+test("returning handoff reviews misplaced linked classes and dashboard queue resets old pages",()=>{
+  const ui=readFileSync(new URL("../js/school-admin/enrollment.mjs",import.meta.url),"utf8");
+  assert.match(ui,/row\.registrationId===reg\.registrationId&&row\.yearId===reg\.yearId&&row\.termId===reg\.termId&&row\.sectionId===reg\.sectionId/);
+  assert.match(ui,/selectedApplications\.clear\(\);applications=\[\];applicationCursor=null;renderApplications\(\);showEnrollmentView\("applications"\)/);
+  assert.match(ui,/run=requestVersions\.applications\+1/);
+  assert.match(ui,/finally\{if\(run===requestVersions\.applications\)\{applicationBusy=false;renderApplications\(\);\}\}/);
+});
