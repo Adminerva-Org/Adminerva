@@ -82,7 +82,8 @@ test("cohort progression reuses individual preview and audited progression trans
   assert.match(frontend,/perform\("preview_progression",payload\)/);
   assert.match(frontend,/perform\("progress_registration",\{\.\.\.row\.payload,reason\}\)/);
   assert.match(frontend,/Each registration will be committed and audited independently/);
-  assert.match(frontend,/exceeds 60 active registrations/);
+  assert.match(frontend,/paginated:true/);
+  assert.match(frontend,/Apply|apply/);
 });
 
 test("cohort preview is invalidated when canonical registrations refresh",()=>{
@@ -110,9 +111,11 @@ test("advance returning admission is consumed by grade-gated progression instead
 });
 
 
-test("registration browsing is paginated while progression reads the complete selected cohort",()=>{
+test("registration browsing and progression use bounded pages with a fail-closed legacy client limit",()=>{
   assert.match(source,/if\(input.action==="list_progression_cohort"\)/);
-  assert.match(source,/where\("status","==","active"\)\.limit\(61\)/);
+  assert.match(source,/base\.limit\(61\)/);
+  assert.match(source,/base\.orderBy\(FieldPath\.documentId\(\)\)\.limit\(pageSize\+1\)/);
+  assert.match(source,/nextCursor:snap\.size>pageSize\?page\.at\(-1\)\.id:null/);
   assert.match(source,/if\(input.action==="list_legacy_candidates"\)/);
   assert.match(source,/liveEnrollments\.size===101/);
   assert.match(source,/Active legacy enrollments changed after preview/);
@@ -654,4 +657,20 @@ test("returning handoff reviews misplaced linked classes and dashboard queue res
   assert.match(ui,/selectedApplications\.clear\(\);applications=\[\];applicationCursor=null;renderApplications\(\);showEnrollmentView\("applications"\)/);
   assert.match(ui,/run=requestVersions\.applications\+1/);
   assert.match(ui,/finally\{if\(run===requestVersions\.applications\)\{applicationBusy=false;renderApplications\(\);\}\}/);
+});
+
+
+test("cohort page review scopes preview, prevents stale replay and keeps subsequent pages explicit",()=>{
+  const ui=readFileSync(new URL("../js/school-admin/enrollment.mjs",import.meta.url),"utf8");
+  const html=readFileSync(new URL("../school-enrollment.html",import.meta.url),"utf8");
+  assert.match(html,/id="en-cohort-next"[^>]*hidden disabled/);
+  assert.match(ui,/result\.paginated!==true/);
+  assert.match(ui,/result\.items\.length>30/);
+  assert.match(ui,/preview\?\.registrationId!==item\.registrationId/);
+  assert.match(ui,/cohortPreview\.attempted=true;setSaving\(true\)/);
+  assert.match(ui,/cohortLoading\|\|!cohortPreview\|\|cohortPreview\.attempted/);
+  assert.match(ui,/Continue without applying the ready students on this page/);
+  assert.match(ui,/loadRegistrations\(\{preserveCohort:true\}\)/);
+  assert.match(ui,/failed or unconfirmed/);
+  assert.match(ui,/row\.programId===sourceProgram/);
 });
