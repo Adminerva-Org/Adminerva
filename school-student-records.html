@@ -57,7 +57,8 @@
   </section>
   <section id="sr-clearance-queue" class="sr-card" hidden>
     <div class="flex flex-wrap gap-2 justify-between"><h2 class="text-lg font-extrabold">Student clearance requests</h2><button id="sr-clearance-queue-refresh" type="button" class="sr-btn secondary">Refresh</button></div>
-    <p class="sr-muted">Pending student requests. Open the official registration to review its current evidence.</p>
+    <p class="sr-muted">Registrar triage of student requests and required-office evidence. Filters apply to loaded pages; this is not a departmental balance or lending queue.</p>
+    <div class="grid sm:grid-cols-2 gap-2 mt-3"><label class="text-sm font-bold">Office needing review<select id="sr-clearance-queue-office" class="sr-input mt-1"><option value="">All requests</option><option value="registrar">Registrar</option><option value="finance">Finance</option><option value="library">Library</option><option value="property">Property / equipment</option></select></label><label class="text-sm font-bold">Filter loaded students<input id="sr-clearance-queue-search" type="search" class="sr-input mt-1" placeholder="Student name"></label></div>
     <div id="sr-clearance-queue-list" class="sr-list mt-3"></div><button id="sr-clearance-queue-more" type="button" class="sr-btn secondary" hidden>Load more</button><p id="sr-clearance-queue-status" class="sr-muted" role="status"></p>
   </section>
   <section id="sr-requests-workspace" class="sr-card" hidden>
@@ -394,7 +395,7 @@
 <script src="js/core/adminerva-loader.js"></script>
 <script defer src="js/core/adminerva-nav.js"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js"></script>
-<script type="module" src="js/school-admin/student-records.mjs?v=20261212-clearance5"></script>
+<script type="module" src="js/school-admin/student-records.mjs?v=20261219-clearance-triage1"></script>
 <script type="module" src="js/school-admin/workflow-shell.mjs?v=f8de681b727a"></script>
 </body>
 </html>
