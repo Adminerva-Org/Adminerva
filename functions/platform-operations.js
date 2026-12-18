@@ -75,13 +75,13 @@ function createPlatformOperationsService({db,auth,diagnostics,FieldValue,fetcher
       const before=record.data(),to=ACTIONS[transition];
       if(!INCIDENT_STATES.has(before.status))fail("failed-precondition","Incident state requires administrator review.");
       assertRevision(input.revision,before.revision||1);
-      if(before.status===to || (before.status==="resolved"&&to!=="open")||
-         (before.status!=="resolved"&&to==="open"))
+      const allowed={open:["acknowledge","investigate","resolve"],acknowledged:["investigate","resolve"],investigating:["resolve"],resolved:["reopen"]};
+      if(!allowed[before.status].includes(transition))
         fail("failed-precondition","This transition is not valid for the current incident status.");
       const patch={status:to,revision:(before.revision||1)+1,updatedAt:at,
         ...(to==="acknowledged"?{acknowledgedAt:at}:{}),
         ...(to==="resolved"?{resolvedAt:at}:{}),
-        ...(to==="open"?{resolvedAt:null}:{}),
+        ...(to==="open"?{resolvedAt:null,acknowledgedAt:null}:{}),
         lastNote:note};
       tx.update(ref,patch);
       tx.create(db.collection(INCIDENTS+"/"+id+"/history").doc(),{
@@ -96,11 +96,17 @@ function createPlatformOperationsService({db,auth,diagnostics,FieldValue,fetcher
   }
   async function incidentHistory(uid,input){
     const purpose="Routine incident history review";
-    const id=docId(input.incidentId),incident=await db.doc(INCIDENTS+"/"+id).get();
-    if(!incident.exists)fail("not-found","The incident no longer exists.");
-    const snapshot=await db.collection(INCIDENTS+"/"+id+"/history").orderBy("at","desc").limit(30).get();
-    await db.collection("platform_operations_audit").add(audit({action:"incident_history_viewed",uid,resourceId:id,reason:purpose}));
-    return {incidentId:id,history:snapshot.docs.map(event=>{
+    const byPattern=input.fingerprint!==undefined;
+    if(byPattern&&(input.incidentId!==undefined||typeof input.fingerprint!=="string"||!/^[a-f0-9]{20}$/.test(input.fingerprint)))fail("invalid-argument","Choose one valid incident ID or diagnostic signature.");
+    const id=byPattern?"pattern_"+input.fingerprint:docId(input.incidentId),incident=await db.doc(INCIDENTS+"/"+id).get();
+    if(!incident.exists&&!byPattern)fail("not-found","The incident no longer exists.");
+    if(incident.exists&&byPattern&&incident.data()?.diagnosticEvidence?.fingerprint!==input.fingerprint)fail("failed-precondition","Incident signature requires administrator review.");
+    await db.collection("platform_operations_audit").add(audit({action:"incident_history_viewed",uid,schoolId:incident.data()?.schoolId||"",resourceId:id,reason:purpose}));
+    if(!incident.exists)return {incidentId:id,incident:null,history:[],historyTruncated:false};
+    const snapshot=await db.collection(INCIDENTS+"/"+id+"/history").orderBy("at","desc").limit(31).get();
+    const summary=incidentSummary(incident);
+    if(!INCIDENT_STATES.has(incident.data()?.status))summary.status="unknown";
+    return {incidentId:id,incident:summary,historyTruncated:snapshot.docs.length>30,history:snapshot.docs.slice(0,30).map(event=>{
       const row=event.data()||{};
       return {id:event.id,transition:clean(row.transition,32),from:clean(row.from,24),
         to:clean(row.to,24),note:clean(row.note,500),at:timestamp(row.at)};
