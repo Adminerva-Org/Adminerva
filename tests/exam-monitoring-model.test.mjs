@@ -28,3 +28,22 @@ test("first-pilot proposal reuses the minimal content-free in-app event contract
  assert.deepEqual(normalizeProposedInAppBatch(input,"in_app_status").events,[{kind:"page_hidden",clientAt:1000}]);
  assert.throws(()=>normalizeProposedInAppBatch({...input,events:[{kind:"foreground_application",clientAt:1000}]},"in_app_status"));
 });
+
+test("review projection separates reported connectivity, visibility, focus and lifecycle without a finding",()=>{
+ const {summarizeProposedInAppBatch}=require("../functions/exam-monitoring-model.js");
+ const input={taskId:"exam",sessionEpoch:2,events:[
+  {kind:"exam_started",clientAt:1000},
+  {kind:"network_offline",clientAt:900,url:"private"},
+  {kind:"page_hidden",clientAt:800,application:"private"},
+  {kind:"window_blurred",clientAt:700},
+  {kind:"network_online",clientAt:600},
+  {kind:"exam_stopped",clientAt:500}
+ ]};
+ assert.deepEqual(summarizeProposedInAppBatch(input,"in_app_status"),{
+  taskId:"exam",sessionEpoch:2,source:"browser",reportedEvents:6,
+  counts:{lifecycle:2,visibility:1,focus:1,connectivity:2},scope:"single-batch",
+  chronologyVerified:false,deviceAttested:false,reviewDisposition:"unreviewed",automaticFinding:false,gradeEffect:false
+ });
+ assert.throws(()=>summarizeProposedInAppBatch(input,"none"));
+ assert.throws(()=>summarizeProposedInAppBatch({...input,events:[{kind:"capture_started",clientAt:1}]},"in_app_status"));
+});

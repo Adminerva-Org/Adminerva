@@ -22,3 +22,131 @@
 .pa-directory-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:.4rem;margin:.45rem 0}.pa-directory-metrics>div{min-width:0;background:#fff;border:1px solid #dbe3ef;border-radius:.55rem;padding:.45rem .65rem}.pa-directory-metrics span{display:block;font-size:.72rem;color:#475569}.pa-directory-metrics strong{display:block;font-size:.95rem;line-height:1.3;overflow-wrap:anywhere;margin-top:.15rem}
 .pa-directory-pager{display:flex;align-items:center;justify-content:space-between;gap:.5rem;border-top:1px solid #e2e8f0;padding-top:.45rem;margin-top:.45rem;font-size:.8rem}.pa-directory-pager button{min-height:44px}.pa-directory-extra summary{cursor:pointer;font-size:.8rem;font-weight:650;padding:.55rem}.pa-directory-extra[open]{background:#f8fafc;border-radius:.5rem}.pa-directory-extra button{display:block;margin:.25rem}
 @media(max-width:850px){.own-shell .own-grid{grid-template-columns:minmax(0,1fr)}.own-shell .own-grid>.own-card:first-child{position:static;max-height:none}.own-shell .own-list{max-height:15rem;overflow:auto}.pa-directory-metrics{grid-template-columns:repeat(auto-fit,minmax(90px,1fr))}}
+
+
+/* Platform administration: compact, task-oriented surfaces. Keep the shared
+   workspace header and existing role/tenant admission rules unchanged. */
+.own-shell[data-home-experience="platform"],.pu-shell,.av-analytics-page{
+  --pa-ink:#172b43;--pa-muted:#52647a;--pa-border:#d9e2ec;--pa-accent:#1d4ed8;
+  width:100%;max-width:1440px;margin-inline:auto;padding:clamp(.8rem,2vw,1.5rem);
+  color:var(--pa-ink);line-height:1.5;overflow-wrap:break-word;
+}
+.own-shell[data-home-experience="platform"] .av-registry-heading,.pu-shell .pu-hero{
+  display:block;background:transparent;border:0;box-shadow:none;border-radius:0;
+  padding:0 0 .65rem;margin:0 0 .5rem;color:var(--pa-ink);
+}
+.own-shell[data-home-experience="platform"] .av-registry-heading h1,.pu-shell .pu-hero h1{
+  font-size:clamp(1.5rem,2vw,1.85rem)!important;line-height:1.2;letter-spacing:-.025em;
+  font-weight:750;margin:.15rem 0 .25rem;
+}
+.own-shell .av-registry-heading p:first-child,.pu-shell .pu-hero p:first-child{
+  font-size:.72rem;font-weight:700;letter-spacing:.055em;color:#0e7490!important;
+}
+.own-shell .av-registry-heading p:last-child,.pu-shell .pu-hero p:last-child{
+  font-size:.875rem;color:var(--pa-muted);max-width:85ch;
+}
+.own-shell #owner-status{
+  margin:0 0 .8rem;padding:.5rem .75rem;border:1px solid var(--pa-border);
+  border-radius:.5rem;background:#f8fafc;color:#475569;font-size:.8rem;
+}
+.own-shell #owner-content{
+  grid-template-columns:minmax(16rem,21rem) minmax(0,1fr);gap:1rem;align-items:start;
+}
+.own-shell #owner-content>.own-card:first-child{
+  grid-column:1;grid-row:1;position:static;max-height:none;overflow:visible;
+}
+.own-shell #owner-content>#owner-actions{grid-column:2;grid-row:1}
+.own-shell #owner-content>#owner-onboarding{grid-column:2;grid-row:1}
+.own-shell #owner-content:has(>#owner-onboarding:not([hidden]))>.own-card:first-child{grid-row:1 / span 2}
+.own-shell #owner-content:has(>#owner-onboarding:not([hidden]))>#owner-actions{grid-row:2}
+.own-shell .own-card,.pu-shell .pu-panel{
+  background:#fff;border:1px solid var(--pa-border);border-radius:.75rem;padding:1rem;min-width:0;
+  box-shadow:0 1px 2px #172b4308;font-size:.875rem;
+}
+.own-shell .pa-heading-row{gap:.5rem;align-items:center}
+.own-shell .pa-heading-row h2{font-size:1rem!important;line-height:1.3}
+.own-shell #owner-onboarding-start{flex:0 0 auto}
+.own-shell .pa-directory-filters{gap:.65rem;margin:1rem 0 .65rem}
+.own-shell .pa-directory-filters label{font-size:.8rem;color:var(--pa-muted)}
+.own-shell .own-list{max-height:26rem;overflow-y:auto;overscroll-behavior-y:contain;padding:3px}
+.own-shell .own-list button{font-size:.875rem;padding:.75rem;margin:.35rem 0;border-color:var(--pa-border);line-height:1.35}
+.own-shell .own-list button[aria-pressed="true"]{background:#eff6ff;border-color:#2563eb;box-shadow:none}
+.own-shell .own-list button strong{font-weight:700}
+.own-shell #owner-current{font-size:clamp(1.15rem,1.6vw,1.4rem)!important;line-height:1.25;letter-spacing:-.015em}
+.own-shell #owner-current-status{margin:.25rem 0 .8rem;font-size:.8rem}
+.own-shell .own-muted{font-size:.82rem;line-height:1.5;color:var(--pa-muted)}
+.own-shell .pa-directory-metrics,.pu-shell .pa-directory-metrics{gap:.6rem;margin:.6rem 0}
+.own-shell .pa-directory-metrics>div,.pu-shell .pa-directory-metrics>div{
+  padding:.65rem .8rem;border-color:var(--pa-border);border-radius:.55rem;background:#f8fafc;
+}
+.own-shell .pa-directory-metrics strong,.pu-shell .pa-directory-metrics strong{font-size:1rem;font-weight:700}
+.own-shell .pa-directory-metrics span,.pu-shell .pa-directory-metrics span{font-size:.75rem}
+.own-shell #owner-state-summary{text-transform:capitalize}
+.own-shell .own-section-nav{margin:.85rem 0 1rem;padding:0;gap:.2rem;border:0;border-bottom:1px solid var(--pa-border);border-radius:0;background:none}
+.own-shell .own-section-nav a{font-weight:650;font-size:.82rem;border-radius:.35rem .35rem 0 0;min-height:44px;padding:.55rem .7rem}
+.own-shell .own-section-nav a:hover,.own-shell .own-section-nav a:focus-visible{background:#eff6ff;color:#1d4ed8}
+.own-shell #owner-actions:has(#owner-standard-setup[hidden]) .own-section-nav a[href="#owner-standard-setup"],
+.own-shell #owner-actions:has(#owner-grant[hidden]) a[href="#owner-grant"]{display:none!important}
+.own-shell #owner-actions>:is(section,details,form):not([hidden]){
+  margin: .85rem 0 0!important;padding:1rem!important;border:1px solid var(--pa-border)!important;
+  border-radius:.65rem!important;background:#fff!important;min-width:0;scroll-margin-top:8rem;
+}
+.own-shell #owner-actions>section#owner-pilot-command{border-top:3px solid #16758a!important}
+.own-shell #owner-pilot-command>p:first-child,.own-shell #owner-standard-setup>div:first-child>div>p:first-child{
+  font-size:.7rem!important;letter-spacing:.05em;font-weight:700!important;color:#0e7490;
+}
+.own-shell #owner-actions :is(h3,h4){font-size:1rem!important;line-height:1.35;font-weight:700!important}
+.own-shell #owner-actions details>summary{font-size:.9rem;min-height:32px;padding:.2rem 0;font-weight:700}
+.own-shell #owner-actions details[open]>summary{margin-bottom:.65rem}
+.own-shell #owner-actions form>label:not(.own-confirm),.own-shell #owner-onboarding form>label{display:block;font-size:.83rem;font-weight:650;margin-top:.65rem}
+.own-shell .own-field{box-sizing:border-box;display:block;margin:.25rem 0 .65rem;min-height:44px;padding:.55rem .7rem;border-color:#b8c6d6;border-radius:.5rem;font-size:.875rem;font-weight:400;background:#fff}
+.own-shell .own-helper{margin:0 0 .8rem;font-size:.78rem;line-height:1.45}
+.own-shell #owner-actions form>.own-muted{margin:.35rem 0 .65rem}
+.own-shell .own-button,.pu-shell .pu-btn{
+  display:inline-flex;align-items:center;justify-content:center;min-height:44px;max-width:100%;
+  box-sizing:border-box;border-radius:.5rem;padding:.5rem .75rem;font-size:.82rem;font-weight:650;
+  line-height:1.35;white-space:normal;overflow-wrap:break-word;text-align:center;
+}
+.own-shell .own-button:not(:disabled):hover,.pu-shell .pu-btn:not(:disabled):hover{filter:brightness(.96)}
+.own-shell .own-button[data-owner-assist-target],.own-shell #owner-onboarding-close,
+.own-shell #owner-onboarding-skip-admin,.own-shell #owner-onboarding-done,
+.own-shell button[id$="-refresh"]{
+  background:#fff!important;color:#334155!important;border:1px solid #c5d1df!important;
+}
+.own-shell #owner-onboarding-close{flex:0 0 auto;min-width:64px;white-space:nowrap}
+.own-shell #owner-onboarding{margin:0;background:#fff;border:1px solid #b8cff5;padding:clamp(1rem,2vw,1.5rem);scroll-margin-top:8rem}
+.own-shell #owner-onboarding-title{font-size:1.15rem;line-height:1.3;font-weight:750!important}
+.own-shell #owner-onboarding .own-onboard-steps{grid-template-columns:repeat(3,minmax(0,1fr));gap:.5rem;margin:1rem 0}
+.own-shell #owner-onboarding .own-onboard-step{font-size:.78rem;line-height:1.4;font-weight:650;padding:.6rem;overflow-wrap:normal}
+.own-shell #owner-onboarding .own-onboard-step[data-active="true"]{background:#eff6ff;color:#1d4ed8;border-color:#2563eb}
+.own-shell #owner-onboarding :is(form,[data-onboard-step="3"]){max-width:46rem}
+.pu-shell .pu-account-row{padding:.75rem .25rem;gap:.65rem}
+.pu-shell .pu-account-row>*{min-width:0}
+.pu-shell .pu-input{font-size:.875rem;border-radius:.5rem}
+.pu-shell .pu-panel .pa-directory-extra{align-self:center}
+.av-analytics-page>header{padding:0 0 .4rem;border-bottom:1px solid var(--pa-border)}
+.av-analytics-page>header h1{font-size:clamp(1.5rem,2vw,1.85rem);font-weight:750;letter-spacing:-.025em}
+.av-analytics-page>nav{gap:.4rem}
+.av-analytics-page>nav a{display:inline-flex;align-items:center;min-height:44px;padding:.4rem .7rem;border:1px solid var(--pa-border);border-radius:.5rem;background:#fff;text-decoration:none;font-weight:600}
+.av-analytics-page .pa-disclosure{border-radius:.75rem;border-color:var(--pa-border);padding:1rem;min-width:0}
+.av-analytics-page .pa-disclosure>summary{font-size:.95rem}
+.av-analytics-page :is(button,select,textarea){max-width:100%}
+.av-analytics-page button{min-height:44px;font-size:.875rem}
+@media(max-width:960px){
+  .own-shell #owner-content{grid-template-columns:minmax(0,1fr)}
+  .own-shell #owner-content>.own-card:first-child,.own-shell #owner-content>#owner-actions,.own-shell #owner-content>#owner-onboarding,
+  .own-shell #owner-content:has(>#owner-onboarding:not([hidden]))>.own-card:first-child,
+  .own-shell #owner-content:has(>#owner-onboarding:not([hidden]))>#owner-actions{grid-column:auto;grid-row:auto}
+  .own-shell .own-list{max-height:16rem}
+  .own-shell .pa-directory-filters{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:520px){
+  .own-shell[data-home-experience="platform"],.pu-shell,.av-analytics-page{padding:.75rem}
+  .own-shell .own-card,.pu-shell .pu-panel{padding:.8rem}
+  .own-shell .pa-directory-filters{grid-template-columns:minmax(0,1fr)}
+  .own-shell #owner-onboarding .own-onboard-steps{grid-template-columns:minmax(0,1fr)}
+  .own-shell .pa-directory-metrics,.pu-shell .pa-directory-metrics{grid-template-columns:repeat(auto-fit,minmax(min(100%,8rem),1fr))}
+  .own-shell #owner-actions>:is(section,details,form):not([hidden]){padding:.75rem!important}
+  .pu-shell .pu-account-row{grid-template-columns:minmax(0,1fr)}
+  .pu-shell .pu-account-row .pu-btn{justify-self:start}
+}

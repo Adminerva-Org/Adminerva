@@ -502,5 +502,5 @@ if(host){
 
   `;
 
-  await import("../repo-review/teacher-assessment-library.mjs?v=20261217-ai-formats");
+  await import("../repo-review/teacher-assessment-library.mjs?v=20261218-ai-integration");
 }

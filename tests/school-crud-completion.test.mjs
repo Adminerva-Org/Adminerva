@@ -55,7 +55,7 @@ test("canonical Assessment Studio separates archived blueprint restore from depl
   assert.match(library,/openBlueprintLifecycle\(item,"archive"\)/);
   assert.match(library,/await perform\(action,\{resourceId:item\.id,expectedRevision:item\.contentRevision,reason\}\)/);
   assert.match(library,/performScoped\(scopedAssessmentApi,action,details\)/);
-  assert.match(shell,/teacher-assessment-library\.mjs\?v=20261213-lifecycle-integrity/);
+  assert.match(shell,/teacher-assessment-library\.mjs\?v=20261218-academic-integration/);
 });
 
 test("blueprint archival automatically audits the action and retains original history",()=>{
@@ -366,4 +366,13 @@ test("identification approval uses the shared grade fence without blocking confi
  assert.ok(grade.indexOf("alreadyAccepted:true")<grade.indexOf("let governanceBlocked=false"));
  assert.match(grade,/const ready=!governanceBlocked&&task\.published===true/);
  assert.match(review,/data\.governanceBlocked\?"Grades are locked/);
+});
+
+test("teacher integrity overview separates readiness from observation and incident review",()=>{
+ assert.match(library,/addStatus\("Exam access",result\.session\.open\?"Open":"Not open"\)/);
+ assert.match(library,/addStatus\("School notice",gates\.informationalNoticePrepared\?/);
+ assert.match(library,/addStatus\("Observation","Off"\)/);
+ assert.match(library,/addStatus\("Incident review","Not available · no observation data"\)/);
+ assert.match(library,/Not live attendance, device presence, monitoring or cheating evidence/);
+ assert.match(library,/exam_companion_stop_session/);
 });

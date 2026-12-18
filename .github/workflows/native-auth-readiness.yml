@@ -36,9 +36,9 @@ jobs:
           set -euo pipefail
           dir="$(mktemp -d)"
           trap 'rm -rf "$dir"' EXIT
-          gh release download android-pilot-v0.2.2 --repo "$GITHUB_REPOSITORY" --pattern 'Adminerva-Pilot-0.2.2-android-universal.apk' --dir "$dir"
+          gh release download android-pilot-v0.2.3 --repo "$GITHUB_REPOSITORY" --pattern 'Adminerva-Pilot-0.2.3-android-universal.apk' --dir "$dir"
           aapt="$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -1)"
-          "$aapt" dump permissions "$dir/Adminerva-Pilot-0.2.2-android-universal.apk" | grep -F 'android.permission.INTERNET'
+          "$aapt" dump permissions "$dir/Adminerva-Pilot-0.2.3-android-universal.apk" | grep -F 'android.permission.INTERNET'
           echo "Published APK declares INTERNET."
           node --input-type=module <<'NODE'
           import {firebaseConfig} from './js/core/firebase-config.mjs';
@@ -266,4 +266,31 @@ jobs:
             }
             console.log("Inventory is not proof of edge coverage. No admission flags or ingress changed.");
           })().catch(e=>{console.error("Infrastructure inspection failed; HTTP status:",e.response?.status||"unavailable");process.exitCode=1;});
+          NODE
+
+      - name: Inspect deployed Companion readiness prerequisites (read only)
+        working-directory: functions
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_REPOREVIEW_E7CA4 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const {GoogleAuth}=require("google-auth-library");
+          const {summarizeCompanionPreflight}=require("../scripts/companion-readiness-preflight.cjs");
+          (async()=>{
+            const client=await new GoogleAuth({credentials:JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT),scopes:["https://www.googleapis.com/auth/cloud-platform"]}).getClient();
+            const base="https://cloudfunctions.googleapis.com/v2/projects/reporeview-e7ca4/locations/asia-southeast1/functions/";
+            const [{data:assessment},{data:handoff}]=await Promise.all([
+              client.request({url:base+"schoolAssessments"}),
+              client.request({url:base+"nativeClientHandoff"})
+            ]);
+            let ttlState="unavailable";
+            try{
+              const {data}=await client.request({url:"https://firestore.googleapis.com/v1/projects/reporeview-e7ca4/databases/(default)/collectionGroups/exam_companion_connections/fields/expiresAt"});
+              ttlState=data.ttlConfig?.state||"not-configured";
+            }catch{/* No raw error, paths, or account values in output. */}
+            console.log(JSON.stringify(summarizeCompanionPreflight({assessment,handoff,ttlState}),null,2));
+            console.log("Configuration inspection only. Edge coverage, test-account enrollment, approved notice and device acceptance require separate verification. No flags or records changed.");
+          })().catch(e=>{console.error("Companion configuration inspection unavailable; HTTP status:",Number.isInteger(e.response?.status)?e.response.status:"unavailable");process.exitCode=1;});
           NODE

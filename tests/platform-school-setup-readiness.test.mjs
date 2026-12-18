@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {createRequire} from "node:module";
 
 const require=createRequire(import.meta.url);
-const {standardSetupStatus}=require("../functions/platform-schools.js");
+const {standardSetupStatus,isDemoTenant,assertDemoDesignation,assertNonDemoActivation}=require("../functions/platform-schools.js");
 
 function doc(id,data){return {id,exists:true,data:()=>data};}
 function missing(){return {exists:false,data:()=>undefined};}
@@ -56,4 +56,27 @@ test("independent active catalog rows do not pass when the offering context is i
   assert.equal(result.coherentOfferingId,null);
   assert.equal(result.checks.find(check=>check.id==="offering").ok,false);
   assert.match(result.checks.find(check=>check.id==="offering").detail,/internally consistent/i);
+});
+
+
+test("demo classification is explicit, draft-only, and never authorizes production or legacy pilot activation",()=>{
+ const standard={state:"draft",productionAuthorized:false,compatibilityMode:"v4_only",provisioningMode:"standard"};
+ assert.doesNotThrow(()=>assertDemoDesignation(standard));
+ assert.doesNotThrow(()=>assertDemoDesignation({...standard,tenantPurpose:"demo"}));
+ for(const changes of [{state:"active"},{state:"pilot"},{productionAuthorized:true},{compatibilityMode:"legacy_allowed"},{provisioningMode:"legacy_migration"},{activatedAt:123},{activatedByUid:"prior"},{pilot:{status:"ended"}},{tenantPurpose:"production"}]){
+   assert.throws(()=>assertDemoDesignation({...standard,...changes}),/never-activated/);
+ }
+ assert.equal(isDemoTenant(standard),false);
+ assert.equal(isDemoTenant({...standard,tenantPurpose:"demo"}),true);
+ assert.doesNotThrow(()=>assertNonDemoActivation(standard));
+ assert.throws(()=>assertNonDemoActivation({...standard,tenantPurpose:"demo"}),/Demo tenant activation/);
+});
+test("a complete demo academic setup still cannot pass production activation readiness",async()=>{
+ const {db,schoolId}=dbFixture();
+ const data={firstAdminUid:"admin-1",state:"draft",compatibilityMode:"v4_only",provisioningMode:"standard",productionAuthorized:false,tenantPurpose:"demo"};
+ const result=await standardSetupStatus({db,schoolId,schoolData:data});
+ assert.equal(result.ready,false);
+ assert.equal(result.checks.find(check=>check.id==="demo_isolation").ok,false);
+ assert.equal(result.checks.filter(check=>!check.ok).length,1);
+ assert.equal(result.tenantPurpose,"demo");
 });
