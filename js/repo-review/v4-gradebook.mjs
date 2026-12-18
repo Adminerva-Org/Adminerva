@@ -224,21 +224,16 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
       if(token!==generation||currentTask?.taskId!==task.taskId)return;
       choiceSummary.replaceChildren(make("h2","text-base font-bold","Response summary"),
         make("p","text-xs text-slate-600","Latest frozen responses, scored against the deployed key. These raw scores are not published grades or teacher adjustments."));
-      if(identification){
-        const count=(data.items||[]).reduce((n,item)=>n+item.unmatched.length,0);
-        const review=make("button","rounded-lg border border-indigo-300 px-3 py-2 text-sm font-bold text-indigo-800","Review other answers ("+count+")");
-        review.type="button";review.disabled=count===0;review.addEventListener("click",()=>void openOtherAnswers(task,token,data));
-        choiceSummary.append(make("p","text-sm",data.responses+" verified responses · "+count+" unmatched answer groups"),review);
-        if(data.approvalCapacityAvailable===false)choiceSummary.append(make("p","text-xs text-amber-900","Read-only review: more than 100 response records. Alternative approval is not available."));
-        return;
-      }
+      // Older Identification backends omit aggregate metrics; retain the review action.
+      const hasMetrics=Number.isFinite(data.maximum)&&data.maximum>0&&Array.isArray(data.distribution);
       const metrics=make("div","grid grid-cols-2 sm:grid-cols-4 gap-2");
       const fmt=n=>n===null?"—":Number(n).toLocaleString(undefined,{maximumFractionDigits:2});
       for(const [name,value] of [["Responses",data.responses],["Average",fmt(data.mean)+" / "+data.maximum],["Lowest",fmt(data.min)],["Highest",fmt(data.max)]]){
         const box=make("div","rounded-lg bg-slate-50 p-3");
         box.append(make("p","text-xs text-slate-600",name),make("p","text-lg font-bold",value));metrics.append(box);
       }
-      choiceSummary.append(metrics);
+      if(hasMetrics)choiceSummary.append(metrics);
+      else choiceSummary.append(make("p","text-sm",data.responses+" verified responses · score statistics unavailable."));
       if(data.excluded)choiceSummary.append(make("p","text-xs text-slate-600",data.excluded+" reopened or non-final records excluded."));
       if(!data.responses){choiceSummary.append(make("p","text-sm text-slate-600","No verified final responses yet."));return;}
       function bar(label,count,denominator,correct=false){
@@ -251,7 +246,16 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
       distribution.append(make("summary","cursor-pointer font-bold text-sm","Score distribution"));
       const hist=make("div","mt-3 space-y-2");
       for(const entry of data.distribution||[])hist.append(bar(entry.score+" / "+data.maximum,entry.count,data.responses));
-      distribution.append(hist);choiceSummary.append(distribution);
+      distribution.append(hist);if(hasMetrics)choiceSummary.append(distribution);
+      if(identification){
+        const count=(data.items||[]).reduce((n,item)=>n+item.unmatched.length,0);
+        const review=make("button","rounded-lg border border-indigo-300 px-3 py-2 text-sm font-bold text-indigo-800","Review other answers ("+count+")");
+        review.type="button";review.disabled=count===0;review.addEventListener("click",()=>void openOtherAnswers(task,token,data));
+        choiceSummary.append(make("p","text-sm",count+" unmatched answer groups"),review);
+        if(data.approvalCapacityAvailable===false)choiceSummary.append(make("p","text-xs text-amber-900","Read-only review: more than 100 response records. Alternative approval is not available."));
+        return;
+      }
+
       const groups=new Map((task.matchingGroups||[]).map((g,i)=>[g.id,{...g,number:i+1}]));
       const questions=new Map((matching?(task.matchingGroups||[]).flatMap(g=>g.pairs.map(p=>({...p,options:g.options}))):task.multipleChoiceQuestions||[]).map(q=>[q.id,q]));
       const items=make("details","rounded-lg border p-3");items.append(make("summary","cursor-pointer font-bold text-sm",(matching?"Matching prompt analysis (":"Question analysis (")+(data.items||[]).length+")"));
@@ -270,7 +274,12 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
       }
       items.append(content);choiceSummary.append(items);
     }catch(error){
-      if(token===generation&&currentTask?.taskId===task.taskId)choiceSummary.replaceChildren(make("p","text-sm text-amber-900","Response analysis unavailable: "+(error?.message||"refresh results")));
+      if(token===generation&&currentTask?.taskId===task.taskId){
+        try{picker.scope.assertLease(lease);}catch{return;}
+        const retry=make("button","rounded-lg border px-3 py-2 text-sm font-semibold","Retry response analysis");retry.type="button";
+        retry.addEventListener("click",()=>{try{picker.scope.assertLease(lease);}catch{return;}if(token===generation&&currentTask?.taskId===task.taskId&&!busy)void loadChoiceSummary(task,token);});
+        choiceSummary.replaceChildren(make("p","text-sm text-amber-900","Response analysis unavailable: "+(error?.message||"refresh results")),retry);
+      }
     }
   }
   const choiceCheck=make("button","rounded-lg bg-indigo-700 text-white px-3 py-2 text-sm font-bold","Check answers");

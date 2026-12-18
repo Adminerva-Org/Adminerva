@@ -434,3 +434,22 @@ test("Matching deployment journal preserves immutable retry settings and school 
  clearDeploymentRecovery(storage,scope,row);
  assert.equal(readDeploymentRecovery(storage,scope),null);
 });
+
+
+test("Identification analytics use the same frozen key and raw points as objective scoring",()=>{
+ const {freezeIdentificationQuestions,identificationResponseSummary,checkedIdentificationScores}=require("../functions/multiple-choice-assessment.js");
+ const {questions,key,rubric}=freezeIdentificationQuestions([
+  {id:"q1",prompt:"Identify the first answer",points:2,acceptedAnswers:["Alpha"]},
+  {id:"q2",prompt:"Identify the second answer",points:3,acceptedAnswers:["Beta"]}
+ ]);
+ const responses=[[{questionId:"q1",text:" alpha "},{questionId:"q2",text:"Beta"}],[{questionId:"q1",text:"Alpha"},{questionId:"q2",text:"other"}],[],[{questionId:"q2",text:"beta"}]];
+ const s=identificationResponseSummary(questions,key,rubric,responses,{readOnly:true});
+ const scores=responses.map(a=>checkedIdentificationScores(questions,key,a,rubric).awarded);
+ assert.deepEqual(scores,[5,2,0,3]);assert.equal(s.maximum,5);assert.equal(s.responses,4);
+ assert.equal(s.mean,2.5);assert.equal(s.min,0);assert.equal(s.max,5);
+ assert.deepEqual(s.distribution,[{score:0,count:1},{score:2,count:1},{score:3,count:1},{score:5,count:1}]);
+ assert.equal(s.items[0].correct,2);assert.equal(s.items[0].unanswered,2);
+ assert.equal(s.items[1].unmatched[0].count,1);
+ const empty=identificationResponseSummary(questions,key,rubric,[]);
+ assert.equal(empty.maximum,5);assert.equal(empty.mean,null);assert.equal(empty.min,null);assert.equal(empty.max,null);assert.deepEqual(empty.distribution,[]);
+});

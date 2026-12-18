@@ -334,19 +334,25 @@ function identificationResponseSummary(questions,key,rubric,responses,{readOnly=
  const items=frozen.questions.map((q,index)=>({questionId:q.id,number:index+1,points:q.points,
   acceptedAnswers:[...frozen.key[index].acceptedAnswers],matching:frozen.key[index].matching,
   correct:0,unanswered:0,groups:new Map()}));
+ let total=0,min=null,max=null;const distribution=new Map();
  for(const answers of responses){
+  let score=0;
   const selected=new Map(normalizeIdentificationAnswers(frozen.questions,answers).map(row=>[row.questionId,row.text]));
   for(const [index,item] of items.entries()){
    const text=selected.get(item.questionId),entry=frozen.key[index],outcome=identificationOutcome(text,entry);
-   if(outcome==="Correct"){item.correct++;continue;}
+   if(outcome==="Correct"){item.correct++;score+=item.points;continue;}
    if(outcome==="Unanswered"){item.unanswered++;continue;}
    const canonical=identificationMatchValue(text,entry.matching);
    if(!item.groups.has(canonical))item.groups.set(canonical,{value:canonical,count:0,variants:new Map()});
    const group=item.groups.get(canonical);group.count++;
    group.variants.set(text,(group.variants.get(text)||0)+1);
   }
+  total+=score;min=min===null?score:Math.min(min,score);max=max===null?score:Math.max(max,score);
+  distribution.set(score,(distribution.get(score)||0)+1);
  }
- return {responses:responses.length,items:items.map(({groups,...item})=>({...item,
+ return {responses:responses.length,maximum:frozen.rubric.reduce((sum,row)=>sum+row.points,0),
+  mean:responses.length?total/responses.length:null,min,max,
+  distribution:[...distribution].sort((a,b)=>a[0]-b[0]).map(([score,count])=>({score,count})),items:items.map(({groups,...item})=>({...item,
   unmatched:[...groups.values()].map(({variants,...group})=>({...group,variants:[...variants].map(([text,count])=>({text,count}))}))
    .sort((a,b)=>b.count-a.count||(a.value<b.value?-1:a.value>b.value?1:0))}))};
 }
