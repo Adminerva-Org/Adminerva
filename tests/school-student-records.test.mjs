@@ -650,3 +650,15 @@ test("clearance confirmation needs exactly one current documented result for eve
  assert.equal(reviewProjection({...scope,items:[finance,library]}).ready,true);
  for(const items of [[finance],[finance,finance,library],[finance,{...library,revision:0}],[finance,{...library,stale:true}],[finance,{...library,state:"documented_hold"}]])assert.equal(reviewProjection({...scope,items}).ready,false);
 });
+
+
+test("Registrar clearance triage projects required office status only, fails closed on ownership or stale evidence",()=>{
+ const {clearanceQueueOfficeStates}=require("../functions/school-registration-clearance.js");
+ const scope={schoolId:"s",personId:"p",registrationId:"r",basis:"current",policy:{requiredOffices:["finance","library"]}};
+ const finance={schoolId:"s",personId:"p",registrationId:"r",office:"finance",state:"documented_clear",revision:1,registrationBasis:"current",reference:"PRIVATE-REFERENCE"};
+ assert.deepEqual(clearanceQueueOfficeStates({...scope,rows:[finance]}),[{office:"finance",state:"documented_clear"},{office:"library",state:"pending"}]);
+ for(const [change,state] of [[{personId:"other"},"review_required"],[{registrationBasis:"old"},"outdated"],[{revision:0},"review_required"]])assert.equal(clearanceQueueOfficeStates({...scope,rows:[{...finance,...change}]})[0].state,state);
+ assert.equal(clearanceQueueOfficeStates({...scope,rows:[finance,finance]})[0].state,"review_required");
+ assert.match(recordsUi,/openRegistrationClearance\(item\.personId,item,\{displayName:item\.displayName,office\}\)/);
+ assert.match(recordsHtml,/id="sr-clearance-queue-office"/);
+});
