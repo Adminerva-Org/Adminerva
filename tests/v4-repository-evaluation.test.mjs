@@ -281,3 +281,25 @@ test("shared AI package distinguishes evidence from instructions and does not cl
  assert.match(pkg,/explicit JSON numbers/);
  assert.match(pkg,/including zero/);
 });
+
+
+test("AI Studio evidence preserves unknown runtime measurements and explicit zero",()=>{
+ const task={title:"Studio",submissionSource:"studio",rubric:[{name:"Runtime",points:5}],maxScore:5};
+ const sourceDigest="digest";
+ const data=value=>buildGeneralExternalEvaluationData({task,snapshot:{
+  sourceDigest,executionEvidence:{runs:[{sourceDigest,statusId:value,exitCode:value,time:value,memory:value}]},
+  automaticVerification:{sourceDigest,matchesSubmittedSource:true,runtime:{attempted:true,exitCode:value}}
+ }}).evidence;
+ for(const value of [undefined,null,""," ",false,true,{},[],NaN,Infinity,"Infinity","0x10"]){
+  const e=data(value), run=e.executionEvidence.runs[0];
+  for(const field of ["statusId","exitCode","time","memory"])assert.equal(run[field],null);
+  assert.equal(e.automaticVerification.runtime.exitCode,null);
+  assert.equal(run.matchesSubmittedSource,true);
+ }
+ for(const [value,expected] of [[0,0],["0",0],[" 0.125 ",0.125],[-1,-1],["1e3",1000]]){
+  const e=data(value),run=e.executionEvidence.runs[0];
+  for(const field of ["statusId","exitCode","time","memory"])assert.equal(run[field],expected);
+  assert.equal(e.automaticVerification.runtime.exitCode,expected);
+ }
+ assert.match(buildGeneralExternalEvaluationPackage({task,snapshot:{sourceDigest}}),/null runtime measurement means unknown/);
+});
