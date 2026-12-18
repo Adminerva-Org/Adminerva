@@ -263,17 +263,23 @@ test("platform administration uses the shared workspace navigation and task-firs
 });
 
 test("operations attention distinguishes actual signals from missing or bounded coverage",async()=>{
- const {operationsAttention}=await import("../js/core/platform-operations-attention.mjs");
+ const {operationsAttention,probeFreshness}=await import("../js/core/platform-operations-attention.mjs");
  const sources=Object.fromEntries(["incidents","health","impact","jobs"].map(key=>[key,"available"]));
- const base={sources,incidents:[],incidentsTruncated:false,impact:{eventsSampled:20,severityCounts:{failure:0,warning:0}},health:{services:[{state:"healthy"}]},jobs:[{status:"success"}]};
+ const base={generatedAt:90000000,sources,incidents:[],incidentsTruncated:false,impact:{eventsSampled:20,severityCounts:{failure:0,warning:0}},health:{at:89999999,services:[{state:"healthy"}]},jobs:[{status:"success"}]};
  assert.equal(operationsAttention(base).headline,"No flagged issues in loaded evidence");
+ const stale={...base,health:{...base.health,at:1}};
+ assert.equal(probeFreshness(stale.health,stale.generatedAt),"stale");
+ assert.equal(operationsAttention(stale).headline,"Status incomplete");
+ assert.match(operationsAttention(stale).gaps.join(" "),/24 hours/);
+ assert.equal(probeFreshness({at:base.generatedAt+1},base.generatedAt),"unknown");
+ assert.equal(operationsAttention({...stale,health:{at:1,services:[{state:"degraded"}]}}).headline,"Review operational signals");
  const unknown=operationsAttention({});
  assert.equal(unknown.headline,"Status incomplete");
  assert.equal(unknown.rows[0].kind,"unknown");
  const partial=operationsAttention({...base,incidentsTruncated:true,impact:{...base.impact,truncated:true}});
  assert.equal(partial.headline,"Status incomplete");
  assert.match(partial.gaps.join(" "),/incident list capped/);
- const active=operationsAttention({...base,incidents:[{status:"open",severity:"critical"},{status:"resolved",severity:"high"}],health:{services:[{state:"degraded"}]},impact:{eventsSampled:30,severityCounts:{failure:7}},jobs:[{status:"failed"}]});
+ const active=operationsAttention({...base,incidents:[{status:"open",severity:"critical"},{status:"resolved",severity:"high"}],health:{at:89999999,services:[{state:"degraded"}]},impact:{eventsSampled:30,severityCounts:{failure:7}},jobs:[{status:"failed"}]});
  assert.equal(active.headline,"Recorded issues need attention");
  assert.deepEqual(active.rows.map(row=>row.target),["opc-incidents","opc-health","opc-patterns","opc-jobs"]);
  assert.match(active.rows[2].detail,/not an outage verdict/);
