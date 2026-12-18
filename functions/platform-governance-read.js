@@ -1,4 +1,5 @@
 "use strict";
+const {activeRoles,checkedSchoolId,TenantAccessError}=require("./tenant-access.js");
 const SOURCES=["platform_audit","platform_operations_audit"];
 const LIMIT=100;
 const identifier=v=>typeof v==="string"&&/^[A-Za-z0-9_.:-]{1,128}$/.test(v)?v:null;
@@ -42,4 +43,35 @@ async function readSecurityEvents(db){
   rows:audit.rows.filter(row=>SECURITY_ACTIONS.has(row.action)).map(row=>({...row,category:SECURITY_ACTIONS.get(row.action)}))};
 }
 
-module.exports={readPlatformAudit,readPrivilegedAccess,readSecurityEvents};
+// Exact account review only. Never accept a caller-provided token, email, or role.
+async function inspectAccount(db,auth,{targetUid,reviewSchoolId,mode,now}){
+ if(!identifier(targetUid)||[".",".."].includes(targetUid)||/^__.*__$/.test(targetUid))throw new TenantAccessError("invalid-argument","Enter an exact account UID.");
+ if(!["permission","session","recovery"].includes(mode))throw new TenantAccessError("invalid-argument","Unknown account review.");
+ const schoolId=mode==="permission"?checkedSchoolId(reviewSchoolId):null;
+ if(mode!=="permission"&&reviewSchoolId!==undefined)throw new TenantAccessError("invalid-argument","This review does not accept a school.");
+ let user=null,identity="unavailable";
+ try{
+  const result=await auth.getUsers([{uid:targetUid}]);
+  if(!Array.isArray(result?.users)||!Array.isArray(result?.notFound))throw Error("Incomplete identity result");
+  if(result.users.length===1&&result.notFound.length===0&&result.users[0]?.uid===targetUid&&typeof result.users[0].disabled==="boolean"&&typeof result.users[0].emailVerified==="boolean"){
+   user=result.users[0];identity=user.disabled?"disabled":user.emailVerified?"enabled_verified":"enabled_unverified";
+  }else if(result.users.length===0&&result.notFound.length===1&&result.notFound[0]?.uid===targetUid)identity="not_found";
+ }catch{/* A provider error is not an absent account. */}
+ const stamp=v=>{const n=typeof v==="string"?Date.parse(v):NaN;return Number.isFinite(n)&&n>0&&n<=now?n:null;};
+ const base={uid:targetUid,identity,observedAt:now,mode};
+ if(mode!=="permission"){
+  return {...base,coverage:"auth_metadata_only",lastSignInAt:stamp(user?.metadata?.lastSignInTime),tokensValidAfter:stamp(user?.tokensValidAfterTime),activeSessions:null,
+   ...(mode==="recovery"?{recoveryState:identity==="unavailable"?"retry_identity_lookup":identity==="not_found"?"identity_not_found":identity==="disabled"?"review_disabled_account":identity==="enabled_unverified"?"review_email_verification":"review_existing_account",passwordConfigured:null,recoveryPerformed:false}:{})};
+ }
+ const [school,member,grant]=await Promise.all([db.doc("platform_schools/"+schoolId).get(),db.doc("schools/"+schoolId+"/memberships/"+targetUid).get(),db.doc("platform_admins/"+targetUid).get()]);
+ if(!school.exists)throw new TenantAccessError("not-found","School is not registered.");
+ const s=school.data()||{},m=member.exists?member.data():null,g=grant.exists?grant.data():null;
+ const roles=m?.schoolId===schoolId?activeRoles(m):[];
+ const schoolState=["active","pilot","draft","suspended","archived"].includes(s.state)?s.state:"unknown";
+ const membershipState=!member.exists?"not_found":!m||m.schoolId!==schoolId?"scope_mismatch":m.status!=="active"?"inactive":roles.length?"active":"no_recognized_roles";
+ const explicitPlatformGrant=g?.role==="platform_admin"&&g.status==="active"?"active":grant.exists?"not_active":"not_found";
+ const membershipEligible=identity==="unavailable"||schoolState==="unknown"?null:identity==="enabled_verified"&&["active","pilot"].includes(schoolState)&&membershipState==="active";
+ const draftAdminEligible=identity==="unavailable"||schoolState==="unknown"?null:identity==="enabled_verified"&&schoolState==="draft"&&membershipState==="active"&&roles.includes("school_admin");
+ return {...base,schoolId,schoolState,membershipState,roles,explicitPlatformGrant,membershipEligible,draftAdminEligible,coverage:"membership_and_explicit_grant_only",effectiveAccessVerified:false};
+}
+module.exports={readPlatformAudit,readPrivilegedAccess,readSecurityEvents,inspectAccount};
