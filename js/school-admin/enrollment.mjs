@@ -57,7 +57,7 @@ async function loadOverview(){
       const card=document.createElement("div");card.className="en-summary";const heading=document.createElement("strong"),count=document.createElement("p");heading.textContent=label;count.className="text-2xl font-extrabold";count.textContent=String(data[group][state]);card.append(heading,count);
       const action=document.createElement(group==="documents"?"a":"button");action.className="en-btn secondary";action.textContent="Open queue";
       if(group==="documents")action.href="school-student-records.html?schoolId="+encodeURIComponent(schoolId)+"&view=requests&status="+encodeURIComponent(state);
-      else{action.type="button";action.addEventListener("click",()=>{if(saving||!discardDraft())return;get("en-application-search").value="";get("en-application-status").value=state;selectedApplications.clear();showEnrollmentView("applications");void loadApplications().catch(error=>{status.textContent=error?.message||"Queue unavailable.";});});}
+      else{action.type="button";action.addEventListener("click",()=>{if(saving||!discardDraft())return;get("en-application-search").value="";get("en-application-status").value=state;selectedApplications.clear();applications=[];applicationCursor=null;renderApplications();showEnrollmentView("applications");void loadApplications().catch(error=>{status.textContent=error?.message||"Queue unavailable.";});});}
       card.append(action);host.append(card);
     }
     get("en-overview-status").textContent="School-wide open queues · "+dateLabel(data.asOf);
@@ -93,6 +93,7 @@ function setSaving(value){
   if(value){
     ++refreshVersion;++overviewRun;clearHistoricalRoster();
     for(const source of Object.keys(requestVersions))++requestVersions[source];
+    applicationBusy=false;
   }
   for(const control of form.elements)control.disabled=value;
   get("en-applicant-type").disabled=value||Boolean(loadedPerson);
@@ -1095,7 +1096,7 @@ async function loadStudentCandidate(personId,{scroll=true}={}){
     const person=result.person;
     if(result.schoolId!==picker.scope.current?.schoolId||person?.personId!==personId)throw Error("Student scope could not be verified.");
     const activeRegistrations=result.activeRegistrations||[];
-    const unresolvedLegacy=(result.activeLegacyEnrollments||[]).filter(row=>!activeRegistrations.some(reg=>row.registrationId===reg.registrationId||(!row.registrationId&&row.yearId===reg.yearId&&row.termId===reg.termId)));
+    const unresolvedLegacy=(result.activeLegacyEnrollments||[]).filter(row=>!activeRegistrations.some(reg=>(row.registrationId===reg.registrationId&&row.yearId===reg.yearId&&row.termId===reg.termId&&row.sectionId===reg.sectionId)||(!row.registrationId&&row.yearId===reg.yearId&&row.termId===reg.termId)));
     if(unresolvedLegacy.length){
       const legacyItem={
         personId:person.personId,displayName:person.displayName||"Student",
@@ -1899,7 +1900,7 @@ function renderApplications(){
 }
 async function loadApplications({more=false,refreshItem=null}={}){
   if(more&&(!applicationCursor||applicationBusy||saving))return;
-  const cursor=more?applicationCursor:null;applicationBusy=true;
+  const cursor=more?applicationCursor:null,run=requestVersions.applications+1;applicationBusy=true;
   try{
     const filter=get("en-application-status").value||"pending";
     const result=await latest("applications","list_applications",refreshItem?{applicationId:refreshItem}:{status:filter,...(cursor?{cursor}:{})});
@@ -1909,7 +1910,7 @@ async function loadApplications({more=false,refreshItem=null}={}){
     for(const item of result.items||[])rows.set(item.applicationId,item);
     applications=[...rows.values()].sort((a,b)=>(b.updatedAt||0)-(a.updatedAt||0));if(!refreshItem)applicationCursor=result.nextCursor||null;
     for(const [id,old] of selectedApplications){const current=rows.get(id);if(!current||current.revision!==old.revision||current.status!=="accepted"||!current.requirementsReady||current.clearanceReady===false)selectedApplications.delete(id);}
-  }finally{applicationBusy=false;renderApplications();}
+  }finally{if(run===requestVersions.applications){applicationBusy=false;renderApplications();}}
 }
 get("en-applications-more").addEventListener("click",()=>void loadApplications({more:true}).catch(error=>{status.textContent=error?.message||"More applications could not be loaded.";}));
 get("en-application-search").addEventListener("input",renderApplications);
