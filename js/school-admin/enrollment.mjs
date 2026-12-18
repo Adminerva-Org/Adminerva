@@ -65,6 +65,7 @@ async function loadOverview(){
 }
 get("en-overview-refresh").addEventListener("click",()=>void loadOverview());
 get("en-overview-new").addEventListener("click",()=>{if(!saving&&discardDraft())showEnrollmentView("register");});
+get("en-overview-progression").addEventListener("click",()=>{if(!saving&&discardDraft())showEnrollmentView("progression");});
 function assistMode(){
   try{return sessionStorage.getItem("Adminerva_platform_school_mode")==="assist"?"assist":"";}catch{return "";}
 }
@@ -191,6 +192,40 @@ function refreshPlacement(){
   options(form.elements.sectionId,sections,"Choose section");
   updateCoursePreview();
 }
+function returningApplicationConflict(yearId){
+  return Boolean(yearId&&loadedPerson?.openApplications?.some(item=>!item.yearId||item.yearId===yearId));
+}
+function renderReturningApplications(){
+  const host=get("en-returning-applications"),list=get("en-returning-application-list");
+  list.replaceChildren();host.hidden=!loadedPerson;
+  if(!loadedPerson)return;
+  const personId=loadedPerson.personId,rows=loadedPerson.openApplications;
+  get("en-returning-application-status").textContent=!Array.isArray(rows)?"Existing application review unavailable on this server version; the server will still check for duplicates on save.":rows.length?"Review an existing application instead of creating a duplicate for its school year.":"No linked open applications found in the current bounded review.";
+  for(const item of rows||[]){
+    const row=document.createElement("div");row.className="en-row";
+    const label=document.createElement("span");label.textContent=[item.reference,catalog.years.find(y=>y.id===item.yearId)?.name||item.yearId||"Year requires review",item.status.replaceAll("_"," ")].join(" · ");
+    const action=document.createElement("button");action.type="button";action.className="en-btn secondary";action.textContent="Review application";
+    action.addEventListener("click",()=>void openReturningApplication(personId,item));
+    row.append(label,action);list.append(row);
+  }
+}
+async function openReturningApplication(personId,item){
+  if(saving||loadedPerson?.personId!==personId||!discardDraft())return;
+  const run=++requestVersions.candidate;
+  try{
+    const result=await perform("list_applications",{applicationId:item.applicationId});
+    if(run!==requestVersions.candidate||loadedPerson?.personId!==personId)return;
+    const current=result?.items?.[0];
+    if(result?.items?.length!==1||current.applicationId!==item.applicationId||current.personId!==personId)
+      throw Error("The linked application could not be verified. Refresh the student record.");
+    clearLoadedApplication({resetIdentity:true});
+    ++requestVersions.applications;applicationBusy=false;selectedApplications.clear();
+    applications=[current];applicationCursor=null;
+    get("en-application-search").value=current.reference||"";
+    get("en-application-status").value="all";showEnrollmentView("applications");renderApplications();
+    status.textContent="Existing application opened. Review its current status before proceeding.";
+  }catch(error){if(run===requestVersions.candidate)status.textContent=error?.message||"Linked application unavailable.";}
+}
 function updateCoursePreview(){
   const yearId=selected("yearId"),programId=selected("programId"),
     termId=selected("termId"),sectionId=selected("sectionId");
@@ -212,7 +247,9 @@ function updateCoursePreview(){
         (subjectSummary?": "+subjectSummary:"")+" · "+
         (required?"student email required for Adminerva sign-in":"guardian-managed; student login not required")
       :"No active subject offerings match this placement. Configure the section subjects before enrolling students.";
-  get("en-register-button").disabled=saving||(loadedApplication?count===0:!yearId||!programId||!termId||!sectionId);
+  const existingApplication=returningApplicationConflict(yearId);
+  if(existingApplication)get("en-course-preview").textContent="An existing application requires review for this academic year. Open it above instead of creating another.";
+  get("en-register-button").disabled=saving||existingApplication||(loadedApplication?count===0:!yearId||!programId||!termId||!sectionId);
   get("en-register-button").textContent=loadedApplication?"Register & enroll student":"Save application";
 }
 async function loadCatalog(){
@@ -1075,7 +1112,7 @@ function loadApplicationIntoForm(item){
   if(saving||item.status!=="accepted"||!item.requirementsReady||item.clearanceReady===false||!discardDraft())return;
   ++requestVersions.candidate;
   if(loadedApplication?.applicationId===item.applicationId&&loadedApplication.revision===item.revision){showEnrollmentView("register");return;}
-  loadedPerson=null;form.elements.personId.value=item.personId||"";
+  loadedPerson=null;renderReturningApplications();form.elements.personId.value=item.personId||"";
   get("en-applicant-type-row").hidden=true;get("en-find-existing").hidden=true;
   for(const name of ["displayName","birthDate","guardianName","guardianRelationship","guardianEmail","guardianMobile","studentEmail","studentEmailType"]) {
     form.elements[name].readOnly=true;
@@ -1112,7 +1149,7 @@ function loadApplicationIntoForm(item){
 function clearLoadedApplication({resetIdentity=false}={}){
   ++requestVersions.candidate;
   const hadLoadedPerson=Boolean(loadedPerson);
-  loadedApplication=null;loadedPerson=null;
+  loadedApplication=null;loadedPerson=null;renderReturningApplications();
   form.elements.applicationId.value="";form.elements.personId.value="";
   for(const name of ["displayName","birthDate","studentNumber","guardianName","guardianRelationship","guardianEmail","guardianMobile","studentEmail","studentEmailType"]){form.elements[name].readOnly=false;form.elements[name].style.pointerEvents="";}
   get("en-applicant-type-row").hidden=false;get("en-applicant-type").value="new";get("en-applicant-type").disabled=false;get("en-find-existing").hidden=false;
@@ -1169,7 +1206,11 @@ async function loadStudentCandidate(personId,{scroll=true}={}){
       return false;
     }
     if(draftDirty&&!discardDraft())return false;
-    clearLoadedApplication();loadedApplication=null;loadedPerson={...person,activeRegistrations};
+    const openApplications=result.openApplications;
+    if(openApplications!==undefined&&(!Array.isArray(openApplications)||openApplications.some(item=>!item||typeof item.applicationId!=="string"||typeof item.status!=="string")||new Set(openApplications.map(item=>item.applicationId)).size!==openApplications.length))
+      throw Error("Existing application review could not be verified.");
+    clearLoadedApplication();loadedApplication=null;loadedPerson={...person,activeRegistrations,openApplications};
+    renderReturningApplications();
     get("en-applicant-type").value="returning";get("en-applicant-type").disabled=true;get("en-find-existing").hidden=true;
     form.elements.applicationId.value="";form.elements.personId.value=person.personId;
     form.elements.displayName.value=person.displayName||"";
@@ -2020,6 +2061,7 @@ get("en-refresh-applications").addEventListener("click",()=>void loadApplication
 form.addEventListener("submit",event=>{
   event.preventDefault();updateStudentEmailPolicy();
   if(saving||!form.reportValidity())return;
+  if(returningApplicationConflict(selected("yearId"))){status.textContent="Review the existing application for this academic year before creating another.";return;}
   const data=new FormData(form);
   const applicationType=loadedPerson?"returning":get("en-applicant-type").value||"new";
   if(!loadedApplication&&applicationType==="returning"&&!loadedPerson){status.textContent="Find the existing student in Student Records first.";return;}
@@ -2034,8 +2076,8 @@ form.addEventListener("submit",event=>{
     status.textContent=loadedApplication
       ?"Creating official enrollment from the reviewed application…"
       :loadedPerson
-        ?"Creating official placement for the reviewed directory student…"
-        :"Registering onsite student and creating section subject enrollments…";
+        ?"Saving returning student application…"
+        :"Saving onsite application…";
     try{
       const result=await perform(loadedApplication?"register_student":"create_onsite_application",{
         applicationType,
@@ -2092,6 +2134,7 @@ picker=createTenantSchoolPicker({
     ++refreshVersion;requestedPersonId="";requestedRegistrationId="";requestedTransfer=false;requestedHistory=false;activeEnrollmentView="overview";clearOverview();
     for(const source of Object.keys(requestVersions))++requestVersions[source];
     loadedApplication=null;loadedPerson=null;registrationChange=null;progressionChange=null;cohortPreview=null;draftDirty=false;registrations=[];legacyRegistrations=[];
+    renderReturningApplications();
     ++progressionPreviewRun;++historyRun;++cohortRun;cohortLoading=false;get("en-cohort-next").hidden=true;get("en-cohort-next").disabled=true;
     form.elements.displayName.readOnly=false;
     catalog={years:[],programs:[],terms:[],sections:[],subjects:[],offerings:[]};
