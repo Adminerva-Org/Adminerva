@@ -376,6 +376,12 @@ export function buildNavigationIA(ctx){
       group("Governance",[
         future("privacy-governance","Privacy & Data Governance"),future("retention-governance","Retention Policies"),
         future("compliance","Compliance"),future("incident-response","Incident Management")
+      ]),
+      group("Continuity & Configuration",[
+        live("backup-evidence","Backup Evidence","platform-governance.html?view=backup","Review recorded school continuity receipt metadata, not stored backup artifacts."),
+        live("disaster-recovery-readiness","Disaster Recovery Readiness","platform-governance.html?view=disaster","Review recovery dependencies and historical attestations."),
+        live("configuration-history","Configuration History","platform-governance.html?view=history","Review existing monitoring flag revision history."),
+        live("rollback-preview","Rollback Preview","platform-governance.html?view=rollback","Compare historical monitoring flags without executing changes.")
       ])
     ]),
     ws("platform-integrations","Integrations","future-workspace.html?workspace=platform-integrations","Platform services, connectors and external systems",[
