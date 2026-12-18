@@ -111,6 +111,8 @@ function choose(id,afterWrite=false){
   byId("owner-demo-notice").hidden=!demo;
   byId("owner-demo-review").disabled=selected.state!=="draft";
   byId("owner-demo-review-result").textContent="Run the read-only review to check which accounts still need preparation.";
+  byId("owner-demo-candidates").disabled=selected.state!=="draft";
+  byId("owner-demo-candidate-result").replaceChildren();
   byId("owner-designate-demo").hidden=demo||legacy||selected.state!=="draft"||selected.productionAuthorized!==false||Boolean(selected.pilot)||selected.compatibilityMode!=="v4_only";
   byId("owner-archive-school").hidden=!["draft","suspended"].includes(selected.state);
   byId("owner-restore-school").hidden=selected.state!=="archived";
@@ -323,6 +325,49 @@ async function loadDemoOnboardingReview(){
   finally{if(current())button.disabled=false;}
 }
 byId("owner-demo-review")?.addEventListener("click",()=>void loadDemoOnboardingReview());
+
+async function loadDemoStaffCandidates(){
+  if(busy||selected?.tenantPurpose!=="demo"||selected.state!=="draft")return;
+  const schoolId=selected.schoolId,turn=selectionEpoch,host=byId("owner-demo-candidate-result"),button=byId("owner-demo-candidates");
+  const current=()=>turn===selectionEpoch&&selected?.schoolId===schoolId;
+  button.disabled=true;host.textContent="Loading pending staff invitations…";
+  try{
+    const result=await execute("list_demo_staff_candidates",{schoolId});
+    if(!current())return;
+    if(result.schoolId!==schoolId||result.schoolRevision!==selected.revision||result.accessEnabled!==false||!Array.isArray(result.candidates))throw Error("Refresh the selected school before reviewing candidates.");
+    host.replaceChildren();
+    if(!result.candidates.length){host.textContent="No current unlinked staff invitations are available. Prepare staff in People & Access first.";return;}
+    for(const item of result.candidates){
+      const card=document.createElement("section");card.style.cssText="display:grid;gap:.5rem;border:1px solid #cbd5e1;border-radius:.5rem;padding:.75rem;min-width:0;overflow-wrap:anywhere";
+      const title=document.createElement("strong");title.textContent=item.displayName+" · "+item.role;
+      const email=document.createElement("p");email.textContent=item.email;
+      const state=document.createElement("p");state.textContent=item.reviewed?"Candidate review recorded (not access authorization).":"Not reviewed.";
+      const form=document.createElement("form");form.style.cssText="display:grid;gap:.5rem";
+      const confirmLabel=document.createElement("label"),confirmInput=document.createElement("input");
+      confirmInput.type="checkbox";confirmInput.required=true;confirmLabel.append(confirmInput,document.createTextNode(" I confirm this exact account is intended only for synthetic demonstration."));
+      const reason=document.createElement("input");reason.className="own-field";reason.required=true;reason.minLength=12;reason.maxLength=500;reason.placeholder="Reason for synthetic-only candidate review";reason.setAttribute("aria-label","Review reason");
+      const submit=document.createElement("button");submit.type="submit";submit.className="own-button";submit.textContent="Record candidate review";
+      form.append(confirmLabel,reason,submit);
+      form.addEventListener("submit",async event=>{
+        event.preventDefault();if(busy||!current()||submit.disabled)return;
+        if(!confirm("Review "+item.email+" for "+schoolId+" only? This records a candidate, not access."))return;
+        submit.disabled=true;state.textContent="Reviewing exact verified login and existing identity records…";
+        try{
+          const saved=await execute("record_demo_staff_candidate",{schoolId,personId:item.personId,invitationId:item.invitationId,
+            expectedSchoolRevision:result.schoolRevision,expectedPersonRevision:item.personRevision,expectedInvitationRevision:item.invitationRevision,
+            confirmEmail:item.email,confirmSyntheticOnly:confirmInput.checked,reason:reason.value});
+          if(!current())return;
+          if(saved.schoolId!==schoolId||saved.status!=="prepared_only"||saved.accessEnabled!==false)throw Error("Review outcome could not be confirmed.");
+          state.textContent="Candidate review recorded. No school access granted. Reload candidates before another review.";form.hidden=true;
+        }catch(error){if(current())state.textContent=(error?.message||"Review outcome unconfirmed.")+" Reload candidates before retrying.";}
+      });
+      card.append(title,email,state,form);host.append(card);
+    }
+  }catch(error){if(current())host.textContent=error?.message||"Candidate list unavailable.";}
+  finally{if(current())button.disabled=false;}
+}
+byId("owner-demo-candidates")?.addEventListener("click",()=>void loadDemoStaffCandidates());
+
 
 async function loadStandardSetup(schoolId=selected?.schoolId){
   const turn=selectionEpoch;

@@ -110,3 +110,20 @@ test("demo account review counts exact school records and distinguishes verified
  collections.people=[doc("foreign",{schoolId:"other",status:"active",kind:"staff"})];
  await assert.rejects(demoOnboardingReview({db,auth,schoolId,schoolData,now}),/scope needs review/);
 });
+
+test("demo staff candidate is pinned to exact school, person, invitation, role and revisions",()=>{
+ const {assertDemoStaffCandidate,assertDemoCandidateIdentity}=require("../functions/platform-schools.js"),{createHash}=require("node:crypto");
+ const email="demo+1@example.test",schoolId="demo",personId="p1",invitationId=createHash("sha256").update("teacher\0"+email).digest("hex").slice(0,48);
+ const school={state:"draft",productionAuthorized:false,compatibilityMode:"v4_only",provisioningMode:"standard",tenantPurpose:"demo",revision:2};
+ const person={schoolId,kind:"staff",status:"active",revision:3};
+ const invitation={schoolId,personId,email,requestedRole:"teacher",status:"pending",revision:4,expiresAt:{toMillis:()=>2000}};
+ const input={schoolId,school,person,invitation,personId,invitationId,expectedSchoolRevision:2,expectedPersonRevision:3,expectedInvitationRevision:4,confirmEmail:email,now:1000};
+ assert.doesNotThrow(()=>assertDemoStaffCandidate(input));
+ for(const change of [{school:{...school,tenantPurpose:null}},{school:{...school,state:"active"}},{person:{...person,authUid:"prior"}},{person:{...person,schoolId:"other"}},{expectedPersonRevision:1},{expectedInvitationRevision:3},{confirmEmail:"demo@example.test"},{invitation:{...invitation,requestedRole:"registrar"}},{invitation:{...invitation,status:"revoked"}},{now:2000}])
+  assert.throws(()=>assertDemoStaffCandidate({...input,...change}));
+ const account={uid:"u1",email,emailVerified:true,disabled:false};
+ assert.doesNotThrow(()=>assertDemoCandidateIdentity({account,email,conflicts:[false]}));
+ for(const changes of [{disabled:true},{emailVerified:false},{email:"demo@example.test"}])
+  assert.throws(()=>assertDemoCandidateIdentity({account:{...account,...changes},email,conflicts:[]}));
+ assert.throws(()=>assertDemoCandidateIdentity({account,email,conflicts:[true]}),/reconciliation/);
+});

@@ -83,6 +83,47 @@ async function demoOnboardingReview({db,auth,schoolId,schoolData,now=Date.now()}
   return {schoolId,coverage:"bounded",accessEnabled:false,counts,invitationReview};
 }
 
+
+function assertDemoStaffCandidate({schoolId,school,person,invitation,personId,invitationId,expectedSchoolRevision,expectedPersonRevision,expectedInvitationRevision,confirmEmail,now=Date.now()}){
+  assertDemoDesignation(school);
+  if(!isDemoTenant(school)||school.revision!==expectedSchoolRevision)
+    fail("failed-precondition","Select and refresh an explicitly designated demo draft.");
+  if(!person||person.schoolId!==schoolId||person.kind!=="staff"||person.status!=="active"||person.authUid||(Number(person.revision)||1)!==expectedPersonRevision)
+    fail("failed-precondition","The active unlinked staff profile changed. Refresh the candidate.");
+  if(!invitation||invitation.schoolId!==schoolId||invitation.personId!==personId||invitation.status!=="pending"||
+    !["teacher","registrar"].includes(invitation.requestedRole)||(Number(invitation.revision)||1)!==expectedInvitationRevision||
+    typeof invitation.email!=="string"||invitation.email!==confirmEmail||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(confirmEmail)||
+    createHash("sha256").update(invitation.requestedRole+"\0"+confirmEmail).digest("hex").slice(0,48)!==invitationId||
+    !Number.isFinite(invitation.expiresAt?.toMillis?.())||invitation.expiresAt.toMillis()<=now)
+    fail("failed-precondition","The exact pending invitation, email or revision changed. Refresh before review.");
+}
+function assertDemoCandidateIdentity({account,email,conflicts}){
+  if(!account?.uid||typeof account.uid!=="string"||account.uid.includes("/")||account.email?.toLowerCase()!==email||account.disabled!==false||account.emailVerified!==true)
+    fail("failed-precondition","Use the exact enabled, verified invitation login.");
+  if(!Array.isArray(conflicts)||conflicts.some(Boolean))
+    fail("failed-precondition","Existing institutional, test or privileged identity records need individual reconciliation.");
+}
+async function listDemoStaffCandidates({db,schoolId,schoolData,now=Date.now()}){
+  assertDemoDesignation(schoolData);
+  if(!isDemoTenant(schoolData))fail("failed-precondition","Select an explicitly designated demo draft.");
+  const prefix="schools/"+schoolId+"/",snapshot=await db.collection(prefix+"invitations").where("status","==","pending").limit(51).get();
+  if(snapshot.size>50)fail("resource-exhausted","Review pending invitations in smaller groups.");
+  const rows=await Promise.all(snapshot.docs.map(async doc=>{
+    const invitation=doc.data();
+    if(invitation.schoolId!==schoolId||!["teacher","registrar"].includes(invitation.requestedRole)||! /^[A-Za-z0-9_-]{1,128}$/.test(invitation.personId||""))return null;
+    const personSnap=await db.doc(prefix+"people/"+invitation.personId).get(),person=personSnap.data();
+    const candidate={schoolId,school:schoolData,person,invitation,personId:invitation.personId,invitationId:doc.id,
+      expectedSchoolRevision:schoolData.revision,expectedPersonRevision:Number(person?.revision)||1,expectedInvitationRevision:Number(invitation.revision)||1,
+      confirmEmail:invitation.email,now};
+    try{assertDemoStaffCandidate(candidate);}catch{return null;}
+    const review=invitation.demoAdmissionReview;
+    return {personId:candidate.personId,invitationId:doc.id,personRevision:candidate.expectedPersonRevision,invitationRevision:candidate.expectedInvitationRevision,
+      displayName:String(person.displayName||"Staff").slice(0,140),email:invitation.email,role:invitation.requestedRole,
+      reviewed:review?.status==="prepared_only"&&review.invitationRevision===candidate.expectedInvitationRevision&&review.personRevision===candidate.expectedPersonRevision&&review.schoolRevision===schoolData.revision};
+  }));
+  return {schoolId,schoolRevision:schoolData.revision,accessEnabled:false,candidates:rows.filter(Boolean)};
+}
+
 async function standardSetupStatus({db,schoolId,schoolData}){
   const prefix="schools/"+schoolId+"/";
   const firstAdminUid=schoolData.firstAdminUid||null;
@@ -408,6 +449,62 @@ function createPlatformSchoolService({db,auth=getAuth()}) {
         result={schoolId,roleId,status:restoring?"active":"ended",revision:nextRevision};
       });
       return result;
+    }
+
+    if(action==="list_demo_staff_candidates"){
+      const school=await schoolRef.get();
+      if(!school.exists)fail("not-found","The school does not exist.");
+      return listDemoStaffCandidates({db,schoolId,schoolData:school.data()});
+    }
+    if(action==="record_demo_staff_candidate"){
+      const reason=phrase(input.reason,12,500,"Synthetic account review reason"),confirmEmail=phrase(input.confirmEmail,3,254,"Exact invitation email").toLowerCase();
+      const personId=phrase(input.personId,1,128,"Staff person ID"),invitationId=phrase(input.invitationId,48,48,"Invitation ID");
+      if(!/^[A-Za-z0-9_-]+$/.test(personId)||!/^[a-f0-9]{48}$/.test(invitationId)||input.confirmSyntheticOnly!==true)
+        fail("invalid-argument","Confirm the specific synthetic-only staff candidate.");
+      for(const key of ["expectedSchoolRevision","expectedPersonRevision","expectedInvitationRevision"])
+        if(!Number.isSafeInteger(input[key])||input[key]<1)fail("invalid-argument","Refresh the candidate before review.");
+      const prefix="schools/"+schoolId+"/",personRef=db.doc(prefix+"people/"+personId),inviteRef=db.doc(prefix+"invitations/"+invitationId);
+      const [school,person,invitation]=await Promise.all([schoolRef.get(),personRef.get(),inviteRef.get()]);
+      const validate=(s,p,i)=>assertDemoStaffCandidate({schoolId,school:s.data(),person:p.data(),invitation:i.data(),personId,invitationId,confirmEmail,
+        expectedSchoolRevision:input.expectedSchoolRevision,expectedPersonRevision:input.expectedPersonRevision,expectedInvitationRevision:input.expectedInvitationRevision});
+      validate(school,person,invitation);
+      let account;
+      try{account=await auth.getUserByEmail(confirmEmail);}catch{fail("failed-precondition","The exact invitation login could not be verified.");}
+      assertDemoCandidateIdentity({account,email:confirmEmail,conflicts:[]});
+      const targetUid=account.uid;
+      // The existing platform authority resolver also recognizes the verified legacy owner.
+      const targetAuthority=await platformAuthority({db,request:{auth:{uid:targetUid,token:{email:account.email,email_verified:true}}}});
+      if(targetAuthority.platformAdmin)fail("failed-precondition","Privileged logins cannot be demo staff candidates.");
+      const revision=input.expectedInvitationRevision+1;
+      await db.runTransaction(async tx=>{
+        const [s,p,i,actorGrant,registry,index,platformGrant,legacyStaff,legacyStudent,testAccount,legacyPeople,linkedPeople,byEmail,byPerson]=await Promise.all([
+          tx.get(schoolRef),tx.get(personRef),tx.get(inviteRef),tx.get(db.doc("platform_admins/"+uid)),
+          tx.get(db.collection("platform_schools").limit(101)),tx.get(db.collection("platform_users/"+targetUid+"/memberships").limit(1)),
+          tx.get(db.doc("platform_admins/"+targetUid)),tx.get(db.doc("staff_access/"+confirmEmail)),
+          tx.get(db.doc("student_access/"+targetUid)),tx.get(db.doc("platform_test_accounts/"+targetUid)),
+          tx.get(db.collection("students").where("email","==",confirmEmail).limit(1)),
+          tx.get(db.collection(prefix+"people").where("authUid","==",targetUid).limit(1)),
+          tx.get(db.collection(prefix+"invitations").where("email","==",confirmEmail).limit(51)),
+          tx.get(db.collection(prefix+"invitations").where("personId","==",personId).limit(51))
+        ]);
+        // New candidate review requires an explicit active platform grant, not a school administrator or an email-only owner fallback.
+        if(!actorGrant.exists||actorGrant.data()?.role!=="platform_admin"||actorGrant.data()?.status!=="active")
+          fail("permission-denied","An explicit active System Administrator grant is required for demo candidate review.");
+        validate(s,p,i);
+        if(registry.size>100||!registry.docs.some(doc=>doc.id===schoolId))
+          fail("resource-exhausted","Complete a bounded school registry review before preparing this candidate.");
+        if([byEmail,byPerson].some(snap=>snap.size!==1||snap.docs[0]?.id!==invitationId))
+          fail("failed-precondition","Conflicting invitation history requires individual reconciliation.");
+        const memberRecords=await Promise.all(registry.docs.map(doc=>tx.get(db.doc("schools/"+doc.id+"/memberships/"+targetUid))));
+        assertDemoCandidateIdentity({account,email:confirmEmail,conflicts:[index.size>0,platformGrant.exists,legacyStaff.exists,legacyStudent.exists,testAccount.exists,
+          legacyPeople.size>0,linkedPeople.size>0,...memberRecords.map(doc=>doc.exists)]});
+        const now=FieldValue.serverTimestamp();
+        tx.update(inviteRef,{revision,demoAdmissionReview:{status:"prepared_only",uid:targetUid,personId,role:i.data().requestedRole,
+          invitationRevision:revision,personRevision:input.expectedPersonRevision,schoolRevision:input.expectedSchoolRevision,reviewedByUid:uid,reviewedAt:now},
+          updatedAt:now,updatedByUid:uid});
+        tx.create(auditRef,{schoolId,actorUid:uid,targetUid,personId,invitationId,action:"demo_staff_candidate_reviewed",reason,revision,createdAt:now});
+      });
+      return {schoolId,invitationId,revision,status:"prepared_only",accessEnabled:false};
     }
     if(action==="get_demo_onboarding_review"){
       const school=await schoolRef.get();
@@ -1010,4 +1107,4 @@ function createPlatformSchoolService({db,auth=getAuth()}) {
     fail("invalid-argument","Unknown platform school operation.");
   };
 }
-module.exports={addSchoolAdminRole,createPlatformSchoolService,ownerContext,standardSetupStatus,isDemoTenant,assertDemoDesignation,assertNonDemoActivation,demoOnboardingReview};
+module.exports={addSchoolAdminRole,createPlatformSchoolService,ownerContext,standardSetupStatus,isDemoTenant,assertDemoDesignation,assertNonDemoActivation,demoOnboardingReview,assertDemoStaffCandidate,assertDemoCandidateIdentity,listDemoStaffCandidates};
