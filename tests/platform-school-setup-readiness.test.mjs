@@ -80,3 +80,33 @@ test("a complete demo academic setup still cannot pass production activation rea
  assert.equal(result.checks.filter(check=>!check.ok).length,1);
  assert.equal(result.tenantPurpose,"demo");
 });
+
+test("demo account review counts exact school records and distinguishes verified, missing and unknown logins",async()=>{
+ const {demoOnboardingReview}=require("../functions/platform-schools.js"),schoolId="demo-one",now=1000;
+ const schoolData={state:"draft",productionAuthorized:false,compatibilityMode:"v4_only",provisioningMode:"standard",tenantPurpose:"demo"};
+ const person=(id,kind,authUid)=>doc(id,{schoolId,status:"active",kind,authUid});
+ const inv=(id,personId,email,requestedRole="teacher",expiry=2000)=>doc(id,{schoolId,status:"pending",personId,email,requestedRole,expiresAt:{toMillis:()=>expiry}});
+ const collections={
+  people:[person("t1","staff"),person("t2","staff"),person("t3","staff"),person("s1","student"),person("s2","student")],
+  memberships:[doc("a",{schoolId,status:"active",roles:["school_admin"]})],
+  invitations:[inv("i1","t1","a+1@example.test"),inv("i2","t2","a+2@example.test"),inv("i3","t3","a+3@example.test"),inv("i4","s1","a+4@example.test","student",500)],
+  student_registrations:[doc("r1",{schoolId,status:"active",personId:"s1"}),doc("r2",{schoolId,status:"active",personId:"s1"})]
+ };
+ const db={collection:path=>({limit:n=>({get:async()=>snapshot(collections[path.split("/").at(-1)].slice(0,n))})})};
+ const looked=[];const auth={getUserByEmail:async email=>{looked.push(email);if(email.includes("+2"))throw Object.assign(Error(),{code:"auth/user-not-found"});if(email.includes("+3"))throw Error();return {uid:"u1",email,emailVerified:true,disabled:false};}};
+ const result=await demoOnboardingReview({db,auth,schoolId,schoolData,now});
+ assert.equal(result.accessEnabled,false);assert.equal(result.counts.staffProfiles,3);assert.equal(result.counts.studentProfiles,2);
+ assert.equal(result.counts.studentsWithActiveRegistration,1);assert.equal(result.counts.activeAdminMemberships,1);
+ assert.deepEqual(result.invitationReview,{missingLogin:1,emailUnverified:0,verifiedLogin:1,disabled:0,expired:1,review:0,unavailable:1});
+ assert.equal(looked.length,3);assert.doesNotMatch(JSON.stringify(result),/example.test|u1/);
+ await assert.rejects(demoOnboardingReview({db,auth,schoolId,schoolData:{...schoolData,tenantPurpose:null},now}));
+ collections.invitations.push(inv("i5","s2","a+1@example.test","student"));
+ const duplicate=await demoOnboardingReview({db,auth,schoolId,schoolData,now});
+ assert.equal(duplicate.invitationReview.review,2);
+ collections.invitations=Array.from({length:26},(_,i)=>inv("x"+i,"t1","x"+i+"@example.test"));
+ const prior=looked.length;assert.equal((await demoOnboardingReview({db,auth,schoolId,schoolData,now})).invitationReview,null);assert.equal(looked.length,prior);
+ collections.people=Array.from({length:101},(_,i)=>person("p"+i,"staff"));
+ assert.equal((await demoOnboardingReview({db,auth,schoolId,schoolData,now})).coverage,"limited");
+ collections.people=[doc("foreign",{schoolId:"other",status:"active",kind:"staff"})];
+ await assert.rejects(demoOnboardingReview({db,auth,schoolId,schoolData,now}),/scope needs review/);
+});

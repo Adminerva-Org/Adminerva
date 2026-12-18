@@ -34,6 +34,55 @@ function assertDemoDesignation(data){
     data.provisioningMode!=="standard"||data.activatedAt||data.activatedByUid||data.pilot||data.tenantPurpose&&data.tenantPurpose!=="demo")
     fail("failed-precondition","Only a never-activated standard draft with no pilot history can be designated for demonstration.");
 }
+// Owner-only, read-only evidence for draft demo preparation. Not an admission decision.
+async function demoOnboardingReview({db,auth,schoolId,schoolData,now=Date.now()}){
+  assertDemoDesignation(schoolData);
+  if(!isDemoTenant(schoolData))fail("failed-precondition","Select an explicitly designated demo draft.");
+  const prefix="schools/"+schoolId+"/",names=["people","memberships","invitations","student_registrations"];
+  const snapshots=await Promise.all(names.map(name=>db.collection(prefix+name).limit(101).get()));
+  if(snapshots.some(snap=>snap.size>100||snap.docs.length>100))
+    return {schoolId,coverage:"limited",accessEnabled:false};
+  if(snapshots.some(snap=>snap.docs.some(doc=>doc.data()?.schoolId!==schoolId)))
+    fail("failed-precondition","School record scope needs review before account preparation.");
+  const [people,members,invites,registrations]=snapshots.map(snap=>snap.docs);
+  const activePeople=new Map(people.filter(doc=>doc.data().status==="active").map(doc=>[doc.id,doc.data()]));
+  const activeMembers=members.filter(doc=>doc.data().status==="active");
+  const staff=[...activePeople.values()].filter(row=>row.kind==="staff"),students=[...activePeople.values()].filter(row=>row.kind==="student");
+  const registeredStudents=new Set(registrations.filter(doc=>doc.data().status==="active"&&activePeople.get(doc.data().personId)?.kind==="student").map(doc=>doc.data().personId));
+  const pending=invites.filter(doc=>doc.data().status==="pending");
+  const validEmail=value=>typeof value==="string"&&value.length<=254&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)&&value===value.trim().toLowerCase();
+  const pendingEmailCounts=new Map(),pendingPersonCounts=new Map();
+  for(const doc of pending){
+    const row=doc.data();pendingEmailCounts.set(row.email,(pendingEmailCounts.get(row.email)||0)+1);
+    pendingPersonCounts.set(row.personId,(pendingPersonCounts.get(row.personId)||0)+1);
+  }
+  const counts={staffProfiles:staff.length,studentProfiles:students.length,linkedStaff:staff.filter(row=>Boolean(row.authUid)).length,
+    linkedStudents:students.filter(row=>Boolean(row.authUid)).length,studentsWithActiveRegistration:registeredStudents.size,
+    activeTeacherMemberships:activeMembers.filter(doc=>doc.data().roles?.includes?.("teacher")).length,
+    activeStudentMemberships:activeMembers.filter(doc=>doc.data().roles?.includes?.("student")).length,
+    activeAdminMemberships:activeMembers.filter(doc=>doc.data().roles?.includes?.("school_admin")).length,pendingInvitations:pending.length};
+  let invitationReview=null;
+  if(pending.length<=25){
+    const states=await Promise.all(pending.map(async doc=>{
+      const row=doc.data(),person=activePeople.get(row.personId),expiry=row.expiresAt?.toMillis?.();
+      if(!person||person.authUid||!validEmail(row.email)||!Number.isFinite(expiry)||
+        pendingEmailCounts.get(row.email)!==1||pendingPersonCounts.get(row.personId)!==1||
+        !((row.requestedRole==="student"&&person.kind==="student")||(["teacher","registrar"].includes(row.requestedRole)&&person.kind==="staff")))return "review";
+      if(expiry<=now)return "expired";
+      try{
+        const account=await auth.getUserByEmail(row.email);
+        if(!account?.uid||account.email?.toLowerCase()!==row.email)return "review";
+        if(account.disabled)return "disabled";
+        if(!account.emailVerified)return "emailUnverified";
+        return "verifiedLogin";
+      }catch(error){return error?.code==="auth/user-not-found"?"missingLogin":"unavailable";}
+    }));
+    invitationReview={missingLogin:0,emailUnverified:0,verifiedLogin:0,disabled:0,expired:0,review:0,unavailable:0};
+    for(const state of states)invitationReview[state]++;
+  }
+  return {schoolId,coverage:"bounded",accessEnabled:false,counts,invitationReview};
+}
+
 async function standardSetupStatus({db,schoolId,schoolData}){
   const prefix="schools/"+schoolId+"/";
   const firstAdminUid=schoolData.firstAdminUid||null;
@@ -358,6 +407,17 @@ function createPlatformSchoolService({db,auth=getAuth()}) {
           reason,createdAt:now});
         result={schoolId,roleId,status:restoring?"active":"ended",revision:nextRevision};
       });
+      return result;
+    }
+    if(action==="get_demo_onboarding_review"){
+      const school=await schoolRef.get();
+      if(!school.exists)fail("not-found","The school does not exist.");
+      const data=school.data();
+      const result=await demoOnboardingReview({db,auth,schoolId,schoolData:data});
+      const current=await schoolRef.get();
+      if(!current.exists||current.data().revision!==data.revision||!isDemoTenant(current.data()))
+        fail("failed-precondition","School selection changed. Refresh the review.");
+      assertDemoDesignation(current.data());
       return result;
     }
     if(action==="get_setup_status"){
@@ -950,4 +1010,4 @@ function createPlatformSchoolService({db,auth=getAuth()}) {
     fail("invalid-argument","Unknown platform school operation.");
   };
 }
-module.exports={addSchoolAdminRole,createPlatformSchoolService,ownerContext,standardSetupStatus,isDemoTenant,assertDemoDesignation,assertNonDemoActivation};
+module.exports={addSchoolAdminRole,createPlatformSchoolService,ownerContext,standardSetupStatus,isDemoTenant,assertDemoDesignation,assertNonDemoActivation,demoOnboardingReview};

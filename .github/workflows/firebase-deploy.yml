@@ -124,13 +124,15 @@ jobs:
               scope=studio_submission_guards
             elif [[ "$changes" == "functions/studio-assessment-variants.js" ]]; then
               scope=legacy_studio_resubmit
+            elif [[ "$changes" == "functions/platform-operations-deployments.js" ]]; then
+              scope=operations_deployment_evidence
             elif [[ "$changes" == "$(printf '%s\n' functions/index.js functions/platform-operations-insights.js functions/platform-operations-monitor.js)" ]]; then
               scope=operations_scheduler_receipts
             elif [[ -n "$changes" ]] && [[ -z "$(printf '%s\n' "$changes" | grep -Ev '^functions/platform-(operations|cloud-metrics|billing-metrics|directory-metrics)\.js$' || true)" ]]; then
               scope=platform_operations
             elif [[ "$changes" == "functions/pilot-studio-research.js" ]]; then
               scope=operations_research
-            elif [[ "$changes" == "$(printf '%s\n' functions/people-directory.js functions/pilot-studio-research.js functions/platform-directory-metrics.js functions/public-school-enrollment.js functions/scheduled-announcements.js functions/school-announcements.js functions/school-practice-season-service.js)" ]]; then
+            elif [[ "$changes" == "$(printf '%s\n' functions/people-directory.js functions/pilot-studio-research.js functions/platform-directory-metrics.js functions/platform-schools.js functions/public-school-enrollment.js functions/scheduled-announcements.js functions/school-announcements.js functions/school-practice-season-service.js)" ]]; then
               scope=demo_publication_fences
             elif [[ "$changes" == "functions/platform-schools.js" ]]; then
               scope=platform_schools
@@ -257,15 +259,18 @@ jobs:
       - name: Deploy Operations Center and scheduled receipt consumers
         if: steps.deploy_scope.outputs.scope == 'operations_scheduler_receipts'
         run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:platformOperations,functions:platformOperationsMonitoring --non-interactive
+      - name: Deploy Operations Center and deployment evidence
+        if: steps.deploy_scope.outputs.scope == 'operations_deployment_evidence'
+        run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:platformOperations,functions:platformOperationsMonitoring --non-interactive
       - name: Deploy Operations Center callable only
         if: steps.deploy_scope.outputs.scope == 'platform_operations'
         run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:platformOperations --non-interactive
       - name: Deploy research module consumers
         if: steps.deploy_scope.outputs.scope == 'operations_research'
         run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:platformPilotResearchOverview,functions:schoolPilotResearch,functions:pilotResearchRetention --non-interactive
-      - name: Deploy demo publication and reporting callable consumers
+      - name: Deploy demo preparation and publication callable consumers
         if: steps.deploy_scope.outputs.scope == 'demo_publication_fences'
-        run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:peopleDirectory,functions:acceptSchoolInvitation,functions:platformOperations,functions:platformPilotResearchOverview,functions:schoolPilotResearch,functions:pilotResearchRetention,functions:publicSchoolEnrollment,functions:schoolAnnouncements,functions:platformAnnouncements,functions:scheduledAnnouncements,functions:schoolPracticeSeasonSession,functions:schoolPracticeHub,functions:schoolPracticeMissionStart,functions:schoolPracticeMissionSubmit,functions:schoolPracticePreferences,functions:practicePlatformLeaderboard --non-interactive
+        run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:platformSchools,functions:peopleDirectory,functions:acceptSchoolInvitation,functions:platformOperations,functions:platformPilotResearchOverview,functions:schoolPilotResearch,functions:pilotResearchRetention,functions:publicSchoolEnrollment,functions:schoolAnnouncements,functions:platformAnnouncements,functions:scheduledAnnouncements,functions:schoolPracticeSeasonSession,functions:schoolPracticeHub,functions:schoolPracticeMissionStart,functions:schoolPracticeMissionSubmit,functions:schoolPracticePreferences,functions:practicePlatformLeaderboard --non-interactive
       - name: Deploy platform school registry only
         if: steps.deploy_scope.outputs.scope == 'platform_schools'
         run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:platformSchools --non-interactive

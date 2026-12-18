@@ -109,6 +109,8 @@ function choose(id,afterWrite=false){
   }
   const demo=selected.tenantPurpose==="demo";
   byId("owner-demo-notice").hidden=!demo;
+  byId("owner-demo-review").disabled=selected.state!=="draft";
+  byId("owner-demo-review-result").textContent="Run the read-only review to check which accounts still need preparation.";
   byId("owner-designate-demo").hidden=demo||legacy||selected.state!=="draft"||selected.productionAuthorized!==false||Boolean(selected.pilot)||selected.compatibilityMode!=="v4_only";
   byId("owner-archive-school").hidden=!["draft","suspended"].includes(selected.state);
   byId("owner-restore-school").hidden=selected.state!=="archived";
@@ -293,6 +295,35 @@ async function loadRecoveryStatus(schoolId=selected?.schoolId){
     return null;
   }
 }
+async function loadDemoOnboardingReview(){
+  if(busy||selected?.tenantPurpose!=="demo"||selected.state!=="draft")return;
+  const turn=selectionEpoch,schoolId=selected.schoolId,host=byId("owner-demo-review-result"),button=byId("owner-demo-review");
+  const current=()=>turn===selectionEpoch&&selected?.schoolId===schoolId;
+  button.disabled=true;host.textContent="Checking existing directory, invitations and login preparation…";
+  try{
+    const result=await execute("get_demo_onboarding_review",{schoolId});
+    if(!current())return;
+    if(result.schoolId!==schoolId||result.accessEnabled!==false)throw Error("Demo review scope could not be confirmed.");
+    host.replaceChildren();
+    if(result.coverage!=="bounded"||!result.counts){host.textContent="Review limit reached. Use People & Access for a more detailed review; totals are not available.";return;}
+    const labels={staffProfiles:"Active staff profiles",studentProfiles:"Active student profiles",linkedStaff:"Staff with account references",linkedStudents:"Students with account references",studentsWithActiveRegistration:"Students with active registration records",activeTeacherMemberships:"Active teacher memberships",activeStudentMemberships:"Active student memberships",activeAdminMemberships:"Active administrator memberships",pendingInvitations:"Pending invitations"};
+    const inviteLabels={missingLogin:"No matching login found",emailUnverified:"Email not verified",verifiedLogin:"Verified enabled login",disabled:"Login disabled",expired:"Expired invitation",review:"Invitation or identity needs review",unavailable:"Login lookup unavailable"};
+    const append=(values,keys)=>{
+      const list=document.createElement("ul");list.style.cssText="padding-left:1.2rem;display:grid;gap:.2rem;margin:.5rem 0";
+      for(const [key,label] of Object.entries(keys)){
+        const row=document.createElement("li");row.textContent=label+": "+(Number.isSafeInteger(values?.[key])?values[key]:"Unavailable");list.append(row);
+      }host.append(list);
+    };
+    append(result.counts,labels);
+    const title=document.createElement("strong");title.textContent="Pending invitation login review";host.append(title);
+    if(result.invitationReview)append(result.invitationReview,inviteLabels);
+    else {const note=document.createElement("p");note.textContent="More than 25 pending invitations; individual login review is unavailable in this batch.";host.append(note);}
+    const note=document.createElement("p");note.textContent="Read-only evidence, not account admission. A verified login does not establish password usability, test-only identity, exclusive school membership, or enrollment eligibility. Demo access remains blocked.";host.append(note);
+  }catch(error){if(current())host.textContent=error?.message||"Demo onboarding review is unavailable.";}
+  finally{if(current())button.disabled=false;}
+}
+byId("owner-demo-review")?.addEventListener("click",()=>void loadDemoOnboardingReview());
+
 async function loadStandardSetup(schoolId=selected?.schoolId){
   const turn=selectionEpoch;
   const host=byId("owner-setup-readiness"),form=byId("owner-activate-standard");
