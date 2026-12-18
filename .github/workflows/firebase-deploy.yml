@@ -124,6 +124,8 @@ jobs:
               scope=studio_submission_guards
             elif [[ "$changes" == "functions/studio-assessment-variants.js" ]]; then
               scope=legacy_studio_resubmit
+            elif [[ "$changes" == "functions/platform-operations-deployments.js" ]]; then
+              scope=operations_deployment_evidence
             elif [[ "$changes" == "$(printf '%s\n' functions/index.js functions/platform-operations-insights.js functions/platform-operations-monitor.js)" ]]; then
               scope=operations_scheduler_receipts
             elif [[ -n "$changes" ]] && [[ -z "$(printf '%s\n' "$changes" | grep -Ev '^functions/platform-(operations|cloud-metrics|billing-metrics|directory-metrics)\.js$' || true)" ]]; then
@@ -254,6 +256,9 @@ jobs:
         run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:studioAssessmentVariant --non-interactive
       - name: Deploy Operations Center and scheduled receipt consumers
         if: steps.deploy_scope.outputs.scope == 'operations_scheduler_receipts'
+        run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:platformOperations,functions:platformOperationsMonitoring --non-interactive
+      - name: Deploy Operations Center and deployment evidence
+        if: steps.deploy_scope.outputs.scope == 'operations_deployment_evidence'
         run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:platformOperations,functions:platformOperationsMonitoring --non-interactive
       - name: Deploy Operations Center callable only
         if: steps.deploy_scope.outputs.scope == 'platform_operations'
