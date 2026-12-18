@@ -218,6 +218,10 @@ test("cloud metrics reader is opt-in, project constrained, bounded and never fil
  assert.equal(cpu.summaryValue,75);assert.equal(cpu.total,null);assert.equal(cpu.statistic,"peak_p95");
  assert.equal(storage.summaryValue,1048576);assert.equal(storage.total,null);assert.equal(storage.statistic,"latest_mean");
  assert.equal((await read(24)).generatedAt,result.generatedAt);assert.equal(calls,CATALOG.length);
+ for(const malformed of [{timeSeries:{}},{timeSeries:[{points:[{interval:{endTime:new Date(Date.UTC(2026,11,13,12)).toISOString()},value:{int64Value:" "}}]}]},{timeSeries:[{points:[{interval:{endTime:new Date(Date.UTC(2026,11,13,12)).toISOString()},value:{doubleValue:1}},{interval:{endTime:new Date(Date.UTC(2026,11,13,12)).toISOString()},value:{doubleValue:2}}]}]}]){
+  const bad=await createCloudMetricsReader({...opts,enabled:true,fetcher:async()=>({ok:true,json:async()=>malformed})})(24);
+  assert.ok(bad.metrics.every(row=>row.state==="incomplete"&&row.total===null));
+ }
  const denied=await createCloudMetricsReader({...opts,enabled:true,fetcher:async()=>({ok:false,status:403})})(24);
  assert.ok(denied.metrics.every(row=>row.state==="permission_denied"&&row.total===null));
  const clipped=await createCloudMetricsReader({...opts,enabled:true,fetcher:async()=>({ok:true,json:async()=>({nextPageToken:"more"})})})(24);
@@ -283,6 +287,10 @@ test("billing reader rejects incomplete reports, caps queries and keeps currenci
  const read=createBillingReader({...opts,fetcher,enabled:true});
  const data=await read(24);assert.equal(data.state,"reported");assert.equal(data.totals.find(x=>x.currency==="USD").net,7);assert.equal(data.totals.find(x=>x.currency==="PHP").net,490);assert.equal(data.endExclusive,"2026-12-13");
  await read(24);assert.equal(calls,1);
+ for(const malformed of [{jobComplete:true},{jobComplete:true,totalRows:"2",rows:[row("2026-12-12","USD","10","-3")]},{jobComplete:true,totalRows:"1",rows:[row("2026-12-12","USD"," ","-3")]},{jobComplete:true,totalRows:"0",rows:{}}]){
+  const bad=await createBillingReader({...opts,enabled:true,fetcher:async()=>({ok:true,json:async()=>malformed})})(24);
+  assert.equal(bad.state,"incomplete");assert.deepEqual(bad.series,[]);
+ }
  assert.equal((await createBillingReader({...opts,enabled:true,fetcher:async()=>({ok:true,json:async()=>({jobComplete:false})})})(24)).state,"incomplete");
  assert.equal((await createBillingReader({...opts,enabled:true,fetcher:async()=>({ok:true,json:async()=>({jobComplete:true,totalRows:"0"})})})(24)).state,"no_data");
 });

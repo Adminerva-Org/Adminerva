@@ -118,3 +118,46 @@ test("staff readiness distinguishes invitation, directory link, membership and u
  assert.match(active.message,/have not been checked/);
  assert.equal(read({person:{...person,status:"archived"}}).state,"inactive");
 });
+
+import {normalizeStaffBatch,prepareStaffBatch} from "../js/school-admin/staff-invitation-batch.mjs";
+test("staff batch requires distinct exact email addresses, current person revisions and staff roles",()=>{
+ const people=[{personId:"p1",displayName:"Teacher 1",revision:1},{personId:"p2",displayName:"Teacher 2",revision:2}];
+ const rows=[{personId:"p1",email:"demo+1@example.test",role:"teacher"},{personId:"p2",email:"DEMO+2@example.test",role:"registrar"}];
+ assert.equal(normalizeStaffBatch(rows,people)[1].email,"demo+2@example.test");
+ assert.equal(normalizeStaffBatch(rows,people)[1].expectedPersonRevision,2);
+ assert.throws(()=>normalizeStaffBatch([rows[0],{...rows[1],email:"DEMO+1@example.test"}],people),/unique/);
+ assert.throws(()=>normalizeStaffBatch([rows[0],{...rows[1],personId:"p1"}],people),/unique/);
+ assert.throws(()=>normalizeStaffBatch([{...rows[0],role:"student"}],people),/staff profile and role/);
+ assert.throws(()=>normalizeStaffBatch([{...rows[0],email:"invalid"}],people),/valid exact email/);
+});
+test("batch preparation stops at uncertain invitation or login or email and never replays",async()=>{
+ const rows=[{personId:"p1",email:"a@example.test"},{personId:"p2",email:"b@example.test"},{personId:"p3",email:"c@example.test"}];
+ for(const failAt of ["invite","login","email"]){
+  const calls=[];
+  const run=await prepareStaffBatch(rows,{checkScope(){},provision:true,
+   invite:async row=>{calls.push("invite:"+row.personId);if(row.personId==="p2"&&failAt==="invite")throw Error();return {invitationId:"i",status:"pending"};},
+   createLogin:async row=>{calls.push("login:"+row.personId);if(row.personId==="p2"&&failAt==="login")throw Error();return {uid:row.personId,email:row.email};},
+   sendSetup:async row=>{calls.push("email:"+row.personId);if(row.personId==="p2"&&failAt==="email")throw Error();}
+  });
+  assert.equal(run[0].state,"prepared");assert.equal(run[2].state,"not_started");
+  assert.equal(run[1].invitationConfirmed,failAt!=="invite");assert.equal(run[1].loginConfirmed,failAt==="email");
+  assert.equal(run[1].emailRequestConfirmed,false);assert.equal(calls.some(value=>value.endsWith(":p3")),false);
+ }
+});
+test("batch stops on scope changes and invitation-only never creates logins",async()=>{
+ let valid=true,invites=0;
+ const rows=[{personId:"p1"},{personId:"p2"}];
+ const results=await prepareStaffBatch(rows,{checkScope(){if(!valid)throw Error();},invite:async()=>{invites++;valid=false;return {status:"pending",invitationId:"i"};},createLogin(){throw Error("must not run");},sendSetup(){throw Error("must not run");}});
+ assert.equal(invites,1);assert.equal(results[0].invitationConfirmed,true);assert.equal(results[1].state,"not_started");
+});
+test("batch server refuses conflicting invitation history while preserving exact pending reuse",()=>{
+ const {assertBatchStaffInvitationHistory}=require("../functions/people-directory.js");
+ const row={schoolId:"demo",personId:"person",email:"a@example.test",status:"pending"};
+ const snap=(id,data=row)=>({size:1,docs:[{id,data:()=>data}]});
+ const empty={size:0,docs:[]},input={schoolId:"demo",personId:"person",email:"a@example.test",invitationId:"exact",personMatches:empty,emailMatches:empty};
+ assert.doesNotThrow(()=>assertBatchStaffInvitationHistory(input));
+ assert.doesNotThrow(()=>assertBatchStaffInvitationHistory({...input,personMatches:snap("exact"),emailMatches:snap("exact")}));
+ assert.throws(()=>assertBatchStaffInvitationHistory({...input,personMatches:snap("other")}),/Conflicting invitation/);
+ assert.throws(()=>assertBatchStaffInvitationHistory({...input,emailMatches:snap("exact",{...row,status:"revoked"})}),/Conflicting invitation/);
+ assert.throws(()=>assertBatchStaffInvitationHistory({...input,emailMatches:{size:51,docs:[]}}),/too large/);
+});

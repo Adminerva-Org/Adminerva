@@ -332,6 +332,21 @@
         <p id="pa-invite-help" class="pa-muted">The invitation is tied to this school person record. Acceptance links the verified account to that person; it still does not create an enrollment or teaching assignment.</p>
         <div id="pa-invitation-result" role="status" aria-live="polite"></div>
       </form>
+      <section class="pa-card" style="max-width:760px;margin-top:1rem">
+        <h2 style="font-weight:750;font-size:1.1rem">Prepare multiple staff accounts</h2>
+        <p class="pa-muted">Select up to 12 existing unlinked staff profiles. Use exact, distinct email addresses. Pending invitations do not grant access; draft schools remain closed.</p>
+        <button id="pa-batch-staff-load" type="button" class="pa-action">Load staff profiles / start new batch</button>
+        <p id="pa-batch-staff-status" class="pa-muted" role="status">Load existing unlinked staff profiles to begin.</p>
+        <form id="pa-batch-staff-form" hidden>
+          <fieldset id="pa-batch-staff-fields" style="display:grid;gap:.6rem;min-width:0">
+            <div id="pa-batch-staff-rows" style="display:grid;gap:.6rem"></div>
+            <button id="pa-batch-staff-add" type="button" class="pa-action" style="background:#475569">Add staff row</button>
+            <label id="pa-batch-staff-provision-wrap" hidden><input id="pa-batch-staff-provision" type="checkbox" disabled> Also create new logins and request password setup emails (System Admin Assist only).</label>
+            <button type="submit" class="pa-action">Review &amp; prepare batch</button>
+          </fieldset>
+        </form>
+        <div id="pa-batch-staff-results" aria-live="polite" style="display:grid;gap:.4rem;margin-top:.6rem;overflow-wrap:anywhere"></div>
+      </section>
       <section id="pa-legacy-requests-panel" class="pa-card" hidden style="max-width:760px;margin-top:1rem">
         <div style="display:flex;gap:.75rem;align-items:flex-start;justify-content:space-between;flex-wrap:wrap">
           <div>
@@ -512,7 +527,7 @@
 <script defer src="js/core/adminerva-nav.js?v=875d1b311c8c"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=875d1b311c8c"></script>
 <script type="module" src="js/school-admin/legacy-directory-adoption.mjs?v=20261120-assist-context"></script>
-<script type="module" src="js/school-admin/people-access.mjs?v=20261218-onboarding"></script>
+<script type="module" src="js/school-admin/people-access.mjs?v=20261218-staff-batch"></script>
 <script type="module" src="js/school-admin/workflow-shell.mjs?v=875d1b311c8c"></script>
 </body>
 </html>

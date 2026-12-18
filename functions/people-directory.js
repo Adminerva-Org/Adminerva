@@ -7,6 +7,18 @@ const {validLegacyStudentId}=require("./legacy-student-identity.js");
 const {readAccountReadiness}=require("./student-account-readiness.js");
 const {readStaffAppointment,changeStaffAppointment,refFor:staffAppointmentRef}=require("./staff-appointments.js");
 function invalid(message){throw new TenantAccessError("invalid-argument",message)}
+function assertBatchStaffInvitationHistory({schoolId,personId,email,invitationId,personMatches,emailMatches}){
+  for(const snap of [personMatches,emailMatches]){
+    if(!Array.isArray(snap?.docs)||snap.size>50||snap.docs.length>50)
+      throw new TenantAccessError("failed-precondition","Invitation history is too large for batch preparation. Review the staff record individually.");
+    for(const doc of snap.docs){
+      const row=doc.data();
+      if(doc.id!==invitationId||row?.schoolId!==schoolId||row.personId!==personId||row.email!==email||row.status!=="pending")
+        throw new TenantAccessError("failed-precondition","Conflicting invitation history. Review this staff record and email individually before preparing another account.");
+    }
+  }
+}
+
 function assertDemoAdmissionBlocked(school){
   if(school?.tenantPurpose==="demo")throw new TenantAccessError("failed-precondition","Demonstration account admission is not enabled. Prepare directory records and invitations without granting school access.");
 }
@@ -1240,7 +1252,7 @@ function createPeopleDirectoryService({db}) {
         throw new TenantAccessError("resource-exhausted","The invitation picker requires paginated directory search.");
       return {people:snap.docs.filter(person=>person.data().schoolId===ctx.schoolId&&
           person.data().status==="active"&&!person.data().authUid)
-        .map(person=>({personId:person.id,displayName:person.data().displayName,kind}))};
+        .map(person=>({personId:person.id,displayName:person.data().displayName,kind,revision:Number(person.data().revision)||1}))};
     }
     if(input.action==="update_person"){
       const personId=id(input.personId),displayName=field(input.displayName,140,"Person name"),
@@ -1448,6 +1460,11 @@ function createPeopleDirectoryService({db}) {
       if(ctx.schoolId==="manila-cathedral-school"&&input.role==="student")
         throw new TenantAccessError("failed-precondition",
           "Manila Cathedral School students use verified roster activation instead of individual invitations.");
+      const batch=input.batchPreparation===true;
+      if(batch&&(!["teacher","registrar"].includes(input.role)||!Number.isSafeInteger(input.expectedPersonRevision)||input.expectedPersonRevision<1))
+        invalid("Refresh the staff batch before preparing an invitation.");
+      if(batch&&ctx.platformOverride&&input.platformMode!=="assist")
+        throw new TenantAccessError("permission-denied","Batch staff preparation requires explicit System Admin Assist.");
       const linkedPersonId=id(input.personId);
       const invitationId=createHash("sha256").update(input.role+"\0"+email).digest("hex").slice(0,48);
       const ref=db.collection("schools/"+ctx.schoolId+"/invitations").doc(invitationId);
@@ -1464,6 +1481,19 @@ function createPeopleDirectoryService({db}) {
           throw new TenantAccessError("failed-precondition","The selected person record does not match the invitation role.");
         if(person.data().authUid)
           throw new TenantAccessError("failed-precondition","This person already has a linked account. Use role or access recovery instead of another invitation.");
+        if(batch){
+          if((Number(person.data().revision)||1)!==input.expectedPersonRevision)
+            throw new TenantAccessError("failed-precondition","The selected staff profile changed. Reload staff before preparing another invitation.");
+          const school=await tx.get(schoolRef);
+          if(!school.exists||!["draft","active","pilot"].includes(school.data().state))
+            throw new TenantAccessError("failed-precondition","School setup is unavailable.");
+          const invitations=db.collection("schools/"+ctx.schoolId+"/invitations");
+          const [personMatches,emailMatches]=await Promise.all([
+            tx.get(invitations.where("personId","==",linkedPersonId).limit(51)),
+            tx.get(invitations.where("email","==",email).limit(51))
+          ]);
+          assertBatchStaffInvitationHistory({schoolId:ctx.schoolId,personId:linkedPersonId,email,invitationId,personMatches,emailMatches});
+        }
         if(existing.exists) {
           const prior=existing.data();
           if(prior.status==="pending"&&prior.email===email&&prior.requestedRole===input.role){
@@ -1583,4 +1613,4 @@ function createInvitationAcceptanceService({db}) {
   };
 }
 
-module.exports={createPeopleDirectoryService,createInvitationAcceptanceService,importIdentity,normalizedImport,invitationIsActivePending,checkedBirthDate,studentIdentityChange,assertDemoAdmissionBlocked};
+module.exports={createPeopleDirectoryService,createInvitationAcceptanceService,importIdentity,normalizedImport,invitationIsActivePending,checkedBirthDate,studentIdentityChange,assertDemoAdmissionBlocked,assertBatchStaffInvitationHistory};
