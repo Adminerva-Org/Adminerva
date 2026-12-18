@@ -259,8 +259,9 @@
               <textarea name="reason" class="en-input mt-1" rows="2" minlength="12" maxlength="500" required placeholder="Record the institutional basis for this cohort decision."></textarea>
             </label>
             <div class="flex flex-wrap gap-2 mt-4">
-              <button id="en-cohort-preview" class="en-btn" type="button">Preview cohort</button>
-              <button id="en-cohort-apply" class="en-btn" type="button" disabled>Apply ready students</button>
+              <button id="en-cohort-preview" class="en-btn" type="button">Start / restart review</button>
+              <button id="en-cohort-apply" class="en-btn" type="button" disabled>Apply ready on page</button>
+              <button id="en-cohort-next" class="en-btn secondary" type="button" hidden disabled>Next review page</button>
             </div>
           </form>
           <p id="en-cohort-status" class="en-notice mt-4" role="status" aria-live="polite">Choose a source cohort and decision.</p>
@@ -525,7 +526,7 @@
 <script src="js/core/adminerva-loader.js"></script>
 <script defer src="js/core/adminerva-nav.js"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js"></script>
-<script type="module" src="js/school-admin/enrollment.mjs?v=20261218-sis-review1"></script>
+<script type="module" src="js/school-admin/enrollment.mjs?v=20261218-cohort-pages1"></script>
 <script type="module" src="js/school-admin/workflow-shell.mjs?v=875d1b311c8c"></script>
 <section id="en-register-print-report" aria-hidden="true"></section>
 </body>
