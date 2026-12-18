@@ -354,3 +354,38 @@ test("privileged review never treats an omitted account result as verified absen
  const missing=fixture({identityLookup:async()=>({users:[],notFound:[{uid:"owner"}]})});
  assert.equal((await missing.api(request("governance_access"))).grants[0].identity,"not_found");
 });
+
+
+test("exact permission review preserves membership scope, explicit grants and identity uncertainty",async()=>{
+ const {api,docs}=fixture();
+ docs.set("platform_schools/school-a",{state:"active",name:"private school name"});
+ docs.set("platform_schools/school-b",{state:"draft"});
+ docs.set("schools/school-a/memberships/target",{schoolId:"school-a",status:"active",roles:["teacher","teacher","invalid"],personId:"private-person"});
+ docs.set("schools/school-b/memberships/target",{schoolId:"school-b",status:"active",roles:["school_admin"]});
+ docs.set("platform_admins/target",{role:"platform_admin",status:"active"});
+ const input={targetUid:"target",reviewSchoolId:"school-a"};
+ for(const action of ["governance_permission","governance_session","governance_recovery"])await assert.rejects(api(request(action,input,"teacher")),/System Administrator/);
+ await assert.rejects(api(request("governance_permission",{...input,schoolId:"school-a"})),/Exit the school/);
+ await assert.rejects(api(request("governance_permission",{...input,reason:""})),/Investigation reason/);
+ await assert.rejects(api(request("governance_permission",{...input,targetUid:"../other"})),/exact account UID/);
+ await assert.rejects(api(request("governance_permission",{...input,reviewSchoolId:"unknown-school"})),/not registered/);
+ const result=await api(request("governance_permission",input));
+ assert.deepEqual(result.roles,["teacher"]);assert.equal(result.membershipEligible,true);assert.equal(result.explicitPlatformGrant,"active");assert.equal(result.effectiveAccessVerified,false);
+ assert.doesNotMatch(JSON.stringify(result),/private-person|private school name|private@example/);
+ const draft=await api(request("governance_permission",{...input,reviewSchoolId:"school-b"}));assert.equal(draft.membershipEligible,false);assert.equal(draft.draftAdminEligible,true);
+ docs.set("schools/school-a/memberships/target",{schoolId:"school-b",status:"active",roles:["school_admin"]});
+ const bad=await api(request("governance_permission",input));assert.equal(bad.membershipState,"scope_mismatch");assert.deepEqual(bad.roles,[]);assert.equal(bad.membershipEligible,false);
+ assert.ok([...docs.values()].some(v=>v.action==="governance_permission_viewed"&&v.targetUid==="target"&&v.schoolId==="school-a"));
+ const missing=fixture({identityLookup:async()=>({users:[],notFound:[]})});missing.docs.set("platform_schools/school-a",{state:"active"});
+ const unknown=await missing.api(request("governance_permission",input));assert.equal(unknown.identity,"unavailable");assert.equal(unknown.membershipEligible,null);
+});
+test("session and recovery reviews expose metadata only and reject ambiguous identity evidence",async()=>{
+ const {api,docs}=fixture({identityLookup:async()=>({users:[{uid:"target",disabled:true,emailVerified:true,email:"private@example.test",metadata:{lastSignInTime:new Date(500000).toUTCString()},tokensValidAfterTime:new Date(2000000).toUTCString()}],notFound:[]})});
+ const session=await api(request("governance_session",{targetUid:"target"}));assert.equal(session.lastSignInAt,500000);assert.equal(session.tokensValidAfter,null);assert.equal(session.activeSessions,null);assert.doesNotMatch(JSON.stringify(session),/private@example/);
+ const recovery=await api(request("governance_recovery",{targetUid:"target"}));assert.equal(recovery.recoveryState,"review_disabled_account");assert.equal(recovery.recoveryPerformed,false);assert.equal(recovery.passwordConfigured,null);
+ assert.ok([...docs.values()].some(v=>v.action==="governance_recovery_viewed"&&v.targetUid==="target"));
+ const wrong=fixture({identityLookup:async()=>({users:[{uid:"other",disabled:false,emailVerified:true}],notFound:[]})});
+ assert.equal((await wrong.api(request("governance_recovery",{targetUid:"target"}))).recoveryState,"retry_identity_lookup");
+ const absent=fixture({identityLookup:async()=>({users:[],notFound:[{uid:"target"}]})});assert.equal((await absent.api(request("governance_recovery",{targetUid:"target"}))).recoveryState,"identity_not_found");
+ await assert.rejects(api(request("governance_session",{targetUid:"target",reviewSchoolId:"school-a"})),/does not accept a school/);
+});
