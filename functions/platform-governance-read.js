@@ -70,9 +70,10 @@ async function inspectAccount(db,auth,{targetUid,reviewSchoolId,mode,now}){
  const schoolState=["active","pilot","draft","suspended","archived"].includes(s.state)?s.state:"unknown";
  const membershipState=!member.exists?"not_found":!m||m.schoolId!==schoolId?"scope_mismatch":m.status!=="active"?"inactive":roles.length?"active":"no_recognized_roles";
  const explicitPlatformGrant=g?.role==="platform_admin"&&g.status==="active"?"active":grant.exists?"not_active":"not_found";
- const membershipEligible=identity==="unavailable"||schoolState==="unknown"?null:identity==="enabled_verified"&&["active","pilot"].includes(schoolState)&&membershipState==="active";
- const draftAdminEligible=identity==="unavailable"||schoolState==="unknown"?null:identity==="enabled_verified"&&schoolState==="draft"&&membershipState==="active"&&roles.includes("school_admin");
- return {...base,schoolId,schoolState,membershipState,roles,explicitPlatformGrant,membershipEligible,draftAdminEligible,coverage:"membership_and_explicit_grant_only",effectiveAccessVerified:false};
+ const demo=s.tenantPurpose==="demo",demoInvalid=demo&&(s.state!=="draft"||s.productionAuthorized!==false||s.compatibilityMode!=="v4_only"||s.provisioningMode!=="standard"||s.activatedAt||s.activatedByUid||s.pilot);
+ const membershipEligible=identity==="unavailable"||schoolState==="unknown"?null:!demo&&identity==="enabled_verified"&&["active","pilot"].includes(schoolState)&&membershipState==="active";
+ const draftAdminEligible=identity==="unavailable"||schoolState==="unknown"?null:!demoInvalid&&identity==="enabled_verified"&&schoolState==="draft"&&membershipState==="active"&&roles.includes("school_admin");
+ return {...base,schoolId,schoolState,membershipState,roles,explicitPlatformGrant,membershipEligible,draftAdminEligible,demoState:demo?(demoInvalid?"review_required":"draft_only"):"not_demo",coverage:"membership_and_explicit_grant_only",effectiveAccessVerified:false};
 }
 // A verified receipt is metadata evidence, not proof of stored or restorable backup.
 async function readContinuityReview(db,{reviewSchoolId,mode,now}){
@@ -138,4 +139,136 @@ async function previewMonitoringRollback(db,{auditId,expectedRevision,now}){
   return {coverage:"monitoring_flag_rollback_preview",auditId,currentRevision:current.revision,historicalRevision:previous.revision,changes:monitoringFlags.map(key=>({key,current:current[key],proposed:previous[key],changed:current[key]!==previous[key]})),enablesMonitoring:monitoringFlags.some(key=>!current[key]&&previous[key]),executable:false};
  });
 }
-module.exports={readPlatformAudit,readPrivilegedAccess,readSecurityEvents,inspectAccount,readContinuityReview,readMonitoringHistory,previewMonitoringRollback};
+// Fixed-scope review projections. No arbitrary provider queries, credentials or topology discovery.
+const DEPENDENCY_CONTEXT=Object.freeze({
+ firestore:"School records and server-side authorization reads",
+ firebase_auth:"Verified account identity and sign-in authority",
+ github_status:"Public provider status; repository and OAuth access are separate",
+ google_cloud_status:"Broad provider status; individual Cloud Run, Gemini and Firebase workloads are separate",
+ cloudflare_status:"Broad provider status; deployed routes and edge settings are separate",
+ judge0_execution:"Synthetic Java execution path; not student executions",
+ fcm_delivery:"Push delivery; device receipt is not measured",
+ cloud_billing:"Billing reporting; provider quotas and export availability are separate"
+});
+const configurationState=reader=>{try{const value=reader.configuration?.();return ["disabled","incomplete","configured"].includes(value)?value:"unknown";}catch{return "unknown";}};
+async function readIntegrationReview(db,cloudMetrics,billingMetrics,now){
+ const {SERVICE_CATALOG}=require("./platform-operations-model.js");
+ let probe=null,sourceState="not_recorded";
+ try{const doc=await db.doc("platform_operations/latest_probe").get();if(doc.exists){probe=doc.data();sourceState="available";}}catch{sourceState="unavailable";}
+ const at=time(probe?.at),valid=at!==null&&at<=now&&Array.isArray(probe?.services);
+ if(sourceState==="available"&&!valid)sourceState="invalid_receipt";
+ const freshness=valid?(now-at>=86400000?"stale":"recent"):"unknown";
+ const services=SERVICE_CATALOG.map(service=>{
+  const matches=valid?probe.services.filter(row=>row?.id===service.id):[],row=matches.length===1?matches[0]:null;
+  const state=["healthy","degraded","unavailable","not_monitored"].includes(row?.state)?row.state:"not_observed";
+  return {id:service.id,label:service.label,category:service.category,context:DEPENDENCY_CONTEXT[service.id],state,latencyMs:state!=="not_observed"&&Number.isFinite(row?.latencyMs)&&row.latencyMs>=0?row.latencyMs:null};
+ });
+ return {coverage:"registered_integration_evidence",observedAt:now,sourceState,probeAt:valid?at:null,freshness,services,configuration:{infrastructure:configurationState(cloudMetrics),billing:configurationState(billingMetrics),presence:"not_implemented"},liveTopologyVerified:false,providerAccessVerified:false,configurationChanged:false};
+}
+const METRIC_STATES=["available","partial","no_data","permission_denied","unavailable","incomplete","not_configured"];
+async function readCapacityReview(cloudMetrics,now){
+ const {CATALOG}=require("./platform-cloud-metrics.js");
+ const result=await cloudMetrics(24),state=METRIC_STATES.includes(result?.state)?result.state:"unavailable",end=result?.windowEndAt;
+ const valid=result?.scope==="configured_project_only"&&Number.isSafeInteger(end)&&end>0&&end<=now&&result.windowStartAt===end-86400000&&result.bucketSeconds===3600&&Array.isArray(result.metrics);
+ const metrics=CATALOG.map(([id,label,,,unit,statistic="sum"])=>{
+  const base={id,label,unit,statistic,state:"not_observed",value:null,observedIntervals:null,expectedIntervals:24};
+  const matches=valid?result.metrics.filter(x=>x?.id===id):[],row=matches.length===1?matches[0]:null;
+  if(!row||row.unit!==unit||row.statistic!==statistic)return base;
+  if(!["available","partial"].includes(row.state))return {...base,state:METRIC_STATES.includes(row.state)?row.state:"not_observed"};
+  if(!Array.isArray(row.points)||row.points.length!==24||!row.points.every((p,i)=>p?.at===end-(23-i)*3600000&&(p.value===null||Number.isFinite(p.value)&&p.value>=0)))return {...base,state:"incomplete"};
+  const values=row.points.filter(p=>p.value!==null).map(p=>p.value),n=values.length;
+  const value=!n?null:statistic==="sum"?values.reduce((x,y)=>x+y,0):statistic==="peak_p95"?Math.max(...values):values.at(-1);
+  if(!n||!Number.isFinite(value)||row.state!==(n===24?"available":"partial"))return {...base,state:"incomplete"};
+  return {...base,state:row.state,value,observedIntervals:n};
+ });
+ return {coverage:"project_capacity_observations",sourceState:valid?(state==="available"&&!metrics.every(m=>m.state==="available")?"partial":state):["available","partial"].includes(state)?"incomplete":state,windowEndAt:valid?end:null,observedAt:now,metrics,capacityLimitVerified:false,tenantAllocationVerified:false};
+}
+async function readBudgetReview(db,billingMetrics,now){
+ const doc=await db.doc("platform_operations/monitoring_policy").get(),policy=doc.exists?doc.data():null;
+ const budget=Number.isSafeInteger(policy?.monthlyBudgetPHP)&&policy.monthlyBudgetPHP>=1&&policy.monthlyBudgetPHP<=100000000?policy.monthlyBudgetPHP:null;
+ const end=new Date(now).toISOString().slice(0,10),start=end.slice(0,7)+"-01",expectedDays=(Date.parse(end)-Date.parse(start))/86400000;
+ const {PER_ACCOUNT_DAILY_LIMIT}=require("./platform-account-diagnostics.js");
+ const {MAX_BYTES,RETENTION_DAYS}=require("./school-file-policy.js");
+ const base={coverage:"project_month_to_date_reported_cost",monthStart:start,endExclusive:end,expectedDays,budgetPHP:budget,observedAt:now,totals:[],comparison:"not_comparable",reportedBudgetPercent:null,finalInvoiceVerified:false,providerQuotaVerified:false,tenantAllocationVerified:false,applicationLimits:{diagnosticDailyLimit:PER_ACCOUNT_DAILY_LIMIT,attachmentSizeOptionsBytes:[...MAX_BYTES].sort((a,b)=>a-b),attachmentRetentionOptionsDays:[...RETENTION_DAYS].sort((a,b)=>a-b)}};
+ if(!expectedDays)return {...base,state:"no_completed_days"};
+ const result=await billingMetrics(720);
+ if(result?.state!=="reported")return {...base,state:["not_configured","no_data","permission_denied","incomplete","unavailable"].includes(result?.state)?result.state:"unavailable"};
+ if(result.scope!=="configured_project_usage_cost"||result.endExclusive!==end||result.start!==new Date(Date.parse(end)-30*86400000).toISOString().slice(0,10)||result.start>start||!Array.isArray(result.series)||result.series.length>240)return {...base,state:"incomplete"};
+ const seen=new Set(),totals=new Map();
+ for(const row of result.series){
+  if(typeof row?.day!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(row.day)||!Number.isFinite(Date.parse(row.day))||new Date(Date.parse(row.day)).toISOString().slice(0,10)!==row.day||row.day<result.start||row.day>=end||typeof row.currency!=="string"||!/^[A-Z]{3}$/.test(row.currency)||!Number.isFinite(row.gross)||!Number.isFinite(row.credits)||!Number.isFinite(row.gross+row.credits))return {...base,state:"incomplete"};
+  const key=row.day+" "+row.currency;if(seen.has(key))return {...base,state:"incomplete"};seen.add(key);
+  if(row.day<start)continue;
+  const item=totals.get(row.currency)||{currency:row.currency,gross:0,credits:0,net:0,days:0};item.gross+=row.gross;item.credits+=row.credits;item.net+=row.gross+row.credits;item.days++;totals.set(row.currency,item);
+ }
+ const rows=[...totals.values()];if(rows.some(x=>![x.gross,x.credits,x.net].every(Number.isFinite)))return {...base,state:"incomplete"};
+ if(!rows.length)return {...base,state:"no_data"};
+ const php=totals.get("PHP"),comparable=rows.length===1&&php?.days===expectedDays&&budget!==null,percent=comparable?php.net/budget*100:null;
+ return {...base,state:rows.every(x=>x.days===expectedDays)?"reported":"partial",totals:rows,comparison:comparable?(php.net>=budget?"reported_at_or_above_budget":"reported_below_budget"):"not_comparable",reportedBudgetPercent:Number.isFinite(percent)?percent:null};
+}
+// School-specific metadata only; use the canonical media list validation without reading image bytes.
+async function readInstitutionResources(db,{reviewSchoolId,now}){
+ const schoolId=checkedSchoolId(reviewSchoolId),{manageSchoolDisplayMedia,MAX_ASSETS,MAX_BYTES:MEDIA_BYTES}=require("./school-display-media.js");
+ const {POLICY_SCHEMA,MAX_BYTES,RETENTION_DAYS}=require("./school-file-policy.js");
+ return db.runTransaction(async tx=>{
+  const [school,policySnap]=await Promise.all([tx.get(db.doc("platform_schools/"+schoolId)),tx.get(db.doc("schools/"+schoolId+"/private_config/file_policy"))]);
+  if(!school.exists)throw new TenantAccessError("not-found","School is not registered.");
+  const s=school.data()||{},p=policySnap.exists?policySnap.data():null;
+  const valid=Boolean(p&&p.schema===POLICY_SCHEMA&&p.schoolId===schoolId&&Number.isSafeInteger(p.revision)&&p.revision>0&&typeof p.enabled==="boolean"&&typeof p.supportAttachmentsEnabled==="boolean"&&(p.enabled||!p.supportAttachmentsEnabled)&&MAX_BYTES.has(p.maxBytes)&&RETENTION_DAYS.has(p.retentionDays));
+  const filePolicy={state:!policySnap.exists?"not_recorded":valid?"recorded":"invalid",registryAgreement:valid&&typeof s.storageEnabled==="boolean"?(s.storageEnabled===(p.enabled&&p.supportAttachmentsEnabled)?"agrees":"review_required"):"unknown",enabled:valid?p.enabled:null,supportAttachmentsEnabled:valid?p.supportAttachmentsEnabled:null,maxBytes:valid?p.maxBytes:null,retentionDays:valid?p.retentionDays:null,revision:valid?p.revision:null};
+  let media={state:"not_recorded",revision:null,registeredAssets:null,registeredBytes:null,retiredAssets:null,reviewedAssets:null,draftAssets:null,assetLimit:MAX_ASSETS,perAssetBytes:MEDIA_BYTES};
+  try{
+   const manifest=await manageSchoolDisplayMedia({db,tx,schoolId,input:{action:"display_media_list"}});
+   if(manifest.schoolId!==schoolId||manifest.limit!==MAX_ASSETS)throw new TenantAccessError("failed-precondition","Media scope requires review.");
+   if(manifest.revision>0){const assets=manifest.assets;media={...media,state:"recorded",revision:manifest.revision,registeredAssets:assets.length,registeredBytes:assets.reduce((n,a)=>n+a.byteLength,0),retiredAssets:assets.filter(a=>a.status==="retired").length,reviewedAssets:assets.filter(a=>a.status==="reviewed").length,draftAssets:assets.filter(a=>a.status==="draft").length};}
+  }catch(error){if(error?.code!=="failed-precondition")throw error;media={...media,state:"invalid"};}
+  const warnings=[];
+  if(media.state==="recorded"&&media.registeredAssets>=Math.ceil(MAX_ASSETS*.8))warnings.push({id:"media_capacity",level:media.registeredAssets>=MAX_ASSETS?"limit_reached":"advisory",observed:media.registeredAssets,limit:MAX_ASSETS});
+  if(media.state==="invalid")warnings.push({id:"media_registry",level:"review_required"});
+  if(filePolicy.state==="invalid"||filePolicy.registryAgreement==="review_required")warnings.push({id:"file_policy",level:"review_required"});
+  return {schoolId,coverage:"school_registered_media_and_file_policy",observedAt:now,schoolState:["draft","pilot","active","suspended","archived"].includes(s.state)?s.state:"unknown",tenantPurpose:s.tenantPurpose==="demo"?"demo":"not_designated_demo",media,filePolicy,warnings,advisoryThresholdPercent:80,providerUsageVerified:false,costAttributionVerified:false,enforcementChanged:false};
+ });
+}
+async function readResourceTrends(cloudMetrics,now){
+ const {CATALOG}=require("./platform-cloud-metrics.js"),day=86400000;
+ const base={coverage:"project_weekly_resource_trends",windowEndAt:null,sourceState:"unavailable",stale:null,metrics:[],tenantAllocationVerified:false,capacityLimitVerified:false};
+ const result=await cloudMetrics(720),state=METRIC_STATES.includes(result?.state)?result.state:"unavailable";
+ if(!["available","partial"].includes(state))return {...base,sourceState:state};
+ const end=result.windowEndAt;
+ if(result.scope!=="configured_project_only"||!Number.isSafeInteger(end)||end<30*day||end>now||end%day!==0||result.windowStartAt!==end-30*day||result.bucketSeconds!==86400||!Array.isArray(result.metrics))return {...base,sourceState:"incomplete"};
+ const stale=now-end>2*day;
+ const metrics=CATALOG.map(([id,label,,,unit,statistic="sum"])=>{
+  const matches=result.metrics.filter(r=>r?.id===id),row=matches.length===1?matches[0]:null;
+  const empty={id,label,unit,statistic,state:"not_observed",previous:null,recent:null,previousDays:0,recentDays:0,changePercent:null,repeatWeekScenario:null};
+  if(!row||row.unit!==unit||row.statistic!==statistic)return empty;
+  if(!["available","partial"].includes(row.state))return {...empty,state:METRIC_STATES.includes(row.state)?row.state:"not_observed"};
+  if(!Array.isArray(row.points)||row.points.length!==30||!row.points.every((p,i)=>p?.at===end-(29-i)*day&&(p.value===null||Number.isFinite(p.value)&&p.value>=0)))return {...empty,state:"incomplete"};
+  const summarize=points=>{const values=points.filter(p=>p.value!==null).map(p=>p.value);if(values.length!==7)return {days:values.length,value:null};const value=statistic==="sum"?values.reduce((a,b)=>a+b,0):statistic==="peak_p95"?Math.max(...values):values.at(-1);return {days:7,value:Number.isFinite(value)?value:null};};
+  const previous=summarize(row.points.slice(-14,-7)),recent=summarize(row.points.slice(-7));
+  const change=previous.value>0&&recent.value!==null?(recent.value-previous.value)/previous.value*100:null;
+  return {...empty,state:previous.value!==null&&recent.value!==null?"available":previous.days||recent.days?"partial":"no_data",previous:previous.value,recent:recent.value,previousDays:previous.days,recentDays:recent.days,changePercent:Number.isFinite(change)?change:null,repeatWeekScenario:!stale&&statistic==="sum"?recent.value:null};
+ });
+ return {...base,sourceState:metrics.every(r=>r.state==="available")?"available":"partial",windowEndAt:end,stale,metrics};
+}
+async function readDeploymentReadiness(db,now){
+ const [receipt,policy]=await Promise.all([db.doc("platform_operations/latest_monitoring").get(),db.doc("platform_operations/monitoring_policy").get()]);
+ const d=receipt.exists?receipt.data():null,observed=d?.deployments,at=time(observed?.observedAt);
+ const valid=d?.status==="returned"&&observed?.state==="observed"&&observed.source==="successful_github_workflow"&&at!==null&&at<=now&&Array.isArray(observed.runs)&&observed.runs.length<=20;
+ const seen=new Set(),runs=[];
+ if(valid)for(const row of observed.runs){
+  if(!["frontend","backend"].includes(row?.kind)||!Number.isSafeInteger(row.runId)||row.runId<1||seen.has(row.runId)||!/^[a-f0-9]{40}$/.test(row.sha)||!Number.isFinite(row.completedAt)||row.completedAt<=0||row.completedAt>at)continue;
+  seen.add(row.runId);
+  const evidence=["deployment_step_succeeded","recognized_steps_skipped","deployment_step_not_confirmed","no_recognized_steps","not_observed","incomplete","unavailable"].includes(row.evidence?.state)?row.evidence.state:"not_observed";
+  runs.push({kind:row.kind,runId:row.runId,sha:row.sha,completedAt:row.completedAt,evidence,runtimeVerified:false});
+ }
+ const monitoring=currentMonitoring(policy),requirements=[
+ ["assessment","Active assessments and exam sessions","Preserve in-progress attempts, submissions and accommodation windows."],
+ ["studio","Unsaved classroom and Studio work","Require durable saves and recovery before interruptions."],
+ ["grades","Grade submissions and evidence","Preserve locks, revisions and authoritative records."],
+ ["finance","Financial transactions and receipts","Protect in-flight transactions and reconciliation."],
+ ["scope","Maintenance scope and communication","Require approved service and school scope, notice, access exceptions and expiry."],
+ ["recovery","Recovery and resume","Require tested recovery, authorization and audit evidence."]
+ ].map(([id,label,detail])=>({id,label,detail,state:"not_verified"}));
+ return {coverage:"recorded_workflow_and_maintenance_prerequisites",sourceState:!receipt.exists?"not_recorded":!valid?"unverified":runs.length!==observed.runs.length?"partial":"observed",observedAt:valid?at:null,stale:valid?now-at>=86400000:null,runs:runs.sort((a,b)=>b.completedAt-a.completedAt),monitoring,requirements,runtimeVerified:false,activeWorkVerified:false,maintenanceExecutable:false};
+}
+module.exports={readPlatformAudit,readPrivilegedAccess,readSecurityEvents,inspectAccount,readContinuityReview,readMonitoringHistory,previewMonitoringRollback,readIntegrationReview,readCapacityReview,readBudgetReview,readInstitutionResources,readResourceTrends,readDeploymentReadiness};

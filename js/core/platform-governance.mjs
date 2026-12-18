@@ -2,9 +2,9 @@ import {app,auth} from "./firebase-core.js?v=1.3.0";
 import {onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 const $=id=>document.getElementById(id),api=httpsCallable(getFunctions(app,"asia-southeast1"),"platformOperations");
-const views={audit:["Platform Audit Log","Bounded administrative audit metadata; reasons, notes and private payloads are excluded.","governance_audit"],security:["Security Events","Administrative access and account changes only; not a complete sign-in or threat log.","governance_security"],access:["Privileged Access Review","Explicit platform administrator grants and verified identity status; not all effective authority or legacy owner access.","governance_access"],permission:["Permission Inspector","Inspect one exact account and institution. Recorded membership and explicit grants only; not a resource-level access decision.","governance_permission"],session:["Session Review","Recorded authentication timestamps only. Last sign-in and token-valid-after are not live sessions.","governance_session"],recovery:["Account Recovery Review","Review one exact identity before using existing authorized Platform Users recovery controls.","governance_recovery"],backup:["Backup Evidence","Review one school’s existing continuity export receipt. This is not a backup artifact verification or restore test.","governance_backup"],disaster:["Disaster Recovery Readiness","Review historical continuity evidence and unresolved recovery dependencies for one registered institution.","governance_disaster"],history:["Configuration History","Review bounded changes to the existing scheduled monitoring flags, not all infrastructure configuration.","governance_config_history"],rollback:["Rollback Preview","Compare an earlier recorded monitoring revision with the reviewed current revision. No changes are applied.","governance_config_history"]};
+const views={audit:["Platform Audit Log","Bounded administrative audit metadata; reasons, notes and private payloads are excluded.","governance_audit"],security:["Security Events","Administrative access and account changes only; not a complete sign-in or threat log.","governance_security"],access:["Privileged Access Review","Explicit platform administrator grants and verified identity status; not all effective authority or legacy owner access.","governance_access"],permission:["Permission Inspector","Inspect one exact account and institution. Recorded membership and explicit grants only; not a resource-level access decision.","governance_permission"],session:["Session Review","Recorded authentication timestamps only. Last sign-in and token-valid-after are not live sessions.","governance_session"],recovery:["Account Recovery Review","Review one exact identity before using existing authorized Platform Users recovery controls.","governance_recovery"],backup:["Backup Evidence","Review one school’s existing continuity export receipt. This is not a backup artifact verification or restore test.","governance_backup"],disaster:["Disaster Recovery Readiness","Review historical continuity evidence and unresolved recovery dependencies for one registered institution.","governance_disaster"],history:["Configuration History","Review bounded changes to the existing scheduled monitoring flags, not all infrastructure configuration.","governance_config_history"],rollback:["Rollback Preview","Compare an earlier recorded monitoring revision with the reviewed current revision. No changes are applied.","governance_config_history"],integrations:["Integration Health & Configuration","Review adapter configuration and historical service observations without querying provider credentials.","governance_integrations"],dependencies:["Infrastructure Dependencies","Review registered dependency context and recorded probe evidence; not a discovered live service topology.","governance_dependencies"],capacity:["Resource Allocation & Capacity","Review fixed project-wide resource observations. Capacity limits and school allocation are not verified.","governance_capacity"],budget:["Budget & Usage Limits","Review reported completed UTC days, configured budget and known application limits. No billing or quota changes.","governance_budget"],institution:["Institutional Usage Report","Review registered display media and file-policy metadata for one exact institution, not total storage or cost.","governance_institution_usage"],quotas:["Institutional Quotas & Warnings","Review existing application limits and advisory warnings from one school’s registered media and file policy.","governance_institution_quotas"],trends:["Resource Trends & Demand","Compare two complete seven-day windows of existing project-level metrics. Not a capacity forecast.","governance_trends"],deployments:["Deployment History & Maintenance Readiness","Review recorded workflow observations and outstanding maintenance prerequisites. No maintenance action is performed.","governance_deployment_readiness"]};
 const requested=new URLSearchParams(location.search).get("view")||"audit",view=Object.hasOwn(views,requested)?requested:null,mode=view?views[view]:null;
-const exact=["permission","session","recovery"].includes(view),schoolReview=["backup","disaster"].includes(view),configReview=["history","rollback"].includes(view),structured=exact||schoolReview||configReview,needsSchool=view==="permission"||schoolReview;
+const exact=["permission","session","recovery"].includes(view),schoolReview=["backup","disaster"].includes(view),configReview=["history","rollback"].includes(view),resourceReview=["integrations","dependencies","capacity","budget"].includes(view),institutionReview=["institution","quotas"].includes(view),readinessReview=["trends","deployments"].includes(view),structured=exact||schoolReview||configReview||resourceReview||institutionReview||readinessReview,needsSchool=view==="permission"||schoolReview||institutionReview;
 let epoch=0,owner="",busy=false,rows=[],page=0;
 const el=(tag,value="")=>{const n=document.createElement(tag);n.textContent=String(value);return n;};
 const human=v=>String(v??"unknown").replaceAll("_"," ");
@@ -33,7 +33,7 @@ function renderExact(result,uid,school){
  const verdict=v=>v===true?"yes":v===false?"no":"unknown";
  field("Account UID",result.uid);field("Identity",human(result.identity));field("Reviewed",time(result.observedAt));
  if(view==="permission"){
-  field("Institution",result.schoolId);field("Institution state",human(result.schoolState));field("Membership",human(result.membershipState));field("Recorded active roles",result.roles?.join(", ")||"None confirmed");field("Explicit platform grant",human(result.explicitPlatformGrant));field("Ordinary active/pilot membership eligibility",verdict(result.membershipEligible));field("Draft school administrator eligibility",verdict(result.draftAdminEligible));
+  field("Institution",result.schoolId);field("Institution state",human(result.schoolState));field("Membership",human(result.membershipState));field("Recorded active roles",result.roles?.join(", ")||"None confirmed");field("Explicit platform grant",human(result.explicitPlatformGrant));field("Demo isolation",human(result.demoState));field("Ordinary active/pilot membership eligibility",verdict(result.membershipEligible));field("Draft school administrator eligibility",verdict(result.draftAdminEligible));
   row.append(el("p","Eligibility is not effective access. Legacy owner authority, resource permissions, individual callable gates and current tokens are not evaluated."));
  }else{
   field("Last recorded sign-in",time(result.lastSignInAt));field("Tokens valid after",time(result.tokensValidAfter));field("Active sessions","Not measured");
@@ -87,6 +87,60 @@ async function previewRollback(item,revision,reason){
  }catch(e){if(turn===epoch&&uid===owner){host.replaceChildren(el("p","Preview unavailable. Reload history and review the current revision."));status("Rollback preview not confirmed.");}}
  finally{if(turn===epoch){busy=false;sync();}}
 }
+function renderResources(result){
+ const host=$("pg-exact"),row=(title,details)=>{const n=el("article");n.className="pg-row";n.append(el("strong",title),...details.map(x=>el("p",x)));host.append(n);return n;};
+ const number=v=>Number.isFinite(v)?new Intl.NumberFormat("en-PH",{maximumFractionDigits:2}).format(v):"Not observed";
+ const link=(title,href)=>{const a=el("a",title);a.href=href;return a;};
+ if(view==="integrations"||view==="dependencies"){
+  if(result?.coverage!=="registered_integration_evidence"||!Array.isArray(result.services)||!result.configuration)throw Error("Integration evidence unavailable");
+  row("Recorded service checks",[human(result.sourceState)+" · "+human(result.freshness)+" · "+time(result.probeAt),"Historical observations only. Public status is not service-specific connectivity."]).append(link("Open existing Operations Center checks","platform-operations.html?view=details#opc-health"));
+  if(view==="integrations")for(const [key,label] of [["infrastructure","Cloud Monitoring"],["billing","Billing view"],["presence","Live presence"]])row(label,[human(result.configuration[key]),"Configuration alone does not verify access or availability."]);
+  for(const service of result.services)row(service.label+" · "+human(service.state),[service.context,human(service.category)+(service.latencyMs===null?"":" · "+number(service.latencyMs)+" ms recorded")]);
+  $("pg-coverage").textContent="Fixed service catalog; live topology, credentials and provider access are not verified.";
+ }else if(view==="capacity"){
+  if(result?.coverage!=="project_capacity_observations"||!Array.isArray(result.metrics))throw Error("Capacity evidence unavailable");
+  row("Project resource observations",[human(result.sourceState)+" · window ended "+time(result.windowEndAt),"Fixed 24-hour window. No per-school allocation or provider quota inferred."]).append(link("Open existing resource charts","platform-operations.html?view=details"));
+  for(const metric of result.metrics){
+   const statistic=metric.statistic==="peak_p95"?"Peak reported P95":metric.statistic==="latest_mean"?"Latest reported aligned mean":"Sum of reported intervals";
+   row(metric.label+" · "+human(metric.state),[statistic+": "+number(metric.value)+(metric.value===null?"":" "+metric.unit),(metric.observedIntervals??"Unknown")+" / "+metric.expectedIntervals+" intervals reported"]);
+  }
+  $("pg-coverage").textContent="Project aggregate observations, not capacity limits, resource assignments or institution usage.";
+ }else{
+  if(result?.coverage!=="project_month_to_date_reported_cost"||!Array.isArray(result.totals)||!result.applicationLimits)throw Error("Budget evidence unavailable");
+  row("Month-to-date reported usage cost",[human(result.state)+" · "+result.monthStart+" to "+result.endExclusive+" (exclusive, UTC)",result.expectedDays+" completed days · configured budget: "+(result.budgetPHP===null?"Not recorded":"PHP "+number(result.budgetPHP)),human(result.comparison)+(result.reportedBudgetPercent===null?"":" · "+number(result.reportedBudgetPercent)+"% of budget")]).append(link("Open existing billing charts","platform-operations.html?view=details"));
+  for(const total of result.totals)row(total.currency+" "+number(total.net)+" net reported",["Gross "+number(total.gross)+" · signed credits "+number(total.credits),total.days+" / "+result.expectedDays+" days reported"]);
+  const limits=result.applicationLimits;row("Known application limits",["Diagnostic events per account per day: "+limits.diagnosticDailyLimit,"Configured attachment-size options: "+limits.attachmentSizeOptionsBytes.map(x=>number(x/1048576)+" MiB").join(", "),"Attachment retention options (days): "+limits.attachmentRetentionOptionsDays.join(", ")]);
+  $("pg-coverage").textContent="A budget comparison requires all completed days in PHP; not a final invoice, enforced spending cap, provider quota or tenant entitlement.";
+ }
+}
+function renderInstitution(result,school){
+ if(result?.coverage!=="school_registered_media_and_file_policy"||result.schoolId!==school||!result.media||!result.filePolicy||!Array.isArray(result.warnings))throw Error("Institution scope unavailable");
+ const host=$("pg-exact"),row=(title,details)=>{const n=el("article");n.className="pg-row";n.append(el("strong",title),...details.map(x=>el("p",String(x))));host.append(n);};
+ const shown=v=>v??"Not verified",m=result.media,p=result.filePolicy;
+ row("Institution "+school,[human(result.schoolState)+" · "+human(result.tenantPurpose),"Reviewed "+time(result.observedAt)]);
+ row("Display media registry · "+human(m.state),["Registered assets: "+shown(m.registeredAssets)+" / "+m.assetLimit,"Recorded bytes: "+shown(m.registeredBytes),"Draft / reviewed / retired: "+shown(m.draftAssets)+" / "+shown(m.reviewedAssets)+" / "+shown(m.retiredAssets),"Per-asset limit: "+m.perAssetBytes+" bytes","Retired registrations still occupy registry capacity."]);
+ row("Support attachment policy · "+human(p.state),["Storage registry agreement: "+human(p.registryAgreement),"Enabled: "+shown(p.enabled)+" · support attachments: "+shown(p.supportAttachmentsEnabled),"Per-file limit: "+shown(p.maxBytes)+" bytes","Retention: "+(p.retentionDays===0?"Until policy change":shown(p.retentionDays)+" days"),"Revision: "+shown(p.revision)]);
+ row("Advisory warnings",result.warnings.length?result.warnings.map(w=>human(w.id)+": "+human(w.level)+(w.observed==null?"":" · "+w.observed+" / "+w.limit)):["No warnings from the returned metadata; this is not a complete quota check."]);
+ $("pg-coverage").textContent="School-bound registered media and policy only. "+result.advisoryThresholdPercent+"% media-count advisory is not a new enforced threshold. No provider usage, school cost or quota change.";
+}
+function renderReadiness(result){
+ const host=$("pg-exact"),row=(title,details)=>{const n=el("article");n.className="pg-row";n.append(el("strong",title),...details.map(x=>el("p",String(x))));host.append(n);return n;};
+ const number=v=>Number.isFinite(v)?new Intl.NumberFormat("en-PH",{maximumFractionDigits:2}).format(v):"Not observed";
+ if(view==="trends"){
+  if(result?.coverage!=="project_weekly_resource_trends"||!Array.isArray(result.metrics))throw Error("Trends unavailable");
+  row("Project resource trends",[human(result.sourceState)+" · window ended "+time(result.windowEndAt),result.stale===true?"Stale observations; do not extrapolate.":"Two seven-day windows within existing 30-day evidence."]);
+  for(const m of result.metrics){const stat=m.statistic==="sum"?"Seven-day sum":m.statistic==="peak_p95"?"Peak reported daily P95":"Latest reported daily mean";row(m.label+" · "+human(m.state),[stat+" ("+m.unit+")","Previous: "+number(m.previous)+" · "+m.previousDays+"/7 days","Recent: "+number(m.recent)+" · "+m.recentDays+"/7 days","Change: "+(m.changePercent===null?"Not comparable":number(m.changePercent)+"%"),...(m.repeatWeekScenario===null?[]:["Repeat-week scenario (not forecast): "+number(m.repeatWeekScenario)+" "+m.unit])]);}
+  $("pg-coverage").textContent="Complete weekly intervals required for totals and comparison. No school allocation, quota or future demand is verified.";
+ }else{
+  if(result?.coverage!=="recorded_workflow_and_maintenance_prerequisites"||!Array.isArray(result.runs)||!Array.isArray(result.requirements))throw Error("Deployment evidence unavailable");
+  row("Recorded workflow sample",[human(result.sourceState)+" · "+time(result.observedAt),result.stale===true?"Historical evidence is stale.":"Workflow success is not installed runtime verification."]);
+  for(const run of result.runs){const n=row(human(run.kind)+" · "+human(run.evidence),[time(run.completedAt),"Source SHA "+run.sha,"Runtime not verified"]);const a=el("a","Open GitHub workflow run");a.href="https://github.com/Adminerva-Org/Adminerva/actions/runs/"+run.runId;a.target="_blank";a.rel="noopener noreferrer";n.append(a);}
+  if(!result.runs.length)row("Deployment evidence",["No usable workflow runs in the recorded monitoring receipt."]);
+  row("Monitoring policy",[human(result.monitoring?.state),"Revision "+(result.monitoring?.snapshot?.revision??"not verified")]);
+  for(const req of result.requirements)row(req.label+" · "+human(req.state),[req.detail]);
+  $("pg-coverage").textContent="Recorded scheduled monitoring evidence only. Active school work, installed runtime and maintenance authorization remain unverified. No maintenance or deployment executed.";
+ }
+}
 if(mode){$("pg-title").textContent=mode[0];$("pg-description").textContent=mode[1];$("pg-"+view+"-tab").setAttribute("aria-current","page");}
 $("pg-target-wrap").hidden=!exact;$("pg-target").required=exact;$("pg-school-wrap").hidden=!needsSchool;$("pg-school").required=needsSchool;$("pg-list-controls").hidden=structured;
 $("pg-reason-wrap").hidden=view==="access";$("pg-reason").required=Boolean(mode&&view!=="access");
@@ -102,6 +156,9 @@ $("pg-form").addEventListener("submit",async e=>{
   if(exact)renderExact(result,targetUid,reviewSchoolId);
   else if(schoolReview)renderContinuity(result,reviewSchoolId);
   else if(configReview)renderConfiguration(result,reason);
+  else if(resourceReview)renderResources(result);
+  else if(institutionReview)renderInstitution(result,reviewSchoolId);
+  else if(readinessReview)renderReadiness(result);
   else if(view==="access"){
    if(!Array.isArray(result?.grants))throw Error("Unavailable");
    rows=result.grants;
