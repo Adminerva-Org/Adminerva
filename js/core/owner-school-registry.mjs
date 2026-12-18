@@ -308,7 +308,7 @@ async function loadDemoOnboardingReview(){
   try{
     const result=await execute("get_demo_onboarding_review",{schoolId});
     if(!current())return;
-    if(result.schoolId!==schoolId||result.accessEnabled!==false)throw Error("Demo review scope could not be confirmed.");
+    if(result.schoolId!==schoolId||result.schoolRevision!==selected.revision||result.accessEnabled!==false)throw Error("Demo review scope could not be confirmed. Refresh the school.");
     host.replaceChildren();
     if(result.coverage!=="bounded"||!result.counts){host.textContent="Review limit reached. Use People & Access for a more detailed review; totals are not available.";return;}
     const labels={staffProfiles:"Active staff profiles",studentProfiles:"Active student profiles",linkedStaff:"Staff with account references",linkedStudents:"Students with account references",studentsWithActiveRegistration:"Students with active registration records",activeTeacherMemberships:"Active teacher memberships",activeStudentMemberships:"Active student memberships",activeAdminMemberships:"Active administrator memberships",pendingInvitations:"Pending invitations"};
@@ -319,11 +319,29 @@ async function loadDemoOnboardingReview(){
         const row=document.createElement("li");row.textContent=label+": "+(Number.isSafeInteger(values?.[key])?values[key]:"Unavailable");list.append(row);
       }host.append(list);
     };
-    append(result.counts,labels);
-    const title=document.createElement("strong");title.textContent="Pending invitation login review";host.append(title);
+    const heading=text=>{const node=document.createElement("h4");node.style.fontWeight="750";node.textContent=text;host.append(node);};
+    const jump=(label,action)=>{
+      const button=document.createElement("button");button.type="button";button.className="own-button";button.style.cssText="margin:.3rem .3rem .3rem 0";button.textContent=label;
+      button.addEventListener("click",()=>{if(current()&&!busy)action();});host.append(button);
+    };
+    heading("School setup");
+    if(Array.isArray(result.setupChecks)){
+      const list=document.createElement("ul");list.style.cssText="padding-left:1.2rem;display:grid;gap:.2rem";
+      for(const check of result.setupChecks){const row=document.createElement("li");row.textContent=(check.ok?"✓ ":"○ ")+check.label+" — "+check.detail;list.append(row);}host.append(list);
+    }else{const unavailable=document.createElement("p");unavailable.textContent="Academic setup evidence unavailable.";host.append(unavailable);}
+    jump("Open academic configuration",()=>enterSchoolAssist("school-academic-configuration.html"));
+    heading("People and school memberships");append(result.counts,labels);
+    jump("Open People & Access",()=>enterSchoolAssist("people-access.html"));
+    heading("Staff invitation and login review");
     if(result.invitationReview)append(result.invitationReview,inviteLabels);
     else {const note=document.createElement("p");note.textContent="More than 25 pending invitations; individual login review is unavailable in this batch.";host.append(note);}
-    const note=document.createElement("p");note.textContent="Read-only evidence, not account admission. A verified login does not establish password usability, test-only identity, exclusive school membership, or enrollment eligibility. Demo access remains blocked.";host.append(note);
+    if(result.staffCandidateReview)append(result.staffCandidateReview,{reviewedWithCurrentVerifiedLogin:"Staff candidate reviews with matching current verified login"});
+    jump("Review staff candidates",()=>{byId("owner-demo-candidates").scrollIntoView({block:"center"});void loadDemoStaffCandidates();});
+    heading("Student registration and login preparation");
+    if(result.studentPreparation)append(result.studentPreparation,{linked:"Existing account references",registration_required:"Official registration required",guardian_managed:"Guardian-managed",registration_review:"Registration needs review",email_required:"Registered email required",review_email:"Ready for exact roster email review"});
+    jump("Open Enrollment & Registration",()=>enterSchoolAssist("school-enrollment.html"));
+    jump("Review student logins",()=>{byId("owner-demo-students").scrollIntoView({block:"center"});void loadDemoStudentPreparation();});
+    const note=document.createElement("p");note.textContent="Preparation evidence only. No activation or access is authorized. A verified login does not prove password usability, test-only identity, exclusive school membership or enrollment eligibility. Candidate evidence must be revalidated before admission.";host.append(note);
   }catch(error){if(current())host.textContent=error?.message||"Demo onboarding review is unavailable.";}
   finally{if(current())button.disabled=false;}
 }

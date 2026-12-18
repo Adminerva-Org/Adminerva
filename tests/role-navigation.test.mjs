@@ -513,3 +513,11 @@ test("governance review destinations are admitted only to the platform workspace
  const previous=globalThis.location;try{globalThis.location={href:"https://example.test/login.html"};assert.equal(sessionDestination("platform-governance.html?view=access",{platformAdmin:true}),"platform-governance.html?view=access");assert.equal(sessionDestination("platform-governance.html",{schoolAdmin:true}),"school-admin.html");}finally{globalThis.location=previous;}
  const guard=readFileSync("js/core/auth-guard-v4-pilot.js","utf8");assert.ok(guard.includes('(!access.platformAdmin||platformSchoolView)'));
 });
+
+
+test("continuity tools use the existing platform governance workspace",()=>{
+ for(const view of ["permission","session","recovery","backup","disaster","history","rollback"]){
+  assert.equal(nav("platform-governance.html","?view="+view,"",{isPlatformOwner:true}).activeWorkspaceId,"platform-governance");
+  assert.notEqual(nav("platform-governance.html","?view="+view,"",{isSchoolAdmin:true}).activeWorkspaceId,"platform-governance");
+ }
+});

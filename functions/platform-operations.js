@@ -7,7 +7,7 @@ const {deriveInsights,readJobs}=require("./platform-operations-insights.js");
 const {runCompiler}=require("./studio-compiler-relay.js");
 const {readMonitoring,updateMonitoring}=require("./platform-operations-monitor.js");
 const {readDirectoryMetrics}=require("./platform-directory-metrics.js");
-const {readPlatformAudit,readPrivilegedAccess,readSecurityEvents}=require("./platform-governance-read.js");
+const {readPlatformAudit,readPrivilegedAccess,readSecurityEvents,inspectAccount,readContinuityReview,readMonitoringHistory,previewMonitoringRollback}=require("./platform-governance-read.js");
 const INCIDENTS="platform_operations_incidents";
 // Ordinary access is still audited by action, actor, scope and time. A typed note is reserved for consequential changes.
 const ROUTINE_PURPOSE="Routine platform operations review";
@@ -145,6 +145,27 @@ function createPlatformOperationsService({db,auth,diagnostics,FieldValue,fetcher
        const action=input.action,reason=action==="governance_access"?ROUTINE_PURPOSE:required(input.reason,"Investigation reason",12,300);
        const result=action==="governance_audit"?await readPlatformAudit(db):action==="governance_security"?await readSecurityEvents(db):await readPrivilegedAccess(db,auth);
        await db.collection("platform_operations_audit").add(audit({action:action+"_viewed",uid,reason}));
+       return result;
+     }
+     case "governance_permission":
+     case "governance_session":
+     case "governance_recovery":{
+       if(input.schoolId||input.platformViewSchool||input.platformAssistMode||input.platformTestMode)fail("invalid-argument","Exit the school workspace before reviewing platform governance.");
+       const reason=required(input.reason,"Investigation reason",12,300),mode=input.action.slice("governance_".length);
+       const result=await inspectAccount(db,auth,{targetUid:input.targetUid,reviewSchoolId:input.reviewSchoolId,mode,now:now()});
+       await db.collection("platform_operations_audit").add({...audit({action:input.action+"_viewed",uid,schoolId:result.schoolId||"",reason}),targetUid:result.uid});
+       return result;
+     }
+     case "governance_backup":
+     case "governance_disaster":
+     case "governance_config_history":
+     case "governance_rollback_preview":{
+       if(input.schoolId||input.platformViewSchool||input.platformAssistMode||input.platformTestMode)fail("invalid-argument","Exit the school workspace before reviewing platform governance.");
+       const reason=required(input.reason,"Investigation reason",12,300),action=input.action,at=now();
+       const schoolReview=["governance_backup","governance_disaster"].includes(action);
+       if(!schoolReview&&input.reviewSchoolId!==undefined)fail("invalid-argument","Monitoring configuration is platform-wide.");
+       const result=schoolReview?await readContinuityReview(db,{reviewSchoolId:input.reviewSchoolId,mode:action.slice("governance_".length),now:at}):action==="governance_config_history"?await readMonitoringHistory(db,at):await previewMonitoringRollback(db,{auditId:input.auditId,expectedRevision:input.expectedRevision,now:at});
+       await db.collection("platform_operations_audit").add(audit({action:action+"_viewed",uid,schoolId:result.schoolId||"",resourceId:result.auditId||"",reason}));
        return result;
      }
      case "directory_metrics":{

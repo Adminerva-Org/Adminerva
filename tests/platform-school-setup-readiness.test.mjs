@@ -97,6 +97,8 @@ test("demo account review counts exact school records and distinguishes verified
  const result=await demoOnboardingReview({db,auth,schoolId,schoolData,now});
  assert.equal(result.accessEnabled,false);assert.equal(result.counts.staffProfiles,3);assert.equal(result.counts.studentProfiles,2);
  assert.equal(result.counts.studentsWithActiveRegistration,1);assert.equal(result.counts.activeAdminMemberships,1);
+ assert.equal(result.studentPreparation.registration_review,1);assert.equal(result.studentPreparation.registration_required,1);
+ assert.equal(result.staffCandidateReview.reviewedWithCurrentVerifiedLogin,0);
  assert.deepEqual(result.invitationReview,{missingLogin:1,emailUnverified:0,verifiedLogin:1,disabled:0,expired:1,review:0,unavailable:1});
  assert.equal(looked.length,3);assert.doesNotMatch(JSON.stringify(result),/example.test|u1/);
  await assert.rejects(demoOnboardingReview({db,auth,schoolId,schoolData:{...schoolData,tenantPurpose:null},now}));
@@ -155,4 +157,21 @@ test("demo student preparation requires official registration, matching roster h
   assert.throws(()=>assertDemoStudentPreparation({...input,...change}));
  const {enabledStandardMcs}=require("../functions/school-roster-activation.js");
  assert.equal(enabledStandardMcs("manila-cathedral-school",school),false);
+});
+
+test("demo review counts revision-bound staff preparation only when the current login matches, never admission",async()=>{
+ const {demoOnboardingReview}=require("../functions/platform-schools.js"),{createHash}=require("node:crypto");
+ const schoolId="demo-one",email="demo+staff@example.test",id=createHash("sha256").update("teacher\0"+email).digest("hex").slice(0,48),now=1000;
+ const schoolData={state:"draft",productionAuthorized:false,compatibilityMode:"v4_only",provisioningMode:"standard",tenantPurpose:"demo",revision:2};
+ const person={schoolId,status:"active",kind:"staff",revision:3};
+ const invitation={schoolId,personId:"p1",email,requestedRole:"teacher",status:"pending",revision:4,expiresAt:{toMillis:()=>2000},
+  demoAdmissionReview:{status:"prepared_only",uid:"u1",role:"teacher",personId:"p1",schoolRevision:2,personRevision:3,invitationRevision:4}};
+ const data={people:[doc("p1",person)],memberships:[],invitations:[doc(id,invitation)],student_registrations:[]};
+ const db={collection:path=>({limit:()=>({get:async()=>snapshot(data[path.split("/").at(-1)])})})};
+ let uid="u1";
+ const auth={getUserByEmail:async()=>({uid,email,emailVerified:true,disabled:false})};
+ const review=()=>demoOnboardingReview({db,auth,schoolId,schoolData,now});
+ let result=await review();assert.equal(result.staffCandidateReview.reviewedWithCurrentVerifiedLogin,1);assert.equal(result.accessEnabled,false);
+ uid="other";assert.equal((await review()).staffCandidateReview.reviewedWithCurrentVerifiedLogin,0);
+ uid="u1";person.revision++;assert.equal((await review()).staffCandidateReview.reviewedWithCurrentVerifiedLogin,0);
 });
