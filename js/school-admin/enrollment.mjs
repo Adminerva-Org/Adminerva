@@ -618,7 +618,7 @@ function renderCohortResults(rows){
     const card=document.createElement("article");card.className="en-row";card.setAttribute("role","listitem");
     const info=document.createElement("div"),name=document.createElement("strong"),meta=document.createElement("p");
     name.textContent=row.item.displayName;meta.className="en-muted";
-    const state=row.applied?"Applied":row.applyError?"Apply failed":row.preview?.canApply?"Ready":"Blocked";
+    const state=row.applied?"Applied":row.applyError?"Failed or unconfirmed":row.preview?.canApply?"Ready":"Blocked";
     meta.textContent=[levelLabel(row.item.gradeLevel),state,
       row.preview?.completion?.length?row.preview.completion.filter(item=>item.ready).length+"/"+row.preview.completion.length+" Final Grades ready":"",row.preview?.admissionApplication?"Returning "+row.preview.admissionApplication.reference:""]
       .filter(Boolean).join(" · ");
@@ -633,7 +633,13 @@ function renderCohortResults(rows){
       info.append(detail);
     }
     if(row.applyError){const error=document.createElement("p");error.className="en-muted";error.textContent=row.applyError;info.append(error);}
-    card.append(info);host.append(card);
+    card.append(info);
+    if(!row.applied&&(!row.preview?.canApply||row.applyError)){
+      const link=document.createElement("a");link.className="en-btn secondary";link.textContent="Review student file";
+      link.href="school-student-records.html?"+new URLSearchParams({schoolId:picker.scope.current.schoolId,personId:row.item.personId});
+      card.append(link);
+    }
+    host.append(card);
   }
 }
 async function previewCohort({cursor=null,pageNumber=1}={}){
@@ -718,20 +724,34 @@ get("en-cohort-apply").addEventListener("click",()=>{
   if(!confirm("Apply "+progressionTypeLabel(selection.progressionType).toLowerCase()+" to "+ready.length+
     " ready learner"+(ready.length===1?"":"s")+"? Each registration will be committed and audited independently; blocked learners will remain unchanged."))return;
   void (async()=>{
+    const page=cohortPreview,lease=picker.scope.lease();
     cohortPreview.attempted=true;setSaving(true);const message=get("en-cohort-status");let applied=0,failed=0;
     try{
       for(let index=0;index<ready.length;index++){
+        picker.scope.assertLease(lease);
+        if(cohortPreview!==page)throw Error("Review context changed. Restart review before making further changes.");
         const row=ready[index];
         message.textContent="Applying "+(index+1)+" of "+ready.length+" · "+row.item.displayName+"…";
         try{
-          await perform("progress_registration",{...row.payload,reason});row.applied=true;applied++;
-        }catch(error){row.applyError=error?.message||"Progression failed.";failed++;}
-        renderCohortResults(cohortPreview.rows);
+          const receipt=await perform("progress_registration",{...row.payload,reason});
+          if(receipt?.registrationId!==row.item.registrationId||receipt.progressionType!==selection.progressionType||
+             receipt.targetRegistrationId!==(row.preview.target?.registrationId||null)||
+             receipt.revision!==row.payload.expectedRevision+1)
+            throw Error("Progression outcome could not be confirmed. Refresh before retrying.");
+          row.applied=true;applied++;
+        }catch(error){row.applyError=error?.message||"Progression outcome unconfirmed.";failed++;}
+        picker.scope.assertLease(lease);
+        if(cohortPreview!==page)throw Error("Review context changed. Restart review before making further changes.");
+        renderCohortResults(page.rows);
       }
       await Promise.allSettled([loadRegistrations({preserveCohort:true}),loadApplications()]);
       get("en-cohort-apply").disabled=true;
-      message.textContent="Page "+cohortPreview.pageNumber+" · "+applied+" confirmed applied · "+failed+
+      picker.scope.assertLease(lease);
+      if(cohortPreview!==page)throw Error("Review context changed. Restart review before making further changes.");
+      message.textContent="Page "+page.pageNumber+" · "+applied+" confirmed applied · "+failed+
         " failed or unconfirmed · blocked learners were unchanged. Restart review to reconcile remaining or uncertain outcomes; do not replay old previews.";
+    }catch(error){
+      if(cohortPreview===page)invalidateCohortPreview("Progression stopped because the review context or connection changed. Restart review to reconcile confirmed and uncertain outcomes.");
     }finally{setSaving(false);get("en-cohort-apply").disabled=true;}
   })();
 });
