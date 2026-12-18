@@ -112,17 +112,32 @@ test("monitoring settings reject non-platform callers and conflicting revisions"
  await assert.rejects(api(request("update_monitoring",{...input,revision:1,automatedChecks:false})),/Enable scheduled checks/);
 });
 
-const {observeDeployments,correlateDeployments}=require("../functions/platform-operations-deployments.js");
+const {observeDeployments,correlateDeployments,inspectDeploymentSteps}=require("../functions/platform-operations-deployments.js");
 test("release analysis uses verified workflow completion metadata and excludes clipped or spanning buckets",async()=>{
  const hour=3600000,at=8*hour,sha="c".repeat(40);
- const row={path:".github/workflows/firebase-deploy.yml",head_branch:"main",status:"completed",conclusion:"success",head_sha:sha,id:15,updated_at:new Date(4.5*hour).toISOString()};
- const observed=await observeDeployments({at,fetcher:async()=>({ok:true,json:async()=>({workflow_runs:[row,{...row,id:16,head_branch:"feature"},{...row,id:17,conclusion:"failure"}]})})});
- assert.equal(observed.runs.length,1);
+ const row={path:".github/workflows/firebase-deploy.yml",head_branch:"main",status:"completed",conclusion:"success",head_sha:sha,id:15,run_attempt:2,updated_at:new Date(4.5*hour).toISOString()};
+ const observed=await observeDeployments({at,fetcher:async url=>({ok:true,json:async()=>url.includes("/jobs?")?{total_count:1,jobs:[{run_id:15,run_attempt:2,head_sha:sha,steps:[{name:"Deploy Operations Center callable only",status:"completed",conclusion:"success"}]}]}:{workflow_runs:[row,{...row,id:16,head_branch:"feature"},{...row,id:17,conclusion:"failure"}]}})});
+ assert.equal(observed.runs.length,1);assert.equal(observed.runs[0].evidence.state,"deployment_step_succeeded");
  const series=Array.from({length:8},(_,i)=>({at:i*hour,serverReturned:i>=5?20:29,serverFailures:i>=5?10:1,serverWarnings:0,clientObserved:0,clientFailures:0}));
  const trends={series,bucketHours:1,windowEndAt:at,truncated:false};
  const lead=correlateDeployments(observed,trends)[0];assert.equal(lead.state,"regression_lead");assert.equal(lead.beforeSample,90);assert.equal(lead.afterSample,90);
  assert.equal(correlateDeployments(observed,{...trends,truncated:true,oldestSampleAt:4*hour})[0].state,"insufficient_coverage");
  assert.equal((await observeDeployments({at,fetcher:async()=>{throw Error("offline");}})).state,"unavailable");
+});
+
+test("deployment evidence rejects skipped, unrecognized, foreign, incomplete and unavailable job receipts",async()=>{
+ const run={kind:"backend",runId:19,runAttempt:2,sha:"d".repeat(40),completedAt:1000};
+ const job={run_id:19,run_attempt:2,head_sha:run.sha,steps:[{name:"Deploy Functions and Firestore indexes",status:"completed",conclusion:"skipped"}]};
+ const inspect=(jobs,total_count=jobs.length)=>inspectDeploymentSteps({run,fetcher:async(url,options)=>{assert.equal(url,"https://api.github.com/repos/Adminerva-Org/Adminerva/actions/runs/19/attempts/2/jobs?per_page=100");assert.equal(options.redirect,"error");return {ok:true,json:async()=>({jobs,total_count})};}});
+ const skipped=await inspect([job]);assert.equal(skipped.state,"recognized_steps_skipped");assert.equal(skipped.runtimeVerified,false);
+ const lead=correlateDeployments({runs:[{...run,evidence:skipped}]},{series:[],windowEndAt:10000})[0];assert.equal(lead.state,"deployment_not_confirmed");assert.equal(lead.beforeSample,null);
+ assert.equal((await inspect([{...job,steps:[{name:"Build release",status:"completed",conclusion:"success"}]}])).state,"no_recognized_steps");
+ assert.equal((await inspect([{...job,run_attempt:1}])).state,"incomplete");
+ assert.equal((await inspect([{...job,head_sha:"e".repeat(40)}])).state,"incomplete");
+ assert.equal((await inspect([job],2)).state,"incomplete");
+ assert.equal((await inspectDeploymentSteps({run,fetcher:async()=>({ok:false})})).state,"unavailable");
+ assert.equal((await inspect([{...job,steps:[{...job.steps[0],conclusion:"success"}]}])).state,"deployment_step_succeeded");
+ assert.equal(correlateDeployments({runs:[run]},{series:[],windowEndAt:10000})[0].state,"deployment_not_confirmed");
 });
 
 const {probeJudge0}=require("../functions/platform-operations.js");
