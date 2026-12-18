@@ -127,3 +127,32 @@ test("demo staff candidate is pinned to exact school, person, invitation, role a
   assert.throws(()=>assertDemoCandidateIdentity({account:{...account,...changes},email,conflicts:[]}));
  assert.throws(()=>assertDemoCandidateIdentity({account,email,conflicts:[true]}),/reconciliation/);
 });
+
+test("ordinary school authority refuses inconsistent demo state and draft teacher/student access",async()=>{
+ const {getSchoolContext}=require("../functions/tenant-access.js"),schoolId="demo-one",uid="test-uid";
+ const school={tenantPurpose:"demo",state:"draft",productionAuthorized:false,compatibilityMode:"v4_only",provisioningMode:"standard"};
+ let data=school,member={schoolId,status:"active",roles:["school_admin","teacher","student"]},platform=null;
+ const db={doc:path=>({get:async()=>{const value=path.startsWith("platform_schools/")?data:path.startsWith("platform_admins/")?platform:member;return {exists:!!value,data:()=>value};}})};
+ const request={auth:{uid,token:{email:"test@example.test",email_verified:true}}};
+ const get=(roles,allowDraftAdmin=false)=>getSchoolContext({db,request,schoolId,roles,allowDraftAdmin});
+ assert.deepEqual((await get(["school_admin"],true)).roles,["school_admin"]);
+ await assert.rejects(get(["teacher"],true));await assert.rejects(get(["student"],true));await assert.rejects(get(["school_admin"]));
+ for(const changes of [{state:"active"},{state:"pilot"},{productionAuthorized:true},{pilot:{status:"ended"}}]){
+  data={...school,...changes};await assert.rejects(get(["school_admin"],true));
+  platform={status:"active",role:"platform_admin"};await assert.rejects(get(["school_admin"],true));platform=null;
+ }
+ data={...school,tenantPurpose:null,state:"active",productionAuthorized:true};assert.ok((await get(["teacher"])).roles.includes("teacher"));
+});
+test("demo student preparation requires official registration, matching roster hash and consistent responsibility",()=>{
+ const {assertDemoStudentPreparation}=require("../functions/platform-schools.js"),{rosterEmailHash}=require("../functions/school-roster-identity.js");
+ const schoolId="demo-one",personId="student-one",email="demo+student@example.test";
+ const school={tenantPurpose:"demo",state:"draft",productionAuthorized:false,compatibilityMode:"v4_only",provisioningMode:"standard",revision:2};
+ const person={schoolId,kind:"student",status:"active",accountResponsibility:"student",activationEmailHash:rosterEmailHash(email),revision:3};
+ const reg={schoolId,personId,status:"active",accountResponsibility:"student",studentEmailRequired:true};
+ const input={schoolId,school,person,personId,registrations:[reg],email,expectedSchoolRevision:2,expectedPersonRevision:3};
+ assert.doesNotThrow(()=>assertDemoStudentPreparation(input));
+ for(const change of [{email:"demo@example.test"},{registrations:[]},{registrations:[{...reg,schoolId:"other"}]},{registrations:[reg,{...reg,accountResponsibility:"guardian",studentEmailRequired:false}]},{person:{...person,authUid:"old"}},{expectedPersonRevision:2},{school:{...school,tenantPurpose:null}}])
+  assert.throws(()=>assertDemoStudentPreparation({...input,...change}));
+ const {enabledStandardMcs}=require("../functions/school-roster-activation.js");
+ assert.equal(enabledStandardMcs("manila-cathedral-school",school),false);
+});

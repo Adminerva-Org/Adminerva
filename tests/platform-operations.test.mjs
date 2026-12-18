@@ -5,16 +5,16 @@ const require=createRequire(import.meta.url);
 const {createPlatformOperationsService,vendorProbe}=require("../functions/platform-operations.js");
 const PATTERN="a".repeat(20),REASON="Investigate operational failure sample";
 const request=(action,extra={},uid="owner")=>({auth:{uid,token:{email:uid+"@example.test",email_verified:true}},data:{action,reason:REASON,...extra}});
-function fixture({unavailableSource="",cloudMetrics,billingMetrics}={}){
+function fixture({unavailableSource="",cloudMetrics,billingMetrics,identityLookup}={}){
  const docs=new Map([["platform_admins/owner",{role:"platform_admin",status:"active"}]]);let seq=0,clock=1000000;
  const ref=path=>({path,id:path.split("/").at(-1),get:async()=>{if(unavailableSource==="health"&&path==="platform_operations/latest_probe")throw Error("Temporary probe read failure");return snap(path);}});
  const snap=path=>({id:path.split("/").at(-1),exists:docs.has(path),data:()=>docs.get(path)});
  const children=path=>[...docs.keys()].filter(key=>key.startsWith(path+"/")&&!key.slice(path.length+1).includes("/")).map(snap);
- const db={doc:ref,collection:path=>({doc:()=>ref(path+"/auto_"+(++seq)),add:async value=>docs.set(path+"/auto_"+(++seq),value),orderBy:()=>({limit:n=>({get:async()=>({docs:children(path).slice(0,n),size:Math.min(n,children(path).length)})})})}),
+ const db={doc:ref,collection:path=>({doc:()=>ref(path+"/auto_"+(++seq)),add:async value=>docs.set(path+"/auto_"+(++seq),value),limit:n=>({get:async()=>({docs:children(path).slice(0,n)})}),orderBy:()=>({limit:n=>({get:async()=>{if(unavailableSource===path)throw Error("Source unavailable");return {docs:children(path).slice(0,n),size:Math.min(n,children(path).length)};}})})}),
  runTransaction:async cb=>cb({get:async r=>snap(r.path),create:(r,v)=>{assert.equal(docs.has(r.path),false);docs.set(r.path,v);},update:(r,v)=>docs.set(r.path,{...docs.get(r.path),...v}),set:(r,v)=>docs.set(r.path,v)})};
  const reads=[];
  const diagnostics={service:async req=>{reads.push(req);if(req.data.action===unavailableSource)throw Error("Temporary diagnostic read failure");if(req.data.action==="global_impact")return {windowHours:24,eventsSampled:7,truncated:true,clusters:[{key:PATTERN,module:"studio",action:"api_failed",errorCode:"unavailable",severity:"failure",observedAccounts:3,observedEvents:5,firstAt:100,lastAt:200}]};return {eventsSampled:7};}};
- const auth={listUsers:async()=>({users:[]})};
+ const auth={listUsers:async()=>({users:[]}),getUsers:identityLookup|| (async ids=>({users:ids.map(({uid})=>({uid,disabled:false,emailVerified:true,email:"private@example.test"})),notFound:[]}))};
  const fetcher=async url=>({ok:true,json:async()=>url.includes("google")?[]:{status:{indicator:"none"}}});
  const api=createPlatformOperationsService({db,auth,diagnostics,FieldValue:{serverTimestamp:()=>clock},fetcher,now:()=>clock,cloudMetrics,billingMetrics});
  return {api,docs,reads,advance:ms=>clock+=ms};
@@ -333,6 +333,26 @@ test("overview exposes only non-secret integration configuration and never conta
  assert.equal(createCloudMetricsReader({enabled:true}).configuration(),"incomplete");
  assert.equal(createBillingReader().configuration(),"disabled");
  assert.equal(createBillingReader({enabled:true,projectId:"test-project",getToken:never}).configuration(),"incomplete");
+});
+
+
+test("governance reviews are platform-only, bounded, reason-audited and sanitized",async()=>{
+ const {api,docs}=fixture({unavailableSource:"platform_operations_audit"});
+ docs.set("platform_audit/a",{action:"platform_admin_granted",actorUid:"owner",targetUid:"admin2",createdAt:100,reason:"private note",secret:"private payload"});
+ docs.set("platform_audit/b",{action:"unclassified_action",createdAt:99});
+ for(const action of ["governance_audit","governance_security","governance_access"])await assert.rejects(api(request(action,{},"teacher")),/System Administrator/);
+ await assert.rejects(api(request("governance_audit",{reason:""})),/Investigation reason/);
+ await assert.rejects(api(request("governance_access",{schoolId:"school-a"})),/Exit the school/);
+ const audit=await api(request("governance_audit"));assert.equal(audit.rows.length,2);assert.equal(audit.sources[1].state,"unavailable");assert.doesNotMatch(JSON.stringify(audit),/private note|private payload/);
+ const security=await api(request("governance_security"));assert.equal(security.scannedRows,2);assert.equal(security.rows.length,1);assert.equal(security.rows[0].category,"privileged_access");
+ const access=await api(request("governance_access"));assert.equal(access.grants[0].identity,"enabled_verified");assert.doesNotMatch(JSON.stringify(access),/private@example/);
+ assert.ok([...docs.values()].some(x=>x.action==="governance_audit_viewed"&&x.actorUid==="owner"));
+});
+test("privileged review never treats an omitted account result as verified absence",async()=>{
+ const incomplete=fixture({identityLookup:async()=>({users:[],notFound:[]})});
+ assert.equal((await incomplete.api(request("governance_access"))).grants[0].identity,"unavailable");
+ const missing=fixture({identityLookup:async()=>({users:[],notFound:[{uid:"owner"}]})});
+ assert.equal((await missing.api(request("governance_access"))).grants[0].identity,"not_found");
 });
 
 

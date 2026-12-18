@@ -7,6 +7,7 @@ const {deriveInsights,readJobs}=require("./platform-operations-insights.js");
 const {runCompiler}=require("./studio-compiler-relay.js");
 const {readMonitoring,updateMonitoring}=require("./platform-operations-monitor.js");
 const {readDirectoryMetrics}=require("./platform-directory-metrics.js");
+const {readPlatformAudit,readPrivilegedAccess,readSecurityEvents}=require("./platform-governance-read.js");
 const INCIDENTS="platform_operations_incidents";
 // Ordinary access is still audited by action, actor, scope and time. A typed note is reserved for consequential changes.
 const ROUTINE_PURPOSE="Routine platform operations review";
@@ -136,6 +137,16 @@ function createPlatformOperationsService({db,auth,diagnostics,FieldValue,fetcher
    const input=request.data||{},uid=authority.uid;
    switch(input.action||"overview"){
      case "overview":return overview(request,input,uid);
+     case "governance_audit":
+     case "governance_security":
+     case "governance_access":{
+       // These reviews are global; do not silently interpret a school-scoped request as global.
+       if(input.schoolId||input.platformViewSchool||input.platformAssistMode||input.platformTestMode)fail("invalid-argument","Exit the school workspace before reviewing platform governance.");
+       const action=input.action,reason=action==="governance_access"?ROUTINE_PURPOSE:required(input.reason,"Investigation reason",12,300);
+       const result=action==="governance_audit"?await readPlatformAudit(db):action==="governance_security"?await readSecurityEvents(db):await readPrivilegedAccess(db,auth);
+       await db.collection("platform_operations_audit").add(audit({action:action+"_viewed",uid,reason}));
+       return result;
+     }
      case "directory_metrics":{
        await db.collection("platform_operations_audit").add(audit({action:"directory_metrics_viewed",uid,reason:ROUTINE_PURPOSE}));
        return readDirectoryMetrics({db,auth,now});

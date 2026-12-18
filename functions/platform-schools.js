@@ -8,6 +8,8 @@ const {createHash}=require("node:crypto");
 const {FieldValue}=require("firebase-admin/firestore");
 const {TenantAccessError,checkedSchoolId,verifiedUid,platformAuthority}=require("./tenant-access.js");
 const {evaluateSchoolCutoverReadiness}=require("./school-cutover-readiness.js");
+const {hasEligibleRegistration}=require("./school-roster-activation.js");
+const {rosterEmailHash}=require("./school-roster-identity.js");
 const {SCHEMA:CUTOVER_DECISION_SCHEMA,normalizeCutoverDecisions}=
  require("./school-cutover-policy.js");
 function fail(code,message){throw new TenantAccessError(code,message)}
@@ -122,6 +124,44 @@ async function listDemoStaffCandidates({db,schoolId,schoolData,now=Date.now()}){
       reviewed:review?.status==="prepared_only"&&review.invitationRevision===candidate.expectedInvitationRevision&&review.personRevision===candidate.expectedPersonRevision&&review.schoolRevision===schoolData.revision};
   }));
   return {schoolId,schoolRevision:schoolData.revision,accessEnabled:false,candidates:rows.filter(Boolean)};
+}
+
+
+// Read-only registration-linked preparation; a login is not school membership.
+function assertDemoStudentPreparation({schoolId,school,person,personId,registrations,email,expectedSchoolRevision,expectedPersonRevision}){
+  assertDemoDesignation(school);
+  if(!isDemoTenant(school)||school.revision!==expectedSchoolRevision)
+    fail("failed-precondition","Refresh the designated demo draft.");
+  if(!person||person.schoolId!==schoolId||person.kind!=="student"||person.status!=="active"||person.authUid||
+    (Number(person.revision)||1)!==expectedPersonRevision||person.accountResponsibility!=="student")
+    fail("failed-precondition","Review the current unlinked student and account responsibility.");
+  if(!Array.isArray(registrations)||!registrations.length||registrations.length>50||
+    registrations.some(row=>row.schoolId!==schoolId||row.personId!==personId||row.status!=="active"||row.accountResponsibility!=="student"||row.studentEmailRequired!==true)||
+    !hasEligibleRegistration(registrations,schoolId,personId))
+    fail("failed-precondition","An eligible official student registration with consistent student-account responsibility is required.");
+  if(typeof email!=="string"||email.length>254||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||person.activationEmailHash!==rosterEmailHash(email))
+    fail("failed-precondition","The exact email must match the registered student activation identity.");
+}
+async function listDemoStudentPreparation({db,schoolId,schoolData}){
+  assertDemoDesignation(schoolData);
+  if(!isDemoTenant(schoolData))fail("failed-precondition","Select an explicitly designated demo draft.");
+  const prefix="schools/"+schoolId+"/";
+  const [people,registrations]=await Promise.all([
+    db.collection(prefix+"people").where("kind","==","student").limit(101).get(),
+    db.collection(prefix+"student_registrations").where("status","==","active").limit(101).get()
+  ]);
+  if(people.size>100||registrations.size>100)fail("resource-exhausted","Review students in smaller groups.");
+  if([...people.docs,...registrations.docs].some(doc=>doc.data()?.schoolId!==schoolId))
+    fail("failed-precondition","Student directory scope requires review.");
+  const rows=registrations.docs.map(doc=>doc.data());
+  return {schoolId,schoolRevision:schoolData.revision,accessEnabled:false,students:people.docs.filter(doc=>doc.data().status==="active").map(doc=>{
+    const row=doc.data(),active=rows.filter(reg=>reg.personId===doc.id);
+    const state=row.authUid?"linked":!active.length?"registration_required":
+      active.every(reg=>reg.accountResponsibility==="guardian"&&reg.studentEmailRequired===false)?"guardian_managed":
+      row.accountResponsibility!=="student"||!hasEligibleRegistration(active,schoolId,doc.id)||active.some(reg=>reg.accountResponsibility!=="student"||reg.studentEmailRequired!==true)?"registration_review":
+      !row.activationEmailHash?"email_required":"review_email";
+    return {personId:doc.id,personRevision:Number(row.revision)||1,displayName:String(row.displayName||"Student").slice(0,140),state};
+  })};
 }
 
 async function standardSetupStatus({db,schoolId,schoolData}){
@@ -451,6 +491,51 @@ function createPlatformSchoolService({db,auth=getAuth()}) {
       return result;
     }
 
+
+    if(action==="list_demo_student_preparation"||action==="review_demo_student_email"){
+      const actorGrant=await db.doc("platform_admins/"+uid).get();
+      if(!actorGrant.exists||actorGrant.data()?.role!=="platform_admin"||actorGrant.data()?.status!=="active")
+        fail("permission-denied","An explicit active System Administrator grant is required.");
+      const school=await schoolRef.get();
+      if(!school.exists)fail("not-found","The school does not exist.");
+      if(action==="list_demo_student_preparation")return listDemoStudentPreparation({db,schoolId,schoolData:school.data()});
+      const personId=phrase(input.personId,1,128,"Student person ID"),email=phrase(input.email,3,254,"Exact registered student email").toLowerCase();
+      if(!/^[A-Za-z0-9_-]+$/.test(personId)||!Number.isSafeInteger(input.expectedSchoolRevision)||input.expectedSchoolRevision<1||
+        !Number.isSafeInteger(input.expectedPersonRevision)||input.expectedPersonRevision<1||input.confirmSyntheticOnly!==true)
+        fail("invalid-argument","Review the current synthetic student profile first.");
+      const prefix="schools/"+schoolId+"/";
+      const personRef=db.doc(prefix+"people/"+personId);
+      const validate=async()=>{
+        const [s,p,regs,matches,grant]=await Promise.all([schoolRef.get(),personRef.get(),
+          db.collection(prefix+"student_registrations").where("personId","==",personId).where("status","==","active").limit(51).get(),
+          db.collection(prefix+"people").where("activationEmailHash","==",rosterEmailHash(email)).limit(3).get(),
+          db.doc("platform_admins/"+uid).get()]);
+        if(!grant.exists||grant.data()?.role!=="platform_admin"||grant.data()?.status!=="active")fail("permission-denied","System Administrator authority changed.");
+        assertDemoStudentPreparation({schoolId,school:s.data(),person:p.data(),personId,registrations:regs.docs.map(doc=>doc.data()),email,
+          expectedSchoolRevision:input.expectedSchoolRevision,expectedPersonRevision:input.expectedPersonRevision});
+        if(matches.size!==1||matches.docs[0]?.id!==personId)
+          fail("failed-precondition","Duplicate or inconsistent roster activation identity requires review.");
+        return p.data();
+      };
+      await validate();
+      let state="unavailable",account=null;
+      try{account=await auth.getUserByEmail(email);}
+      catch(error){if(error?.code==="auth/user-not-found")state="missing_login";}
+      if(account){
+        if(account.email?.toLowerCase()!==email||!account.uid||account.uid.includes("/"))state="identity_review";
+        else if(account.disabled)state="disabled";
+        else if(!account.emailVerified)state="email_unverified";
+        else{
+          const [authority,index,testAccount,legacyStudent,legacyStaff]=await Promise.all([
+            platformAuthority({db,request:{auth:{uid:account.uid,token:{email:account.email,email_verified:true}}}}),
+            db.collection("platform_users/"+account.uid+"/memberships").limit(1).get(),db.doc("platform_test_accounts/"+account.uid).get(),
+            db.doc("student_access/"+account.uid).get(),db.doc("staff_access/"+email).get()]);
+          state=authority.platformAdmin||index.size>0||testAccount.exists||legacyStudent.exists||legacyStaff.exists?"identity_review":"verified_login";
+        }
+      }
+      const person=await validate();
+      return {schoolId,personId,personRevision:Number(person.revision)||1,schoolRevision:input.expectedSchoolRevision,state,accessEnabled:false};
+    }
     if(action==="list_demo_staff_candidates"){
       const school=await schoolRef.get();
       if(!school.exists)fail("not-found","The school does not exist.");
@@ -1107,4 +1192,4 @@ function createPlatformSchoolService({db,auth=getAuth()}) {
     fail("invalid-argument","Unknown platform school operation.");
   };
 }
-module.exports={addSchoolAdminRole,createPlatformSchoolService,ownerContext,standardSetupStatus,isDemoTenant,assertDemoDesignation,assertNonDemoActivation,demoOnboardingReview,assertDemoStaffCandidate,assertDemoCandidateIdentity,listDemoStaffCandidates};
+module.exports={addSchoolAdminRole,createPlatformSchoolService,ownerContext,standardSetupStatus,isDemoTenant,assertDemoDesignation,assertNonDemoActivation,demoOnboardingReview,assertDemoStaffCandidate,assertDemoCandidateIdentity,listDemoStaffCandidates,assertDemoStudentPreparation,listDemoStudentPreparation};

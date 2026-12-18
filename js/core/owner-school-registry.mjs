@@ -1,4 +1,5 @@
 import {app,auth} from "./firebase-core.js?v=1.3.0";
+import {sendPasswordResetEmail} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 const functions=getFunctions(app,"asia-southeast1");
 const api=httpsCallable(functions,"platformSchools");
@@ -113,6 +114,8 @@ function choose(id,afterWrite=false){
   byId("owner-demo-review-result").textContent="Run the read-only review to check which accounts still need preparation.";
   byId("owner-demo-candidates").disabled=selected.state!=="draft";
   byId("owner-demo-candidate-result").replaceChildren();
+  byId("owner-demo-students").disabled=selected.state!=="draft";
+  byId("owner-demo-student-result").replaceChildren();
   byId("owner-designate-demo").hidden=demo||legacy||selected.state!=="draft"||selected.productionAuthorized!==false||Boolean(selected.pilot)||selected.compatibilityMode!=="v4_only";
   byId("owner-archive-school").hidden=!["draft","suspended"].includes(selected.state);
   byId("owner-restore-school").hidden=selected.state!=="archived";
@@ -367,6 +370,68 @@ async function loadDemoStaffCandidates(){
   finally{if(current())button.disabled=false;}
 }
 byId("owner-demo-candidates")?.addEventListener("click",()=>void loadDemoStaffCandidates());
+
+async function loadDemoStudentPreparation(){
+  if(busy||selected?.tenantPurpose!=="demo"||selected.state!=="draft")return;
+  const schoolId=selected.schoolId,turn=selectionEpoch,actor=auth.currentUser?.uid,host=byId("owner-demo-student-result"),button=byId("owner-demo-students");
+  const current=()=>turn===selectionEpoch&&selected?.schoolId===schoolId&&Boolean(actor)&&auth.currentUser?.uid===actor;
+  const assertCurrent=()=>{if(!current())throw Error("School or account changed.");};
+  button.disabled=true;host.textContent="Checking official student registrations…";
+  try{
+    const result=await execute("list_demo_student_preparation",{schoolId});
+    if(!current())return;
+    if(result.schoolId!==schoolId||result.schoolRevision!==selected.revision||result.accessEnabled!==false||!Array.isArray(result.students))throw Error("Refresh the selected school.");
+    host.replaceChildren();
+    if(!result.students.length){host.textContent="No active student profiles found. Prepare official registrations in Enrollment & Registration first.";return;}
+    const labels={linked:"Existing account link — review school access",registration_required:"Official registration required",guardian_managed:"Guardian-managed — no student login required",registration_review:"Review registration and account responsibility",email_required:"Registered activation email required",review_email:"Ready for exact registered email review"};
+    for(const item of result.students){
+      const card=document.createElement("section");card.style.cssText="display:grid;gap:.5rem;border:1px solid #cbd5e1;border-radius:.5rem;padding:.75rem;min-width:0;overflow-wrap:anywhere";
+      const title=document.createElement("strong");title.textContent=item.displayName;
+      const state=document.createElement("p");state.textContent=labels[item.state]||"Review required";card.append(title,state);
+      if(item.state==="review_email"){
+        const form=document.createElement("form");form.style.cssText="display:grid;gap:.5rem";
+        const email=document.createElement("input");email.type="email";email.required=true;email.maxLength=254;email.autocomplete="off";email.className="own-field";email.placeholder="Exact registered student email";email.setAttribute("aria-label","Exact registered student email");
+        const confirmLabel=document.createElement("label"),confirmInput=document.createElement("input");confirmInput.type="checkbox";confirmInput.required=true;confirmLabel.append(confirmInput,document.createTextNode(" I confirm this is a synthetic-only student account."));
+        const submit=document.createElement("button");submit.type="submit";submit.className="own-button";submit.textContent="Review login preparation";
+        form.append(email,confirmLabel,submit);
+        form.addEventListener("submit",async event=>{
+          event.preventDefault();if(busy||!current()||submit.disabled)return;
+          const exactEmail=email.value.trim().toLowerCase();
+          const payload={schoolId,personId:item.personId,email:exactEmail,expectedSchoolRevision:result.schoolRevision,expectedPersonRevision:item.personRevision,confirmSyntheticOnly:confirmInput.checked};
+          submit.disabled=true;email.disabled=true;confirmInput.disabled=true;state.textContent="Checking the registered email and login…";
+          let created=false,attempted=false;
+          try{
+            const review=async()=>{
+              assertCurrent();
+              const evidence=await execute("review_demo_student_email",payload);assertCurrent();
+              if(evidence.schoolId!==schoolId||evidence.personId!==item.personId||evidence.personRevision!==item.personRevision||evidence.schoolRevision!==result.schoolRevision||evidence.accessEnabled!==false)throw Error("Review scope changed.");
+              return evidence.state;
+            };
+            const outcome=await review();
+            const messages={verified_login:"Existing verified login found. No membership or access granted.",email_unverified:"Existing login found; complete email verification. Do not recreate it.",disabled:"Existing login is disabled. Review in System Users.",identity_review:"Existing identity needs reconciliation.",unavailable:"Login lookup unavailable."};
+            if(outcome!=="missing_login"){state.textContent=messages[outcome]||"Review required.";return;}
+            state.textContent="No login exists for the exact registered email.";
+            if(!confirm("Create a new synthetic student login for "+exactEmail+" in "+schoolId+" and request a password setup email? No membership or school access will be granted."))return;
+            if(await review()!=="missing_login")throw Error("Login status changed. Review before retrying.");
+            attempted=true;
+            const createdAccount=(await usersApi({action:"create",email:exactEmail,displayName:item.displayName,reason:"Prepare synthetic student login for school "+schoolId+" after official registration review."})).data?.account;
+            created=true;assertCurrent();
+            if(!createdAccount?.uid||createdAccount.email?.toLowerCase()!==exactEmail)throw Error("Account result needs review.");
+            await sendPasswordResetEmail(auth,exactEmail);assertCurrent();
+            state.textContent="Login created; password setup email request accepted. Delivery and mailbox verification are not confirmed. No school membership granted.";
+          }catch(error){
+            if(current())state.textContent=created?"Login created but setup outcome unconfirmed. Use existing account recovery, not recreation.":attempted?"Login creation unconfirmed. Check System Users before retrying.":error?.message||"Preparation review unavailable.";
+          }finally{if(current()){email.disabled=false;confirmInput.disabled=false;submit.disabled=attempted;}}
+        });
+        card.append(form);
+      }
+      host.append(card);
+    }
+  }catch(error){if(current())host.textContent=error?.message||"Student preparation review unavailable.";}
+  finally{if(current())button.disabled=false;}
+}
+byId("owner-demo-students")?.addEventListener("click",()=>void loadDemoStudentPreparation());
+
 
 
 async function loadStandardSetup(schoolId=selected?.schoolId){

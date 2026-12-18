@@ -48,7 +48,11 @@ async function getSchoolContext({db,request,schoolId,roles=[],allowDraftAdmin=fa
   ]);
   const data=school.exists?school.data():null;
   const grant=member.exists?member.data():null;
-  const memberRoles=activeRoles(grant);
+  let memberRoles=activeRoles(grant);
+  const demo=data?.tenantPurpose==="demo";
+  if(demo&&(data.state!=="draft"||data.productionAuthorized!==false||data.compatibilityMode!=="v4_only"||data.provisioningMode!=="standard"||data.activatedAt||data.activatedByUid||data.pilot))
+    throw new TenantAccessError("permission-denied","Demonstration school state requires platform review.");
+  if(demo)memberRoles=memberRoles.filter(role=>role==="school_admin");
   const platformOverride=Boolean((activePlatformGrant(platform)||legacyPlatformAdmin(request))&&
     data&&["draft","pilot","active","suspended"].includes(data.state));
   if(platformOverride){
@@ -57,7 +61,7 @@ async function getSchoolContext({db,request,schoolId,roles=[],allowDraftAdmin=fa
       schoolState:data.state,productionAuthorized:data.productionAuthorized===true,compatibilityMode:data.compatibilityMode||"legacy_allowed",
       enrollmentMode:schoolEnrollmentMode(data),platformOverride:true});
   }
-  const stateAllowed=["active","pilot"].includes(data?.state) ||
+  const stateAllowed=(!demo&&["active","pilot"].includes(data?.state)) ||
     (allowDraftAdmin===true&&data?.state==="draft"&&memberRoles.includes("school_admin"));
   if(!stateAllowed || grant?.schoolId!==id || memberRoles.length===0)
     throw new TenantAccessError("permission-denied","Your access to this school is not active.");
