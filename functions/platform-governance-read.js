@@ -74,4 +74,68 @@ async function inspectAccount(db,auth,{targetUid,reviewSchoolId,mode,now}){
  const draftAdminEligible=identity==="unavailable"||schoolState==="unknown"?null:identity==="enabled_verified"&&schoolState==="draft"&&membershipState==="active"&&roles.includes("school_admin");
  return {...base,schoolId,schoolState,membershipState,roles,explicitPlatformGrant,membershipEligible,draftAdminEligible,coverage:"membership_and_explicit_grant_only",effectiveAccessVerified:false};
 }
-module.exports={readPlatformAudit,readPrivilegedAccess,readSecurityEvents,inspectAccount};
+// A verified receipt is metadata evidence, not proof of stored or restorable backup.
+async function readContinuityReview(db,{reviewSchoolId,mode,now}){
+ const schoolId=checkedSchoolId(reviewSchoolId);
+ if(!["backup","disaster"].includes(mode))throw new TenantAccessError("invalid-argument","Choose a continuity review.");
+ const {EXPORT_SCHEMA,CATEGORY_NAMES}=require("./school-data-export.js");
+ const [school,receipt,decision]=await Promise.all([
+  db.doc("platform_schools/"+schoolId).get(),
+  db.doc("schools/"+schoolId+"/private_config/continuity_export").get(),
+  mode==="disaster"?db.doc("platform_schools/"+schoolId+"/private_config/cutover_decisions").get():Promise.resolve(null)
+ ]);
+ if(!school.exists)throw new TenantAccessError("not-found","School is not registered.");
+ const s=school.data()||{},d=receipt.exists?receipt.data():null,hash=v=>typeof v==="string"&&/^[a-f0-9]{64}$/.test(v);
+ const valid=Boolean(d&&d.schoolId===schoolId&&d.schema===EXPORT_SCHEMA&&hash(d.bundleSha256)&&Number.isSafeInteger(d.revision)&&d.revision>0&&d.categoryIntegrity&&typeof d.categoryIntegrity==="object"&&!Array.isArray(d.categoryIntegrity)&&CATEGORY_NAMES.every(key=>Object.hasOwn(d.categoryIntegrity,key)&&Number.isSafeInteger(d.categoryIntegrity[key]?.count)&&d.categoryIntegrity[key].count>=0&&hash(d.categoryIntegrity[key]?.sha256)));
+ const at=valid?time(d.preparedAt):null,usable=at!==null&&at<=now;
+ const receiptState=!receipt.exists?"not_recorded":!valid?"invalid":!usable?"timestamp_unverified":now-at>86400000?"stale":"recorded_within_cutover_window";
+ const rows=[
+  {id:"continuity_receipt",label:"Continuity export receipt",state:receiptState,detail:valid?"Recognized school-bound receipt and category metadata.":"No valid school-bound receipt confirmed."},
+  {id:"artifact",label:"Protected backup artifact",state:"not_verified",detail:"No backup file, storage inventory, provider backup or checksum of stored bytes was queried."},
+  {id:"restore",label:"Restore test",state:"not_verified",detail:"No restore execution or recovered data reconciliation was performed."}
+ ];
+ if(mode==="disaster"){
+  const {evaluateCutoverDecisionRecord}=require("./school-cutover-policy.js");
+  const review=evaluateCutoverDecisionRecord(decision.exists?decision.data():null,{schoolId,firstAdminUid:s.firstAdminUid||null});
+  rows.push({id:"policy",label:"Institutional cutover decision record",state:!decision.exists?"not_recorded":review.ok?"recorded":"review_required",detail:"Historical institutional policy metadata only; no provider or current recovery approval inferred."});
+  for(const [key,label] of [["continuityBackupCaptured","Backup captured"],["migrationReconciled","Migration reconciled"],["rollbackReviewed","Rollback reviewed"],["v4RoutesValidated","V4 routes validated"]]){
+   rows.push({id:key,label,state:s.cutoverAttestations?.[key]===true?"attested":"not_recorded",detail:"Historical cutover attestation, not an independent recovery test."});
+  }
+  rows.push({id:"objectives",label:"Recovery objectives and dependencies",state:"not_verified",detail:"RPO, RTO, credentials, provider continuity, protected artifacts and tested restoration remain to be verified."});
+ }
+ return {schoolId,mode,observedAt:now,coverage:"school_continuity_metadata_only",receiptState,receiptRevision:valid?d.revision:null,preparedAt:usable?at:null,categoryCoverage:valid?CATEGORY_NAMES.length:null,expectedCategories:CATEGORY_NAMES.length,rows,backupVerified:false,restoreVerified:false,executable:false};
+}
+const monitoringFlags=["automatedChecks","automaticIncidents","dailyDigest"];
+function monitoringSnapshot(row,min=1){
+ if(!row||!Number.isSafeInteger(row.revision)||row.revision<min||!monitoringFlags.every(k=>typeof row[k]==="boolean")||!row.automatedChecks&&(row.automaticIncidents||row.dailyDigest))return null;
+ return {revision:row.revision,...Object.fromEntries(monitoringFlags.map(k=>[k,row[k]]))};
+}
+function currentMonitoring(doc){
+ if(!doc.exists)return {state:"not_recorded",snapshot:null};
+ const snapshot=monitoringSnapshot(doc.data(),0);
+ return {state:snapshot?"recorded":"invalid",snapshot};
+}
+const safeAuditId=v=>Boolean(identifier(v)&&![".",".."].includes(v)&&!/^__.*__$/.test(v));
+async function readMonitoringHistory(db,now){
+ const [doc,snap]=await Promise.all([db.doc("platform_operations/monitoring_policy").get(),db.collection("platform_operations_audit").orderBy("createdAt","desc").limit(LIMIT+1).get()]);
+ if(!Array.isArray(snap.docs))throw new TenantAccessError("unavailable","Configuration audit unavailable.");
+ const current=currentMonitoring(doc),records=[];
+ for(const event of snap.docs.slice(0,LIMIT)){
+  const d=event.data()||{};if(d.action!=="monitoring_policy_changed")continue;
+  const flags=monitoringSnapshot(d),at=time(d.createdAt),id=safeAuditId(event.id)?event.id:null,valid=Boolean(flags&&at!==null&&at<=now);
+  records.push({id,at:at!==null&&at<=now?at:null,revision:flags?.revision??null,flags:valid?flags:null,previewAvailable:Boolean(id&&valid&&current.snapshot&&flags.revision<current.snapshot.revision)});
+ }
+ return {coverage:"monitoring_flag_audit_sample",current,records,scanned:Math.min(snap.docs.length,LIMIT),truncated:snap.docs.length>LIMIT,observedAt:now};
+}
+async function previewMonitoringRollback(db,{auditId,expectedRevision,now}){
+ if(!safeAuditId(auditId)||!Number.isSafeInteger(expectedRevision)||expectedRevision<1)throw new TenantAccessError("invalid-argument","Select a valid historical audit record and current revision.");
+ return db.runTransaction(async tx=>{
+  const [doc,event]=await Promise.all([tx.get(db.doc("platform_operations/monitoring_policy")),tx.get(db.doc("platform_operations_audit/"+auditId))]);
+  const current=currentMonitoring(doc).snapshot;
+  if(!current||current.revision!==expectedRevision)throw new TenantAccessError("failed-precondition","Monitoring configuration changed or is unverified. Reload history.");
+  const d=event.exists?event.data():null,previous=d?.action==="monitoring_policy_changed"?monitoringSnapshot(d):null,at=time(d?.createdAt);
+  if(!previous||at===null||at>now||previous.revision>=current.revision)throw new TenantAccessError("failed-precondition","Selected audit record is not a valid earlier monitoring configuration.");
+  return {coverage:"monitoring_flag_rollback_preview",auditId,currentRevision:current.revision,historicalRevision:previous.revision,changes:monitoringFlags.map(key=>({key,current:current[key],proposed:previous[key],changed:current[key]!==previous[key]})),enablesMonitoring:monitoringFlags.some(key=>!current[key]&&previous[key]),executable:false};
+ });
+}
+module.exports={readPlatformAudit,readPrivilegedAccess,readSecurityEvents,inspectAccount,readContinuityReview,readMonitoringHistory,previewMonitoringRollback};
