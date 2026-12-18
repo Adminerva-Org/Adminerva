@@ -19,7 +19,7 @@ let transferHandoff=null,transferRun=0;
 let departure=null,departureRun=0;
 let historicalAlumni=null,historicalAlumniRun=0;
 let registrationClearance=null,clearanceRun=0;
-let clearanceQueueRun=0,clearanceQueueCursor=null,clearanceQueueBusy=false;
+let clearanceQueueRun=0,clearanceQueueCursor=null,clearanceQueueBusy=false,clearanceQueueRows=[],clearanceQueueSkipped=0,clearanceQueueError="";
 let requestedQueueStatus=(()=>{try{const url=new URL(location.href),value=url.searchParams.get("status");return url.searchParams.get("view")==="requests"&&["requested","in_review","ready","released","cancelled","open","all"].includes(value)?value:"";}catch{return "";}})();
 let recordsMode="students",queueRows=[],queueCursor=null,queueRun=0,queueBusy=false,queueSkipped=0,queueError="";
 let alumniRows=[],alumniCursor=null,alumniRun=0,alumniBusy=false,alumniReview=0,alumniExcluded=0,alumniError="";
@@ -725,6 +725,7 @@ function closeRegistrationClearance(force=false){
  if(saving&&!force)return;
  ++clearanceRun;registrationClearance=null;get("sr-clearance-form").reset();get("sr-clearance-list").replaceChildren();
  get("sr-clearance-status").textContent="";get("sr-clearance-dialog").close();
+ if(!force&&recordsMode==="clearance")void loadClearanceQueue();
 }
 function renderRegistrationClearance(){
  const state=registrationClearance,form=get("sr-clearance-form"),host=get("sr-clearance-list");host.replaceChildren();
@@ -783,17 +784,17 @@ function selectClearanceOffice(){
  form.elements.state.value=item?.state||"pending";form.elements.reference.value=item?.stale?"":item?.reference||"";form.elements.confirmOfficeEvidence.checked=false;
  renderRegistrationClearance();
 }
-async function openRegistrationClearance(personId,record){
+async function openRegistrationClearance(personId,record,{displayName="",office=""}={}){
  if(saving||picker.scope.current?.platformOverride)return;
  const run=++clearanceRun,schoolId=picker.scope.current.schoolId,registrationId=record.registrationId;
  registrationClearance={schoolId,personId,registrationId,data:null};const form=get("sr-clearance-form");form.reset();
- get("sr-clearance-target").textContent=(current?.person.displayName||"Student")+" · "+recordLabel(record);
+ get("sr-clearance-target").textContent=(displayName||(current?.person.personId===personId?current.person.displayName:"Student"))+" · "+(recordLabel(record)||[record.yearId,record.termId,record.sectionId].filter(Boolean).join(" · "));
  get("sr-clearance-status").textContent="Checking official registration and recorded office evidence…";renderRegistrationClearance();get("sr-clearance-dialog").showModal();
  try{
   const result=await perform("get_registration_clearance",{personId,registrationId});
   if(run!==clearanceRun)return;
   if(result.schoolId!==schoolId||result.personId!==personId||result.registrationId!==registrationId)throw new Error("Unexpected registration scope.");
-  registrationClearance.data=result;syncClearancePolicy();get("sr-clearance-status").textContent="Review each office's documented evidence. This is not an official clearance certificate.";selectClearanceOffice();
+  registrationClearance.data=result;syncClearancePolicy();if(result.items.some(item=>item.office===office))form.elements.office.value=office;get("sr-clearance-status").textContent="Review each office's documented evidence. This is not an official clearance certificate.";selectClearanceOffice();
  }catch(error){if(run===clearanceRun)get("sr-clearance-status").textContent=(error?.message||"Clearance review unavailable.")+" Close and reopen to retry.";}
 }
 get("sr-clearance-close").addEventListener("click",()=>closeRegistrationClearance());
@@ -1170,35 +1171,50 @@ get("sr-alumni-more").addEventListener("click",()=>void loadAlumni(true));
 get("sr-alumni-search").addEventListener("input",renderAlumni);
 for(const id of ["sr-alumni-source","sr-alumni-batch-year","sr-alumni-batch-level"])get(id).addEventListener("change",()=>{if(saving)return;++alumniRun;alumniBusy=false;alumniRows=[];alumniCursor=null;void loadAlumni();});
 function resetClearanceQueue(){
- ++clearanceQueueRun;clearanceQueueCursor=null;clearanceQueueBusy=false;
+ ++clearanceQueueRun;clearanceQueueCursor=null;clearanceQueueBusy=false;clearanceQueueRows=[];clearanceQueueSkipped=0;clearanceQueueError="";
  get("sr-clearance-queue-list").replaceChildren();get("sr-clearance-queue-status").textContent="";get("sr-clearance-queue-more").hidden=true;
+}
+function renderClearanceQueue(){
+ const host=get("sr-clearance-queue-list"),office=get("sr-clearance-queue-office").value,query=get("sr-clearance-queue-search").value.trim().toLowerCase();
+ host.replaceChildren();
+ const rows=clearanceQueueRows.filter(item=>(!query||item.displayName.toLowerCase().includes(query))&&
+   (!office||item.officeStates.some(row=>row.office===office&&row.state!=="documented_clear")));
+ for(const item of rows){
+  const row=document.createElement("article");row.className="sr-row";
+  const info=document.createElement("div");
+  info.append(textNode("strong",item.displayName),textNode("p",item.requestState==="outdated"?"Outdated student request · renewed request needed":"Current student request","sr-muted"));
+  for(const state of item.officeStates.filter(row=>!office||row.office===office))
+   info.append(textNode("p",(clearanceLabels[state.office]||"Office")+" · "+(clearanceStates[state.state]||({outdated:"Evidence outdated",review_required:"Evidence requires reconciliation"})[state.state]||"Review required"),"sr-muted"));
+  if(!item.officeStates.length)info.append(textNode("p","No required offices configured.","sr-muted"));
+  const review=button("Review registration",{tone:"secondary",onClick:()=>void(async()=>{
+   if(saving||clearanceQueueBusy||clearanceQueueError||recordsMode!=="clearance")return;
+   await openRegistrationClearance(item.personId,item,{displayName:item.displayName,office});
+  })()});
+  review.disabled=saving||clearanceQueueBusy||Boolean(clearanceQueueError);row.append(info,review);host.append(row);
+ }
+ if(!rows.length)empty(host,clearanceQueueBusy?"Loading requests…":clearanceQueueError?"Requests unavailable. Refresh to retry.":clearanceQueueCursor?"No matches in loaded pages. Load more.":"No matching requests in loaded records.");
+ get("sr-clearance-queue-status").textContent=clearanceQueueBusy?"Loading requests…":clearanceQueueError||rows.length+" matching · "+clearanceQueueRows.length+" loaded"+(clearanceQueueSkipped?" · some requests require identity review":"")+(clearanceQueueCursor?" · more available":"");
+ get("sr-clearance-queue-more").hidden=!clearanceQueueCursor;get("sr-clearance-queue-more").disabled=saving||clearanceQueueBusy||Boolean(clearanceQueueError);
 }
 async function loadClearanceQueue(more=false){
  if(saving||clearanceQueueBusy||(more&&!clearanceQueueCursor)||picker.scope.current?.platformOverride)return;
  if(!more)resetClearanceQueue();
- const run=++clearanceQueueRun,schoolId=picker.scope.current.schoolId;
- clearanceQueueBusy=true;get("sr-clearance-queue-more").disabled=true;get("sr-clearance-queue-status").textContent="Loading requests…";
+ const run=++clearanceQueueRun,schoolId=picker.scope.current.schoolId,cursor=more?clearanceQueueCursor:null;
+ clearanceQueueBusy=true;renderClearanceQueue();
  try{
-  const result=await perform("list_registration_clearance_requests",more?{cursor:clearanceQueueCursor}:{});
+  const result=await perform("list_registration_clearance_requests",cursor?{cursor}:{});
   if(run!==clearanceQueueRun)return;
-  if(result.schoolId!==schoolId)throw Error("Clearance request school scope changed.");
-  const host=get("sr-clearance-queue-list");
-  for(const item of result.items||[]){
-   const row=document.createElement("article");row.className="sr-row";
-   row.append(textNode("strong",item.displayName),button("Review registration",{tone:"secondary",onClick:()=>void(async()=>{
-    if(saving||clearanceQueueBusy||!showRecordsMode("students"))return;
-    await openStudent(item.personId);
-    if(current?.person.personId!==item.personId)return;
-    const record=current.registrations?.find(r=>r.registrationId===item.registrationId);
-    if(record)await openRegistrationClearance(item.personId,record);
-    else status.textContent="Registration is outside the loaded history. Use registration history to locate it.";
-   })()}));host.append(row);
-  }
-  clearanceQueueCursor=result.nextCursor||null;
-  get("sr-clearance-queue-status").textContent=(host.childElementCount?host.childElementCount+" request(s) loaded.":"No requests in loaded pages.")+(result.skipped?" Some requests require identity review.":"")+(clearanceQueueCursor?" More available.":"");
- }catch(error){if(run===clearanceQueueRun)get("sr-clearance-queue-status").textContent=error?.message||"Requests unavailable. Refresh to retry.";}
- finally{if(run===clearanceQueueRun){clearanceQueueBusy=false;get("sr-clearance-queue-more").hidden=!clearanceQueueCursor;get("sr-clearance-queue-more").disabled=false;}}
+  if(result?.schoolId!==schoolId||!Array.isArray(result.items)||!Array.isArray(result.requiredOffices)||
+     result.items.some(item=>!item.personId||!item.registrationId||typeof item.displayName!=="string"||!Array.isArray(item.officeStates)||!["pending","outdated"].includes(item.requestState)))
+    throw Error("Clearance request scope or office projection could not be verified. Refresh to retry.");
+  const rows=new Map(clearanceQueueRows.map(item=>[item.registrationId,item]));
+  for(const item of result.items)rows.set(item.registrationId,item);
+  clearanceQueueRows=[...rows.values()];clearanceQueueSkipped+=Number(result.skipped)||0;clearanceQueueCursor=result.nextCursor||null;
+ }catch(error){if(run===clearanceQueueRun){clearanceQueueError=error?.message||"Requests unavailable. Refresh to retry.";clearanceQueueCursor=null;}}
+ finally{if(run===clearanceQueueRun){clearanceQueueBusy=false;renderClearanceQueue();}}
 }
+get("sr-clearance-queue-office").addEventListener("change",renderClearanceQueue);
+get("sr-clearance-queue-search").addEventListener("input",renderClearanceQueue);
 get("sr-mode-clearance").addEventListener("click",()=>showRecordsMode("clearance"));
 get("sr-clearance-queue-refresh").addEventListener("click",()=>void loadClearanceQueue());
 get("sr-clearance-queue-more").addEventListener("click",()=>void loadClearanceQueue(true));
@@ -1238,7 +1254,7 @@ picker=createTenantSchoolPicker({
     ++searchRun;++fileRun;requestedPersonId="";requestedQueueStatus="";students=[];current=null;historyBusy=false;fileView="registrations";guardianChange=null;guardianLifecycle=null;requestLifecycle=null;
     directoryCursor=null;directoryQuery="";directoryBusy=false;get("sr-more").hidden=true;get("sr-search-progress").textContent="";
     ++alumniRun;alumniRows=[];alumniCursor=null;alumniBusy=false;alumniReview=0;alumniExcluded=0;alumniError="";requestedAlumni=false;get("sr-alumni-workspace").hidden=true;get("sr-alumni-list").replaceChildren();get("sr-alumni-search").value="";get("sr-alumni-source").value="canonical";get("sr-alumni-batch-year").value="";get("sr-alumni-batch-level").value="";get("sr-alumni-status").textContent="";
-    resetClearanceQueue();get("sr-clearance-queue").hidden=true;
+    resetClearanceQueue();get("sr-clearance-queue-office").value="";get("sr-clearance-queue-search").value="";get("sr-clearance-queue").hidden=true;
     ++queueRun;queueRows=[];queueCursor=null;queueBusy=false;queueSkipped=0;queueError="";recordsMode="students";get("sr-requests-workspace").hidden=true;get("sr-workspace-nav").hidden=true;get("sr-queue-list").replaceChildren();get("sr-queue-search").value="";get("sr-queue-filter").value="open";get("sr-queue-status").textContent="";
     setUrlPerson("");get("sr-search").value="";get("sr-student-list").replaceChildren();fileHost.hidden=true;get("sr-empty-file").hidden=false;get("sr-open-people").hidden=true;workspace.hidden=true;
     for(const dialog of document.querySelectorAll("dialog"))if(dialog.open)dialog.close();
