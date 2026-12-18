@@ -40,6 +40,30 @@ function eligibleRegistration(type,row){
   if(type==="good_moral_certificate")return row.status==="active"||(row.status==="ended"&&["transfer_out","progression","withdrawal"].includes(row.endReasonType));
   return false;
 }
+function certificateReference(schoolId,requestId,type){
+ return CREDENTIAL_TYPES[credentialType(type)].prefix+"-"+hash(schoolId,requestId).slice(0,32).toUpperCase();
+}
+function certificateSnapshotMatches(row,snapshot,digest){
+ return Boolean(snapshot&&typeof snapshot==="object"&&typeof digest==="string"&&certificateDigest(snapshot)===digest&&
+  typeof snapshot.registrationId==="string"&&snapshot.registrationId&&
+  (!row.requestedRegistrationId||row.requestedRegistrationId===snapshot.registrationId)&&
+  (row.type==="certificate_of_enrollment"?(!snapshot.type||snapshot.type===row.type):snapshot.type===row.type));
+}
+function issuedCertificateMatches(row,schoolId,requestId){
+ return Boolean(row.schoolId===schoolId&&row.generationMode==="institutional"&&row.status==="released"&&
+  Object.hasOwn(CREDENTIAL_TYPES,row.type)&&["issued","revoked"].includes(row.credentialState||"issued")&&
+  row.releaseReference===certificateReference(schoolId,requestId,row.type)&&
+  certificateSnapshotMatches(row,row.issuedCertificate,row.issuedDigest));
+}
+function graduationAuditMatches({schoolId,personId,registrationId,registration,audits}){
+ if(registration.schoolId!==schoolId||registration.personId!==personId||
+    !eligibleRegistration("graduation_certificate",registration)||registration.graduated!==true||registration.progressedToRegistrationId||
+    !Array.isArray(audits)||audits.length!==1)return false;
+ const row=audits[0];
+ return row.schoolId===schoolId&&row.personId===personId&&row.registrationId===registrationId&&
+  row.action==="student_registration_progressed"&&row.progressionType==="graduation"&&!row.targetRegistrationId&&
+  row.fromYearId===registration.yearId&&row.fromProgramId===registration.programId&&row.fromTermId===registration.termId&&row.fromSectionId===registration.sectionId;
+}
 function certificateTemplate(input){
   return {signatoryName:str(input.signatoryName,"signatory name"),signatoryTitle:str(input.signatoryTitle,"signatory title",100),
     schoolAddress:str(input.schoolAddress,"school address",220,false),schoolIdentifier:str(input.schoolIdentifier,"school identifier",80,false)};
@@ -271,7 +295,7 @@ async function registrarCredentialAction({db,ctx,input,requireMembership,student
     const snap=await db.collection(root+"student_document_requests").where("releaseReference","==",reference).limit(2).get();
     if(snap.size!==1||!own(snap.docs[0],ctx.schoolId)||snap.docs[0].data().generationMode!=="institutional")return {state:"not_found"};
     const row=snap.docs[0].data();if(row.status!=="released"||!row.issuedCertificate)return {state:"not_found"};
-    if(row.issuedDigest!==certificateDigest(row.issuedCertificate))deny("data-loss","Certificate snapshot integrity check failed.");
+    if(!issuedCertificateMatches(row,ctx.schoolId,snap.docs[0].id))deny("data-loss","Certificate snapshot or reference integrity check failed.");
     await db.collection(root+"student_records_audit").add(audit(row.personId,"enrollment_certificate_reference_checked",{requestId:snap.docs[0].id}));
     return {state:row.credentialState==="revoked"?"revoked":"recorded",reference,issuedAt:row.issuedAt?.toMillis?.()||null,
       studentName:row.issuedCertificate.studentName,yearName:row.issuedCertificate.yearName,termName:row.issuedCertificate.termName,
@@ -285,7 +309,7 @@ async function registrarCredentialAction({db,ctx,input,requireMembership,student
   }
   async function snapshot(row,registrationId,read){
     const type=credentialType(row.type);
-    if(row.requestedRegistrationId&&row.requestedRegistrationId!==registrationId)deny("failed-precondition","Use the original transfer-out registration linked to this request.");
+    if(row.requestedRegistrationId&&row.requestedRegistrationId!==registrationId)deny("failed-precondition","Use the original official registration linked to this request.");
     const personId=id(row.personId),[person,school,config,reg]=await Promise.all([
       read(db.doc(root+"people/"+personId)),read(schoolRef),read(templateRef(type)),read(db.doc(root+"student_registrations/"+id(registrationId)))
     ]);
@@ -293,6 +317,11 @@ async function registrarCredentialAction({db,ctx,input,requireMembership,student
        !own(reg,ctx.schoolId)||reg.data().personId!==personId||!eligibleRegistration(type,reg.data())||
        (type==="certificate_of_enrollment"&&person.data().status!=="active"))
       deny("failed-precondition","The selected official registration is not eligible for this certificate.");
+    if(type==="graduation_certificate"){
+      const auditSnap=await read(db.collection(root+"directory_audit").where("registrationId","==",registrationId).where("action","==","student_registration_progressed").limit(2));
+      if(!graduationAuditMatches({schoolId:ctx.schoolId,personId,registrationId,registration:reg.data(),audits:auditSnap.docs.map(doc=>doc.data())}))
+        deny("failed-precondition","Graduation decision evidence requires Registrar reconciliation before preparing or issuing the certificate.");
+    }
     if(type==="good_moral_certificate"){
       const attestation=row.moralAttestation;
       if(!attestation||attestation.status!=="approved"||attestation.registrationId!==registrationId||attestation.registrationRevision!==(Number(reg.data().revision)||1)||attestation.personRevision!==(Number(person.data().revision)||1))
@@ -313,10 +342,16 @@ async function registrarCredentialAction({db,ctx,input,requireMembership,student
     const row=checkRequest(await requestRef.get());
     await student(id(row.personId));
     if(row.status==="released"&&row.issuedCertificate){
-      if(row.issuedDigest!==certificateDigest(row.issuedCertificate))deny("data-loss","Certificate snapshot integrity check failed.");
+      if(!issuedCertificateMatches(row,ctx.schoolId,requestId))deny("data-loss","Certificate snapshot or reference integrity check failed.");
       return {type:row.type,state:row.credentialState||"issued",reference:row.releaseReference,issuedAt:row.issuedAt?.toMillis?.()||null,certificate:row.issuedCertificate,revision:Number(row.revision)||1};
     }
-    const placements=(await bounded(db.collection(root+"student_registrations").where("personId","==",row.personId),100,"Official placements")).filter(doc=>eligibleRegistration(row.type,doc.data())&&(!row.requestedRegistrationId||doc.id===row.requestedRegistrationId));
+    if(row.certificateDraft&&!certificateSnapshotMatches(row,row.certificateDraft,row.certificateDraftDigest))
+      deny("data-loss","Certificate draft integrity check failed. Reconcile the request before release.");
+    const placementSnap=await db.collection(root+"student_registrations").where("personId","==",row.personId).limit(101).get();
+    if(placementSnap.size>100)deny("resource-exhausted","Official placements exceed the safe preparation limit.");
+    if(placementSnap.docs.some(doc=>!own(doc,ctx.schoolId)||doc.data().personId!==row.personId))
+      deny("data-loss","Official placement ownership requires reconciliation.");
+    const placements=placementSnap.docs.filter(doc=>eligibleRegistration(row.type,doc.data())&&(!row.requestedRegistrationId||doc.id===row.requestedRegistrationId));
     return {type:row.type,state:row.status,revision:Number(row.revision)||1,certificate:row.certificateDraft||null,attestation:row.moralAttestation?{status:row.moralAttestation.status,registrationId:row.moralAttestation.registrationId,reference:row.moralAttestation.reference,office:row.moralAttestation.office}:null,
       placements:await Promise.all(placements.map(async doc=>({registrationId:doc.id,label:[await label(ref=>ref.get(),"academic_years",doc.data().yearId),await label(ref=>ref.get(),"terms",doc.data().termId),await label(ref=>ref.get(),"sections",doc.data().sectionId)].join(" · ")})))};
   }
@@ -378,8 +413,10 @@ async function registrarCredentialAction({db,ctx,input,requireMembership,student
       await requireMembership(ref=>tx.get(ref));
       const row=checkRequest(await tx.get(requestRef));
       if(Number(row.revision)!==expected||row.status!=="ready"||!row.certificateDraft)deny("failed-precondition","Prepare and approve the certificate before release.");
+      if(!certificateSnapshotMatches(row,row.certificateDraft,row.certificateDraftDigest))
+        deny("data-loss","Certificate draft integrity check failed. Prepare and approve a new draft.");
       issued=await snapshot(row,row.certificateDraft.registrationId,ref=>tx.get(ref));
-      reference=CREDENTIAL_TYPES[row.type].prefix+"-"+hash(ctx.schoolId,requestId).slice(0,32).toUpperCase();
+      reference=certificateReference(ctx.schoolId,requestId,row.type);
       if(certificateDigest(issued)!==row.certificateDraftDigest)deny("failed-precondition","Source registration, student or template changed. Prepare and approve a new draft.");
       const now=FieldValue.serverTimestamp();
       tx.update(requestRef,{status:"released",credentialState:"issued",issuedCertificate:issued,issuedDigest:certificateDigest(issued),releaseReference:reference,
@@ -403,4 +440,4 @@ async function registrarCredentialAction({db,ctx,input,requireMembership,student
   }
   deny("invalid-argument","Unknown institutional record action.");
 }
-module.exports={ACTIONS,registrarCredentialAction,releasedGrade,certificateTemplate,certificateDigest,CREDENTIAL_TYPES,eligibleRegistration,academicPlacementMatches,releasedAcademicEvidence,currentLrnClaim,duplicateReleasedSubjects,registrationEvidenceCoverage};
+module.exports={ACTIONS,registrarCredentialAction,releasedGrade,certificateTemplate,certificateDigest,CREDENTIAL_TYPES,eligibleRegistration,academicPlacementMatches,releasedAcademicEvidence,currentLrnClaim,duplicateReleasedSubjects,registrationEvidenceCoverage,certificateReference,certificateSnapshotMatches,issuedCertificateMatches,graduationAuditMatches};
