@@ -1706,9 +1706,23 @@ function createSchoolEnrollmentService({db}){
 
     if(input.action==="list_progression_cohort"){
       const yearId=checkId(input.yearId,"Academic year"),termId=checkId(input.termId,"Academic period"),sectionId=checkId(input.sectionId,"Section");
-      const snap=await db.collection(root+"student_registrations").where("yearId","==",yearId).where("termId","==",termId).where("sectionId","==",sectionId).where("status","==","active").limit(61).get();
-      if(snap.size===61)deny("resource-exhausted","This cohort exceeds 60 active registrations. Use individual progression for larger cohorts.");
-      return {schoolId:ctx.schoolId,items:await registrationRows(snap.docs)};
+      const paginated=input.paginated===true,cursor=paginated&&input.cursor?checkId(input.cursor,"Cohort cursor",128):null;
+      if(input.cursor&&!paginated)deny("invalid-argument","Use paginated cohort review with a cursor.");
+      const base=db.collection(root+"student_registrations").where("yearId","==",yearId).where("termId","==",termId).where("sectionId","==",sectionId).where("status","==","active");
+      if(!paginated){
+        const snap=await base.limit(61).get();
+        if(snap.size===61)deny("resource-exhausted","This cohort exceeds 60 active registrations. Refresh to use paginated progression.");
+        assertReviewOwnership(snap,ctx.schoolId,{yearId,termId,sectionId,status:"active"});
+        return {schoolId:ctx.schoolId,items:await registrationRows(snap.docs)};
+      }
+      const pageSize=30;
+      let query=base.orderBy(FieldPath.documentId()).limit(pageSize+1);
+      if(cursor)query=query.startAfter(cursor);
+      const snap=await query.get();
+      assertReviewOwnership(snap,ctx.schoolId,{yearId,termId,sectionId,status:"active"});
+      const page=snap.docs.slice(0,pageSize);
+      return {schoolId:ctx.schoolId,yearId,termId,sectionId,items:await registrationRows(page),
+        paginated:true,nextCursor:snap.size>pageSize?page.at(-1).id:null};
     }
 
     if(input.action==="list_legacy_candidates"){
