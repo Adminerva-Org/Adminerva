@@ -432,3 +432,46 @@ test("monitoring configuration history and rollback preview are revision-fenced 
  docs.delete(policyPath);assert.equal((await api(request("governance_config_history"))).current.state,"not_recorded");
  assert.ok([...docs.values()].some(v=>v.action==="governance_rollback_preview_viewed"&&v.resourceId==="old"));
 });
+
+
+test("integration and dependency review uses the existing catalog without contacting providers",async()=>{
+ const calls=[];const cloud=async()=>{calls.push("cloud");throw Error("unexpected query");},billing=async()=>{calls.push("billing");throw Error("unexpected query");};
+ cloud.configuration=()=>"configured";billing.configuration=()=>"incomplete";
+ const {api,docs,advance}=fixture({cloudMetrics:cloud,billingMetrics:billing});
+ docs.set("platform_operations/latest_probe",{at:900000,services:[{id:"firestore",state:"healthy",latencyMs:8,note:"private raw diagnostic"},{id:"github_status",state:"healthy"},{id:"github_status",state:"degraded"},{id:"unknown",state:"healthy"}]});
+ for(const action of ["governance_integrations","governance_dependencies","governance_capacity","governance_budget"])await assert.rejects(api(request(action,{},"teacher")),/System Administrator/);
+ await assert.rejects(api(request("governance_integrations",{reviewSchoolId:"school-a"})),/Exit the school/);
+ const first=await api(request("governance_integrations"));
+ assert.equal(first.freshness,"recent");assert.equal(first.configuration.infrastructure,"configured");assert.equal(first.configuration.billing,"incomplete");assert.equal(first.providerAccessVerified,false);
+ assert.equal(first.services.find(x=>x.id==="firestore").state,"healthy");assert.equal(first.services.find(x=>x.id==="github_status").state,"not_observed");assert.equal(first.services.some(x=>x.id==="unknown"),false);
+ assert.doesNotMatch(JSON.stringify(first),/private raw diagnostic/);assert.deepEqual(calls,[]);
+ advance(86400000);assert.equal((await api(request("governance_dependencies"))).freshness,"stale");
+ docs.set("platform_operations/latest_probe",{at:999999999,services:[]});assert.equal((await api(request("governance_dependencies"))).sourceState,"invalid_receipt");
+ assert.ok([...docs.values()].some(v=>v.action==="governance_dependencies_viewed"));
+});
+test("resource review preserves fixed project scope, actual zero and partial coverage",async()=>{
+ const {CATALOG}=require("../functions/platform-cloud-metrics.js");const end=86400000*30,points=Array.from({length:24},(_,i)=>({at:end-(23-i)*3600000,value:i===0?null:i===1?0:2}));
+ const make=(id,unit,statistic)=>({id,unit,statistic,state:"partial",points});
+ const rows=CATALOG.map(([id,label,metric,resource,unit,statistic="sum"])=>make(id,unit,statistic));
+ let data={scope:"configured_project_only",state:"partial",windowStartAt:end-86400000,windowEndAt:end,bucketSeconds:3600,metrics:rows};
+ const calls=[];const {api,advance}=fixture({cloudMetrics:async hours=>{calls.push(hours);return data;}});advance(end);
+ const result=await api(request("governance_capacity"));assert.deepEqual(calls,[24]);
+ const read=result.metrics.find(x=>x.id==="reads");assert.equal(read.observedIntervals,23);assert.equal(read.value,44);assert.equal(read.state,"partial");
+ assert.equal(result.metrics.find(x=>x.id==="cpu").value,2);assert.equal(result.capacityLimitVerified,false);assert.equal(result.tenantAllocationVerified,false);
+ data={...data,metrics:rows.map(x=>x.id==="reads"?{...x,points:points.map(p=>({...p,value:0})),state:"available"}:x)};
+ assert.equal((await api(request("governance_capacity"))).metrics.find(x=>x.id==="reads").value,0);
+ data={...data,scope:"other-project"};assert.equal((await api(request("governance_capacity"))).sourceState,"incomplete");
+});
+test("budget comparison requires complete UTC days in one PHP currency",async()=>{
+ const now=Date.parse("2026-12-04T12:00:00Z"),end="2026-12-04",start="2026-11-04";
+ const rows=[1,2,3].map(day=>({day:"2026-12-0"+day,currency:"PHP",gross:120,credits:-20}));
+ let data={state:"reported",scope:"configured_project_usage_cost",start,endExclusive:end,series:rows};
+ const calls=[];const {api,docs,advance}=fixture({billingMetrics:async hours=>{calls.push(hours);return data;}});advance(now-1000000);
+ docs.set("platform_operations/monitoring_policy",{monthlyBudgetPHP:400});
+ const full=await api(request("governance_budget"));assert.deepEqual(calls,[720]);assert.equal(full.comparison,"reported_below_budget");assert.equal(full.reportedBudgetPercent,75);assert.equal(full.expectedDays,3);assert.equal(full.totals[0].net,300);assert.equal(full.finalInvoiceVerified,false);
+ assert.ok(full.applicationLimits.diagnosticDailyLimit>0);
+ data={...data,series:rows.slice(0,2)};const partial=await api(request("governance_budget"));assert.equal(partial.state,"partial");assert.equal(partial.comparison,"not_comparable");assert.equal(partial.reportedBudgetPercent,null);
+ data={...data,series:[...rows,{...rows[0],currency:"USD"}]};assert.equal((await api(request("governance_budget"))).comparison,"not_comparable");
+ data={...data,series:[...rows,rows[0]]};assert.equal((await api(request("governance_budget"))).state,"incomplete");
+ data={...data,series:rows};docs.delete("platform_operations/monitoring_policy");assert.equal((await api(request("governance_budget"))).comparison,"not_comparable");
+});
