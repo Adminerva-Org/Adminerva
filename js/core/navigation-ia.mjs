@@ -366,12 +366,12 @@ export function buildNavigationIA(ctx){
         live("updates","Updates & Releases","patch-notes.html","Published source-controlled release history. Release entries are reviewed through repository release authority rather than edited as CRUD records.")
       ])
     ]),
-    ws("platform-governance","Governance & Security","future-workspace.html?workspace=platform-governance","Platform roles, permissions, privacy, audit and compliance",[
+    ws("platform-governance","Governance & Security","platform-governance.html?view=audit","Platform roles, permissions, privacy, audit and compliance",[
       group("Access & Security",[
         live("platform-admin-access","Platform Administrator Access","system-users.html?workspace=platform-governance","Grant, retire and restore Platform Administrator authority without deleting login identity."),
         live("governance-roles","School Governance Roles","owner-schools.html?workspace=platform-governance#owner-audit-section","Create, edit, archive, restore and assign platform-defined school governance roles."),
-        future("security-events","Security Events"),future("sessions","Sessions / Access Review"),future("audit-log","Platform Audit Log"),
-        planned("platform-access-review","Access Review","Review platform-level privileged access and lifecycle evidence.",["View privileged access","Review changes"])
+        live("security-events","Security Events","platform-governance.html?view=security","Administrative access and account changes from bounded audit records."),future("sessions","Sessions / Access Review"),live("audit-log","Platform Audit Log","platform-governance.html?view=audit","Review bounded administrative audit metadata."),
+        live("platform-access-review","Privileged Access Review","platform-governance.html?view=access","Review explicit platform grants and account identity status.")
       ]),
       group("Governance",[
         future("privacy-governance","Privacy & Data Governance"),future("retention-governance","Retention Policies"),

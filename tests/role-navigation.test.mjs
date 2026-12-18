@@ -504,3 +504,12 @@ test("display media preflight bounds JPEG and PNG dimensions before decoding",()
  assert.equal(sourceImageDimensions(jpeg,"image/webp"),null);
  assert.equal(sourceImageDimensions(jpeg.slice(0,10),"image/jpeg"),null);
 });
+
+
+test("governance review destinations are admitted only to the platform workspace",async()=>{
+ const {sessionDestination}=await import("../js/core/session-destination-v4-pilot.mjs");
+ assert.equal(nav("platform-governance.html","?view=security","",{isPlatformOwner:true}).activeWorkspaceId,"platform-governance");
+ assert.notEqual(nav("platform-governance.html","?view=security","",{isSchoolAdmin:true}).activeWorkspaceId,"platform-governance");
+ const previous=globalThis.location;try{globalThis.location={href:"https://example.test/login.html"};assert.equal(sessionDestination("platform-governance.html?view=access",{platformAdmin:true}),"platform-governance.html?view=access");assert.equal(sessionDestination("platform-governance.html",{schoolAdmin:true}),"school-admin.html");}finally{globalThis.location=previous;}
+ const guard=readFileSync("js/core/auth-guard-v4-pilot.js","utf8");assert.ok(guard.includes('(!access.platformAdmin||platformSchoolView)'));
+});

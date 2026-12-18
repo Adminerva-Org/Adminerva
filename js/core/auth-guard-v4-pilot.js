@@ -1,7 +1,7 @@
 import {actualSchoolChoices,chooseSchool,schoolHome,scopeMultiSchoolAccess} from "./school-navigation-context.mjs?v=20261207-school-scope";
 import {resolveAccountAccess} from "./staff-session-v4-pilot.mjs?v=20261121-registrar1";
 import {activateConnectionOwner,writeConnectionPreferences,clearConnectionPreferences} from "./connection-cache.mjs?v=1.3.0";
-import {rememberWorkspace,roleHome} from "./session-destination-v4-pilot.mjs?v=20261213-platform-home";
+import {rememberWorkspace,roleHome} from "./session-destination-v4-pilot.mjs?v=20261218-governance1";
 /** Verified account admission, workspace visibility and sign-out routing. */
 import { auth } from "./firebase-core.js?v=1.3.0";
 import {
@@ -206,7 +206,7 @@ async function checkAccess(user){
   const v4OnlyTeacher=access.schoolTeacher&&!access.schoolRegistrar&&(v4Cutover||!["teacher","admin"].includes(access.legacyRole));
   if(!publicHomeShell){
   // School assist/preview must not silently enter the global operations context.
-  if(platformSchoolView&&/\/(owner-schools|system-users|platform-logs|platform-operations|agency-headquarters|platform-runtime-lab|admin-analytics)\.html$/.test(currentPath)){
+  if(platformSchoolView&&/\/(owner-schools|system-users|platform-logs|platform-operations|platform-governance|agency-headquarters|platform-runtime-lab|admin-analytics)\.html$/.test(currentPath)){
     replacePage(roleHome(activeRole)+"?schoolId="+encodeURIComponent(platformViewSchool));return;
   }
   const legacyAdminPage=currentPath.match(/\/(teacher-accounts|admin-analytics|admin-hub|users|manage-sections|manage-programs|manage-subjects)\.html$/)?.[1]||null;
@@ -224,6 +224,7 @@ async function checkAccess(user){
     replacePage("platform-operations.html");return;
   }
   if(/\/(agency-headquarters|platform-runtime-lab)\.html$/.test(currentPath)&&(!access.platformAdmin||platformSchoolView||!["platformowner","superadmin"].includes(activeRole))){replacePage(roleHome(actualRole));return;}
+  if(/\/platform-governance\.html$/.test(currentPath)&&(!access.platformAdmin||platformSchoolView)){replacePage(roleHome(actualRole));return;}
   if(/\/(owner-schools|system-users|platform-logs|platform-operations)\.html$/.test(currentPath)&&
      !(access.platformAdmin||admittedRole==="admin")){
     replacePage(roleHome(actualRole));return;
@@ -256,7 +257,7 @@ async function checkAccess(user){
     replacePage("school-enrollment.html");return;
   }
   if(actualRole==="platformowner"&&!platformSchoolView&&!access.schoolAdmin&&!access.schoolRegistrar&&!access.schoolTeacher&&!access.schoolStudent&&
-     !/\/(platform-announcements|owner-schools|system-users|platform-logs|platform-operations|agency-headquarters|platform-runtime-lab|admin-analytics|settings|issues|wiki|patch-notes|future-workspace)\.html$/.test(currentPath)){
+     !/\/(platform-announcements|owner-schools|system-users|platform-logs|platform-operations|platform-governance|agency-headquarters|platform-runtime-lab|admin-analytics|settings|issues|wiki|patch-notes|future-workspace)\.html$/.test(currentPath)){
     replacePage("platform-operations.html");return;
   }
   if(/\/(school-student-projects|school-student-settings|school-student-assessments|school-student-grades|student-attendance-officer)\.html$/.test(currentPath)&&
@@ -271,7 +272,7 @@ async function checkAccess(user){
       "student-dashboard.html","student-settings.html","student-assessments.html",
       "student-classroom.html","student-subject.html",
       "student-practice.html","student-playground.html","student-xml-lab.html","student-support.html",
-      ...(access.platformAdmin&&!platformSchoolView?["owner-schools.html","system-users.html","platform-logs.html","platform-operations.html","agency-headquarters.html","platform-runtime-lab.html","admin-analytics.html","patch-notes.html"]:[]),
+      ...(access.platformAdmin&&!platformSchoolView?["owner-schools.html","system-users.html","platform-logs.html","platform-operations.html","platform-governance.html","agency-headquarters.html","platform-runtime-lab.html","admin-analytics.html","patch-notes.html"]:[]),
       "issues.html","join-school.html","wiki.html"
     ]);
     if(!allowed.has(page)&&!isReservedNavigationPage){replacePage("student-home.html");return;}
@@ -288,7 +289,7 @@ async function checkAccess(user){
       "assessment-evidence-review.html","studio-submissions.html",
       "lesson-planner.html","presentation.html","schedule.html","library.html",
       "settings.html","issues.html","join-school.html","wiki.html",
-      ...(access.platformAdmin&&!platformSchoolView?["owner-schools.html","system-users.html","platform-logs.html","platform-operations.html","agency-headquarters.html","platform-runtime-lab.html","admin-analytics.html","patch-notes.html"]:[])
+      ...(access.platformAdmin&&!platformSchoolView?["owner-schools.html","system-users.html","platform-logs.html","platform-operations.html","platform-governance.html","agency-headquarters.html","platform-runtime-lab.html","admin-analytics.html","patch-notes.html"]:[])
     ]);
     if(!allowed.has(page)){replacePage("teacher-home.html");return;}
   }
