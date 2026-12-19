@@ -14,6 +14,19 @@
       ],
       "url": "guest-xml-lab.html",
       "sourceUrl": "https://adminerva-org.github.io/Adminerva/guest-xml-lab.html"
+    },
+    {
+      "id": "java-code-trace-follow-a-decision-2026-12-15",
+      "status": "published",
+      "publishedAt": "2026-12-15T09:00:00+08:00",
+      "expiresAt": "2026-12-29T23:59:59+08:00",
+      "title": "Java practice: predict which branch runs",
+      "summary": "Open Code Trace and choose Java Programming. Under Decisions & conditions, open Follow a decision. Work out whether the condition is true before you read the print statements. Write down the exact output, then ask what would print if the condition were false. You can read the mission in guest preview.",
+      "audience": [
+        "all"
+      ],
+      "url": "guest-practice.html?game=trace-quest",
+      "sourceUrl": "https://adminerva-org.github.io/Adminerva/guest-practice.html?game=trace-quest"
     }
   ]
 }
