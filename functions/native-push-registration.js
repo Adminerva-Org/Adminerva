@@ -27,19 +27,26 @@ function session(request,now){
 function nativeOwned(row,identity){
  return row?.ownerUid===identity.uid&&row.transport===identity.transport;
 }
-function createNativePushRegistration({db,Timestamp,validateSession,limitRevocation,sendProof,enabled=()=>false,now=()=>Date.now()}){
+function createNativePushRegistration({db,Timestamp,validateSession,limitRevocation,sendProof,enabled=()=>false,accountAllowed=()=>true,deliveryEnabled=()=>false,now=()=>Date.now()}){
  if(!db||!Timestamp||typeof validateSession!=="function")throw Error("Native push requires canonical server dependencies.");
  return async request=>{
   // No deployment-time default enables registration. Delivery is separate and
   // remains disabled even if a reviewed registration pilot is later enabled.
   const action=request?.data?.action;
+  if(action==="native_push_status"){
+   const clock=now(),identity=session(request,clock);
+   if(Object.keys(request.data).some(key=>!["action","expectedUid","clientKind"].includes(key)))refuse("invalid-argument","Invalid device status request.");
+   if(enabled()!==true||accountAllowed(identity.uid,identity.kind)!==true)return {available:false};
+   const status=await validateSession({...request,data:{action:"validate",expectedUid:identity.uid,clientKind:identity.kind}});
+   return {available:status?.state==="valid",delivery:status?.state==="valid"&&deliveryEnabled()===true};
+  }
   if(action!=="revoke_native_push"&&enabled()!==true)refuse("failed-precondition","Native push registration is not enabled.");
   const clock=now();
   if(!Number.isSafeInteger(clock)||clock<0)throw Error("Invalid server clock.");
   const data=request?.data,identity=session(request,clock);
   const register=data.action==="register_native_push",revoke=data.action==="revoke_native_push";
-  const challenge=data.action==="request_native_push_proof",confirm=data.action==="confirm_native_push";
-  if(!register&&!revoke&&!challenge&&!confirm)refuse("invalid-argument","Unsupported native push action.");
+  const challenge=data.action==="request_native_push_proof",confirm=data.action==="confirm_native_push",activate=data.action==="activate_native_push";
+  if(!register&&!revoke&&!challenge&&!confirm&&!activate)refuse("invalid-argument","Unsupported native push action.");
   const allowed=register?["action","expectedUid","clientKind","consent","token","previousDeviceId"]:
    ["action","expectedUid","clientKind","deviceId",...(confirm?["nonce"]:[])];
   if(Object.keys(data).some(key=>!allowed.includes(key)))refuse("invalid-argument","Invalid native push request.");
@@ -61,8 +68,23 @@ function createNativePushRegistration({db,Timestamp,validateSession,limitRevocat
    });
   }
   // Only new or rotated registration requires live canonical admission.
+  if(accountAllowed(identity.uid,identity.kind)!==true)refuse("permission-denied","Native push is not enabled for this account.");
   const validation=await validateSession({...request,data:{action:"validate",expectedUid:identity.uid,clientKind:identity.kind}});
   if(validation?.state!=="valid")refuse("permission-denied","Native account access is unavailable.");
+  if(activate){
+   if(deliveryEnabled()!==true)refuse("failed-precondition","Native push delivery is not enabled.");
+   if(typeof data.deviceId!=="string"||!DEVICE_ID.test(data.deviceId))refuse("invalid-argument","Invalid device reference.");
+   const ref=db.doc("push_devices/"+data.deviceId);
+   return db.runTransaction(async tx=>{
+    const snapshot=await tx.get(ref),row=snapshot.exists?snapshot.data():null;
+    if(!nativeOwned(row,identity)||row.authEpoch!==identity.epoch||row.consent!==true||
+       !["verified-inactive","verified-active"].includes(row.state)||row.expiresAtMs<=now()||
+       typeof row.token!=="string"||tokenId(row.token)!==data.deviceId)
+     refuse("permission-denied","Verified device registration required.");
+    tx.set(ref,{...row,state:"verified-active",enabled:true});
+    return {state:"active",deviceId:data.deviceId,expiresAtMs:row.expiresAtMs};
+   });
+  }
   if(challenge||confirm){
    if(typeof data.deviceId!=="string"||!DEVICE_ID.test(data.deviceId)||
       (confirm&&(typeof data.nonce!=="string"||!NONCE.test(data.nonce))))
@@ -133,6 +155,9 @@ function createNativePushRegistration({db,Timestamp,validateSession,limitRevocat
    // Server-owned candidate only. No sender currently consumes native records.
    tx.set(ref,{ownerUid:identity.uid,token:data.token,transport:identity.transport,
     platform:identity.kind,authEpoch:identity.epoch,enabled:false,
+    // Server-verified original auth provenance, never a caller-supplied school or role.
+    authEmail:request.auth.token.email||"",passwordAt:request.auth.token.adminerva_native_password===1?request.auth.token.adminerva_native_password_at:null,
+    resumeId:typeof request.auth.token.adminerva_native_resume_id==="string"?request.auth.token.adminerva_native_resume_id:null,
     consent:true,state:"pending-verification",updatedAt:Timestamp.fromMillis(clock),nativeLeaseExpiresAt:Timestamp.fromMillis(expiresAtMs),expiresAtMs});
    if(old?.exists)tx.delete(oldRef);
    return {state:"pending-verification",deviceId:id,expiresAtMs};
