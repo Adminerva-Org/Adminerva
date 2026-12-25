@@ -1,3 +1,4 @@
+import {platformWorkspaceAdmitted} from "./platform-operations-attention.mjs?v=20261225-resilience1";
 import {staffRole} from "./staff-role.mjs?v=1.3.0";
 import {resolveStaffRole} from "./staff-session.mjs?v=1.3.0";
 /** Shared navigation, account access, reporting and release infrastructure: notifications. */
@@ -114,6 +115,8 @@ const notificationControls=new WeakMap();
 function render(){
   const list=el("av-alert-list"),badge=el("av-alert-count");if(!list||!badge)return;
   renderedAnnouncementKeys=liveAnnouncementItems().map(item=>item.key).join("|");
+  const escalation=el("av-alert-platform-escalation");
+  if(escalation){const admitted=roleReady&&state.user?.uid===auth.currentUser?.uid&&auth.currentUser?.emailVerified&&platformWorkspaceAdmitted(el("adminerva-nav")?.dataset,auth.currentUser.uid);escalation.hidden=!admitted;if(admitted)escalation.href="platform-governance.html?view=support";else escalation.removeAttribute("href");}
   const items=collectionItems(),count=unreadNotificationCount(items,state.muted,state.read);
   publishNativeUnreadBadge({native:window.adminervaClient,uid:state.user?.uid,currentUid:auth.currentUser?.uid,count:roleReady?count:0});
   badge.textContent=count>99?"99+":String(count);
@@ -335,6 +338,9 @@ export function mountNotificationCenter(){
   search.setAttribute("aria-label","Search notifications");
   search.addEventListener("input",()=>{state.search=search.value.trim();render()});
   panel.append(search);
+  const escalation=make("a","av-alert-platform-escalation","Review platform incidents");escalation.id="av-alert-platform-escalation";escalation.hidden=true;
+  escalation.addEventListener("click",event=>{if(!roleReady||!auth.currentUser?.emailVerified||state.user?.uid!==auth.currentUser.uid||!platformWorkspaceAdmitted(el("adminerva-nav")?.dataset,auth.currentUser.uid)){event.preventDefault();render();}});
+  panel.append(escalation);
   const pushPrompt=make("div","hidden border-b bg-blue-50 px-4 py-3");
   pushPrompt.id="av-push-prompt";
   const pushText=make("p","text-xs text-slate-700","Important student alerts are ON by default.");
@@ -350,7 +356,7 @@ export function mountNotificationCenter(){
     finally{pushButton.disabled=false;void refreshPushPrompt();}
   });
   pushPrompt.append(pushButton);panel.append(pushPrompt);
-  const list=make("div","av-notification-list overflow-y-auto overscroll-contain");
+  const list=make("div","av-notification-list");
   const status=make("p","av-alert-status px-3 text-xs text-slate-600");status.id="av-alert-status";status.setAttribute("role","status");status.setAttribute("aria-atomic","true");panel.append(status);
   list.id="av-alert-list";panel.append(list);root.append(panel);
   document.addEventListener("adminerva-menu-open",event=>{if(event.detail!==panel.id){state.open=false;panel.classList.add("hidden");button.setAttribute("aria-expanded","false");}});
@@ -365,7 +371,7 @@ export function mountNotificationCenter(){
   document.addEventListener("adminerva-push-device",event=>{if(event.detail?.uid===state.user?.uid)void refreshPushPrompt();});
   document.addEventListener("adminerva-push-preferences",event=>{if(event.detail?.uid===state.user?.uid)void refreshPushPrompt();});
   window.addEventListener("storage",event=>{if(event.key===settingsKey()){state.muted=restorePreferences();render();}});
-  document.addEventListener("adminerva:role-ready",()=>{schoolOverride=null;announcementContextPending=false;void refreshAnnouncements();});
+  document.addEventListener("adminerva:role-ready",()=>{schoolOverride=null;announcementContextPending=false;render();void refreshAnnouncements();});
   document.addEventListener("adminerva:school-ready",event=>{if(typeof event.detail?.schoolId==="string"){schoolOverride=event.detail.schoolId;announcementContextPending=false;void refreshAnnouncements();}});
   document.addEventListener("adminerva:context-changed",()=>{++notificationContextEpoch;schoolOverride="";announcementContextPending=true;clearAnnouncementFeed();render();});
   const invalidateRoute=()=>{++notificationContextEpoch;render();};
