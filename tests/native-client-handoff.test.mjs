@@ -474,3 +474,16 @@ test("Android dependency diagnostics preserve failed admission and expose only f
  assert.equal((await createNativeClientHandoffService(base)(req)).state,"authorized");
  assert.equal(issued,1);
 });
+
+test("native pilot and password admission refuse reserved and retired demo identities",async()=>{
+ const {nativePilotConfiguration}=require("../functions/native-pilot-configuration.js");
+ const db=fakeDb(),uid="student-uid",env={ADMINERVA_NATIVE_AUTH_HANDOFF_ENABLED:"true",ADMINERVA_NATIVE_EDGE_CONTROLS_VERIFIED:"true",ADMINERVA_NATIVE_HANDOFF_RATE_SECRET:"s".repeat(32),ADMINERVA_NATIVE_PILOT_UIDS:uid,ADMINERVA_NATIVE_ANDROID_PILOT_ENABLED:"true",ADMINERVA_NATIVE_ANDROID_PASSWORD_ENABLED:"true"};
+ const cfg=nativePilotConfiguration(env,{db}),request={auth:{uid,token:{email:"demo@example.test",email_verified:true}}};
+ assert.equal(await cfg.nativeAccountAllowed(uid,"android"),true);
+ assert.equal(await cfg.passwordAccountAllowed(uid,request),true);
+ for(const status of ["reserved","retired"]){
+  db.data.set("platform_test_accounts/"+uid,{kind:"demo",status,uid,schoolId:"demo-one"});
+  assert.equal(await cfg.nativeAccountAllowed(uid,"android"),false);
+  assert.equal(await cfg.passwordAccountAllowed(uid,request),false);
+ }
+});
