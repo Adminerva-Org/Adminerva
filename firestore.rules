@@ -1,8 +1,14 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
+    // Server-owned demo designation remains restrictive after retirement.
+    // Anonymous public reads retain their existing visibility.
+    function demoIdentityRestricted() {
+      let path = /databases/$(database)/documents/platform_test_accounts/$(request.auth.uid);
+      return exists(path) && get(path).data.get("kind","") == "demo";
+    }
     function signedIn() {
-      return request.auth != null && request.auth.token.email is string;
+      return request.auth != null && request.auth.token.email is string && !demoIdentityRestricted();
     }
     function hasVerifiedEmail() {
       return signedIn() && request.auth.token.email_verified == true;
@@ -15,7 +21,8 @@ service cloud.firestore {
     // v4_only, flat legacy collections stop granting browser authority.
     function legacyMcsAllowed() {
       let path = /databases/$(database)/documents/platform_schools/mcs-manila;
-      return !exists(path) || get(path).data.get("compatibilityMode","legacy_allowed") != "v4_only";
+      return (request.auth == null || !demoIdentityRestricted()) &&
+        (!exists(path) || get(path).data.get("compatibilityMode","legacy_allowed") != "v4_only");
     }
     // Verified Firebase Auth identity, never the browser's simulated role.
     // Migrate this temporary email mapping to Firebase custom claims later.
