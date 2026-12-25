@@ -404,3 +404,16 @@ test("platform users and logs share admission and clear sensitive views; uncerta
  assert.match(logs,/\$\("pl-live-console"\)\.replaceChildren\(\)/);assert.match(logs,/state\.byUid\.has\(state\.selectedUid\)/);assert.match(logs,/system-users\.html#"\+new URLSearchParams\(\{account:state.selectedUid\}\)/);
  assert.match(read("platform-logs.html"),/id="pl-retry-directory"/);assert.match(ops,/clear\(\);\s*status\(e\?\.code==="functions\/failed-precondition"/);assert.match(ops,/Operation confirmed by backend, but refresh failed/);
 });
+
+
+test("notification reconciliation preserves current routing and staged demo quarantine",()=>{
+ const n=read("js/core/notifications.mjs"),help=read("js/core/information-menu.mjs"),nav=read("js/core/adminerva-nav.js"),css=read("css/adminerva-ui.css"),users=read("js/core/platform-users.mjs"),registry=read("js/core/owner-school-registry.mjs");
+ assert.match(n,/captureNotificationRoute/);assert.match(n,/notificationRouteCurrent/);assert.match(n,/publishNativeUnreadBadge/);assert.match(n,/announcementNotificationRows/);
+ assert.match(n,/platformWorkspaceAdmitted/);assert.match(n,/state\.user\?\.uid===auth\.currentUser\?\.uid/);assert.match(n,/escalation\.removeAttribute\("href"\)/);
+ assert.match(n,/platform-governance\.html\?view=support/);
+ assert.match(help,/!event\.defaultPrevented.*!document\.querySelector\("dialog\[open\]"\)/);
+ assert.match(nav,/Utility peers coordinate in the shell/);
+ assert.match(css,/#av-alert-panel \.av-notification-list\{max-height:none;overflow:visible\}/);
+ assert.match(users,/confirmPreserveSchoolRecords:true/);assert.match(users,/schoolRecordsPreserved!==true/);assert.match(users,/if\(!current\(turn\)\)return;\s*await fetchDetail\(uid\);if\(!current\(turn\)\)return;el\("pu-test-status"\)/);
+ assert.match(registry,/quarantinedStagedMemberships:"Quarantined staged identities/);
+});
