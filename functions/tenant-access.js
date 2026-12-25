@@ -41,7 +41,7 @@ function activeRoles(membership) {
 function isDemoIdentityReservation(data){return data?.kind==="demo";}
 async function assertOrdinarySchoolIdentity({db,uid,read=ref=>ref.get()}){
   const designation=await read(db.doc("platform_test_accounts/"+uid));
-  if(isDemoIdentityReservation(designation.data()))
+  if(designation.exists&&isDemoIdentityReservation(designation.data()))
     throw new TenantAccessError("permission-denied","This login is reserved for controlled demonstration access. Ordinary school admission is not permitted.");
 }
 function schoolEnrollmentMode(school){
@@ -83,7 +83,7 @@ async function getSchoolContext({db,request,schoolId,roles=[],allowDraftAdmin=fa
 async function platformAuthority({db,request}) {
   const uid=verifiedUid(request);
   const [snapshot,designation]=await Promise.all([db.doc("platform_admins/"+uid).get(),db.doc("platform_test_accounts/"+uid).get()]);
-  if(isDemoIdentityReservation(designation.data()))return Object.freeze({uid,platformAdmin:false,authoritySource:null,demoReserved:true});
+  if(designation.exists&&isDemoIdentityReservation(designation.data()))return Object.freeze({uid,platformAdmin:false,authoritySource:null,demoReserved:true});
   const explicit=activePlatformGrant(snapshot),legacy=legacyPlatformAdmin(request);
   return Object.freeze({uid,platformAdmin:Boolean(explicit||legacy),
     authoritySource:explicit?"platform_admin_grant":legacy?"verified_legacy_owner":null});
@@ -91,7 +91,7 @@ async function platformAuthority({db,request}) {
 async function listVerifiedSchools({db,request}) {
   const uid=verifiedUid(request);
   const [platform,designation]=await Promise.all([db.doc("platform_admins/"+uid).get(),db.doc("platform_test_accounts/"+uid).get()]);
-  if(isDemoIdentityReservation(designation.data()))return [];
+  if(designation.exists&&isDemoIdentityReservation(designation.data()))return [];
   if(activePlatformGrant(platform)||legacyPlatformAdmin(request)){
     const schools=await db.collection("platform_schools").orderBy("displayName").limit(100).get();
     return schools.docs.filter(doc=>doc.data().state!=="archived").map(doc=>({
