@@ -15,4 +15,11 @@ function nativeInboxSignal(platform){
  if(platform==="android")return {data,android:{ttl:60000,priority:"normal"}};
  return {data,apns:{headers:{"apns-push-type":"background","apns-priority":"5","apns-expiration":"0"},payload:{aps:{contentAvailable:true}}}};
 }
-module.exports={browserPushEligible,nativeInboxSignal};
+// A proof message is not an alert and carries no account or school context.
+function nativePushProofMessage(platform,nonce){
+ if(typeof nonce!=="string"||!/^[A-Za-z0-9_-]{43}$/.test(nonce))return null;
+ const envelope=nativeInboxSignal(platform);
+ if(!envelope)return null;
+ return {...envelope,data:{adminervaKind:"device_proof",protocol:"1",nonce}};
+}
+module.exports={browserPushEligible,nativeInboxSignal,nativePushProofMessage};
