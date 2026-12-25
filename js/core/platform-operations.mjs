@@ -1,5 +1,5 @@
 import {visualMetrics,scheduledJobMetrics} from "./platform-operations-visuals.mjs?v=20261213-resources6";
-import {operationsWorklist,executiveOperationsReport,probeFreshness,normalizeOperationsPreferences,filterIncidentFollowups,platformWorkspaceAdmitted,acceptanceReceiptValid} from "./platform-operations-attention.mjs?v=20261225-usability1";
+import {operationsWorklist,executiveOperationsReport,probeFreshness,normalizeOperationsPreferences,filterIncidentFollowups,platformWorkspaceAdmitted,acceptanceReceiptValid} from "./platform-operations-attention.mjs?v=20261225-escalation2";
 import {app,auth} from "./firebase-core.js?v=1.3.0";
 import {onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
@@ -24,7 +24,7 @@ function viewLinks(){
 }
 viewLinks();
 const valid=()=>Boolean(owner&&auth.currentUser?.uid===owner&&platformWorkspaceAdmitted($("adminerva-nav").dataset,owner));
-let admittedOwner="",reminderPreference=null;
+let admittedOwner="",reminderPreference=null,reminderPolicy=null;
 const preferencesKey=uid=>"Adminerva_ops_view_v1_"+uid;
 function applyPreferences(value,useRoute=false){
  const p=normalizeOperationsPreferences(value);
@@ -39,8 +39,8 @@ const available=name=>sourceStates[name]==="available";
 const link=key=>{const a=node("a","Related logs");a.href="platform-logs.html?"+new URLSearchParams({fingerprint:key,windowHours:String(windowHours())}).toString();return a;};
 function button(text,fn){const b=node("button",text);b.type="button";b.addEventListener("click",fn);return b;}
 function empty(host,text){host.replaceChildren(node("p",text,"opc-muted"));}
-function clear(){ready=false;reminderPreference=null;$("opc-reminder-status").textContent="Preference not loaded.";$("opc-reminder-toggle").disabled=true;worklist=null;$("opc-executive-report").value="";$("opc-followup-page").value="0";sourceStates={};selectedPattern=null;selectedService=null;incidentRows=[];incidentTruncated=false;policyRevision=null;$("opc-content").hidden=true;$("opc-summary").replaceChildren();$("opc-integrations").replaceChildren();$("opc-visuals").replaceChildren();$("opc-cloud-metrics").replaceChildren();$("opc-billing-metrics").replaceChildren();$("opc-directory-metrics").replaceChildren();$("opc-job-timelines").replaceChildren();$("opc-attention-list").replaceChildren();$("opc-attention-headline").textContent="";$("opc-followup-summary").textContent="";for(const id of ["opc-patterns","opc-incidents","opc-backend","opc-health","opc-history","opc-insights","opc-jobs","opc-monitoring"])$(id).replaceChildren();for(const id of ["opc-dialog","opc-history-dialog"])if($(id).open)$(id).close();$("opc-incident-form").reset();}
-function updateButtons(){$("opc-window").disabled=busy||!valid();$("opc-refresh").disabled=busy||!valid();$("opc-acceptance").disabled=busy||!valid();$("opc-reset-preferences").disabled=busy||!valid();$("opc-reminder-load").disabled=busy||!valid();$("opc-reminder-toggle").disabled=busy||!valid()||!Number.isSafeInteger(reminderPreference?.revision);$("opc-new").disabled=busy||!current()||!available("incidents");$("opc-probe").disabled=busy||!current();$("opc-save").disabled=busy||!current()||!available("incidents");$("opc-policy-save").disabled=busy||!current()||policyRevision===null;for(const id of ["opc-checks","opc-auto","opc-digest"])$(id).disabled=busy||!current()||policyRevision===null;}
+function clear(){ready=false;reminderPolicy=null;$("opc-escalation-policy-status").textContent="Policy not loaded.";$("opc-escalation-enabled").checked=false;$("opc-escalation-minutes").value="30";reminderPreference=null;$("opc-reminder-status").textContent="Preference not loaded.";$("opc-reminder-toggle").disabled=true;worklist=null;$("opc-executive-report").value="";$("opc-followup-page").value="0";sourceStates={};selectedPattern=null;selectedService=null;incidentRows=[];incidentTruncated=false;policyRevision=null;$("opc-content").hidden=true;$("opc-summary").replaceChildren();$("opc-integrations").replaceChildren();$("opc-visuals").replaceChildren();$("opc-cloud-metrics").replaceChildren();$("opc-billing-metrics").replaceChildren();$("opc-directory-metrics").replaceChildren();$("opc-job-timelines").replaceChildren();$("opc-attention-list").replaceChildren();$("opc-attention-headline").textContent="";$("opc-followup-summary").textContent="";for(const id of ["opc-patterns","opc-incidents","opc-backend","opc-health","opc-history","opc-insights","opc-jobs","opc-monitoring"])$(id).replaceChildren();for(const id of ["opc-dialog","opc-history-dialog"])if($(id).open)$(id).close();$("opc-incident-form").reset();}
+function updateButtons(){$("opc-window").disabled=busy||!valid();$("opc-refresh").disabled=busy||!valid();$("opc-acceptance").disabled=busy||!valid();$("opc-reset-preferences").disabled=busy||!valid();$("opc-escalation-policy-load").disabled=busy||!valid();for(const id of ["opc-escalation-enabled","opc-escalation-minutes","opc-escalation-policy-save"])$(id).disabled=busy||!valid()||!Number.isSafeInteger(reminderPolicy?.revision);$("opc-reminder-load").disabled=busy||!valid();$("opc-reminder-toggle").disabled=busy||!valid()||!Number.isSafeInteger(reminderPreference?.revision);$("opc-new").disabled=busy||!current()||!available("incidents");$("opc-probe").disabled=busy||!current();$("opc-save").disabled=busy||!current()||!available("incidents");$("opc-policy-save").disabled=busy||!current()||policyRevision===null;for(const id of ["opc-checks","opc-auto","opc-digest"])$(id).disabled=busy||!current()||policyRevision===null;}
 async function call(action,fields={}){return (await api({action,reason:routinePurpose,windowHours:windowHours(),...fields})).data;}
 function renderHealth(health,at){const host=$("opc-health");host.replaceChildren();$("opc-probe-time").textContent=health?"Last probe: "+when(health.at)+(probeFreshness(health,at)==="recent"?" · historical observation, not live":probeFreshness(health,at)==="stale"?" · stale; run a fresh check":" · timestamp unverified"):"No probe recorded.";for(const row of health?.services||[]){const el=node("article","","opc-item");const labels={firestore:"Firestore",firebase_auth:"Firebase Authentication",github_status:"GitHub",google_cloud_status:"Google Cloud",cloudflare_status:"Cloudflare",judge0_execution:"Judge0 Java execution",fcm_delivery:"Push delivery",cloud_billing:"Cloud billing / quota"};const title=node("strong",(labels[row.id]||row.id)+" · "+row.state);title.dataset.severity=row.state;el.append(title,node("p",(row.latencyMs==null?"—":row.latencyMs+" ms")+" · "+row.note));if(["unavailable","degraded"].includes(row.state))el.append(button("Record incident",()=>openIncident(null,row)));host.append(el);}if(!host.childElementCount)empty(host,"Run a manual service check.");}
 function renderInsights(data){
@@ -125,6 +125,7 @@ function renderWorklist(){
 function renderAttention(data){
  worklist=operationsWorklist(data,windowHours());
  $("opc-attention-headline").textContent=worklist.headline;
+ const urgent=worklist.snapshot.unassignedUrgent;$("opc-unassigned-urgent").textContent=urgent===null?"Unassigned urgent incident coverage unavailable.":urgent+" unassigned high/critical incident(s) in loaded sample"+(worklist.snapshot.incidentCoverage==="partial"?" (partial).":".");
  $("opc-executive-report").value=executiveOperationsReport(worklist.snapshot)||"Observation time unavailable; refresh before preparing a report.";
  renderWorklist();
 }
@@ -354,6 +355,31 @@ async function manageReminderPreference(save=false){
  catch{if(turn===epoch&&uid===owner&&valid()){reminderPreference=null;$("opc-reminder-status").textContent="Preference not confirmed. Reload before changing it.";}}
  finally{if(turn===epoch){busy=false;updateButtons();}}
 }
+async function manageReminderPolicy(save=false){
+ if(!valid()||busy||save&&!Number.isSafeInteger(reminderPolicy?.revision))return;
+ const cooldownMinutes=Number($("opc-escalation-minutes").value),manualEnabled=$("opc-escalation-enabled").checked,revision=reminderPolicy?.revision;
+ if(save&&(!Number.isSafeInteger(cooldownMinutes)||cooldownMinutes<30||cooldownMinutes>1440)){status("Use a cooldown of 30–1440 minutes.");return;}
+ if(save&&!confirm("Change the platform-wide manual incident reminder policy? Automatic delivery remains disabled."))return;
+ const reason=save?prompt("Explain the platform reminder policy change (12–300 characters)."):"";
+ if(save&&(!reason||reason.trim().length<12||reason.trim().length>300))return;
+ const turn=epoch,uid=owner;busy=true;updateButtons();
+ try{
+  const result=await call(save?"update_escalation_policy":"escalation_policy",save?{manualEnabled,cooldownMinutes,revision,confirm:true,reason:reason.trim()}:{});if(turn!==epoch||uid!==owner||!valid())return;
+  const p=result?.policy;
+  if(result?.channel!=="in_app_only"||result.automaticDelivery!==false||!["default","recorded","invalid"].includes(p?.state)||typeof p.manualEnabled!=="boolean")throw Error("Policy unavailable.");
+  reminderPolicy=p;
+  $("opc-escalation-enabled").checked=p.manualEnabled;
+  $("opc-escalation-minutes").value=String(p.cooldownMinutes??30);
+  $("opc-escalation-policy-status").textContent=p.state==="invalid"?"Policy invalid; manual delivery blocked.":(p.manualEnabled?"Manual reminders permitted":"Manual reminders paused")+" · "+p.cooldownMinutes+" minute cooldown · "+p.state+" revision "+p.revision;
+ }catch{if(turn===epoch&&uid===owner&&valid()){reminderPolicy=null;$("opc-escalation-policy-status").textContent="Policy not confirmed. Reload before saving.";}}
+ finally{if(turn===epoch){busy=false;updateButtons();}}
+}
+$("opc-escalation-policy-load").addEventListener("click",()=>void manageReminderPolicy());
+$("opc-escalation-policy-save").addEventListener("click",()=>void manageReminderPolicy(true));
+async function acknowledgeReminder(row){
+ if(!current()||busy||row.ownership?.uid!==owner||!confirm("Confirm you have reviewed this incident and acknowledge its reminder. This does not change the incident lifecycle."))return;
+ await mutate("acknowledge_incident_reminder",{incidentId:row.id,revision:row.revision,confirm:true});
+}
 async function queueReminder(row){
  if(!current()||busy||!confirm("Queue one generic in-app reminder for this incident's current assigned owner? Delivery requires their verified opt-in. No school details, push or email."))return;
  const reason=prompt("Explain the reminder (12–300 characters; no personal data).");if(!reason||reason.trim().length<12||reason.trim().length>300)return;
@@ -363,7 +389,7 @@ async function queueReminder(row){
   if(turn!==epoch||uid!==owner||!valid())return;
   if(result?.channel!=="in_app_only"||result.incidentRevision!==row.revision||!["queued","already_queued"].includes(result.state))throw Error("Reminder receipt unverified.");
   busy=false;const refreshed=await refresh();if(turn===epoch&&valid())status((result.state==="queued"?"Generic in-app reminder queued. Viewing and delivery to a device are not verified.":"Reminder already queued for this revision. No duplicate created.")+(refreshed?"":" Overview refresh failed; reload before taking further action."));
- }catch(e){if(turn===epoch&&uid===owner&&valid()){clear();status(e?.code==="functions/failed-precondition"?"Reminder blocked: review owner eligibility, opt-in or current incident revision. Refresh before retrying.":e?.code==="functions/resource-exhausted"?"Reminder rate limited. Refresh after the 30-minute incident interval.":"Reminder not confirmed. Refresh and review history before retrying.");}}
+ }catch(e){if(turn===epoch&&uid===owner&&valid()){clear();status(e?.code==="functions/failed-precondition"?"Reminder blocked: review owner eligibility, opt-in or current incident revision. Refresh before retrying.":e?.code==="functions/resource-exhausted"?"Reminder rate limited. Refresh after the configured incident cooldown.":"Reminder not confirmed. Refresh and review history before retrying.");}}
  finally{if(turn===epoch){busy=false;updateButtons();}}
 }
 $("opc-reminder-load").addEventListener("click",()=>void manageReminderPreference());
@@ -416,6 +442,12 @@ async function history(row,pattern=null){
    const latest=result.incident,actions=node("div","","opc-actions");
    host.append(node("h3",latest.title),node("p",latest.severity+" · "+latest.status+" · revision "+latest.revision+" · "+ownershipLabel(latest.ownership)+" · "+when(latest.updatedAt)),node("p",latest.description));
    appendIncidentActions(actions,latest);
+   const reminder=result.reminder;
+   if(reminder){
+    const labels={not_applicable:"Not applicable to current owner/revision",not_queued:"No reminder recorded for this revision",queued:"Inbox item recorded",read_marker_recorded:"Inbox read marker recorded",acknowledged:"Assigned owner acknowledged",unavailable:"Evidence unavailable",unverified:"Evidence requires review"};
+    host.append(node("h3","Current revision reminder"),node("p",labels[reminder.state]||"Evidence unavailable"),node("p","Queued "+when(reminder.queuedAt)+" · Read marker "+when(reminder.readMarkerAt)+" · Explicit acknowledgement "+when(reminder.acknowledgedAt),"opc-muted"),node("p","Read markers may be set in bulk. They do not verify viewing; acknowledgement is separate from incident resolution or device delivery.","opc-muted"));
+    if(reminder.canAcknowledge===true&&latest.ownership?.uid===owner)actions.append(button("Acknowledge reminder",()=>void acknowledgeReminder(latest)));
+   }
    if(latest.diagnosticEvidence)actions.append(link(latest.diagnosticEvidence.fingerprint));
    host.append(actions,node("h3","Recorded transitions"),node("p",result.historyTruncated?"Newest 30 transitions; older history retained.":"Up to 30 recorded transitions.","opc-muted"));
    for(const item of result.history||[])host.append(node("p",when(item.at)+" · "+item.transition+" · "+(item.from?item.from+" → ":"")+item.to+(Object.hasOwn(item,"assignmentFrom")?" · owner "+(item.assignmentFrom||"unassigned")+" → "+(item.assignmentTo||"unassigned"):"")+" · "+item.note,"opc-item"));
@@ -427,6 +459,7 @@ async function history(row,pattern=null){
 }
 for(const id of ["opc-action-filter","opc-owner-filter"])$(id).addEventListener("change",()=>{if(!valid())return;savePreferences();$("opc-followup-page").value="0";renderWorklist();});
 $("opc-reset-preferences").addEventListener("click",()=>{if(!valid()||busy)return;const old=windowHours();applyPreferences(null);savePreferences();$("opc-followup-page").value="0";if(old!==windowHours())void refresh();else renderWorklist();});
+$("opc-review-unassigned").addEventListener("click",()=>{if(!current()||busy)return;$("opc-action-filter").value="followups";$("opc-owner-filter").value="unassigned_urgent";$("opc-followup-page").value="0";savePreferences();renderWorklist();});
 $("opc-followup-prev").addEventListener("click",()=>{$("opc-followup-page").value=String(Math.max(0,Number($("opc-followup-page").value)-1));renderWorklist();});
 $("opc-followup-next").addEventListener("click",()=>{$("opc-followup-page").value=String(Number($("opc-followup-page").value)+1);renderWorklist();});
 $("opc-report-copy").addEventListener("click",async()=>{if(!current()||busy||!worklist)return;const turn=epoch,uid=owner,report=executiveOperationsReport(worklist.snapshot);if(!report)return;try{await navigator.clipboard.writeText(report);if(turn===epoch&&uid===owner)status("Aggregate operational snapshot copied.");}catch{if(turn===epoch&&uid===owner){$("opc-executive-report").focus();$("opc-executive-report").select();status("Clipboard unavailable. Copy the selected report manually.");}}});
