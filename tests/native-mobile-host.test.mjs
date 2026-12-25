@@ -693,3 +693,21 @@ test("new pilot acceptance candidate is explicitly signed from reviewed main and
  assert.match(publishing,/TAG: android-pilot-v0\.2\.3/);
  assert.match(publishing,/cmp "\$dir\/Adminerva-Pilot-\$VERSION-android-universal\.apk"/);
 });
+
+
+test("admission picker and browser read discard failed results from retired context only",async()=>{
+ const {readAdmissionUpload,chooseAdmissionUpload}=await import("../js/core/native-document-export.mjs");
+ let current=true;const receipt={uid:"registrar",stillCurrent:()=>current};
+ const base={kind:"android",protocol:1,accountUid:"registrar"};
+ const error=Error("File unavailable");
+ const failed={...base,pickAdmissionDocument:async()=>{throw error;}};
+ await assert.rejects(chooseAdmissionUpload(receipt,{client:failed}),/File unavailable/);
+ const switched={...base,pickAdmissionDocument:async()=>{current=false;throw error;}};
+ assert.equal(await chooseAdmissionUpload(receipt,{client:switched}),null);
+ current=true;
+ const file=new Blob(["%PDF-"],{type:"application/pdf"});
+ file.arrayBuffer=async()=>{throw error;};
+ await assert.rejects(readAdmissionUpload(file,receipt),/File unavailable/);
+ file.arrayBuffer=async()=>{current=false;throw error;};
+ assert.equal(await readAdmissionUpload(file,receipt),null);
+});
