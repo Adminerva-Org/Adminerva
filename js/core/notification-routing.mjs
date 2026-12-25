@@ -18,7 +18,13 @@ export function notificationTarget(value) {
   if(raw==='platform-operations.html')return raw;
   const match=raw.match(/^([a-z-]+\.html)(?:\?([A-Za-z0-9%_.=&-]+))?(?:#([A-Za-z0-9_-]{1,160}))?$/);
   if(!match || !PAGES.has(match[1]))return 'issues.html';
-  const [,page,,hash]=match;
+  const [,page,query,hash]=match;
+  // Ambiguous identity selectors must not travel to a private destination.
+  // Preserve the exact valid route; the target page still verifies admission.
+  const params=new URLSearchParams(query||"");
+  for(const key of ["schoolId","offeringId","assessmentId","personId","studentId"]){
+    if(params.getAll(key).length>1)return 'issues.html';
+  }
   if(hash&&!(page==='student-assessments.html'||(['student-subject.html','teacher-classroom.html'].includes(page)&&hash==='class-stream')))return 'issues.html';
   return raw;
 }
