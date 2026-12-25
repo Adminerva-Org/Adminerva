@@ -45,8 +45,8 @@ if(root){
         <dl class="av-mobile-device-details mt-3">
           <div><dt>Launcher badge</dt><dd data-mobile-badge></dd></div>
           <div><dt>Background push</dt><dd>Not enabled in this build</dd></div>
-          <div><dt>Biometric sign-in</dt><dd>Not available in this build</dd></div>
-          <div><dt>Direct camera capture</dt><dd>Not available in this build</dd></div>
+          <div><dt>Biometric protection</dt><dd>Regular sign-in is required. Compatible builds offer optional protection for an open session.</dd></div>
+          <div><dt>Direct camera capture</dt><dd>Available only in supported document workflows when Take photo is offered.</dd></div>
         </dl>
         <p class="av-settings-muted mt-2">To change launcher badge permissions, save your work and use the app's sign-in screen device settings. File selection is available only in supported workflows; permissions and school access are checked separately.</p>
       </section>
