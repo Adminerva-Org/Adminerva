@@ -185,6 +185,9 @@ async function currentDeviceId(uid){
 }
 export async function departPushAccount(uid=auth.currentUser?.uid){
   if(!uid||auth.currentUser?.uid!==uid)return {removed:false};
+  // Native token custody must be revoked through its server-managed
+  // lifecycle, never via a remembered browser token or WebView storage.
+  if(["desktop","android","ios"].includes(window.adminervaClient?.kind))return {removed:false,reason:"native-push-not-configured"};
   const id=await currentDeviceId(uid);
   if(auth.currentUser?.uid!==uid)return {removed:false};
   if(id)await deleteDoc(doc(db,"push_devices",id));
