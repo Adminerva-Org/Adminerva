@@ -3,7 +3,8 @@ const {deriveInsights,readJobs,recordJob}=require("./platform-operations-insight
 const {observeDeployments,correlateDeployments}=require("./platform-operations-deployments.js");
 const {asPolicy,fail}=require("./platform-operations-model.js");
 const POLICY="platform_operations/monitoring_policy",LEASE="platform_operations/monitoring_lease",LATEST="platform_operations/latest_monitoring",DIGEST="platform_operations/latest_digest";
-const ACTOR="system:operations_monitor",HOUR=3600000;
+const ACTOR="system:operations_monitor",HOUR=3600000,LEASE_MS=55*60000;
+const leaseCurrent=(doc,startedAt,at)=>{const lease=doc.data();return lease?.startedAt===startedAt&&lease.nextAt===startedAt+LEASE_MS&&Number.isSafeInteger(at)&&at>=startedAt&&at<lease.nextAt;};
 async function readMonitoring(db){
  const names=["policy","latest","digest"];
  const reads=await Promise.allSettled([POLICY,LATEST,DIGEST].map(async path=>(await db.doc(path).get()).data()));
@@ -28,12 +29,13 @@ function eligible(c,p,at){
  return /^[a-f0-9]{20}$/.test(c.key||"")&&c.serverFailures>=Math.max(3,p.failureThreshold)&&c.serverFailureAccounts>=2&&
  Number.isFinite(c.serverFirstAt)&&c.serverFirstAt>0&&c.serverFirstAt<=c.serverLastAt&&c.serverLastAt>=at-HOUR&&c.serverLastAt<=at;
 }
-async function recordCandidate({db,FieldValue,cluster:c,impact,policy,at}){
+async function recordCandidate({db,FieldValue,cluster:c,impact,policy,at,startedAt,now=Date.now}){
  if(!eligible(c,policy,at))return false;
  const ref=db.doc("platform_operations_incidents/pattern_"+c.key);
  return db.runTransaction(async tx=>{
-   const active=asPolicy((await tx.get(db.doc(POLICY))).data()),existing=await tx.get(ref);
-   if(!active.automatedChecks||!active.automaticIncidents||active.revision!==policy.revision)return false;
+   const active=asPolicy((await tx.get(db.doc(POLICY))).data()),lease=await tx.get(db.doc(LEASE)),existing=await tx.get(ref);
+   const checkedAt=now();
+   if(!active.automatedChecks||!active.automaticIncidents||active.revision!==policy.revision||!leaseCurrent(lease,startedAt,checkedAt)||!eligible(c,active,checkedAt))return false;
    const old=existing.data()||{};
    const reopen=existing.exists&&old.source==="automated"&&old.status==="resolved"&&Number.isFinite(old.resolvedAt)&&c.serverFirstAt>old.resolvedAt+active.cooldownMinutes*60000;
    if(existing.exists&&!reopen)return false;
@@ -51,7 +53,7 @@ async function runMonitoring({db,FieldValue,diagnostics,now=Date.now,fetcher=fet
  const policy=await db.runTransaction(async tx=>{
    const policy=asPolicy((await tx.get(db.doc(POLICY))).data()),lease=(await tx.get(leaseRef)).data()||{};
    if(!policy.automatedChecks||Number(lease.nextAt||0)>startedAt)return null;
-   tx.set(leaseRef,{startedAt,nextAt:startedAt+55*60000});
+   tx.set(leaseRef,{startedAt,nextAt:startedAt+LEASE_MS});
    tx.create(db.collection("platform_operations_audit").doc(),{action:"scheduled_monitoring_started",actorUid:ACTOR,policyRevision:policy.revision,createdAt:FieldValue.serverTimestamp()});
    return policy;
  });
@@ -63,7 +65,7 @@ async function runMonitoring({db,FieldValue,diagnostics,now=Date.now,fetcher=fet
    let created=0;
    if(policy.automaticIncidents){
      for(const cluster of (impact.clusters||[]).filter(c=>eligible(c,policy,at)).slice(0,12)){
-       if(await recordCandidate({db,FieldValue,cluster,impact,policy,at}))created++;
+       if(await recordCandidate({db,FieldValue,cluster,impact,policy,at,startedAt,now}))created++;
        if(created>=3)break;
      }
    }
@@ -71,17 +73,18 @@ async function runMonitoring({db,FieldValue,diagnostics,now=Date.now,fetcher=fet
    const report={startedAt,finishedAt:now(),status:"returned",policyRevision:policy.revision,insights,deployments,deploymentLeads,incidentsCreatedOrReopened:created,
      jobs:jobs.map(({name,status,stale,prolonged,consecutiveFailures})=>({name,status,stale,prolonged,consecutiveFailures})),
      coverage:{impactEvents:impact.eventsSampled,trendsEvents:trends.eventsSampled,impactTruncated:impact.truncated,trendsTruncated:trends.truncated}};
-   await db.runTransaction(async tx=>{
-     const active=asPolicy((await tx.get(db.doc(POLICY))).data()),last=await tx.get(db.doc(LATEST)),digest=await tx.get(db.doc(DIGEST));
-     if(active.revision!==policy.revision||!active.automatedChecks||Number(last.data()?.startedAt||0)>startedAt)return;
+   const published=await db.runTransaction(async tx=>{
+     const active=asPolicy((await tx.get(db.doc(POLICY))).data()),lease=await tx.get(leaseRef),last=await tx.get(db.doc(LATEST)),digest=await tx.get(db.doc(DIGEST));
+     if(active.revision!==policy.revision||!active.automatedChecks||!leaseCurrent(lease,startedAt,now())||Number(last.data()?.startedAt||0)>startedAt)return false;
      tx.set(db.doc(LATEST),report);
      if(active.dailyDigest&&digest.data()?.day!==day)tx.set(db.doc(DIGEST),{day,...report});
+     return true;
    });
-   return {created};
+   return published?{created}:{skipped:true,created};
  }catch(error){
    await db.runTransaction(async tx=>{
-     const active=asPolicy((await tx.get(db.doc(POLICY))).data()),last=await tx.get(db.doc(LATEST));
-     if(active.revision===policy.revision&&Number(last.data()?.startedAt||0)<=startedAt)tx.set(db.doc(LATEST),{startedAt,finishedAt:now(),status:"failed",policyRevision:policy.revision});
+     const active=asPolicy((await tx.get(db.doc(POLICY))).data()),lease=await tx.get(leaseRef),last=await tx.get(db.doc(LATEST)),at=now();
+     if(active.automatedChecks&&active.revision===policy.revision&&leaseCurrent(lease,startedAt,at)&&Number(last.data()?.startedAt||0)<=startedAt)tx.set(db.doc(LATEST),{startedAt,finishedAt:at,status:"failed",policyRevision:policy.revision});
    }).catch(()=>{});
    throw error;
  }

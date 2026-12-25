@@ -1,4 +1,5 @@
 "use strict";
+const {randomUUID}=require("node:crypto");
 // Derived observations, not a second event store or automated incident mutation.
 const JOBS=Object.freeze({platformOperationsMonitoring:60,platformDiagnosticRetention:1440,pilotResearchRetention:60,monitoringMaintenance:60,schoolFileRetentionCleanup:360,scheduledAnnouncements:5});
 function deriveInsights(impact,trends,now){
@@ -33,19 +34,24 @@ function deriveInsights(impact,trends,now){
 }
 async function recordJob({db,name,run,now=Date.now}){
  if(!Object.hasOwn(JOBS,name))throw Error("Unknown scheduled job");
- const ref=db.doc("platform_operations/job_"+name),startedAt=now();
+ const ref=db.doc("platform_operations/job_"+name),startedAt=now(),invocationId=randomUUID();
  const receipt=async(status,finishedAt=null)=>{
-   try{await db.runTransaction(async tx=>{
-      const old=await tx.get(ref);
-      if((old.data()?.startedAt||0)>startedAt)return;
-      const before=old.data()||{};
-      const durationMs=finishedAt===null?null:Math.max(0,finishedAt-startedAt);
+   try{
+    if(!Number.isSafeInteger(startedAt)||startedAt<=0||(finishedAt!==null&&(!Number.isSafeInteger(finishedAt)||finishedAt<startedAt)))return;
+    await db.runTransaction(async tx=>{
+      const before=(await tx.get(ref)).data()||{};
+      if(status==="running"){
+        // Equal clock ticks are ambiguous: retain the first recorded invocation.
+        if(Number.isSafeInteger(before.startedAt)&&before.startedAt>=startedAt)return;
+      }else if(before.startedAt!==startedAt||before.invocationId!==invocationId||before.status!=="running")return;
+      const durationMs=finishedAt===null?null:finishedAt-startedAt;
       const history=Array.isArray(before.history)?before.history.slice(0,10):[];
-      const consecutiveFailures=Number.isInteger(before.consecutiveFailures)?before.consecutiveFailures:0;
-      tx.set(ref,{name,status,startedAt,finishedAt,durationMs,
-        consecutiveFailures:status==="failed"?consecutiveFailures+1:status==="returned"?0:consecutiveFailures,
-        history:finishedAt===null?history:[{startedAt,finishedAt,status,durationMs},...history.filter(x=>x.startedAt!==startedAt)].slice(0,10)});
-   });}catch{/* telemetry failure must not change the scheduled operation */}
+      const consecutiveFailures=Number.isSafeInteger(before.consecutiveFailures)&&before.consecutiveFailures>=0?before.consecutiveFailures:0;
+      tx.set(ref,{name,status,startedAt,finishedAt,durationMs,invocationId,
+        consecutiveFailures:status==="failed"?Math.min(Number.MAX_SAFE_INTEGER,consecutiveFailures+1):status==="returned"?0:consecutiveFailures,
+        history:finishedAt===null?history:[{startedAt,finishedAt,status,durationMs},...history.filter(x=>x?.startedAt!==startedAt)].slice(0,10)});
+    });
+   }catch{/* telemetry failure must not change the scheduled operation */}
  };
  await receipt("running");
  try{const result=await run();await receipt(result==="platform_job_skipped"?"skipped":"returned",now());return result==="platform_job_skipped"?undefined:result;}

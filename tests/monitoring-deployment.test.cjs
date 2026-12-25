@@ -101,6 +101,12 @@ test("Class TV workflow keeps manual rollback and changed-path releases scoped",
     assert.equal(select({event:"push",paths:["functions/platform-directory-metrics.js","functions/index.js"]}).output,broad);
     assert.equal(select({event:"push",paths:["functions/platform-cloud-metrics.js","firestore.rules"]}).output,broad);
     assert.equal(select({event:"push",paths:[]}).output,"scope=configuration_only\nclass_tv_indexes=false\nclass_tv_profile=false\n");
+    const receiptOnly = "scope=operations_receipt_integrity\nclass_tv_indexes=false\nclass_tv_profile=false\n";
+    assert.equal(select({event:"push",paths:["functions/platform-operations-insights.js"]}).output,receiptOnly);
+    assert.equal(select({event:"push",paths:["functions/platform-operations-insights.js","functions/platform-operations-monitor.js"]}).output,receiptOnly);
+    assert.equal(select({event:"push",paths:["functions/platform-operations-monitor.js"]}).output,"scope=operations_deployment_evidence\nclass_tv_indexes=false\nclass_tv_profile=false\n");
+    assert.equal(select({event:"push",paths:["functions/platform-operations-insights.js","functions/demo-credential-vault.js"]}).output,broad);
+    assert.ok(workflow.includes("--only functions:platformOperations,functions:platformOperationsMonitoring,functions:platformDiagnosticRetention,functions:pilotResearchRetention,functions:monitoringMaintenance,functions:schoolFileRetentionCleanup,functions:scheduledAnnouncements --non-interactive"));
     const vaultOnly = "scope=demo_vault\nclass_tv_indexes=false\nclass_tv_profile=false\n";
     assert.deepEqual(select({event:"workflow_dispatch",vault:"true"}),{status:0,stdout:"",output:vaultOnly});
     for(const input of [{vault:"true",native:"true"},{vault:"true",manual:"true"},{vault:"true",ref:"refs/heads/feature"}]){
