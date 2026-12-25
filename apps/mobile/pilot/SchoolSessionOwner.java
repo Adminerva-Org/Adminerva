@@ -516,6 +516,7 @@ final class SchoolSessionOwner {
         config.put("zipSave", "true");
         config.put("documentSave", "true");
         config.put("admissionPicker", "true");
+        config.put("admissionCamera", activity instanceof MainActivity && ((MainActivity)activity).admissionCameraAvailable() ? "true" : "false");
         attachStudioZipPicker(view, attempt);
         config.put("uid", uid); config.put("origin", ORIGIN); config.put("prefix", PREFIX); config.put("bootstrap", BOOTSTRAP);
         WebViewCompat.addDocumentStartJavaScript(view, MobileBridgeScript.make(config), Collections.singleton(ORIGIN));
@@ -685,6 +686,9 @@ final class SchoolSessionOwner {
                 if (raw == null || raw.length() > 4000200) return;
                 if (raw.startsWith("save:") || raw.startsWith("write:") || raw.startsWith("cancel:")) {
                     handleZipSave(owner, attempt, raw, reply); return;
+                }
+                if (raw.matches("capture-admission:[0-9]{1,12}")) {
+                    captureAdmissionPhoto(owner, attempt, raw.substring(18), reply); return;
                 }
                 if (raw.matches("pick-admission:[0-9]{1,12}")) {
                     pickAdmissionDocument(owner, attempt, raw.substring(15), reply); return;
@@ -858,6 +862,91 @@ final class SchoolSessionOwner {
             });
         });
         if (!opened) { ui.removeCallbacks(expiry); zipPending = false; replyZip(reply, id, "unavailable", null); }
+    }
+    private void captureAdmissionPhoto(WebView owner, long attempt, String id, androidx.webkit.JavaScriptReplyProxy reply) {
+        final long epoch = documentEpoch;
+        if (!foreground || sessionLocked || !admissionPickContext(owner, attempt, epoch) || zipPending || !(activity instanceof MainActivity)) {
+            replyZip(reply, id, "unavailable", null); return;
+        }
+        final long request = ++zipRequest;
+        zipPending = true;
+        final Runnable expiry = () -> {
+            if (request != zipRequest || generation != attempt) return;
+            ++zipRequest; zipPending = false;
+            if (admissionPickContext(owner, attempt, epoch)) replyZip(reply, id, "unavailable", null);
+        };
+        ui.postDelayed(expiry, 120000);
+        boolean opened = ((MainActivity)activity).captureAdmissionPhoto(file -> {
+            if (!zipWriteCurrent(attempt, epoch, request)) { if (file != null) file.delete(); return; }
+            if (file == null || !admissionPickContext(owner, attempt, epoch)) {
+                if (file != null) file.delete();
+                ui.removeCallbacks(expiry); zipPending = false;
+                if (admissionPickContext(owner, attempt, epoch)) replyZip(reply, id, file == null ? "canceled" : "unavailable", null);
+                return;
+            }
+            try {
+                fileReader.execute(() -> {
+                    String encoded;
+                    try { encoded = normalizeAdmissionPhoto(file, attempt, epoch, request); }
+                    finally { file.delete(); }
+                    ui.post(() -> {
+                        if (!zipWriteCurrent(attempt, epoch, request)) return;
+                        ui.removeCallbacks(expiry); zipPending = false;
+                        if (admissionPickContext(owner, attempt, epoch))
+                            replyZip(reply, id, encoded == null ? "invalid" : "selected", encoded);
+                    });
+                });
+            } catch (Exception failure) {
+                file.delete(); ui.removeCallbacks(expiry); zipPending = false;
+                if (admissionPickContext(owner, attempt, epoch)) replyZip(reply, id, "unavailable", null);
+            }
+        });
+        if (!opened) { ui.removeCallbacks(expiry); zipPending = false; replyZip(reply, id, "unavailable", null); }
+    }
+    private String normalizeAdmissionPhoto(java.io.File file, long attempt, long epoch, long request) {
+        if (!zipWriteCurrent(attempt, epoch, request) || file.length() <= 0 || file.length() > 32L * 1024 * 1024) return null;
+        android.graphics.Bitmap bitmap = null, rotated = null, scaled = null;
+        try {
+            android.graphics.BitmapFactory.Options options = new android.graphics.BitmapFactory.Options();
+            options.inJustDecodeBounds = true;
+            android.graphics.BitmapFactory.decodeFile(file.getPath(), options);
+            if (options.outWidth <= 0 || options.outHeight <= 0 || !"image/jpeg".equals(options.outMimeType)) return null;
+            options.inSampleSize = 1;
+            while (Math.max(options.outWidth, options.outHeight) / options.inSampleSize > 3600) options.inSampleSize *= 2;
+            options.inJustDecodeBounds = false;
+            bitmap = android.graphics.BitmapFactory.decodeFile(file.getPath(), options);
+            if (bitmap == null || !zipWriteCurrent(attempt, epoch, request)) return null;
+            android.media.ExifInterface exif = new android.media.ExifInterface(file.getPath());
+            int orientation = exif.getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION, android.media.ExifInterface.ORIENTATION_NORMAL);
+            android.graphics.Matrix matrix = new android.graphics.Matrix();
+            switch (orientation) {
+                case 2: matrix.setScale(-1, 1); break;
+                case 3: matrix.setRotate(180); break;
+                case 4: matrix.setScale(1, -1); break;
+                case 5: matrix.setRotate(90); matrix.postScale(-1, 1); break;
+                case 6: matrix.setRotate(90); break;
+                case 7: matrix.setRotate(-90); matrix.postScale(-1, 1); break;
+                case 8: matrix.setRotate(-90); break;
+                default: break;
+            }
+            rotated = android.graphics.Bitmap.createBitmap(bitmap, 0, 0, bitmap.getWidth(), bitmap.getHeight(), matrix, true);
+            float factor = Math.min(1f, 1800f / Math.max(rotated.getWidth(), rotated.getHeight()));
+            scaled = android.graphics.Bitmap.createScaledBitmap(rotated, Math.max(1, Math.round(rotated.getWidth()*factor)), Math.max(1, Math.round(rotated.getHeight()*factor)), true);
+            for (int quality : new int[]{85,65,45}) {
+                if (!zipWriteCurrent(attempt, epoch, request)) return null;
+                ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+                if (!scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, quality, bytes)) return null;
+                byte[] data = bytes.toByteArray();
+                if (data.length <= 2 * 1024 * 1024 && documentSignature(data, "jpg"))
+                    return android.util.Base64.encodeToString(data, android.util.Base64.NO_WRAP);
+            }
+            return null;
+        } catch (Exception | OutOfMemoryError failure) { return null; }
+        finally {
+            if (scaled != null && scaled != rotated && scaled != bitmap) scaled.recycle();
+            if (rotated != null && rotated != bitmap) rotated.recycle();
+            if (bitmap != null) bitmap.recycle();
+        }
     }
     private String readAdmissionDocument(Uri uri, long attempt, long epoch, long request) {
         final int max = 2 * 1024 * 1024;
