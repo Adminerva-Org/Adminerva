@@ -103,6 +103,12 @@ function validateFeatureInput(input){
     fail("invalid-argument","Pilot rollouts require 1–30 unique school IDs.");
   return {featureId:known.id,mode:input.mode,schoolIds:ids};
 }
+// Ownership is a case accountability marker, never an access grant.
+function incidentOwner(value){
+ if(value===undefined||value===null)return {state:"unassigned",uid:null};
+ if(typeof value==="string"&&/^[A-Za-z0-9_.:-]{1,128}$/.test(value)&&![".",".."].includes(value)&&!/^__.*__$/.test(value))return {state:"assigned",uid:value};
+ return {state:"invalid",uid:null};
+}
 function incidentSummary(doc){
   const row=doc.data()||{};
   return {id:doc.id,title:String(row.title||"Operational incident").slice(0,160),
@@ -113,6 +119,7 @@ function incidentSummary(doc){
     severity:SEVERITIES.has(row.severity)?row.severity:"medium",
     source:row.source==="automated"?"automated":"manual",
     revision:Number.isInteger(row.revision)?row.revision:1,
+    ownership:incidentOwner(row.assignedUid),
     createdAt:timestamp(row.createdAt),updatedAt:timestamp(row.updatedAt),
     acknowledgedAt:timestamp(row.acknowledgedAt),resolvedAt:timestamp(row.resolvedAt),
     diagnosticEvidence:row.diagnosticEvidence&&/^[a-f0-9]{20}$/.test(row.diagnosticEvidence.fingerprint||"")?Object.fromEntries(["fingerprint","module","action","errorCode","severity","observedAccounts","observedEvents","firstAt","lastAt","windowHours","truncated","eventsSampled","serverFailures","serverFailureAccounts","serverFirstAt","serverLastAt"].filter(key=>row.diagnosticEvidence[key]!==undefined).map(key=>[key,row.diagnosticEvidence[key]])):null};
@@ -150,4 +157,4 @@ function validMonth(value){
 }
 module.exports={FEATURE_CATALOG,SERVICE_CATALOG,DEFAULT_POLICY,INCIDENT_STATES,SEVERITIES,ACTIONS,
   fail,required,optional,docId,timestamp,enumValue,asPolicy,parsePolicy,configuredFeature,featureEnabled,
-  validateFeatureInput,incidentSummary,alertSummary,sampleSummary,validMonth};
+  validateFeatureInput,incidentOwner,incidentSummary,alertSummary,sampleSummary,validMonth};
