@@ -26,7 +26,7 @@ public class PilotHostPlugin: CAPPlugin, CAPBridgedPlugin {
         DispatchQueue.main.async {
             let supported: Bool
             if #available(iOS 17.0, *) { supported = true } else { supported = false }
-            call.resolve(["platform": "ios", "protocol": 1, "profileSupported": supported, "privateSessionReady": SchoolPilotBuild.enabled && supported, "testFlightEnabled": SchoolPilotBuild.enabled && SchoolPilotBuild.testflight, "nativeBadgeSupported": SchoolPilotBuild.enabled && supported, "biometricTestReady": self.biometricReady()])
+            call.resolve(["platform": "ios", "protocol": 1, "profileSupported": supported, "privateSessionReady": SchoolPilotBuild.enabled && supported, "testFlightEnabled": SchoolPilotBuild.enabled && SchoolPilotBuild.testflight, "nativeBadgeSupported": SchoolPilotBuild.enabled && supported, "biometricTestReady": self.biometricReady(), "biometricResumeSupported": supported && self.biometricReady(), "version": SchoolPilotBuild.version])
             if SchoolPilotBuild.enabled, #available(iOS 17.0, *), self.schoolOwner == nil { _ = MobileUnreadBadge.shared.set(0) }
         }
     }
