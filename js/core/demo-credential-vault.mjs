@@ -85,7 +85,7 @@ export function createDemoVaultControls({el,call,isCurrent,isBusy}){
       }
       status.textContent=action==="reveal"?"Saved password revealed for 30 seconds. It is a manual copy, not verified against Firebase.":
         receipt.eligible?(receipt.saved?"Saved copy available. Reveal only on a private device.":"No saved password. Set or recover the login password first, then save a copy here."):
-        receipt.saved?"A saved copy exists. Demo eligibility is not confirmed; removal only.":"No saved copy. Check eligibility before saving.";
+        receipt.saved?"A saved copy exists. Demo eligibility is not confirmed; removal only.":scope?"No saved copy. Check eligibility before saving.":"No eligible demo school membership is shown for this login. Review its school memberships before saving.";
     }catch(error){if(still()){receipt=null;clearSecret();status.textContent=message(error);}}
     finally{
       inFlight.delete(targetUid);
@@ -118,7 +118,6 @@ export function createDemoVaultControls({el,call,isCurrent,isBusy}){
     catch{if(turn===epoch&&isCurrent())status.textContent="Clipboard unavailable. Select the revealed password and copy manually.";}
   });
   document.addEventListener("visibilitychange",()=>{if(document.hidden)invalidate();});
-  window.addEventListener("blur",clearSecret);
   window.addEventListener("pagehide",invalidate);
   reset();
   return {configure,reset,invalidate,render};
