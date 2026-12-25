@@ -1,7 +1,14 @@
 "use strict";
-const {createHash}=require("node:crypto");
+const {createHash,randomBytes,timingSafeEqual}=require("node:crypto");
 const DEVICE_ID=/^[a-f0-9]{40}$/;
 const LEASE_MS=24*60*60*1000;
+const PROOF_MS=2*60*1000, MAX_PROOF_ATTEMPTS=5;
+const NONCE=/^[A-Za-z0-9_-]{43}$/;
+function proofDigest(nonce){return createHash("sha256").update(nonce,"utf8").digest("hex");}
+function matchesProof(nonce,digest){
+ if(!NONCE.test(nonce)||typeof digest!=="string"||!/^[a-f0-9]{64}$/.test(digest))return false;
+ return timingSafeEqual(Buffer.from(proofDigest(nonce),"hex"),Buffer.from(digest,"hex"));
+}
 class NativePushRegistrationError extends Error{
  constructor(code,message){super(message);this.code=code;this.name="NativePushRegistrationError";}
 }
@@ -20,7 +27,7 @@ function session(request,now){
 function nativeOwned(row,identity){
  return row?.ownerUid===identity.uid&&row.transport===identity.transport;
 }
-function createNativePushRegistration({db,Timestamp,validateSession,limitRevocation,enabled=()=>false,now=()=>Date.now()}){
+function createNativePushRegistration({db,Timestamp,validateSession,limitRevocation,sendProof,enabled=()=>false,now=()=>Date.now()}){
  if(!db||!Timestamp||typeof validateSession!=="function")throw Error("Native push requires canonical server dependencies.");
  return async request=>{
   // No deployment-time default enables registration. Delivery is separate and
@@ -31,8 +38,10 @@ function createNativePushRegistration({db,Timestamp,validateSession,limitRevocat
   if(!Number.isSafeInteger(clock)||clock<0)throw Error("Invalid server clock.");
   const data=request?.data,identity=session(request,clock);
   const register=data.action==="register_native_push",revoke=data.action==="revoke_native_push";
-  if(!register&&!revoke)refuse("invalid-argument","Unsupported native push action.");
-  const allowed=register?["action","expectedUid","clientKind","consent","token","previousDeviceId"]:["action","expectedUid","clientKind","deviceId"];
+  const challenge=data.action==="request_native_push_proof",confirm=data.action==="confirm_native_push";
+  if(!register&&!revoke&&!challenge&&!confirm)refuse("invalid-argument","Unsupported native push action.");
+  const allowed=register?["action","expectedUid","clientKind","consent","token","previousDeviceId"]:
+   ["action","expectedUid","clientKind","deviceId",...(confirm?["nonce"]:[])];
   if(Object.keys(data).some(key=>!allowed.includes(key)))refuse("invalid-argument","Invalid native push request.");
   if(revoke){
    // Removing one's own exact-session candidate must remain possible when
@@ -54,6 +63,54 @@ function createNativePushRegistration({db,Timestamp,validateSession,limitRevocat
   // Only new or rotated registration requires live canonical admission.
   const validation=await validateSession({...request,data:{action:"validate",expectedUid:identity.uid,clientKind:identity.kind}});
   if(validation?.state!=="valid")refuse("permission-denied","Native account access is unavailable.");
+  if(challenge||confirm){
+   if(typeof data.deviceId!=="string"||!DEVICE_ID.test(data.deviceId)||
+      (confirm&&(typeof data.nonce!=="string"||!NONCE.test(data.nonce))))
+    refuse("invalid-argument","Invalid device verification reference.");
+   const ref=db.doc("push_devices/"+data.deviceId);
+   const requireCandidate=row=>{
+    if(!nativeOwned(row,identity)||row.authEpoch!==identity.epoch||row.consent!==true||
+       row.enabled!==false||row.state!=="pending-verification"||
+       !Number.isSafeInteger(row.expiresAtMs)||row.expiresAtMs<=now()||
+       typeof row.token!=="string"||row.token.length<=20||row.token.length>4096||
+       tokenId(row.token)!==data.deviceId)
+     refuse("permission-denied","Device verification is unavailable.");
+   };
+   if(challenge){
+    if(typeof sendProof!=="function")refuse("unavailable","Device verification transport unavailable.");
+    const nonce=randomBytes(32).toString("base64url"),expiresAtMs=clock+PROOF_MS;
+    const delivery=await db.runTransaction(async tx=>{
+     const snapshot=await tx.get(ref),row=snapshot.exists?snapshot.data():null;
+     requireCandidate(row);
+     if(Number(row.proofExpiresAtMs||0)>now())
+      refuse("failed-precondition","Wait for the current verification request to expire before retrying.");
+     const deadline=Math.min(expiresAtMs,row.expiresAtMs);
+     tx.set(ref,{...row,proofDigest:proofDigest(nonce),proofExpiresAtMs:deadline,proofAttempts:0});
+     return {token:row.token,expiresAtMs:deadline};
+    });
+    // Only the device transport gets the random secret. The authenticated
+    // request's response never contains it. Failure leaves a disabled candidate.
+    try{await sendProof({kind:identity.kind,token:delivery.token,nonce});}
+    catch{refuse("unavailable","Device verification delivery could not be confirmed. Retry after the current request expires.");}
+    return {state:"proof-requested",deviceId:data.deviceId,expiresAtMs:delivery.expiresAtMs};
+   }
+   const outcome=await db.runTransaction(async tx=>{
+    const snapshot=await tx.get(ref),row=snapshot.exists?snapshot.data():null;
+    requireCandidate(row);
+    const attempts=row.proofAttempts;
+    if(!Number.isSafeInteger(attempts)||attempts<0||attempts>=MAX_PROOF_ATTEMPTS||
+       !Number.isSafeInteger(row.proofExpiresAtMs)||row.proofExpiresAtMs<=now())return "expired";
+    if(!matchesProof(data.nonce,row.proofDigest)){
+     tx.set(ref,{...row,proofAttempts:attempts+1});
+     return "incorrect";
+    }
+    const {proofDigest:discardDigest,proofExpiresAtMs:discardExpiry,proofAttempts:discardAttempts,...candidate}=row;
+    tx.set(ref,{...candidate,state:"verified-inactive",enabled:false,verifiedAt:Timestamp.fromMillis(now())});
+    return "verified";
+   });
+   if(outcome!=="verified")refuse(outcome==="incorrect"?"permission-denied":"failed-precondition","Device verification did not complete.");
+   return {state:"verified-inactive",deviceId:data.deviceId};
+  }
   if(data.consent!==true||typeof data.token!=="string"||data.token.length<=20||data.token.length>4096||
      !/^[A-Za-z0-9_:\-.]+$/.test(data.token))refuse("invalid-argument","Explicit consent and valid device registration required.");
   const id=tokenId(data.token),previous=data.previousDeviceId;
@@ -82,4 +139,4 @@ function createNativePushRegistration({db,Timestamp,validateSession,limitRevocat
   });
  };
 }
-module.exports={createNativePushRegistration,NativePushRegistrationError,LEASE_MS};
+module.exports={createNativePushRegistration,NativePushRegistrationError,LEASE_MS,PROOF_MS};
