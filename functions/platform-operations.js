@@ -52,7 +52,7 @@ function createPlatformOperationsService({db,auth,diagnostics,FieldValue,fetcher
     }
     const ref=evidence?db.doc(INCIDENTS+"/pattern_"+evidence.fingerprint):db.collection(INCIDENTS).doc(),at=now();
     const row={title,description,severity,serviceId,schoolId,source:"manual",
-      status:"open",revision:1,createdAt:at,updatedAt:at,createdByUid:uid,...(evidence?{diagnosticEvidence:evidence}:{})};
+      status:"open",revision:1,createdAt:at,cycleOpenedAt:at,updatedAt:at,createdByUid:uid,...(evidence?{diagnosticEvidence:evidence}:{})};
     await db.runTransaction(async tx=>{
       const previous=await tx.get(ref);
       if(previous.exists)fail("failed-precondition","An incident for this diagnostic signature already exists; open or reopen that incident.");
@@ -83,7 +83,7 @@ function createPlatformOperationsService({db,auth,diagnostics,FieldValue,fetcher
       const patch={status:to,revision:(before.revision||1)+1,updatedAt:at,
         ...(to==="acknowledged"?{acknowledgedAt:at}:{}),
         ...(to==="resolved"?{resolvedAt:at,assignedUid:null}:{}),
-        ...(to==="open"?{resolvedAt:null,acknowledgedAt:null,assignedUid:null}:{}),
+        ...(to==="open"?{resolvedAt:null,acknowledgedAt:null,assignedUid:null,cycleOpenedAt:at}:{}),
         lastNote:note};
       tx.update(ref,patch);
       tx.create(db.collection(INCIDENTS+"/"+id+"/history").doc(),{
@@ -223,6 +223,41 @@ function createPlatformOperationsService({db,auth,diagnostics,FieldValue,fetcher
       const evidence=reminderEvidence(refs,receipt,inbox,ack,owner.uid,now());
       return {...evidence,canAcknowledge:uid===owner.uid&&["queued","read_marker_recorded"].includes(evidence.state)};
     }catch{return {state:"unavailable",canAcknowledge:false};}
+  }
+  // Explicit bounded report; no polling, owner names, notification keys or inbox contents.
+  async function readReminderEffectiveness(uid,input){
+    noEscalationScope(input);
+    const reason=required(input.reason,"Review reason",12,300),at=now();
+    const [grant,demo]=await Promise.all([db.doc("platform_admins/"+uid).get(),db.doc("platform_test_accounts/"+uid).get()]);
+    if(!explicitGrant(grant)||!nonDemo(demo))fail("permission-denied","An active explicit Platform Administrator grant is required.");
+    const snap=await db.collection(INCIDENTS).orderBy("updatedAt","desc").limit(51).get();
+    if(!Array.isArray(snap.docs)||snap.docs.length>51)fail("unavailable","Incident sample unavailable.");
+    const counts={active:0,resolved:0,unverified:0,assigned:0,unassigned:0,ownershipUnknown:0,urgentUnassigned:0};
+    const reminders={not_queued:0,queued:0,read_marker_recorded:0,acknowledged:0,unverified:0,unavailable:0,not_applicable:0};
+    const sample=snap.docs.slice(0,50),seen=new Set(),eligible=[];
+    for(const doc of sample){
+      const row=doc.data()||{},id=doc.id,updated=timestamp(row.updatedAt);
+      if(typeof id!=="string"||!/^[A-Za-z0-9_-]{1,120}$/.test(id)||seen.has(id)||!INCIDENT_STATES.has(row.status)||!SEVERITIES.has(row.severity)||!updated||updated>at){counts.unverified++;continue;}
+      seen.add(id);
+      if(row.status==="resolved"){counts.resolved++;continue;}
+      counts.active++;
+      const owner=incidentOwner(row.assignedUid);
+      if(owner.state==="assigned")counts.assigned++;
+      else if(owner.state==="unassigned"){counts.unassigned++;if(["high","critical"].includes(row.severity))counts.urgentUnassigned++;}
+      else counts.ownershipUnknown++;
+      if(owner.state==="assigned"&&["high","critical"].includes(row.severity)&&Number.isSafeInteger(row.revision)&&row.revision>=1)eligible.push({id,row});
+      else reminders.not_applicable++;
+    }
+    // Sequential groups cap concurrent exact document reads; maximum 150 reminder reads.
+    for(let i=0;i<eligible.length;i+=5){
+      const group=await Promise.all(eligible.slice(i,i+5).map(async ({id,row})=>{
+        const evidence=await currentReminderEvidence(id,row,uid);
+        return Object.hasOwn(reminders,evidence.state)?evidence.state:"unverified";
+      }));
+      for(const state of group)reminders[state]++;
+    }
+    await db.collection("platform_operations_audit").add(audit({action:"incident_reminder_effectiveness_viewed",uid,reason}));
+    return {coverage:"bounded_current_incident_revision_sample",observedAt:at,scanned:sample.length,truncated:snap.docs.length>50,counts,reminders,verifiedInboxItems:reminders.queued+reminders.read_marker_recorded+reminders.acknowledged,explicitAcknowledgements:reminders.acknowledged,deviceDeliveryVerified:false,viewingVerified:false,historicalDeliveryRateVerified:false};
   }
   async function acknowledgeIncidentReminder(uid,input){
     noEscalationScope(input);
@@ -447,9 +482,10 @@ function createPlatformOperationsService({db,auth,diagnostics,FieldValue,fetcher
      case "queue_incident_reminder":
      case "escalation_policy":
      case "update_escalation_policy":
-     case "acknowledge_incident_reminder":{
+     case "acknowledge_incident_reminder":
+     case "reminder_effectiveness":{
        if(authority.authoritySource!=="platform_admin_grant")fail("permission-denied","An active explicit Platform Administrator grant is required.");
-       return input.action==="escalation_preference"?readEscalationPreference(uid,input):input.action==="update_escalation_preference"?updateEscalationPreference(uid,input):input.action==="escalation_policy"?readReminderPolicy(uid,input):input.action==="update_escalation_policy"?updateReminderPolicy(uid,input):input.action==="acknowledge_incident_reminder"?acknowledgeIncidentReminder(uid,input):queueIncidentReminder(uid,input);
+       return input.action==="reminder_effectiveness"?readReminderEffectiveness(uid,input):input.action==="escalation_preference"?readEscalationPreference(uid,input):input.action==="update_escalation_preference"?updateEscalationPreference(uid,input):input.action==="escalation_policy"?readReminderPolicy(uid,input):input.action==="update_escalation_policy"?updateReminderPolicy(uid,input):input.action==="acknowledge_incident_reminder"?acknowledgeIncidentReminder(uid,input):queueIncidentReminder(uid,input);
      }
      case "incident_history":return incidentHistory(uid,input);
      case "run_probes":return runProbes(uid,input);
