@@ -350,18 +350,22 @@ async function loadDemoOnboardingReview(){
       const reason=document.createElement("input");reason.className="own-field";reason.placeholder="Verification or pause reason";reason.setAttribute("aria-label","Verification reason");reason.required=true;reason.minLength=12;reason.maxLength=500;
       const submit=document.createElement("button");submit.type="submit";submit.className="own-button";submit.textContent=gate.status==="open"?"Pause verification window":"Open 15-minute verification window";
       const link=document.createElement("a");link.href="join-school.html?mode=demo-check&schoolId="+encodeURIComponent(schoolId);link.textContent="Open demo sign-in verification page";
-      form.append(target,reason,submit);host.append(form,link);
+      const previewLabel=document.createElement("label"),preview=document.createElement("input");
+      preview.type="checkbox";preview.checked=gate.status==="open"&&gate.allowOwnClasses===true;preview.disabled=gate.status==="open";
+      previewLabel.append(preview,document.createTextNode(" Allow read-only view of this teacher or student's own classes (no rosters or grades)"));
+      form.append(target,reason,previewLabel,submit);host.append(form,link);
       form.addEventListener("submit",async event=>{
         event.preventDefault();if(!current()||!currentWorkspace(gateWorkspace)||busy||submit.disabled||!actor||auth.currentUser?.uid!==actor)return;
         const opening=gate.status!=="open";
-        if(!confirm(opening?"Confirm this exact UID belongs to the dedicated synthetic demo account. Open verification only, not school access?":"Pause the verification window immediately?"))return;
+        const allowOwnClasses=opening&&preview.checked;
+        if(!confirm(opening?"Confirm this exact UID belongs to the dedicated synthetic demo account. Open "+(allowOwnClasses?"verification and own-class preview":"verification only")+", not normal school access?":"Pause the verification window immediately?"))return;
         for(const field of form.elements)field.disabled=true;
         try{
           const receipt=await execute("set_demo_admission_check",{schoolId,mode:opening?"open":"pause",targetUid:target.value.trim(),
-            expectedSchoolRevision:result.schoolRevision,expectedCheckRevision:gate.revision,confirmSyntheticOnly:opening,reason:reason.value});
+            expectedSchoolRevision:result.schoolRevision,expectedCheckRevision:gate.revision,confirmSyntheticOnly:opening,allowOwnClasses,reason:reason.value});
           if(!current()||!currentWorkspace(gateWorkspace)||auth.currentUser?.uid!==actor)return;
           if(receipt.schoolId!==schoolId||receipt.schoolRevision!==result.schoolRevision||receipt.checkRevision!==gate.revision+1||
-             receipt.status!==(opening?"open":"paused")||receipt.accessEnabled!==false)throw Error("Window change could not be verified.");
+             receipt.status!==(opening?"open":"paused")||receipt.accessEnabled!==false||(opening&&receipt.allowOwnClasses!==allowOwnClasses))throw Error("Window change could not be verified.");
           gateStatus.textContent="Verification window "+receipt.status+". Reload prepared accounts before another change.";
         }catch(error){if(current()&&currentWorkspace(gateWorkspace)&&auth.currentUser?.uid===actor)gateStatus.textContent=(error?.message||"Outcome unconfirmed.")+" Reload prepared accounts before retrying.";}
       });
