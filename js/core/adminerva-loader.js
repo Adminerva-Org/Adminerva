@@ -143,9 +143,10 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
   let retired=false;
   const events=["pointerdown","keydown","focusin"];
   const retire=()=>{retired=true;mark();cleanup();};
-  const cleanup=()=>{for(const event of events)document.removeEventListener(event,retire,true);window.removeEventListener("pagehide",retire);};
+  const cleanup=()=>{for(const event of events)document.removeEventListener(event,retire,true);window.removeEventListener("pagehide",leave);};
+  const leave=event=>{retired=true;if(event.persisted)mark();cleanup();};
   for(const event of events)document.addEventListener(event,retire,true);
-  window.addEventListener("pagehide",retire,{once:true});
+  window.addEventListener("pagehide",leave,{once:true});
   void import("./startup-brand.mjs?v=20261225-signature2").then(({mountStartupBrand})=>{
     cleanup();if(!retired)mountStartupBrand();
   }).catch(()=>{cleanup();mark();});
