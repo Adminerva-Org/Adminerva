@@ -146,9 +146,10 @@ test("native push registration uses canonical validation and atomic ownership, r
   return result;
  }};
  const clock=1700000000000,epoch=clock/1000;
- let validationCalls=0,verdict="valid",active=false;
+ let validationCalls=0,revocationCalls=0,verdict="valid",active=false;
  const service=createNativePushRegistration({db,Timestamp:{fromMillis:ms=>ms},now:()=>clock,enabled:()=>active,
-  validateSession:async request=>{validationCalls++;assert.equal(request.data.action,"validate");return {state:verdict};}});
+  validateSession:async request=>{validationCalls++;assert.equal(request.data.action,"validate");return {state:verdict};},
+  limitRevocation:async()=>{revocationCalls++;}});
  const token="synthetic_registration_token_"+ "a".repeat(32);
  const auth={uid:"a",token:{adminerva_native_handoff:1,adminerva_native_kind:"android",firebase:{sign_in_provider:"custom"},email_verified:true,auth_time:epoch}};
  const request=(action,extra={},identity=auth)=>({auth:identity,data:{action,expectedUid:identity.uid,clientKind:identity.token.adminerva_native_kind,...extra}});
@@ -165,6 +166,8 @@ test("native push registration uses canonical validation and atomic ownership, r
  assert.equal(result.state,"pending-verification");assert.equal(result.expiresAtMs,clock+LEASE_MS);
  assert.match(result.deviceId,/^[a-f0-9]{40}$/);assert.equal(Object.hasOwn(result,"token"),false);
  assert.equal(rows.get(path).enabled,false);assert.equal(rows.get(path).transport,"native-android");
+ assert.equal(rows.get(path).nativeLeaseExpiresAt,clock+LEASE_MS);
+ assert.equal(Object.hasOwn(rows.get(path),"expiresAt"),false);
  const other={...auth,uid:"b"};
  await assert.rejects(service(request("register_native_push",{token,consent:true},other)),{code:"permission-denied"});
  await assert.rejects(service(request("revoke_native_push",{deviceId:result.deviceId},other)),{code:"permission-denied"});
@@ -173,9 +176,14 @@ test("native push registration uses canonical validation and atomic ownership, r
  const rotated=await service(request("register_native_push",{token:token+"b",consent:true,previousDeviceId:result.deviceId}));
  assert.equal(rows.has(path),false);assert.equal(rows.size,1);
  await assert.rejects(service(request("revoke_native_push",{deviceId:rotated.deviceId},older)),{code:"permission-denied"});
+ active=false;verdict="revoked";
+ const beforeCleanup=validationCalls;
  assert.deepEqual(await service(request("revoke_native_push",{deviceId:rotated.deviceId})),{state:"revoked"});
  assert.deepEqual(await service(request("revoke_native_push",{deviceId:rotated.deviceId})),{state:"revoked"});
+ assert.equal(validationCalls,beforeCleanup);
+ assert.ok(revocationCalls>=2);
  assert.equal(rows.size,0);
+ active=true;verdict="valid";
  // Existing browser token hash must never be adopted by native registration.
  rows.set(path,{ownerUid:"a",token,enabled:true});
  await assert.rejects(service(registration),{code:"permission-denied"});
@@ -183,4 +191,16 @@ test("native push registration uses canonical validation and atomic ownership, r
  const index=readFileSync("functions/index.js","utf8");
  assert.match(index,/validateSession:nativeHandoffHandler/);
  assert.match(index,/nativePushRegistration=createNativePushRegistration\([\s\S]{0,400}enabled:\(\)=>false/);
+});
+
+
+test("native token expiration uses a dedicated server-only TTL and legacy admin wildcard excludes push devices",()=>{
+ const rules=readFileSync("firestore.rules","utf8"),indexes=JSON.parse(readFileSync("firestore.indexes.json","utf8"));
+ const wildcard=rules.slice(rules.indexOf("match /{collection}/{document}"),rules.indexOf("// V4 school collections"));
+ assert.match(wildcard,/collection != "push_devices"/);
+ assert.deepEqual(indexes.fieldOverrides.find(row=>row.collectionGroup==="push_devices"&&row.fieldPath==="nativeLeaseExpiresAt"),
+  {collectionGroup:"push_devices",fieldPath:"nativeLeaseExpiresAt",ttl:true,indexes:[]});
+ const source=readFileSync("js/core/push-notifications.mjs","utf8");
+ const depart=source.slice(source.indexOf("export async function departPushAccount"),source.indexOf("export async function disableDevicePush"));
+ assert.ok(depart.indexOf("native-push-not-configured")<depart.indexOf("await currentDeviceId"));
 });
