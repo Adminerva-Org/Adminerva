@@ -7,6 +7,7 @@
 const {FieldValue}=require("firebase-admin/firestore");
 const {createHash}=require("node:crypto");
 const {getSchoolContext,TenantAccessError,isStagedDemoTeacher}=require("./tenant-access.js");
+const {assertOfferingGradeWritable}=require("./school-grade-governance.js");
 const {writeSchoolNotification}=require("./school-notifications.js");
 const CATALOG=new Set(["academic_years","academic_programs","terms","subjects","sections"]);
 const PERIOD_TYPES=new Set(["term","semester","quarter","trimester","custom"]);
@@ -1167,6 +1168,7 @@ function createSchoolAcademicsService({db}) {
     if(!restoring&&data.status!=="active")
       deny("failed-precondition","Only an active course offering can be archived.");
 
+    await assertOfferingGradeWritable({db,tx,schoolId:ctx.schoolId,offeringId});
     if(restoring){
       const refs=[
         schoolRoot.doc("academic_programs/"+checkId(data.programId,"Academic program/division")),
@@ -1395,6 +1397,7 @@ function createSchoolAcademicsService({db}) {
      if(ended)
       deny("failed-precondition","At least one officially placed student has ended enrollment history for this class. Review that history before adopting the official section roster.");
     }
+    if(existing.some(doc=>!doc.exists)||(ROSTER_MODES.has(data.rosterMode)?data.rosterMode:"legacy")!==requestedMode)await assertOfferingGradeWritable({db,tx,schoolId:ctx.schoolId,offeringId});
     const now=FieldValue.serverTimestamp();let added=0,alreadyActive=0;
     registrations.forEach((registration,index)=>{
      const personId=registration.data().personId,prior=existing[index];
@@ -1498,6 +1501,7 @@ function createSchoolAcademicsService({db}) {
      deny("resource-exhausted","This student has too much registration history for compatibility placement cleanup.");
     if(registrations.docs.some(doc=>doc.data().schoolId===ctx.schoolId&&(doc.data().status||"active")==="active"))
      deny("failed-precondition","This student has an active official registration. Use Enrollment & Registration instead.");
+    await Promise.all([...new Set(records.filter(record=>record.exists&&record.data().schoolId===ctx.schoolId).map(record=>record.data().offeringId))].map(offeringId=>assertOfferingGradeWritable({db,tx,schoolId:ctx.schoolId,offeringId})));
     const now=FieldValue.serverTimestamp();
     records.forEach((record,index)=>{
      const reviewed=expected[index];
@@ -1571,6 +1575,7 @@ function createSchoolAcademicsService({db}) {
      deny("failed-precondition","The destination classes changed after review. Refresh before moving.");
     const targetDocs=await Promise.all(plan.creates.map(row=>tx.get(schoolRoot.doc("enrollments/"+row.key))));
     if(targetDocs.some(doc=>doc.exists))deny("failed-precondition","A destination enrollment key already exists. Review its history.");
+    await Promise.all([...new Set([...plan.source.map(doc=>doc.data().offeringId),...plan.creates.map(row=>row.offering.id)])].map(offeringId=>assertOfferingGradeWritable({db,tx,schoolId:ctx.schoolId,offeringId})));
     const now=FieldValue.serverTimestamp();
     for(const doc of plan.source)tx.update(doc.ref,{status:"ended",endedByUid:uid,endedAt:now,endReason:reason,
       revision:(Number(doc.data().revision)||1)+1,sectionMoveEndedRevision:(Number(doc.data().revision)||1)+1,
@@ -1642,6 +1647,7 @@ function createSchoolAcademicsService({db}) {
      const historical=existing.find(doc=>doc.exists&&doc.data().status!=="active");
      if(historical)deny("failed-precondition",
        "This student has ended enrollment history in the section. Review that history before restoring.");
+     await Promise.all([...new Set(offerings.filter((doc,index)=>!existing[index].exists).map(doc=>doc.id))].map(offeringId=>assertOfferingGradeWritable({db,tx,schoolId:ctx.schoolId,offeringId})));
      const now=FieldValue.serverTimestamp();let created=0,alreadyActive=0;
      offerings.forEach((offering,index)=>{
        const prior=existing[index];
@@ -1693,6 +1699,7 @@ function createSchoolAcademicsService({db}) {
     if(people.some(person=>!person.exists||person.data().schoolId!==ctx.schoolId||
        person.data().kind!=="student"||person.data().status!=="active"))
       deny("failed-precondition","Every selected person must be an active student in this school.");
+    if(existing.some(doc=>!doc.exists))await assertOfferingGradeWritable({db,tx,schoolId:ctx.schoolId,offeringId});
     const now=FieldValue.serverTimestamp();let created=0,alreadyActive=0,historyExists=0;
     personIds.forEach((personId,index)=>{
       const prior=existing[index];
@@ -1853,6 +1860,7 @@ function createSchoolAcademicsService({db}) {
     if(offering.data().rosterMode==="section")
       deny("failed-precondition","This class follows official section placement. Change the student's official registration instead of manually adding them to the class.");
     if(prior.exists)deny("already-exists","The student already has enrollment history for this class. Restore an ended enrollment instead of recreating it.");
+    await assertOfferingGradeWritable({db,tx,schoolId:ctx.schoolId,offeringId});
     tx.create(ref,{schoolId:ctx.schoolId,personId,offeringId,
       programId:offering.data().programId,yearId:offering.data().yearId,termId:offering.data().termId,
       sectionId:offering.data().sectionId,subjectId:offering.data().subjectId,
@@ -2126,6 +2134,7 @@ function createSchoolAcademicsService({db}) {
          offering.data().status!=="active")
         deny("failed-precondition","The student and course offering must both be active before restoring enrollment.");
     }
+    await assertOfferingGradeWritable({db,tx,schoolId:ctx.schoolId,offeringId:data.offeringId});
     const now=FieldValue.serverTimestamp(),revision=currentRevision+1;
     tx.update(ref,ending?
       {status:"ended",endedByUid:uid,endedAt:now,endReason:reason,revision}:
