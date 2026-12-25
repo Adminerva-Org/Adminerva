@@ -118,7 +118,8 @@ test("legacy browser push excludes native or unknown transports, including test 
   assert.equal(browserPushEligible({...record,...patch},"a"),false);
  const source=readFileSync("functions/index.js","utf8");
  assert.ok(source.includes("filter(device=>browserPushEligible(device.data(),uid))"));
- assert.ok(source.includes("if(!browserPushEligible(data,uid))return"));
+ assert.ok(source.includes("if(!browser&&!native)return"));
+ assert.ok(source.includes("await messaging.send({...nativeInboxSignal(data.platform),token})"));
  assert.ok(source.includes("filter(data=>browserPushEligible(data,data?.ownerUid))"));
  for(const platform of ["android","ios"]){
   const signal=nativeInboxSignal(platform);
@@ -190,7 +191,7 @@ test("native push registration uses canonical validation and atomic ownership, r
  assert.equal(rows.get(path).enabled,true);
  const index=readFileSync("functions/index.js","utf8");
  assert.match(index,/validateSession:validateNativeAdmission/);
- assert.match(index,/nativePushRegistration=createNativePushRegistration\([\s\S]{0,400}enabled:\(\)=>false/);
+ assert.match(index,/nativePushRegistration=createNativePushRegistration\([\s\S]{0,750}enabled:nativePilot.nativePushEnabled/);
 });
 
 
@@ -274,6 +275,6 @@ test("native push possession proof is transport-only, expiring, bounded, and doe
  }
  assert.equal(nativePushProofMessage("android","invalid"),null);
  const source=readFileSync("functions/index.js","utf8");
- assert.match(source,/enabled:\(\)=>false,\s+sendProof:/);
+ assert.match(source,/enabled:nativePilot.nativePushEnabled,accountAllowed:nativePilot.nativePushAccountAllowed,deliveryEnabled:nativePilot.nativePushDeliveryEnabled/);
  assert.match(source,/await messaging.send\(\{\.\.\.message,token\}\)/);
 });
