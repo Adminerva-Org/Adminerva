@@ -127,12 +127,12 @@ async function main(){
    if(root.inert||!["idle","canceled","expired","unavailable","error"].includes(mounted.controller.getStatus().state)){
     status.textContent="Finish or cancel sign-in before updating.";return;
    }
-   button.disabled=true;root.inert=true;
+   button.disabled=true;updateBusy=true;syncShell();
    try{
     status.textContent="Use TestFlight to install the newest build available to your invited account. Save work and sign out first.";
     if((await host.openPilotTestFlight())?.opened!==true)throw Error("Unavailable");
    }catch{status.textContent="Open TestFlight directly from your device. Use your existing invitation.";}
-   finally{button.disabled=false;root.inert=false;}
+   finally{button.disabled=false;updateBusy=false;syncShell();}
   });
  }
  if(kind==="android"&&info.pilotUpdateEnabled===true){
