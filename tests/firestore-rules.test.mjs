@@ -89,6 +89,19 @@ test('platform test-student designations are backend-only even for legacy browse
   }
 });
 
+test('encrypted demo vault documents cannot be read or written through browser Firestore',async()=>{
+  const parts=['system_private','demo_credentials','owners','admin','accounts','demo-target'];
+  await env.withSecurityRulesDisabled(async ctx=>setDoc(doc(ctx.firestore(),...parts),{revision:1,envelope:{ciphertext:'synthetic-only'}}));
+  for(const database of [client('admin',ADMIN),client('staff',TEACHER),client('alice',EMAIL_A),env.unauthenticatedContext().firestore()]){
+    const target=doc(database,...parts);
+    await assertFails(getDoc(target));
+    await assertFails(getDocs(collection(database,...parts.slice(0,-1))));
+    await assertFails(setDoc(target,{revision:2}));
+    await assertFails(updateDoc(target,{revision:2}));
+    await assertFails(deleteDoc(target));
+  }
+});
+
 test('platform diagnostic timelines are server-only for students, teachers and legacy browser admins',async()=>{
   await env.withSecurityRulesDisabled(async ctx=>setDoc(
     doc(ctx.firestore(),'platform_account_diagnostics','alice','entries','event-1'),
