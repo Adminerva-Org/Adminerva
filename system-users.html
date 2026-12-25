@@ -67,10 +67,23 @@
     </div>
   </section>
 
+  <section class="pu-panel" id="pu-demo-directory" aria-labelledby="pu-demo-title">
+    <h2 id="pu-demo-title" class="font-extrabold text-lg">Demo accounts</h2>
+    <p class="text-sm text-slate-600 mt-1">Find existing Gmail demo logins, including plus aliases, in the verified platform directory. Matching a mailbox is discovery only; it does not confirm demo-only school access.</p>
+    <div class="flex flex-col sm:flex-row sm:items-end gap-3 mt-3">
+      <label class="text-sm font-bold flex-1 min-w-0">Demo base Gmail address
+        <input id="pu-demo-mailbox" class="pu-input mt-1" type="email" autocomplete="off" spellcheck="false" maxlength="254" placeholder="demo.mailbox@gmail.com">
+      </label>
+      <button id="pu-demo-show" class="pu-btn primary" type="button" disabled>Show demo accounts</button>
+      <button id="pu-demo-clear" class="pu-btn" type="button" hidden>Show all accounts</button>
+    </div>
+    <p id="pu-demo-status" class="text-sm text-slate-600 mt-2" role="status" aria-live="polite">Enter the base Gmail address to find its existing aliases. Passwords cannot be retrieved from Firebase; use Manage for recovery.</p>
+  </section>
+
   <section class="pu-panel overflow-hidden">
     <div class="flex items-center justify-between gap-3 mb-3">
       <div>
-        <h2 class="font-extrabold text-lg">Account directory</h2>
+        <h2 id="pu-directory-title" class="font-extrabold text-lg">Account directory</h2>
         <p class="text-xs text-slate-500">Search loaded accounts; open an account for its ID, memberships and diagnostic history.</p>
       </div>
       <span id="pu-count" class="pu-chip">—</span>
@@ -210,6 +223,6 @@
 <script src="js/core/adminerva-loader.js?v=42df1f790572"></script>
 <script defer src="js/core/adminerva-nav.js?v=42df1f790572"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=42df1f790572"></script>
-<script type="module" src="js/core/platform-users.mjs?v=20261225-resilience2"></script>
+<script type="module" src="js/core/platform-users.mjs?v=20261225-demo-directory1"></script>
 </body>
 </html>
