@@ -1,3 +1,4 @@
+import {platformWorkspaceAdmitted} from "./platform-operations-attention.mjs?v=20261225-usability1";
 import {app,auth} from "./firebase-core.js?v=1.3.0";
 import {onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
@@ -10,7 +11,7 @@ const el=(tag,value="")=>{const n=document.createElement(tag);n.textContent=Stri
 const human=v=>String(v??"unknown").replaceAll("_"," ");
 const time=v=>Number.isFinite(v)&&v>0?new Date(v).toLocaleString("en-PH",{timeZone:"Asia/Manila"})+" PHT":"Not recorded";
 const status=v=>$("pg-status").textContent=v;
-const admitted=()=>{const d=$("adminerva-nav").dataset;return Boolean(mode&&owner&&auth.currentUser?.uid===owner&&d.verifiedAccountUid===owner&&d.platformAdmin==="true"&&!d.platformViewSchool&&d.platformTestMode!=="true"&&d.platformAssistMode!=="true");};
+const admitted=()=>Boolean(mode&&owner&&auth.currentUser?.uid===owner&&platformWorkspaceAdmitted($("adminerva-nav").dataset,owner));
 function sync(){ $("pg-load").disabled=busy||!admitted();for(const id of ["pg-target","pg-school","pg-comparison","pg-reason"])$(id).disabled=busy||!admitted(); }
 function clear(){rows=[];page=0;$("pg-results").hidden=true;$("pg-rows").replaceChildren();$("pg-filter").value="";$("pg-coverage").textContent="";$("pg-page").textContent="";$("pg-exact").replaceChildren();$("pg-preview").replaceChildren();}
 function render(){
