@@ -100,3 +100,18 @@ export function executiveOperationsReport(snapshot){
   "Bounded observations only. Not an uptime, SLA, live presence, deployment or compliance certification."
  ].join("\n");
 }
+
+// Presentation preferences contain only fixed enums, never case IDs or data.
+export function normalizeOperationsPreferences(value){
+ const v=value&&typeof value==="object"?value:{};
+ return {windowHours:[24,168,720].includes(v.windowHours)?v.windowHours:24,filter:["all","followups","alerts","coverage"].includes(v.filter)?v.filter:"all",ownership:["all","mine","unassigned"].includes(v.ownership)?v.ownership:"all"};
+}
+export function filterIncidentFollowups(rows,scope,uid){
+ return (Array.isArray(rows)?rows:[]).filter(row=>scope==="mine"?Boolean(uid&&row.ownership?.state==="assigned"&&row.ownership.uid===uid):scope==="unassigned"?row.ownership?.state==="unassigned":true);
+}
+export function platformWorkspaceAdmitted(dataset,uid){
+ return Boolean(uid&&dataset?.verifiedAccountUid===uid&&dataset.platformAdmin==="true"&&!dataset.platformViewSchool&&dataset.platformTestMode!=="true"&&dataset.platformAssistMode!=="true");
+}
+export function acceptanceReceiptValid(receipt){
+ return receipt?.contract==="platform-operations-acceptance-v1"&&["platform_admin_grant","verified_legacy_owner"].includes(receipt.authoritySource)&&Number.isSafeInteger(receipt.observedAt)&&receipt.observedAt>0&&receipt.auditRecorded===true;
+}

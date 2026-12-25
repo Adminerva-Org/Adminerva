@@ -164,8 +164,14 @@ function createPlatformOperationsService({db,auth,diagnostics,FieldValue,fetcher
    const authority=await platformAuthority({db,request});
    if(!authority.platformAdmin)throw new TenantAccessError("permission-denied","Verified System Administrator access is required.");
    const input=request.data||{},uid=authority.uid;
+   if(input.platformViewSchool||input.platformAssistMode||input.platformTestMode)fail("invalid-argument","Exit the school workspace before reviewing platform operations.");
    switch(input.action||"overview"){
      case "overview":return overview(request,input,uid);
+     case "acceptance_check":{
+       if(input.schoolId!==undefined||input.reviewSchoolId!==undefined)fail("invalid-argument","Acceptance is platform-wide.");
+       await db.collection("platform_operations_audit").add(audit({action:"platform_acceptance_checked",uid,reason:"Authenticated platform workspace acceptance check"}));
+       return {contract:"platform-operations-acceptance-v1",authoritySource:authority.authoritySource,observedAt:now(),auditRecorded:true};
+     }
      case "governance_audit":
      case "governance_security":
      case "governance_access":{

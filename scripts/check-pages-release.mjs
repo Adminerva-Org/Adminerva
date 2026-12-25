@@ -19,13 +19,13 @@ const pages=[
   ["owner-schools.html",['data-home-experience="platform"','data-home-stable','id="owner-content"','id="owner-status"']],
   ["school-enrollment.html",['data-page="enrollment"','id="en-register-form"']],
   ["reclaim-inbox.html",['id="reclaimRefresh"','js/repo-review/reclaim-inbox.mjs']],
-  ["platform-operations.html",["id=\"opc-integrations\"","id=\"opc-visuals\"","id=\"opc-billing-metrics\"","id=\"opc-action-filter\"","id=\"opc-executive-report\""]],
+  ["platform-operations.html",["id=\"opc-integrations\"","id=\"opc-visuals\"","id=\"opc-billing-metrics\"","id=\"opc-action-filter\"","id=\"opc-executive-report\"","id=\"opc-acceptance\"","id=\"opc-owner-filter\""]],
   ["platform-logs.html",["id=\"pl-investigation-target\"","js/core/platform-logs.mjs"]],
   ["system-users.html",["id=\"pu-stat-total\"","id=\"pu-page-label\""]],
   ["admin-analytics.html",["id=\"legacy-monitoring\"","id=\"pilot-research\""]],
   ["agency-headquarters.html",["id=\"ah-queue-summary\"","id=\"ah-detail\""]],
   ["patch-notes.html",["id=\"patchOverview\"","id=\"patchList\""]],
-  ["platform-governance.html",['id="pg-title"','id="pg-rows"','id="pg-load"','id="pg-tool-picker"','id="pg-support-tab"']]
+  ["platform-governance.html",['id="pg-title"','id="pg-rows"','id="pg-load"','id="pg-tool-picker"','id="pg-support-tab"','id="pg-tool-search"']]
 ];
 const assets=["assets/immersive/guide.webp","assets/adminerva-brand-badge-192.png","assets/ui/bell.svg","assets/ui/settings.svg","js/core/notifications.mjs","js/student/practice-game.mjs","css/practice-game-hub.css","css/home-layout.css","css/first-paint.css","css/experience-mode.css","js/core/experience-mode.mjs","css/playground-workspace.css","js/core/workspace-experience-preference.mjs","css/adminerva-ui.css","css/public-shell.css","css/public-enrollment.css","css/documentation.css","js/core/public-shell.mjs","js/public/enrollment.mjs","js/core/adminerva-nav.js","js/core/adminerva-loader.js","js/core/school-catalog.mjs","js/student/practice.js","js/student/practice-standings.mjs","js/settings/settings-security.js","js/lesson-review/library.js","css/home-experience.css","css/home-showcase.css","js/core/home-experience.mjs","js/core/home-showcase.mjs","js/core/home-pulse.mjs","js/student/assessment-evidence.mjs","js/repo-review/assessment-evidence-review.mjs","js/repo-review/services/reclaim-decision.mjs","js/repo-review/reclaim-inbox.mjs","js/core/platform-operations.mjs","js/core/platform-operations-visuals.mjs","js/core/platform-operations-attention.mjs","css/platform-operations.css","js/core/platform-logs.mjs","css/platform-logs.css","js/core/platform-users.mjs","js/core/owner-school-registry.mjs","css/platform-admin-workflow.css","js/analytics/admin-analytics.mjs","js/analytics/platform-pilot-research.mjs","js/core/agency-headquarters.mjs","css/agency-headquarters.css","js/core/patch-notes.mjs","js/core/navigation-ia.mjs","js/core/session-destination-v4-pilot.mjs","js/core/auth-guard-v4-pilot.js","js/core/platform-governance.mjs"];
 const digest=bytes=>createHash("sha256").update(bytes).digest("hex");
