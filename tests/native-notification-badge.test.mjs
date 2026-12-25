@@ -204,3 +204,76 @@ test("native token expiration uses a dedicated server-only TTL and legacy admin 
  const depart=source.slice(source.indexOf("export async function departPushAccount"),source.indexOf("export async function disableDevicePush"));
  assert.ok(depart.indexOf("native-push-not-configured")<depart.indexOf("await currentDeviceId"));
 });
+
+test("native push possession proof is transport-only, expiring, bounded, and does not enable delivery",async()=>{
+ const {createNativePushRegistration,PROOF_MS}=require("../functions/native-push-registration.js");
+ const {nativePushProofMessage}=require("../functions/push-transport-policy.js");
+ const rows=new Map(),sent=[];
+ const db={doc:path=>path,runTransaction:async fn=>{
+  const pending=[];
+  const result=await fn({get:async path=>({exists:rows.has(path),data:()=>structuredClone(rows.get(path))}),
+   set:(path,value)=>pending.push(["set",path,structuredClone(value)]),delete:path=>pending.push(["delete",path])});
+  for(const [op,path,value] of pending){if(op==="set")rows.set(path,value);else rows.delete(path);}
+  return result;
+ }};
+ let clock=1700000000000,enabled=false,verdict="valid",failTransport=false;
+ const auth={uid:"a",token:{adminerva_native_handoff:1,adminerva_native_kind:"android",firebase:{sign_in_provider:"custom"},email_verified:true,auth_time:clock/1000}};
+ const token="synthetic_registration_token_"+ "b".repeat(32);
+ const request=(action,extra={},identity=auth)=>({auth:identity,data:{action,expectedUid:identity.uid,clientKind:identity.token.adminerva_native_kind,...extra}});
+ const service=createNativePushRegistration({db,Timestamp:{fromMillis:ms=>ms},now:()=>clock,enabled:()=>enabled,
+  validateSession:async()=>({state:verdict}),limitRevocation:async()=>{},
+  sendProof:async payload=>{if(failTransport)throw Error("synthetic transport failure");sent.push(payload);}});
+ const register=()=>service(request("register_native_push",{token,consent:true}));
+ const ask=(deviceId,identity=auth)=>service(request("request_native_push_proof",{deviceId},identity));
+ const confirm=(deviceId,nonce,identity=auth)=>service(request("confirm_native_push",{deviceId,nonce},identity));
+ await assert.rejects(register(),{code:"failed-precondition"});
+ assert.equal(sent.length,0);enabled=true;
+ const {deviceId}=await register(),path="push_devices/"+deviceId;
+ const other={...auth,uid:"b"};
+ await assert.rejects(ask(deviceId,other),{code:"permission-denied"});
+ await assert.rejects(confirm(deviceId,"x".repeat(43)),{code:"failed-precondition"});
+ const proof=await ask(deviceId),nonce=sent.at(-1).nonce;
+ assert.deepEqual(proof,{state:"proof-requested",deviceId,expiresAtMs:clock+PROOF_MS});
+ assert.equal(sent.at(-1).token,token);
+ assert.match(nonce,/^[A-Za-z0-9_-]{43}$/);
+ assert.equal(JSON.stringify(proof).includes(nonce),false);
+ assert.equal(JSON.stringify(rows.get(path)).includes(nonce),false);
+ assert.match(rows.get(path).proofDigest,/^[a-f0-9]{64}$/);
+ assert.equal(rows.get(path).enabled,false);
+ await assert.rejects(ask(deviceId),{code:"failed-precondition"});
+ await assert.rejects(confirm(deviceId,nonce,other),{code:"permission-denied"});
+ const old={...auth,token:{...auth.token,auth_time:auth.token.auth_time-1}};
+ await assert.rejects(confirm(deviceId,nonce,old),{code:"permission-denied"});
+ for(let i=0;i<5;i++)await assert.rejects(confirm(deviceId,"x".repeat(43)),{code:"permission-denied"});
+ assert.equal(rows.get(path).proofAttempts,5);
+ await assert.rejects(confirm(deviceId,nonce),{code:"failed-precondition"});
+ clock+=PROOF_MS;
+ await assert.rejects(confirm(deviceId,nonce),{code:"failed-precondition"});
+ await ask(deviceId);const replacement=sent.at(-1).nonce;
+ assert.notEqual(nonce,replacement);
+ await assert.rejects(confirm(deviceId,nonce),{code:"permission-denied"});
+ verdict="revoked";await assert.rejects(confirm(deviceId,replacement),{code:"permission-denied"});verdict="valid";
+ assert.deepEqual(await confirm(deviceId,replacement),{state:"verified-inactive",deviceId});
+ assert.equal(rows.get(path).enabled,false);
+ assert.equal(rows.get(path).state,"verified-inactive");
+ assert.equal(Object.hasOwn(rows.get(path),"proofDigest"),false);
+ await assert.rejects(confirm(deviceId,replacement),{code:"permission-denied"});
+ // A failed send retains a disabled candidate until timeout; no nonce leaks.
+ await register();failTransport=true;
+ await assert.rejects(ask(deviceId),{code:"unavailable"});
+ assert.equal(rows.get(path).enabled,false);
+ assert.equal(rows.get(path).state,"pending-verification");
+ await assert.rejects(ask(deviceId),{code:"failed-precondition"});
+ enabled=false;
+ await assert.rejects(ask(deviceId),{code:"failed-precondition"});
+ await service(request("revoke_native_push",{deviceId}));assert.equal(rows.size,0);
+ for(const kind of ["android","ios"]){
+  const message=nativePushProofMessage(kind,"z".repeat(43));
+  assert.deepEqual(message.data,{adminervaKind:"device_proof",protocol:"1",nonce:"z".repeat(43)});
+  assert.doesNotMatch(JSON.stringify(message),/ownerUid|schoolId|sourceId|title|body|target|notification/);
+ }
+ assert.equal(nativePushProofMessage("android","invalid"),null);
+ const source=readFileSync("functions/index.js","utf8");
+ assert.match(source,/enabled:\(\)=>false,\s+sendProof:/);
+ assert.match(source,/await messaging.send\(\{\.\.\.message,token\}\)/);
+});
