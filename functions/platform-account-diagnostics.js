@@ -734,30 +734,8 @@ function createPlatformAccountDiagnostics({db,FieldValue,Timestamp,now=Date.now}
     if(action==="global_trends")return globalTrends(request,input);
     deny("invalid-argument","Unknown diagnostic operation.");
   }
-  async function cleanup({maxAccounts=50,maxPerAccount=200}={}){
-    let deleted=0,accountCursor=null,accountsScanned=0,truncated=false;
-    do{
-      let q=db.collection("platform_account_diagnostics").orderBy("__name__").limit(maxAccounts);
-      if(accountCursor)q=q.startAfter(accountCursor);
-      const accounts=await q.get();
-      for(const account of accounts.docs){
-        accountsScanned++;
-        for(const sub of ["entries","daily_quotas"]){
-          const records=await account.ref.collection(sub)
-            .where("expiresAt","<=",Timestamp.fromMillis(now())).limit(maxPerAccount).get();
-          if(records.size===maxPerAccount)truncated=true;
-          for(let offset=0;offset<records.docs.length;offset+=200){
-            const batch=db.batch();
-            for(const doc of records.docs.slice(offset,offset+200))batch.delete(doc.ref);
-            await batch.commit();
-          }
-          deleted+=records.size;
-        }
-      }
-      if(accounts.size<maxAccounts)break;
-      accountCursor=accounts.docs.at(-1);
-    }while(accountCursor);
-    return {deleted,accountsScanned,truncated};
+  async function cleanup(options={}){
+    return require("./platform-diagnostic-retention.js").cleanupDiagnostics({...options,db,Timestamp,now});
   }
   // Shared snapshots stay inside this server request. Keep each projection's original
   // limit, scope validation, truncation semantics and distinct audit write.
