@@ -3,6 +3,7 @@
 // form, award issuance, conduct publication or duplicated grade computation.
 const {createHash}=require("node:crypto");
 const {releasedComputationEvidenceMatches}=require("./school-grade-computation-evidence.js");
+const {correctedReleaseMatches}=require("./school-corrected-release-evidence.js");
 const {TenantAccessError}=require("./tenant-access.js");
 const {readPinnedPolicy,equal,countBasedEnabled}=require("./school-conduct-policy.js");
 const {readFullPeriodPlacement,attendanceEvidence,validAttendanceEvidence}=require("./school-conduct-attendance-evidence.js");
@@ -20,7 +21,10 @@ function closedBinding(closure,scope,personId,registrationId,sessionId,revision)
  if(!positive(b.reviewRevision)||typeof b.contextDigest!=="string"||!b.contextDigest||!Array.isArray(b.gradeBindings)||!b.gradeBindings.length||b.gradeBindings.length>20||new Set(b.gradeBindings.map(g=>g.offeringId)).size!==b.gradeBindings.length||b.gradeBindings.some(g=>!offeringId(g.offeringId)||!id(g.subjectId)||!positive(g.revision)||typeof g.sourceDigest!=="string"||!g.sourceDigest))return null;
  return b;
 }
-function releaseMatches(head,grade,binding,scope,personId){
+function releaseMatches(head,grade,binding,scope,personId,header=null,receipt=null){
+ if(head?.officialRecording?.origin==="approved_grade_correction"||Object.hasOwn(head||{},"correctedReleaseDigest")){
+   if(!correctedReleaseMatches({head,header,grade,receipt,scope:{...scope,offeringId:binding.offeringId,subjectId:binding.subjectId}}))return false;
+ }
  return Boolean(head&&grade&&head.schoolId===scope.schoolId&&head.offeringId===binding.offeringId&&head.revision===binding.revision&&head.releasedRevision===binding.revision&&!head.academicRecordReview&&head.officialRecording?.finalizationRevision===binding.revision&&head.officialRecording?.schoolId===scope.schoolId&&head.officialRecording?.offeringId===binding.offeringId&&head.officialRecording?.sourceDigest===head.sourceDigest&&head.sourceDigest===binding.sourceDigest&&grade.schoolId===scope.schoolId&&grade.personId===personId&&grade.offeringId===binding.offeringId&&grade.subjectId===binding.subjectId&&grade.yearId===scope.yearId&&grade.termId===scope.termId&&grade.sectionId===scope.sectionId&&grade.finalizationRevision===binding.revision&&grade.sourceDigest===head.sourceDigest&&grade.status==="finalized"&&Number.isInteger(grade.finalGrade)&&grade.finalGrade>=0&&grade.finalGrade<=100);
 }
 async function readDeliberationRecordContext({db,ctx,personId,registrations,environment=process.env}){
@@ -46,7 +50,7 @@ async function readDeliberationRecordContext({db,ctx,personId,registrations,envi
    if(!binding){rows.push({...base,state:"closed_evidence_unavailable"});continue;}
    const review=await get(path+"/student_reviews/"+personId+"/revisions/"+binding.reviewRevision);
    if(!review||Object.keys(scope).some(k=>review[k]!==scope[k])||review.sessionId!==sessionId||review.personId!==personId||review.revision!==binding.reviewRevision||review.contextDigest!==binding.contextDigest||review.evidenceDigest!==closure.evidenceDigest||review.conductRevision!==binding.conductRevision){rows.push({...base,state:"closed_evidence_unavailable"});continue;}
-   const matches=await Promise.all(binding.gradeBindings.map(async g=>{const [head,grade,header]=await Promise.all([get("class_record_finalizations/"+g.offeringId),get("class_record_period_grades/"+hash(g.offeringId,personId)+"/revisions/"+g.revision),get("class_record_finalizations/"+g.offeringId+"/revisions/"+g.revision)]);return releaseMatches(head,grade,g,scope,personId)&&header?.schoolId===scope.schoolId&&header.offeringId===g.offeringId&&header.revision===g.revision&&header.sourceDigest===g.sourceDigest&&header.status==="finalized"&&["yearId","termId","sectionId"].every(k=>header[k]===scope[k])&&header.subjectId===g.subjectId&&Array.isArray(header.personIds)&&header.personIds.filter(id=>id===personId).length===1&&releasedComputationEvidenceMatches(header,grade,head)&&head.officialRecording?.computationEvidenceDigest===header.computationEvidence?.digest;}));
+   const matches=await Promise.all(binding.gradeBindings.map(async g=>{const [head,grade,header]=await Promise.all([get("class_record_finalizations/"+g.offeringId),get("class_record_period_grades/"+hash(g.offeringId,personId)+"/revisions/"+g.revision),get("class_record_finalizations/"+g.offeringId+"/revisions/"+g.revision)]);const receipt=head?.officialRecording?.origin==="approved_grade_correction"?await get("class_record_finalizations/"+g.offeringId+"/corrected_releases/"+g.revision):null;return releaseMatches(head,grade,g,scope,personId,header,receipt)&&header?.schoolId===scope.schoolId&&header.offeringId===g.offeringId&&header.revision===g.revision&&header.sourceDigest===g.sourceDigest&&header.status==="finalized"&&["yearId","termId","sectionId"].every(k=>header[k]===scope[k])&&header.subjectId===g.subjectId&&Array.isArray(header.personIds)&&header.personIds.filter(id=>id===personId).length===1&&releasedComputationEvidenceMatches(header,grade,head)&&head.officialRecording?.computationEvidenceDigest===header.computationEvidence?.digest;}));
    if(matches.some(m=>!m)){rows.push({...base,state:"grade_release_or_reconciliation_required",closedRevision:session.closedRevision});continue;}
    let conduct=null;
    if(positive(binding.conductRevision)){
