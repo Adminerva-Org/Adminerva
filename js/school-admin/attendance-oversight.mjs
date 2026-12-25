@@ -159,9 +159,13 @@ function renderCorrectionEditors(){
   field.value=student.status;label.append(field);
   const noteLabel=make("label","block text-xs font-bold","Optional attendance note"),note=make("textarea","block w-full rounded border p-2 text-base");
   note.maxLength=240;note.rows=2;note.value=student.note||"";noteLabel.append(note);
-  field.addEventListener("change",()=>{correction.edits.set(student.personId,{personId:student.personId,status:field.value,note:note.value});});
-  note.addEventListener("input",()=>{correction.edits.set(student.personId,{personId:student.personId,status:field.value,note:note.value});});
-  item.append(label,noteLabel);host.append(item);
+  const excusalLabel=make("label","block text-xs font-bold","Excusal classification"),excusal=make("select","block w-full min-h-[44px] rounded border p-2 text-base");
+  for(const [value,title] of [["","Unknown"],["excused","Excused"],["unexcused","Unexcused"]])excusal.add(new Option(title,value));
+  excusal.value=student.excusal||"";excusalLabel.append(excusal);
+  const refresh=()=>{excusalLabel.hidden=!["absent","late"].includes(field.value);};refresh();
+  const update=()=>correction.edits.set(student.personId,{personId:student.personId,status:field.value,note:note.value,...(["absent","late"].includes(field.value)?{excusal:excusal.value||null}:{})});
+  field.addEventListener("change",()=>{excusal.value="";refresh();update();});note.addEventListener("input",update);excusal.addEventListener("change",update);
+  item.append(label,excusalLabel,noteLabel);host.append(item);
  }
 }
 function startCorrection(){
@@ -174,7 +178,7 @@ async function saveCorrection(){
  if(!correction||correctionBusy||!el("attendanceDetailDialog").open||correction.date!==loadedDate)return;
  const saved=correction,reason=el("attendanceCorrectionReason").value.trim(),changes=[...saved.edits.values()].filter(row=>{
   const old=saved.students.find(student=>student.personId===row.personId);
-  return old&&(row.status!==old.status||row.note.trim()!==(old.note||""));
+  return old&&(row.status!==old.status||row.note.trim()!==(old.note||"")||(row.excusal??null)!==(old.excusal??null));
  });
  if(!reason||!changes.length){el("attendanceDetailStatus").textContent="Change at least one entry and enter a correction reason.";return;}
  correctionBusy=true;
@@ -207,7 +211,7 @@ async function openDetail(row){
   for(const student of result.students||[]){
    const item=make("div","grid sm:grid-cols-[minmax(0,1fr)_120px] gap-2 rounded-xl border border-slate-200 p-3");
    const info=make("div","min-w-0");info.append(make("strong","block text-sm",student.name),
-    make("span","block text-xs text-slate-500 mt-1",[student.studentNumber,student.note].filter(Boolean).join(" · ")||"No note"));
+    make("span","block text-xs text-slate-500 mt-1",[student.studentNumber,["absent","late"].includes(student.status)?student.excusal||"Excusal unknown":null,student.note].filter(Boolean).join(" · ")||"No note"));
    const tone={present:"bg-emerald-50 text-emerald-800",late:"bg-amber-50 text-amber-800",absent:"bg-rose-50 text-rose-800",excused:"bg-blue-50 text-blue-800",unmarked:"bg-slate-50 text-slate-700"}[student.status]||"bg-slate-50 text-slate-700";
    const state=make("span","self-center justify-self-start sm:justify-self-end rounded-full px-2.5 py-1 text-xs font-bold "+tone,
     ({present:"Present",late:"Late",absent:"Absent",excused:"Excused",unmarked:"Unmarked"})[student.status]||"Unmarked");
