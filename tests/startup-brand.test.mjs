@@ -16,7 +16,7 @@ test("signature is limited to first entry and never interrupts exam or native ad
   assert.equal(shouldPlayStartup({page:"index.html",clientKind:"desktop"}),true);
 });
 
-function fixture({page="index.html",mobile=false,stored=false}={}){
+function fixture({page="index.html",mobile=false,stored=false,clientKind="",rejectAudible=false}={}){
   const timers=new Map();let seq=0;
   const memory=new Map(stored?[[STARTUP_KEY,"1"]]:[]);
   class Element extends EventTarget {
@@ -28,13 +28,13 @@ function fixture({page="index.html",mobile=false,stored=false}={}){
     remove(){if(this.parent)this.parent.children=this.parent.children.filter(n=>n!==this);}
     pause(){this.paused=true;}
     load(){}
-    play(){return Promise.resolve();}
+    play(){this.playCalls=(this.playCalls||0)+1;return rejectAudible&&!this.muted?Promise.reject(new Error("autoplay denied")):Promise.resolve();}
   }
   const doc=new EventTarget();doc.body=new Element("body");doc.hidden=false;
   doc.getElementById=id=>doc.body.children.find(n=>n.id===id);
   doc.createElement=tag=>new Element(tag);
   const win=new EventTarget();win.top=win.self=win;
-  win.location={pathname:"/Adminerva/"+page};win.navigator={onLine:true};
+  win.location={pathname:"/Adminerva/"+page};win.navigator={onLine:true};win.adminervaClient={kind:clientKind};
   win.sessionStorage={getItem:k=>memory.get(k),setItem:(k,v)=>memory.set(k,v)};
   const motion=new EventTarget();motion.matches=false;win.matchMedia=()=>motion;
   win.setTimeout=(fn,ms)=>{timers.set(++seq,{fn,ms});return seq;};
@@ -91,10 +91,30 @@ test("never cover an already-interactive or restored page",()=>{
   const g=fixture();mountStartupBrand(g.win,g.doc);g.doc.activeElement=g.doc.createElement("input");
   g.overlay().children[0].dispatchEvent(new Event("playing"));assert.equal(g.overlay(),undefined);
 });
-test("one reviewed silent video is used by web and staged mobile shell",()=>{
+test("original soundtrack is opt-in on browser entry and requested on native app launch",async()=>{
+  const f=fixture();mountStartupBrand(f.win,f.doc);
+  const [video,skip,sound]=f.overlay().children;
+  video.dispatchEvent(new Event("playing"));assert.equal(sound.textContent,"Play sound");
+  sound.dispatchEvent(new Event("click"));assert.equal(video.muted,false);assert.equal(sound.textContent,"Mute sound");
+  sound.dispatchEvent(new Event("click"));assert.equal(video.muted,true);assert.equal(sound.textContent,"Play sound");
+  assert.ok(f.overlay());skip.dispatchEvent(new Event("click"));assert.equal(f.overlay(),undefined);
+  for(const options of [{mobile:true,clientKind:"android"},{mobile:true,clientKind:"ios"},{clientKind:"desktop"}]){
+    const g=fixture(options);mountStartupBrand(g.win,g.doc);
+    const [nativeVideo,,nativeSound]=g.overlay().children;
+    assert.equal(nativeVideo.muted,false);assert.equal(nativeSound.textContent,"Mute sound");
+    g.win.dispatchEvent(new Event("pagehide"));
+  }
+  const h=fixture({mobile:true,rejectAudible:true});mountStartupBrand(h.win,h.doc);
+  const [fallback,,fallbackSound]=h.overlay().children;
+  await Promise.resolve();await Promise.resolve();
+  assert.equal(fallback.playCalls,2);assert.equal(fallback.muted,true);assert.equal(fallbackSound.textContent,"Play sound");
+  fallback.dispatchEvent(new Event("playing"));assert.ok(h.overlay());
+  h.doc.hidden=true;h.doc.dispatchEvent(new Event("visibilitychange"));assert.equal(h.overlay(),undefined);
+});
+test("one reviewed original video with soundtrack is used by web and staged mobile shell",()=>{
   const bytes=readFileSync(new URL("../assets/adminerva-startup.mp4",import.meta.url));
-  assert.equal(bytes.length,248114);
-  assert.equal(createHash("sha256").update(bytes).digest("hex"),"0a78dbdc218331e0eac556c5619cddfc6490394bac9f12fdf942f337d099b089");
+  assert.equal(bytes.length,3033956);
+  assert.equal(createHash("sha256").update(bytes).digest("hex"),"acc06106a8545cc2e1bd102ddb5c2f1abc24e14b44669727491e588339477d46");
   assert.match(read("js/core/adminerva-loader.js"),/startup-brand\.mjs/);
   assert.match(read("apps/mobile/pilot/school-index.html"),/js\/core\/startup-brand\.mjs/);
   assert.match(read("apps/mobile/pilot/prepare-native-pilot.mjs"),/www\/assets\/adminerva-startup\.mp4/);
