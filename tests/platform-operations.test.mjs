@@ -1046,3 +1046,83 @@ test("release source comparison requires fresh exact step evidence for both comp
  set([front,back,{...back,runId:3}]);r=await api(request("governance_deployment_readiness"));assert.equal(r.sourceComparison.state,"unverified");
  set([front,back]);advance(86400000);r=await api(request("governance_deployment_readiness"));assert.equal(r.sourceComparison.state,"historical");
 });
+
+
+test("expired or replaced monitoring leases cannot create incidents or publish stale success/failure",async()=>{
+ const hour=3600000,leaseMs=55*60000,latest="platform_operations/latest_monitoring",digest="platform_operations/latest_digest",incident="platform_operations_incidents/pattern_"+PATTERN;
+ function setup(){
+  const {docs}=fixture();let t=10*hour,seq=0;
+  const ref=path=>({path,id:path.split("/").at(-1),get:async()=>snap(path)});
+  const snap=path=>({exists:docs.has(path),data:()=>docs.get(path)});
+  const db={doc:ref,collection:path=>({doc:()=>ref(path+"/lease_"+(++seq))}),runTransaction:async fn=>fn({get:async r=>snap(r.path),set:(r,v)=>docs.set(r.path,v),create:(r,v)=>{assert.ok(!docs.has(r.path));docs.set(r.path,v);},update:(r,v)=>docs.set(r.path,{...docs.get(r.path),...v})})};
+  const FieldValue={serverTimestamp:()=>t};
+  const sample=()=>({impact:{clusters:[{key:PATTERN,module:"api",action:"api_failed",errorCode:"internal",observedAccounts:3,observedEvents:4,serverFailures:3,serverFailureAccounts:2,serverFirstAt:t-200,serverLastAt:t-100,firstAt:t-200,lastAt:t-100}],windowHours:24,truncated:false,eventsSampled:10},trends:{eventsSampled:10,truncated:false,series:[],windowEndAt:t}});
+  const configure=(revision,enabled=true)=>updateMonitoring({db,FieldValue,uid:"owner",purpose:REASON,input:{revision,automatedChecks:enabled,automaticIncidents:enabled,dailyDigest:enabled}});
+  const run=(operationalSample)=>runMonitoring({db,FieldValue,diagnostics:{operationalSample},now:()=>t,fetcher:async()=>({ok:true,json:async()=>({workflow_runs:[]})})});
+  function pause(){
+   let entered,release,reject;
+   const waiting=new Promise(r=>{entered=r;});
+   const pending=new Promise((r,j)=>{release=r;reject=j;});
+   const running=run(async()=>{entered();await pending;return sample();});
+   return {waiting,running,release,reject};
+  }
+  return {docs,sample,configure,run,pause,advance:ms=>t+=ms,now:()=>t};
+ }
+ // Expiry alone blocks all writes even before another invocation takes the lease.
+ let f=setup();await f.configure(0);let old=f.pause();await old.waiting;
+ f.advance(leaseMs);old.release();
+ assert.deepEqual(await old.running,{skipped:true,created:0});
+ for(const key of [latest,digest,incident])assert.equal(f.docs.has(key),false);
+ // A newer invocation holding the lease is not allowed to have its data replaced.
+ f=setup();await f.configure(0);old=f.pause();await old.waiting;
+ f.advance(hour);const current=f.pause();await current.waiting;old.release();
+ assert.deepEqual(await old.running,{skipped:true,created:0});
+ for(const key of [latest,digest,incident])assert.equal(f.docs.has(key),false);
+ current.release();assert.deepEqual(await current.running,{created:1});
+ assert.equal(f.docs.get(latest).startedAt,f.now());assert.equal(f.docs.get(digest).startedAt,f.now());assert.equal(f.docs.get(incident).revision,1);
+ // A delayed failure must not replace the current observation, even before it publishes.
+ f=setup();await f.configure(0);old=f.pause();await old.waiting;
+ f.advance(hour);const newer=f.pause();await newer.waiting;
+ const rejected=assert.rejects(old.running,/delayed failure/);old.reject(Error("delayed failure"));await rejected;
+ assert.equal(f.docs.has(latest),false);newer.release();await newer.running;assert.equal(f.docs.get(latest).status,"returned");
+ // Disabling monitoring during a scan prevents late results and incident creation.
+ f=setup();await f.configure(0);old=f.pause();await old.waiting;await f.configure(1,false);
+ old.release();assert.deepEqual(await old.running,{skipped:true,created:0});
+ for(const key of [latest,digest,incident])assert.equal(f.docs.has(key),false);
+ // A failure of the current authorized lease still records failure evidence.
+ f=setup();await f.configure(0);await assert.rejects(f.run(async()=>{throw Error("current failure");}),/current failure/);
+ assert.equal(f.docs.get(latest).status,"failed");assert.equal(f.docs.get(latest).startedAt,f.now());
+});
+
+
+test("job receipt ownership fences equal-clock and superseded completions without changing work",async()=>{
+ const {readJobs}=require("../functions/platform-operations-insights.js");
+ const docs=new Map(),path="platform_operations/job_platformDiagnosticRetention";let clock=1000;
+ const db={doc:path=>({path,get:async()=>({data:()=>docs.get(path)})}),runTransaction:async fn=>fn({get:async ref=>({data:()=>docs.get(ref.path)}),set:(ref,row)=>docs.set(ref.path,row)})};
+ const start=()=>{
+  let entered,resolve,reject;const waiting=new Promise(r=>{entered=r;});const pending=new Promise((r,j)=>{resolve=r;reject=j;});
+  const running=recordJob({db,name:"platformDiagnosticRetention",now:()=>clock,run:async()=>{entered();return pending;}});
+  return {waiting,running,resolve,reject};
+ };
+ const first=start();await first.waiting;const firstId=docs.get(path).invocationId;
+ const equal=start();await equal.waiting;assert.equal(docs.get(path).invocationId,firstId);
+ equal.resolve("equal work returned");assert.equal(await equal.running,"equal work returned");assert.equal(docs.get(path).status,"running");
+ clock=1001;first.reject(Error("first failure"));await assert.rejects(first.running,/first failure/);
+ assert.equal(docs.get(path).status,"failed");assert.equal(docs.get(path).consecutiveFailures,1);
+ clock=1002;const old=start();await old.waiting;
+ clock=1003;const current=start();await current.waiting;const currentId=docs.get(path).invocationId;
+ assert.notEqual(currentId,firstId);assert.equal(docs.get(path).consecutiveFailures,1);
+ old.resolve("old work returned");assert.equal(await old.running,"old work returned");assert.equal(docs.get(path).status,"running");
+ clock=1004;current.resolve("platform_job_skipped");assert.equal(await current.running,undefined);
+ assert.equal(docs.get(path).status,"skipped");assert.equal(docs.get(path).consecutiveFailures,1);
+ clock=1005;assert.equal(await recordJob({db,name:"platformDiagnosticRetention",now:()=>clock,run:async()=>42}),42);
+ assert.equal(docs.get(path).consecutiveFailures,0);
+ assert.deepEqual(docs.get(path).history.map(x=>x.status),["returned","skipped","failed"]);
+ assert.doesNotMatch(JSON.stringify(await readJobs(db,clock)),/invocationId|private payload/);
+ // Failure to claim telemetry does not establish ownership or skip the actual handler.
+ const before=docs.get(path);clock=1006;
+ let reads=0;const broken={...db,runTransaction:async fn=>{if(++reads===1)throw Error("claim unavailable");return db.runTransaction(fn);}};
+ assert.equal(await recordJob({db:broken,name:"platformDiagnosticRetention",now:()=>clock,run:async()=>99}),99);
+ assert.deepEqual(docs.get(path),before);
+ clock=1007;const regressed=start();await regressed.waiting;clock=1006;regressed.resolve(7);assert.equal(await regressed.running,7);assert.equal(docs.get(path).status,"running");
+});
