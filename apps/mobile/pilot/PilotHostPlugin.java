@@ -145,6 +145,7 @@ public class PilotHostPlugin extends Plugin {
             result.put("pilotUpdateEnabled", AndroidPilotUpdate.enabled());
             result.put("nativeBadgeSupported", MobileUnreadBadge.supported());
             result.put("biometricTestReady", biometricReady());
+            result.put("biometricResumeSupported", SchoolPilotBuild.ENABLED && SchoolSessionOwner.biometricAvailable(getActivity()));
             if(schoolSession==null)MobileUnreadBadge.clear(getActivity());
             call.resolve(result);
         });
