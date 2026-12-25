@@ -23,12 +23,13 @@ function createPlatformOperationsService({db,auth,diagnostics,FieldValue,fetcher
    const windowHours=input.windowHours??24;
    if(![24,168,720,1440].includes(windowHours))fail("invalid-argument","Choose a supported monitoring window.");
    const names=["impact","trends","incidents","health","jobs","monitoring"];
-   const reads=await Promise.allSettled([
-     diagnostics.service({...request,data:{action:"global_impact",reason:purpose,windowHours}}),
-     diagnostics.service({...request,data:{action:"global_trends",reason:purpose,windowHours}}),
+   const [diagnosticRead,...otherReads]=await Promise.allSettled([
+     diagnostics.overviewSample(request,{reason:purpose,windowHours}),
      db.collection(INCIDENTS).orderBy("updatedAt","desc").limit(51).get(),
      db.doc("platform_operations/latest_probe").get(),readJobs(db,now()),readMonitoring(db)
    ]);
+   const diagnosticReads=diagnosticRead.status==="fulfilled"?diagnosticRead.value:[diagnosticRead,diagnosticRead];
+   const reads=[...diagnosticReads,...otherReads];
    const sources=Object.fromEntries(reads.map((read,i)=>[names[i],read.status==="fulfilled"?"available":"unavailable"]));
    const [impact,trends,incidents,health,jobs,monitoring]=reads.map(read=>read.status==="fulfilled"?read.value:null);
    return {sources,integrations:{infrastructure:configuration(cloudMetrics),billing:configuration(billingMetrics),presence:"not_implemented"},impact,trends,insights:impact&&trends?deriveInsights(impact,trends,now()):null,jobs,monitoring,incidents:incidents?incidents.docs.slice(0,50).map(incidentSummary):null,incidentsTruncated:incidents?incidents.size>50:null,health:health?.exists?health.data():null,generatedAt:now()};
