@@ -57,7 +57,8 @@ export function operationsWorklist(data={},windowHours=24){
   seen.add(item.id);
   if(item.status==="resolved"){resolved++;continue;}
   const next={open:"Review and acknowledge",acknowledged:"Begin investigation",investigating:"Review evidence and resolution"}[item.status];
-  followups.push({id:item.id,status:item.status,severity:item.severity,updatedAt:item.updatedAt,next,kind:item.severity==="critical"||item.severity==="high"?"failure":"attention"});
+  const ownership=item.ownership?.state==="assigned"&&safeId(item.ownership.uid)?{state:"assigned",uid:item.ownership.uid}:item.ownership?.state==="unassigned"?{state:"unassigned",uid:null}:{state:"unknown",uid:null};
+  followups.push({id:item.id,status:item.status,severity:item.severity,updatedAt:item.updatedAt,ownership,next,kind:item.severity==="critical"||item.severity==="high"?"failure":"attention"});
  }
  followups.sort((a,b)=>rank[a.severity]-rank[b.severity]||activeStates.indexOf(a.status)-activeStates.indexOf(b.status)||b.updatedAt-a.updatedAt);
  const gaps=[...attention.gaps];
