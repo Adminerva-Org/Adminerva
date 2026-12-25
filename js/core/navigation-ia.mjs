@@ -374,7 +374,7 @@ export function buildNavigationIA(ctx){
         live("platform-access-review","Privileged Access Review","platform-governance.html?view=access","Review explicit platform grants and account identity status.")
       ]),
       group("Governance",[
-        future("privacy-governance","Privacy & Data Governance"),future("retention-governance","Retention Policies"),
+        live("privacy-governance","Privacy & Data Governance","platform-governance.html?view=privacy","Review recorded institutional policy evidence without revealing private references."),live("retention-governance","Retention Policies","platform-governance.html?view=retention","Review recorded retention policy and scheduler receipt."),
         future("compliance","Compliance"),future("incident-response","Incident Management")
       ]),
       group("Continuity & Configuration",[
@@ -397,7 +397,9 @@ export function buildNavigationIA(ctx){
         live("institution-readiness-scorecard","Institutional Readiness Scorecard","platform-governance.html?view=scorecard","Review existing required setup checks."),
         live("institution-health-review","School Health Overview","platform-governance.html?view=health","Review school-tagged incidents and bounded setup evidence."),
         live("institution-module-review","Module Configuration Review","platform-governance.html?view=modules","Review recorded module flags and file policies."),
-        live("institution-comparison","Institutional Comparison","platform-governance.html?view=comparison","Compare like-for-like institutional setup indicators without ranking.")
+        live("institution-comparison","Institutional Comparison","platform-governance.html?view=comparison","Compare like-for-like institutional setup indicators without ranking."),
+        live("institution-data-integrity","Institutional Data Integrity","platform-governance.html?view=integrity","Review canonical aggregate directory and relationship findings."),
+        live("institution-identity-review","Identity & Membership Reconciliation","platform-governance.html?view=identity","Review aggregate identity and membership findings without mutations.")
       ])
     ]),
     ws("platform-integrations","Integrations","future-workspace.html?workspace=platform-integrations","Platform services, connectors and external systems",[
