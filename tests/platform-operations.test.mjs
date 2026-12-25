@@ -867,3 +867,47 @@ test("aggregate reminder effectiveness uses only bounded current revision receip
  assert.ok(documentReads.slice(start).filter(p=>p.includes("/history/reminder")||p.startsWith("notifications/")).length<=150);
  assert.ok([...docs.values()].some(v=>v.action==="incident_reminder_effectiveness_viewed"));
 });
+
+
+test("structured resolution and handover retain exact cycle evidence without granting ownership",async()=>{
+ const {api,docs,advance}=fixture(),root="platform_operations_incidents/";
+ docs.set("platform_admins/second",{role:"platform_admin",status:"active"});
+ let result=await api(request("create_incident",{title:"Service recovery review",description:"Investigate bounded recovery evidence.",severity:"high",serviceId:"firestore"}));
+ const id=result.incident.id,path=root+id;
+ assert.equal(result.incident.serviceRegistered,true);
+ await api(request("change_incident_ownership",{incidentId:id,revision:1,ownershipAction:"claim"}));
+ const release={incidentId:id,revision:2,ownershipAction:"release",nextAction:"Review the recorded service check before retrying."};
+ await assert.rejects(api(request("change_incident_ownership",release,"teacher")),/System Administrator/);
+ await assert.rejects(api(request("change_incident_ownership",{...release,nextAction:"short"})),/Handover next action/);
+ advance(1000);
+ result=await api(request("change_incident_ownership",release));assert.equal(result.incident.ownership.state,"unassigned");assert.equal(result.incident.handoverReviewState,"recorded");
+ await assert.rejects(api(request("change_incident_ownership",release)),/changed/);
+ advance(1000);await api(request("change_incident_ownership",{incidentId:id,revision:3,ownershipAction:"claim"},"second"));
+ let history=await api(request("incident_history",{incidentId:id},"second"));
+ assert.equal(history.handoverReview.nextAction,release.nextAction);assert.equal(history.handoverReview.revision,3);
+ assert.equal(history.incident.ownership.uid,"second");
+ assert.equal(history.history.find(x=>x.transition==="ownership_release").handoverReview.nextAction,release.nextAction);
+ const review={causeState:"suspected",causeNote:"Observed repeated failed internal checks.",verification:"not_verified",verificationNote:"Independent recovery verification is still unavailable."};
+ const resolve={incidentId:id,revision:4,transition:"resolve",note:"Operator recorded mitigation and closure.",resolutionReview:review};
+ await assert.rejects(api(request("change_incident",{...resolve,transition:"investigate"})),/resolution transition/);
+ await assert.rejects(api(request("change_incident",{...resolve,resolutionReview:{...review,causeState:"confirmed_by_provider"}})),/cause state/);
+ await assert.rejects(api(request("change_incident",{...resolve,resolutionReview:{...review,verificationNote:"short"}})),/Verification observation/);
+ await assert.rejects(api(request("change_incident",{...resolve,revision:3})),/changed/);
+ advance(1000);result=await api(request("change_incident",resolve));
+ assert.equal(result.incident.status,"resolved");assert.equal(result.incident.resolutionReviewState,"recorded");assert.equal(result.incident.resolutionVerification,"not_verified");
+ assert.equal(result.incident.ownership.state,"unassigned");assert.equal(docs.get(path).handoverReview,null);
+ const overview=await api(request("overview"));assert.doesNotMatch(JSON.stringify(overview.incidents),/Independent recovery verification|Review the recorded service check/);
+ history=await api(request("incident_history",{incidentId:id}));assert.equal(history.resolutionReview.state,"recorded");assert.equal(history.resolutionReview.verificationNote,review.verificationNote);
+ assert.equal(history.history.find(x=>x.transition==="resolve").resolutionReview.causeState,"suspected");
+ advance(1000);result=await api(request("change_incident",{incidentId:id,revision:5,transition:"reopen",note:"Observed a recurrence after closure."}));
+ assert.equal(result.incident.resolutionReviewState,"not_applicable");assert.equal(result.incident.handoverReviewState,"not_recorded");assert.equal(docs.get(path).resolutionReview,null);
+ history=await api(request("incident_history",{incidentId:id}));assert.equal(history.history.find(x=>x.transition==="resolve").resolutionReview.verificationNote,review.verificationNote);
+ assert.equal(history.history.find(x=>x.transition==="ownership_release").handoverReview.nextAction,release.nextAction);
+});
+test("legacy and malformed resolution evidence remain distinct from structured observations",async()=>{
+ const {api,docs}=fixture(),path="platform_operations_incidents/legacy";
+ docs.set(path,{status:"resolved",severity:"high",revision:2,createdAt:100,updatedAt:200,resolvedAt:200});
+ let r=await api(request("incident_history",{incidentId:"legacy"}));assert.equal(r.resolutionReview.state,"legacy_unstructured");
+ docs.set(path,{...docs.get(path),resolutionReview:{causeState:"identified",causeNote:"Recorded operator observation.",verification:"manual_check",verificationNote:"Recorded check returned.",revision:1,at:200}});
+ r=await api(request("incident_history",{incidentId:"legacy"}));assert.equal(r.resolutionReview.state,"unverified");
+});
