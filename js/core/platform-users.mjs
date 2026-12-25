@@ -13,7 +13,7 @@ const current=turn=>turn===workspaceEpoch&&admitted();
 async function scopedCall(call,fields){const turn=workspaceEpoch;if(!current(turn))throw Error("Verified platform workspace required.");const result=await call(fields);if(!current(turn))throw Error("Workspace changed.");return result;}
 const api=fields=>scopedCall(usersApi,fields),schoolAccessApi=fields=>scopedCall(peopleApi,fields);
 const list=el("pu-list"),status=el("pu-status"),dialog=el("pu-detail"),createDialog=el("pu-create-dialog");
-let displayPage=0,directoryLoaded=false,directoryError=false;
+let displayPage=0,directoryLoaded=false,directoryError=false,creationNeedsRefresh=false;
 const displayPageSize=30;
 let items=[],busy=false,listRun=0,detailRun=0,currentAccount=null,currentMemberships=[],currentTestAccount={active:false,status:"none",revision:0},testSchoolTargets=null;
 
@@ -35,7 +35,7 @@ function when(value){
 function setBusy(value,message=""){
   busy=value;
   for(const id of ["pu-refresh","pu-create","pu-consent-open","pu-save-profile","pu-reset-password","pu-platform-authority","pu-lifecycle","pu-create-submit","pu-test-toggle","pu-test-grant"]){
-    const target=el(id);if(target)target.disabled=value||!admitted();
+    const target=el(id);if(target)target.disabled=value||!admitted()||(id==="pu-create"&&creationNeedsRefresh);
   }
   if(message)status.textContent=message;
 }
@@ -98,7 +98,7 @@ async function loadAll(){
     const result=(await api({action:"list_all"})).data;
     if(run!==listRun||!current(turn))return;
     if(!Array.isArray(result.items))throw new Error("Account directory response unavailable.");
-    items=result.items;directoryLoaded=true;
+    items=result.items;directoryLoaded=true;creationNeedsRefresh=false;
     sortItems();render();
     status.textContent=items.length+" platform account"+(items.length===1?"":"s")+" loaded. Search and filters apply to the complete directory.";
   }catch(error){
@@ -200,7 +200,7 @@ async function ensureTestSchoolTargets(){
   }catch(error){
     if(!current(turn))return;
     el("pu-test-status").textContent=error?.message||"School targets could not be loaded.";
-    testSchoolTargets=[];
+    testSchoolTargets=null;
   }
   renderTestControls();return testSchoolTargets;
 }
@@ -421,7 +421,7 @@ consentConfirm.addEventListener("change",()=>{consentApply.disabled=consentBusy|
 consentApply.addEventListener("click",()=>void runConsent(true));
 
 el("pu-create").addEventListener("click",()=>{
-  if(!admitted()||busy)return;
+  if(!admitted()||busy||creationNeedsRefresh)return;
   el("pu-create-form").reset();el("pu-create-submit").hidden=false;el("pu-create-output").hidden=true;el("pu-create-link").value="";el("pu-create-status").textContent="";
   createDialog.showModal();
 });
@@ -499,7 +499,7 @@ el("pu-lifecycle").addEventListener("click",()=>{
 el("pu-copy-reset").addEventListener("click",()=>void copyInput(el("pu-reset-link"),el("pu-action-status")));
 el("pu-copy-create-link").addEventListener("click",()=>void copyInput(el("pu-create-link"),el("pu-create-status")));
 el("pu-create-form").addEventListener("submit",async event=>{
-  event.preventDefault();if(!admitted()||busy)return;
+  event.preventDefault();if(!admitted()||busy||creationNeedsRefresh)return;
   const turn=workspaceEpoch,displayName=el("pu-create-name").value.trim(),email=el("pu-create-email").value.trim(),
     reason=el("pu-create-reason").value.trim();
   if(displayName.length<2||!email||reason.length<12){
@@ -527,14 +527,14 @@ el("pu-create-form").addEventListener("submit",async event=>{
     }
     el("pu-create-submit").hidden=true;
     status.textContent=directoryLoaded?items.length+" platform accounts loaded, including the newly created account.":"Account created. Refresh to load the complete directory.";
-  }catch(error){if(current(turn)){el("pu-create-status").textContent="Account creation not confirmed. Close this dialog and refresh the directory before retrying; the server may have committed.";el("pu-create-submit").hidden=true;}}
+  }catch(error){if(current(turn)){creationNeedsRefresh=true;el("pu-create-status").textContent="Account creation not confirmed. Close this dialog and refresh the directory before retrying; the server may have committed.";el("pu-create-submit").hidden=true;}}
   finally{if(current(turn))setBusy(false);}
 });
 
 // Clear account data and private setup links immediately when the workspace changes.
 let routePending=true;
 function clearWorkspace(){
- ++workspaceEpoch;++listRun;++detailRun;items=[];displayPage=0;directoryLoaded=false;directoryError=false;
+ ++workspaceEpoch;++listRun;++detailRun;items=[];displayPage=0;directoryLoaded=false;directoryError=false;creationNeedsRefresh=false;
  currentAccount=null;currentMemberships=[];currentTestAccount={active:false,status:"none",revision:0};testSchoolTargets=null;
  invalidateConsent();consentBusy=false;consentInput.value="";consentInput.disabled=false;consentPreview.disabled=false;consentConfirm.disabled=false;
  for(const d of [dialog,createDialog,consentDialog])if(d.open)d.close();
