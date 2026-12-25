@@ -107,9 +107,29 @@ export async function savePushPreferences(values,uid=auth.currentUser?.uid){
   document.dispatchEvent(new CustomEvent("adminerva-push-preferences",{detail:{uid}}));
   return data;
 }
+function nativePushBridge(user=auth.currentUser){
+  const bridge=window.adminervaClient;
+  return user&&bridge?.kind==="android"&&bridge.channel==="restricted-pilot"&&bridge.protocol===1&&bridge.accountUid===user.uid&&
+    typeof bridge.disableNativePush==="function"?bridge:null;
+}
+async function nativePushBearer(user){
+  const bearer=await user.getIdToken();
+  if(auth.currentUser!==user||!nativePushBridge(user))throw Error("Account changed before notification setup finished.");
+  return bearer;
+}
 export async function getDevicePushState(){
-  // The native shell does not own a background push token yet. Do not
-  // consult browser permission, registration storage or deployment config.
+  const user=auth.currentUser,bridge=nativePushBridge(user);
+  if(bridge&&typeof bridge.getNativePushStatus==="function"&&typeof bridge.enableNativePush==="function"){
+    let local=null,ready=null;
+    try{
+      local=await bridge.getNativePushStatus(user.uid);
+      if(auth.currentUser===user)ready=(await httpsCallable(functions(),"nativeClientHandoff",{timeout:8000})({action:"native_push_status",expectedUid:user.uid,clientKind:"android"})).data;
+    }catch{}
+    if(auth.currentUser!==user)return {supported:false,configured:false,permission:"unsupported",registered:false,reason:"native-push-not-configured"};
+    return {native:true,supported:true,configured:ready?.available===true&&ready?.delivery===true,permission:local?.state==="permission-required"?"denied":"granted",
+      registered:local?.state==="active",cleanupPending:local?.state==="cleanup-pending",deviceOptedOut:false,reason:"native-pilot"};
+  }
+  // Unsupported native builds must never consult browser permission or token storage.
   if(["desktop","android","ios"].includes(window.adminervaClient?.kind))
     return {supported:false,configured:false,permission:"unsupported",registered:false,deviceOptedOut:false,setupError:"",reason:"native-push-not-configured"};
   const config=await loadPushConfig(),supported=await pushSupported();
@@ -125,6 +145,19 @@ export async function getDevicePushState(){
 }
 export async function enableDevicePush({requestPermission=true,explicit=true}={}){
   const user=auth.currentUser;if(!user)throw Error("Sign in before enabling device notifications.");
+  const bridge=nativePushBridge(user);
+  if(bridge&&typeof bridge.enableNativePush==="function"){
+    if(!explicit)return {enabled:false,reason:"explicit-consent-required"};
+    const bearer=await nativePushBearer(user);
+    const result=await bridge.enableNativePush(user.uid,bearer);
+    if(auth.currentUser!==user)throw Error("Account changed before notification setup finished.");
+    if(result?.state!=="active"){
+      const messages={"permission-required":"Allow device notifications from Android settings first.","not-enabled":"Native alerts are not enabled for this pilot account.","proof-timeout":"Device verification timed out. Retry.","cleanup-pending":"Device cleanup is pending. Reopen settings and retry.",canceled:"Notification setup canceled."};
+      throw Error(messages[result?.state]||"Native notification setup did not complete.");
+    }
+    document.dispatchEvent(new CustomEvent("adminerva-push-device",{detail:{uid:user.uid,enabled:true}}));
+    return {enabled:true,permission:"granted"};
+  }
   if(["desktop","android","ios"].includes(window.adminervaClient?.kind))
     throw Error("Background push is not enabled in this app build. In-app alerts remain available.");
   const uid=user.uid;
@@ -189,7 +222,14 @@ export async function departPushAccount(uid=auth.currentUser?.uid){
   // lifecycle, never via a remembered browser token or WebView storage.
   if(["desktop","android","ios"].includes(window.adminervaClient?.kind)){
     const bridge=window.adminervaClient,id=bridge.resumeCredentialId;
-    if(bridge.kind==="android"&&bridge.protocol===1&&bridge.accountUid===uid&&typeof id==="string"&&/^[A-Za-z0-9_-]{43}$/.test(id)){
+    const user=auth.currentUser,native=nativePushBridge(user);
+    if(native){
+      try{
+        const bearer=await nativePushBearer(user);
+        await Promise.race([native.disableNativePush(uid,bearer),new Promise(resolve=>setTimeout(resolve,5000))]);
+      }catch{} // The native owner also retires local notification custody on close.
+    }
+    if(auth.currentUser===user&&bridge.kind==="android"&&bridge.protocol===1&&bridge.accountUid===uid&&typeof id==="string"&&/^[A-Za-z0-9_-]{43}$/.test(id)){
       try{await httpsCallable(functions(),"nativeClientHandoff",{timeout:5000})({action:"revoke_native_resume",clientKind:"android",expectedUid:uid,credentialId:id});}
       catch{} // Native owner deletes the local key even if server cleanup is offline.
     }
@@ -204,6 +244,14 @@ export async function departPushAccount(uid=auth.currentUser?.uid){
 }
 export async function disableDevicePush(){
   const user=auth.currentUser;if(!user)throw Error("Sign in before changing device notifications.");
+  const native=nativePushBridge(user);
+  if(native){
+    const result=await native.disableNativePush(user.uid,await nativePushBearer(user));
+    if(auth.currentUser!==user)throw Error("Account changed before notification setup finished.");
+    if(result?.state!=="off")throw Error("Background alerts are off locally; device cleanup needs a retry.");
+    document.dispatchEvent(new CustomEvent("adminerva-push-device",{detail:{uid:user.uid,enabled:false}}));
+    return {enabled:false};
+  }
   if(["desktop","android","ios"].includes(window.adminervaClient?.kind))
     throw Error("Background push is not enabled in this app build.");
   const uid=user.uid;
