@@ -607,7 +607,7 @@ test("Android restores a concealed workspace after a verified foreground navigat
  const finish=java.slice(java.indexOf("void onPageFinished("),java.indexOf("void onReceivedError("));
  assert.match(finish,/generation != attempt \|\| v != view \|\| grant == null \|\| !address.equals\(v.getUrl\(\)\)/);
  assert.match(finish,/!grant.isConfirmed\(\) \|\| !grant.allowsWorkspace\(address\)/);
- assert.match(finish,/else if \(foreground && view.getVisibility\(\) != View.VISIBLE\) \{[\s\S]*view.setVisibility\(View.VISIBLE\);[\s\S]*adminerva-native-workspace-foreground/);
+ assert.match(finish,/else if \(foreground && !sessionLocked && view.getVisibility\(\) != View.VISIBLE\) \{[\s\S]*view.setVisibility\(View.VISIBLE\);[\s\S]*adminerva-native-workspace-foreground/);
  assert.doesNotMatch(finish,/loadUrl\(|reload\(/);
 });
 
@@ -749,4 +749,24 @@ test("biometric verification is an explicit local diagnostic, never school admis
  assert.match(wire,/NSFaceIDUsageDescription/);
  assert.match(entry,/await host.testDeviceBiometrics\(\)/);
  assert.match(entry,/Adminerva sign-in is still required/);
+});
+
+test("Android resume lock is optional, local, and bound to the existing admitted view",()=>{
+ const read=name=>readFileSync(new URL("../apps/mobile/pilot/"+name,import.meta.url),"utf8");
+ const owner=read("SchoolSessionOwner.java"),entry=read("school-entry.mjs"),page=read("school-index.html");
+ const lock=owner.slice(owner.indexOf("private boolean resumeLockCurrent"),owner.indexOf("void signInWithPassword"));
+ assert.match(owner,/LOCK_AFTER_MS = 60000L/);
+ assert.match(owner,/elapsedRealtime\(\) - backgroundSince >= LOCK_AFTER_MS\) sessionLocked = true/);
+ assert.match(owner,/if \(sessionLocked\) \{ showResumeLock\(\); return; \}/);
+ assert.match(owner,/else if \(foreground && !sessionLocked && view.getVisibility/);
+ assert.match(lock,/generation == attempt && owner != null && owner == view && active && foreground/);
+ assert.match(lock,/grant.isConfirmed\(\) && grant.allowsWorkspace\(owner.getUrl\(\)\)/);
+ assert.match(lock,/if \(!success\)/);
+ assert.match(lock,/sessionLocked = false;[\s\S]*owner.setVisibility\(View.VISIBLE\)/);
+ assert.match(lock,/Unsaved work may be lost/);
+ assert.doesNotMatch(lock,/customToken|FirebaseAuth|redeem\(|loadUrl\(/);
+ assert.match(owner,/protectSession = false; sessionLocked = false; backgroundSince = -1L/);
+ assert.match(entry,/protectSession:protectSession\(\)/);
+ assert.match(page,/id="pilot-resume-lock" type="checkbox"/);
+ assert.doesNotMatch(page,/id="pilot-resume-lock"[^>]*checked/);
 });
