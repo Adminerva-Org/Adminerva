@@ -271,4 +271,61 @@ async function readDeploymentReadiness(db,now){
  ].map(([id,label,detail])=>({id,label,detail,state:"not_verified"}));
  return {coverage:"recorded_workflow_and_maintenance_prerequisites",sourceState:!receipt.exists?"not_recorded":!valid?"unverified":runs.length!==observed.runs.length?"partial":"observed",observedAt:valid?at:null,stale:valid?now-at>=86400000:null,runs:runs.sort((a,b)=>b.completedAt-a.completedAt),monitoring,requirements,runtimeVerified:false,activeWorkVerified:false,maintenanceExecutable:false};
 }
-module.exports={readPlatformAudit,readPrivilegedAccess,readSecurityEvents,inspectAccount,readContinuityReview,readMonitoringHistory,previewMonitoringRollback,readIntegrationReview,readCapacityReview,readBudgetReview,readInstitutionResources,readResourceTrends,readDeploymentReadiness};
+// Read exact, explicitly selected school registry metadata; never return raw school or person documents.
+async function institutionRegistry(db,schoolId){
+ checkedSchoolId(schoolId);
+ const snap=await db.doc("platform_schools/"+schoolId).get();
+ if(!snap.exists)throw new TenantAccessError("not-found","School is not registered.");
+ const s=snap.data()||{},flag=v=>typeof v==="boolean"?v:null;
+ return {schoolId,state:["draft","pilot","active","suspended","archived"].includes(s.state)?s.state:"unknown",tenantPurpose:s.tenantPurpose==="demo"?"demo":"not_designated_demo",productionAuthorized:flag(s.productionAuthorized),compatibilityMode:["v4_only","legacy_allowed"].includes(s.compatibilityMode)?s.compatibilityMode:"unknown",provisioningMode:["standard","legacy_migration"].includes(s.provisioningMode)?s.provisioningMode:"unknown",aiEnabled:flag(s.aiEnabled),storageEnabled:flag(s.storageEnabled)};
+}
+async function institutionSetup(db,registry){
+ if(registry.tenantPurpose==="demo")return {state:"demo_excluded",progress:null,steps:[]};
+ if(registry.state!=="active")return {state:"non_active_excluded",progress:null,steps:[]};
+ const {evaluateSchoolOnboardingReadiness}=require("./school-onboarding-readiness.js");
+ try{
+  const result=await evaluateSchoolOnboardingReadiness({db,schoolId:registry.schoolId,includeOptionalConfiguration:false,strictScope:true});
+  const expected=["institution","school_admin","people","teacher_access","student_access","academic_catalog","course_offerings","teaching_assignments","student_enrollments"];
+  if(result.schoolId!==registry.schoolId||!Array.isArray(result.steps)||result.steps.length!==expected.length||expected.some(id=>result.steps.filter(s=>s.id===id&&["complete","attention"].includes(s.status)&&s.blocking===true).length!==1))throw new TenantAccessError("failed-precondition","Setup evidence requires review.");
+  const steps=expected.map(id=>{const s=result.steps.find(x=>x.id===id);return {id,label:s.label,status:s.status,detail:s.detail,...(Number.isSafeInteger(s.count)&&s.count>=0?{count:s.count}:{})};});
+  const completedRequired=steps.filter(s=>s.status==="complete").length;
+  if(result.progress?.completedRequired!==completedRequired||result.progress?.totalRequired!==steps.length)throw new TenantAccessError("failed-precondition","Setup evidence requires review.");
+  const current=await institutionRegistry(db,registry.schoolId);
+  if(JSON.stringify(current)!==JSON.stringify(registry))return {state:"registry_changed",progress:null,steps:[]};
+  return {state:"recorded",progress:{completedRequired,totalRequired:steps.length},steps};
+ }catch(e){return {state:e?.code==="resource-exhausted"?"bounded_review_exceeded":e?.code==="failed-precondition"?"scope_or_evidence_review_required":"unavailable",progress:null,steps:[]};}
+}
+async function schoolIncidentCoverage(db,schoolId){
+ try{
+  const snap=await db.collection("platform_operations_incidents").where("schoolId","==",schoolId).limit(51).get();
+  if(!Array.isArray(snap.docs)||snap.docs.length>51||snap.docs.some(doc=>doc.data()?.schoolId!==schoolId))return {state:"scope_or_evidence_review_required",counts:null,sampled:null};
+  const counts={open:0,acknowledged:0,investigating:0,resolved:0,unknown:0};
+  for(const doc of snap.docs.slice(0,50)){const status=doc.data().status;counts[Object.hasOwn(counts,status)?status:"unknown"]++;}
+  return {state:snap.docs.length>50?"partial":counts.unknown?"review_required":"recorded",counts,sampled:Math.min(50,snap.docs.length)};
+ }catch{return {state:"unavailable",counts:null,sampled:null};}
+}
+async function readInstitutionOversight(db,{reviewSchoolId,comparisonSchoolId,mode,now}){
+ if(!["readiness","health","modules","comparison"].includes(mode))throw new TenantAccessError("invalid-argument","Choose an institutional review.");
+ const schoolId=checkedSchoolId(reviewSchoolId);
+ if(mode==="comparison"){
+  checkedSchoolId(comparisonSchoolId);
+  if(schoolId===comparisonSchoolId)throw new TenantAccessError("invalid-argument","Choose two different schools.");
+ }else if(comparisonSchoolId!==undefined)throw new TenantAccessError("invalid-argument","This review accepts one institution.");
+ const registry=await institutionRegistry(db,schoolId);
+ const base={schoolId,mode,coverage:"institution_registry_and_bounded_setup",observedAt:now,operationalHealthVerified:false,activationChanged:false};
+ if(mode==="modules"){
+  const resources=await readInstitutionResources(db,{reviewSchoolId:schoolId,now});
+  return {...base,coverage:"institution_recorded_configuration",registry,attachmentPolicy:resources.filePolicy,mediaRegistryState:resources.media.state,otherModulesState:"not_evaluated",providerAccessVerified:false};
+ }
+ if(mode==="comparison"){
+  const peer=await institutionRegistry(db,comparisonSchoolId);
+  const eligible=r=>r.tenantPurpose!=="demo"&&r.state==="active"&&r.productionAuthorized===true&&r.provisioningMode!=="unknown"&&r.compatibilityMode!=="unknown";
+  if(!eligible(registry)||!eligible(peer)||registry.provisioningMode!==peer.provisioningMode||registry.compatibilityMode!==peer.compatibilityMode)throw new TenantAccessError("failed-precondition","Compare two active production-authorized non-demo schools with matching provisioning and compatibility modes.");
+  // Sequential, manual, at most two exact school reviews; no fleet scans.
+  const first=await institutionSetup(db,registry),second=await institutionSetup(db,peer);
+  return {...base,comparisonSchoolId,schools:[{registry,setup:first},{registry:peer,setup:second}],comparable:first.state==="recorded"&&second.state==="recorded",rankingAvailable:false};
+ }
+ const setup=await institutionSetup(db,registry);
+ return {...base,institution:{registry,setup},...(mode==="health"?{incidents:await schoolIncidentCoverage(db,schoolId),coverageNote:"Explicitly school-tagged incidents only; global incidents, uptime and unresolved unrecorded problems are not measured."}:{})};
+}
+module.exports={readPlatformAudit,readPrivilegedAccess,readSecurityEvents,inspectAccount,readContinuityReview,readMonitoringHistory,previewMonitoringRollback,readIntegrationReview,readCapacityReview,readBudgetReview,readInstitutionResources,readResourceTrends,readDeploymentReadiness,readInstitutionOversight};

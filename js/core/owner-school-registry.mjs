@@ -311,7 +311,7 @@ async function loadDemoOnboardingReview(){
     if(result.schoolId!==schoolId||result.schoolRevision!==selected.revision||result.accessEnabled!==false)throw Error("Demo review scope could not be confirmed. Refresh the school.");
     host.replaceChildren();
     if(result.coverage!=="bounded"||!result.counts){host.textContent="Review limit reached. Use People & Access for a more detailed review; totals are not available.";return;}
-    const labels={staffProfiles:"Active staff profiles",studentProfiles:"Active student profiles",linkedStaff:"Staff with account references",linkedStudents:"Students with account references",studentsWithActiveRegistration:"Students with active registration records",activeTeacherMemberships:"Active teacher memberships",activeStudentMemberships:"Active student memberships",activeAdminMemberships:"Active administrator memberships",pendingInvitations:"Pending invitations",stagedStaffMemberships:"Staged staff identities (sign-in blocked)"};
+    const labels={staffProfiles:"Active staff profiles",studentProfiles:"Active student profiles",linkedStaff:"Staff with account references",linkedStudents:"Students with account references",studentsWithActiveRegistration:"Students with active registration records",activeTeacherMemberships:"Active teacher memberships",activeStudentMemberships:"Active student memberships",activeAdminMemberships:"Active administrator memberships",pendingInvitations:"Pending invitations",stagedStaffMemberships:"Staged staff identities (sign-in blocked)",stagedStudentMemberships:"Staged student identities (sign-in blocked)"};
     const inviteLabels={missingLogin:"No matching login found",emailUnverified:"Email not verified",verifiedLogin:"Verified enabled login",disabled:"Login disabled",expired:"Expired invitation",review:"Invitation or identity needs review",unavailable:"Login lookup unavailable"};
     const append=(values,keys)=>{
       const list=document.createElement("ul");list.style.cssText="padding-left:1.2rem;display:grid;gap:.2rem;margin:.5rem 0";
@@ -418,7 +418,7 @@ async function loadDemoStudentPreparation(){
           const exactEmail=email.value.trim().toLowerCase();
           const payload={schoolId,personId:item.personId,email:exactEmail,expectedSchoolRevision:result.schoolRevision,expectedPersonRevision:item.personRevision,confirmSyntheticOnly:confirmInput.checked};
           submit.disabled=true;email.disabled=true;confirmInput.disabled=true;state.textContent="Checking the registered email and login…";
-          let created=false,attempted=false;
+          let created=false,attempted=false,staging=false;
           try{
             const review=async()=>{
               assertCurrent();
@@ -428,6 +428,16 @@ async function loadDemoStudentPreparation(){
             };
             const outcome=await review();
             const messages={verified_login:"Existing verified login found. No membership or access granted.",email_unverified:"Existing login found; complete email verification. Do not recreate it.",disabled:"Existing login is disabled. Review in System Users.",identity_review:"Existing identity needs reconciliation.",unavailable:"Login lookup unavailable."};
+            if(outcome==="verified_login"){
+              state.textContent="Verified registered login found. Staging will link the official student record but leave school sign-in suspended.";
+              if(!confirm("Stage "+exactEmail+" for the registered synthetic student "+item.displayName+" in "+schoolId+"? School access remains blocked."))return;
+              assertCurrent();staging=true;attempted=true;
+              const evidence=await execute("stage_demo_student_identity",{...payload,reason:"Stage reviewed synthetic student for official registration and demo setup."});assertCurrent();
+              if(evidence.schoolId!==schoolId||evidence.personId!==item.personId||evidence.personRevision!==item.personRevision+1||
+                 evidence.schoolRevision!==result.schoolRevision||evidence.state!=="staged"||evidence.accessEnabled!==false)throw Error("Staging outcome could not be verified.");
+              state.textContent="Official student identity linked. School membership remains suspended. Reload to review the staged account.";
+              form.hidden=true;return;
+            }
             if(outcome!=="missing_login"){state.textContent=messages[outcome]||"Review required.";return;}
             state.textContent="No login exists for the exact registered email.";
             if(!confirm("Create a new synthetic student login for "+exactEmail+" in "+schoolId+" and request a password setup email? No membership or school access will be granted."))return;
@@ -439,7 +449,7 @@ async function loadDemoStudentPreparation(){
             await sendPasswordResetEmail(auth,exactEmail);assertCurrent();
             state.textContent="Login created; password setup email request accepted. Delivery and mailbox verification are not confirmed. No school membership granted.";
           }catch(error){
-            if(current())state.textContent=created?"Login created but setup outcome unconfirmed. Use existing account recovery, not recreation.":attempted?"Login creation unconfirmed. Check System Users before retrying.":error?.message||"Preparation review unavailable.";
+            if(current())state.textContent=staging?"Student staging outcome unconfirmed. Reload and review the canonical person and membership before retrying.":created?"Login created but setup outcome unconfirmed. Use existing account recovery, not recreation.":attempted?"Login creation unconfirmed. Check System Users before retrying.":error?.message||"Preparation review unavailable.";
           }finally{if(current()){email.disabled=false;confirmInput.disabled=false;submit.disabled=attempted;}}
         });
         card.append(form);

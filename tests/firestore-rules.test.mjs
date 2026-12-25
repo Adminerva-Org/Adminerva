@@ -1246,3 +1246,26 @@ test("staff appointments and their revisions are callable-only",async()=>{
    await assertFails(getDoc(doc(db,...parts,"revisions","1")));
  }
 });
+
+
+test("demo preparation records and canonical school namespaces remain callable-only even for privileged clients",async()=>{
+ const demo="demo-one",real="real-school";
+ await env.withSecurityRulesDisabled(async context=>{
+  const db=context.firestore();
+  await setDoc(doc(db,"platform_schools",demo),{state:"draft",tenantPurpose:"demo",productionAuthorized:false});
+  await setDoc(doc(db,"platform_schools",real),{state:"active",productionAuthorized:true});
+  await setDoc(doc(db,"platform_admins","owner"),{role:"platform_admin",status:"active"});
+  await setDoc(doc(db,"schools",demo,"memberships","demo-admin"),{schoolId:demo,status:"active",roles:["school_admin"]});
+  await setDoc(doc(db,"schools",demo,"invitations","pending"),{schoolId:demo,status:"pending",demoAdmissionReview:{status:"prepared_only",uid:"candidate"}});
+  await setDoc(doc(db,"schools",real,"people","student"),{schoolId:real,status:"active",kind:"student"});
+ });
+ for(const db of [client("demo-admin","demo-admin@example.test"),client("candidate","demo+teacher@example.test"),client("owner","owner@example.test"),client("legacy-owner",ADMIN)]){
+  for(const parts of [["platform_schools",demo],["schools",demo,"memberships","demo-admin"],["schools",demo,"invitations","pending"],["schools",real,"people","student"]]){
+   const ref=doc(db,...parts);
+   await assertFails(getDoc(ref));
+   await assertFails(setDoc(ref,{status:"active",tenantPurpose:"demo"},{merge:true}));
+  }
+  await assertFails(getDocs(collection(db,"schools",real,"people")));
+  await assertFails(setDoc(doc(db,"schools",demo,"memberships","candidate"),{schoolId:demo,status:"active",roles:["teacher"]}));
+ }
+});
