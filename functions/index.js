@@ -93,8 +93,13 @@ async function legacyMcsCompatibilityAllowed(){
   const school=await db.doc("platform_schools/mcs-manila").get();
   return !school.exists||school.data().compatibilityMode!=="v4_only";
 }
+async function demoNotificationRestricted(uid){
+  const designation=await db.doc("platform_test_accounts/"+uid).get();
+  return designation.exists&&isDemoIdentityReservation(designation.data());
+}
 async function requireLegacyMcsCompatibility(request){
-  if(request?.auth?.uid)await assertOrdinarySchoolIdentity({db,uid:request.auth.uid});
+  if(request?.auth?.uid&&await demoNotificationRestricted(request.auth.uid))
+    throw new HttpsError("permission-denied","This login is reserved for controlled demonstration access.");
   if(!(await legacyMcsCompatibilityAllowed()))
     throw new HttpsError("failed-precondition","Legacy MCS compatibility is disabled after the Adminerva 4.0 cutover.");
 }
@@ -359,7 +364,7 @@ exports.legacySchoolSetup=onCall(callOptions,safeCallable(async request=>{await 
 exports.pushTestPing=onCall(callOptions,async request=>{
   const uid=request.auth?.uid;
   if(!uid)throw new HttpsError("unauthenticated","Sign in before sending a test notification.");
-  if(isDemoIdentityReservation((await db.doc("platform_test_accounts/"+uid).get()).data()))
+  if(await demoNotificationRestricted(uid))
     throw new HttpsError("permission-denied","Demo account notifications are disabled.");
   const devices=await db.collection("push_devices").where("ownerUid","==",uid).limit(12).get();
   const active=devices.docs.filter(device=>device.data()?.enabled===true&&typeof device.data()?.token==="string"&&device.data().token);
@@ -396,6 +401,7 @@ async function rebuildStudentAccess(email,expectedUid=null){
   catch(error){if(error.code==="auth/user-not-found")return;throw error;}
   if(String(user.email||"").toLowerCase().trim()!==normalized)
     throw Error("Student access refresh account email changed.");
+  if(await demoNotificationRestricted(user.uid))return;
   const resolved=await legacyStudentRecordsForAccount({
     db,uid:user.uid,email:normalized,schoolId:"mcs-manila",maxRecords:50,
     resolveUser:uid=>getAuth().getUser(uid)
@@ -494,6 +500,7 @@ for(const [name,action] of Object.entries({practiceSession:"acquire",practiceSta
   exports[name]=onCall(practiceOptions,async request=>{
     try{await requireLegacyMcsCompatibility(request);return await practice[action](request);}
     catch(error){
+      if(error instanceof HttpsError)throw error;
       if(error instanceof PracticeError)throw new HttpsError(error.code,error.message,error.details);
       console.error("Practice request failed",{action,code:error.code||"internal"});
       throw new HttpsError("unavailable","Practice could not complete this request. Your score has not been published; retry the same challenge safely.");
@@ -605,7 +612,7 @@ async function pushAllowed(uid,type){
 }
 async function pushToUser(uid,item){
   if(!uid||item.push!==true||!await pushAllowed(uid,item.type))return false;
-  if(isDemoIdentityReservation((await db.doc("platform_test_accounts/"+uid).get()).data()))return false;
+  if(await demoNotificationRestricted(uid))return false;
   const devices=await db.collection("push_devices").where("ownerUid","==",uid).limit(12).get();
   if(devices.empty)return false;
   let sent=0;
@@ -639,7 +646,7 @@ async function pushToUser(uid,item){
 }
 async function notify(uid,id,item){
   if(!uid)return;
-  if(isDemoIdentityReservation((await db.doc("platform_test_accounts/"+uid).get()).data()))return;
+  if(await demoNotificationRestricted(uid))return;
   const ref=db.doc("notifications/"+uid+"/items/"+cleanId(id));
   let created=false;
   try{
