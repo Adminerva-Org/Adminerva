@@ -792,3 +792,37 @@ test("iOS resume protection keeps the existing view covered until matching local
  const lock=owner.slice(owner.indexOf("private func resumeLockCurrent"),owner.indexOf("private func resolve"));
  assert.doesNotMatch(lock,/customToken|FirebaseAuth|redeem\(|web.load\(/);
 });
+
+test("iOS camera returns only bounded JPEG selection through the existing Registrar document flow",async()=>{
+ const {admissionCameraAvailable,chooseAdmissionUpload}=await import("../js/core/native-document-export.mjs");
+ const read=name=>readFileSync(new URL("../"+name,import.meta.url),"utf8");
+ let current=true,calls=0;
+ const receipt={uid:"registrar",stillCurrent:()=>current};
+ const client={kind:"ios",channel:"restricted-pilot",protocol:1,accountUid:"registrar",
+  pickAdmissionDocument:async()=>{throw Error("wrong picker");},
+  captureAdmissionPhoto:async()=>{calls++;return {state:"selected",base64:"/9j/"};}};
+ assert.equal(admissionCameraAvailable("registrar",client),true);
+ for(const value of [{...client,kind:"android"},{...client,channel:"public-preview"},{...client,accountUid:"other"},{...client,protocol:2}]){
+  assert.equal(admissionCameraAvailable("registrar",value),false);
+  await assert.rejects(chooseAdmissionUpload(receipt,{client:value,camera:true}));
+ }
+ assert.equal(calls,0);
+ assert.deepEqual(await chooseAdmissionUpload(receipt,{client,camera:true}),{base64:"/9j/",contentType:"image/jpeg",size:3});
+ await assert.rejects(chooseAdmissionUpload(receipt,{client:{...client,captureAdmissionPhoto:async()=>({state:"selected",base64:"JVBERi0="})},camera:true}));
+ await assert.rejects(chooseAdmissionUpload(receipt,{client:{...client,captureAdmissionPhoto:async()=>({state:"denied"})},camera:true}),/Camera access is not allowed/);
+ assert.equal(await chooseAdmissionUpload(receipt,{client:{...client,captureAdmissionPhoto:async()=>({state:"canceled"})},camera:true}),null);
+ assert.equal(await chooseAdmissionUpload(receipt,{client:{...client,captureAdmissionPhoto:async()=>{current=false;return {state:"selected",base64:"/9j/"};}},camera:true}),null);
+ const swift=read("apps/mobile/pilot/SchoolSessionOwner.swift"),wire=read("apps/mobile/pilot/wire-native-pilot.mjs"),bridge=read("apps/mobile/pilot/mobile-bridge-runtime.js"),ui=read("js/school-admin/enrollment.mjs");
+ assert.match(swift,/action == "capture-admission"[\s\S]{0,220}route == "school-enrollment.html"/);
+ assert.match(swift,/AVCaptureDevice.requestAccess\(for: .video\)/);
+ assert.match(swift,/picker === admissionCamera, let id = fileId/);
+ assert.match(swift,/data.count <= 2 \* 1024 \* 1024/);
+ assert.match(swift,/camera.delegate = nil/);
+ assert.doesNotMatch(swift,/UIImageWriteToSavedPhotosAlbum|PHPhotoLibrary/);
+ assert.match(wire,/NSCameraUsageDescription/);
+ assert.match(bridge,/admissionPicker&&config.kind==="ios"&&config.admissionCamera==="true"/);
+ assert.match(bridge,/exchangeFile\("capture-admission:"\+id/);
+ assert.match(ui,/chooseAdmissionUpload\(receipt,\{camera\}\)/);
+ assert.match(ui,/get\("en-documents-native-camera"\).addEventListener\("click",\(\)=>void pickNativeAdmission\(true\)\)/);
+ assert.match(ui,/await perform\("save_admission_document"/);
+});
