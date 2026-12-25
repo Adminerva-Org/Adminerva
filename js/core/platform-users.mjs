@@ -235,7 +235,7 @@ function populateDetail(result){
   const account=result.account;currentAccount=account;
   currentMemberships=Array.isArray(result.memberships)?result.memberships:[];
   currentTestAccount=result.testAccount&&typeof result.testAccount==="object"?result.testAccount:{active:false,status:"none",revision:0};
-  vault.configure({target:account,memberships:currentMemberships,testAccount:currentTestAccount,visible:matchesDemoMailbox(account.email,selectedDemoMailbox)||String(currentTestAccount.status||"").startsWith("demo_")||currentMemberships.some(row=>row.schoolState==="draft"&&row.productionAuthorized===false&&row.roles?.includes("school_admin"))});
+  vault.configure({target:account,memberships:currentMemberships,testAccount:currentTestAccount,operatorGrant:items.find(item=>item.uid===workspaceOwner)?.platformAdminStatus,visible:matchesDemoMailbox(account.email,selectedDemoMailbox)||String(currentTestAccount.status||"").startsWith("demo_")||currentMemberships.some(row=>row.schoolState==="draft"&&row.productionAuthorized===false&&row.roles?.includes("school_admin"))});
   el("pu-detail-title").textContent=account.displayName||account.email||"User account";
   el("pu-detail-meta").textContent=(account.email||"No email")+" · "+account.uid;
   el("pu-open-logs").href="platform-logs.html?uid="+encodeURIComponent(account.uid);
