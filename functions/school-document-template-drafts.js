@@ -19,8 +19,7 @@ function labels(v,keys){
  return out;
 }
 function templateId(v){if(!Object.hasOwn(forms,v))throw Error("Unsupported form.");return v;}
-function normalizeDraft(id,input){
- const form=forms[templateId(id)];
+function normalizePaperLayout(input){
  if(!plain(input)||!["portrait","landscape"].includes(input.orientation)||!plain(input.margins))throw Error("Invalid layout.");
  const paperSize=input.paperSize;
  let dimensions;
@@ -31,9 +30,12 @@ function normalizeDraft(id,input){
  const margins={};
  for(const side of ["top","right","bottom","left"]){if(!mm(input.margins[side],5,40))throw Error("Invalid margin.");margins[side]=input.margins[side];}
  if(w-margins.left-margins.right<50||h-margins.top-margins.bottom<50)throw Error("Insufficient printable area.");
+ return {paperSize,orientation:input.orientation,margins,...(paperSize==="custom"?{widthMm:dimensions[0],heightMm:dimensions[1]}:{})};
+}
+function normalizeDraft(id,input){
+ const form=forms[templateId(id)],layout=normalizePaperLayout(input);
  if(typeof input.useSchoolLogo!=="boolean"||(input.useSchoolLetterhead!==undefined&&typeof input.useSchoolLetterhead!=="boolean")||(input.useSchoolLogo&&input.useSchoolLetterhead))throw Error("Choose one header preference.");
- return {title:text(input.title,120),department:text(input.department??"",120,true),paperSize,orientation:input.orientation,margins,
-  ...(paperSize==="custom"?{widthMm:dimensions[0],heightMm:dimensions[1]}:{}),
+ return {title:text(input.title,120),department:text(input.department??"",120,true),...layout,
   labels:labels(input.labels??{},form.fields),signatureLabels:labels(input.signatureLabels??{},form.signatures),useSchoolLogo:input.useSchoolLogo,useSchoolLetterhead:input.useSchoolLetterhead===true};
 }
 function projectDraft(row,schoolId,id){
@@ -42,4 +44,4 @@ function projectDraft(row,schoolId,id){
  if(row.schoolId!==schoolId||row.templateId!==id||row.state!=="draft"||!Number.isSafeInteger(row.revision)||row.revision<1)throw Error("Template scope or revision mismatch.");
  return {schoolId,templateId:id,revision:row.revision,state:"draft",settings:normalizeDraft(id,row.settings)};
 }
-module.exports={templateId,normalizeDraft,projectDraft};
+module.exports={templateId,normalizePaperLayout,normalizeDraft,projectDraft};
