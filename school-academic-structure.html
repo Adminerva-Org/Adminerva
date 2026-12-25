@@ -133,6 +133,7 @@
           <label class="text-sm font-bold">Program / division<select name="sectionProgramId" class="as-input mt-1"></select></label>
           <label class="text-sm font-bold">Grade / school level<select name="gradeLevel" class="as-input mt-1"></select></label>
         </div>
+        <label class="text-sm font-bold">Planned student capacity (optional)<input name="plannedCapacity" type="number" min="15" max="120" step="1" class="as-input mt-1" placeholder="Not set"><span class="as-muted block mt-1">Choose 15–120 students, or leave blank. Planning target only; applies across periods and does not block enrollment or transfers.</span></label>
         <label id="as-pathway-wrap" class="text-sm font-bold" hidden>Track / Strand / Pathway
           <select id="as-pathway-suggestions" class="as-input mt-1" aria-label="Suggested track, strand or pathway"></select>
           <input name="pathway" maxlength="80" class="as-input mt-1" placeholder="e.g. ICT, STEM, HUMSS, ABM, TVL-ICT">
@@ -150,7 +151,7 @@
 <script src="js/core/adminerva-loader.js?v=42df1f790572"></script>
 <script defer src="js/core/adminerva-nav.js?v=42df1f790572"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=42df1f790572"></script>
-<script type="module" src="js/school-admin/academic-structure.mjs?v=20261215-academic-setup2"></script>
+<script type="module" src="js/school-admin/academic-structure.mjs?v=20261225-capacity2"></script>
 <script type="module" src="js/school-admin/workflow-shell.mjs?v=42df1f790572"></script>
 </body>
 </html>
