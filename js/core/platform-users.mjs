@@ -1,6 +1,7 @@
 import {platformWorkspaceAdmitted,platformScopedRequest} from "./platform-operations-attention.mjs?v=20261225-resilience1";
 import {app,auth} from "./firebase-core.js?v=1.3.0";
 import {demoMailbox,matchesDemoMailbox} from "./demo-account-discovery.mjs?v=20261225-demo-directory1";
+import {createDemoVaultControls} from "./demo-credential-vault.mjs?v=20261225-demo-vault1";
 import {sendPasswordResetEmail,onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 
@@ -8,6 +9,7 @@ const el=id=>document.getElementById(id);
 const functions=getFunctions(app,"asia-southeast1");
 const usersApi=httpsCallable(functions,"platformUsers");
 const peopleApi=httpsCallable(functions,"peopleDirectory");
+const vaultApi=httpsCallable(functions,"platformDemoCredentials");
 let workspaceOwner="",workspaceEpoch=0;
 const admitted=()=>Boolean(auth.currentUser?.emailVerified&&workspaceOwner===auth.currentUser.uid&&platformWorkspaceAdmitted(el("adminerva-nav").dataset,workspaceOwner));
 const current=turn=>turn===workspaceEpoch&&admitted();
@@ -17,6 +19,8 @@ const list=el("pu-list"),status=el("pu-status"),dialog=el("pu-detail"),createDia
 let displayPage=0,directoryLoaded=false,directoryError=false,creationNeedsRefresh=false,selectedDemoMailbox="";
 const displayPageSize=30;
 let items=[],busy=false,listRun=0,detailRun=0,currentAccount=null,currentMemberships=[],currentTestAccount={active:false,status:"none",revision:0},testSchoolTargets=null;
+
+const vault=createDemoVaultControls({el,call:vaultApi,isCurrent:()=>admitted()&&dialog.open&&Boolean(currentAccount),isBusy:()=>busy});
 
 function node(tag,className="",text=""){
   const out=document.createElement(tag);
@@ -39,6 +43,7 @@ function setBusy(value,message=""){
     const target=el(id);if(target)target.disabled=value||!admitted()||(id==="pu-create"&&creationNeedsRefresh);
   }
   if(message)status.textContent=message;
+  vault.render();
 }
 function sortItems(){
   items.sort((a,b)=>(a.displayName||a.email||a.uid).localeCompare(b.displayName||b.email||b.uid));
@@ -230,6 +235,7 @@ function populateDetail(result){
   const account=result.account;currentAccount=account;
   currentMemberships=Array.isArray(result.memberships)?result.memberships:[];
   currentTestAccount=result.testAccount&&typeof result.testAccount==="object"?result.testAccount:{active:false,status:"none",revision:0};
+  vault.configure({target:account,memberships:currentMemberships,testAccount:currentTestAccount,visible:matchesDemoMailbox(account.email,selectedDemoMailbox)||String(currentTestAccount.status||"").startsWith("demo_")||currentMemberships.some(row=>row.schoolState==="draft"&&row.productionAuthorized===false&&row.roles?.includes("school_admin"))});
   el("pu-detail-title").textContent=account.displayName||account.email||"User account";
   el("pu-detail-meta").textContent=(account.email||"No email")+" · "+account.uid;
   el("pu-open-logs").href="platform-logs.html?uid="+encodeURIComponent(account.uid);
@@ -297,7 +303,7 @@ async function fetchDetail(uid){
 async function openDetail(item){
   if(!admitted()||busy)return;
   const turn=workspaceEpoch,run=++detailRun;
-  currentAccount=null;currentMemberships=[];currentTestAccount={active:false,status:"none",revision:0};
+  vault.reset();currentAccount=null;currentMemberships=[];currentTestAccount={active:false,status:"none",revision:0};
   el("pu-test-reason").value="";
   el("pu-test-status").textContent="";
   el("pu-detail-title").textContent=item.displayName||item.email||"User account";
@@ -336,6 +342,7 @@ function testStudentReason(){
 async function runDetailAction(action,payload,message){
   if(!admitted()||busy||!currentAccount)return;
   const reason=administrativeReason();if(!reason)return;
+  vault.invalidate();
   const turn=workspaceEpoch,uid=currentAccount.uid;
   setBusy(true,message);
   el("pu-action-status").textContent=message;
@@ -458,8 +465,8 @@ el("pu-create").addEventListener("click",()=>{
   el("pu-create-form").reset();el("pu-create-submit").hidden=false;el("pu-create-output").hidden=true;el("pu-create-link").value="";el("pu-create-status").textContent="";
   createDialog.showModal();
 });
-el("pu-detail-close").addEventListener("click",()=>{if(busy)return;++detailRun;currentAccount=null;currentMemberships=[];currentTestAccount={active:false,status:"none",revision:0};dialog.close();});
-dialog.addEventListener("cancel",event=>{if(busy){event.preventDefault();return;}++detailRun;currentAccount=null;currentMemberships=[];currentTestAccount={active:false,status:"none",revision:0};});
+el("pu-detail-close").addEventListener("click",()=>{if(busy)return;vault.reset();++detailRun;currentAccount=null;currentMemberships=[];currentTestAccount={active:false,status:"none",revision:0};dialog.close();});
+dialog.addEventListener("cancel",event=>{if(busy){event.preventDefault();return;}vault.reset();++detailRun;currentAccount=null;currentMemberships=[];currentTestAccount={active:false,status:"none",revision:0};});
 el("pu-create-close").addEventListener("click",()=>{if(!busy)createDialog.close();});
 createDialog.addEventListener("cancel",event=>{if(busy)event.preventDefault();});
 el("pu-test-school").addEventListener("change",renderTestControls);
@@ -582,6 +589,7 @@ el("pu-create-form").addEventListener("submit",async event=>{
 // Clear account data and private setup links immediately when the workspace changes.
 let routePending=true;
 function clearWorkspace(){
+ vault.reset();
  ++workspaceEpoch;++listRun;++detailRun;items=[];displayPage=0;directoryLoaded=false;directoryError=false;creationNeedsRefresh=false;selectedDemoMailbox="";
  el("pu-demo-mailbox").value="";el("pu-demo-status").textContent="Enter a base Gmail address to find its existing aliases.";
  currentAccount=null;currentMemberships=[];currentTestAccount={active:false,status:"none",revision:0};testSchoolTargets=null;
