@@ -139,7 +139,7 @@ public class MainActivity extends BridgeActivity {
  }
 }
 `);
- for(const file of ["PilotHostPlugin.java","MobileGrantBridge.java","SchoolSessionOwner.java","AndroidPilotUpdate.java","PilotUpdateReceiver.java","MobileUnreadBadge.java"]){
+ for(const file of ["PilotHostPlugin.java","MobileGrantBridge.java","SchoolSessionOwner.java","AndroidPilotUpdate.java","PilotUpdateReceiver.java","MobileUnreadBadge.java","NativeDeviceKey.java"]){
   const source=readFileSync(path.join(here,file),"utf8").replace("package io.adminerva.mobilepilot;","package "+cfg.appId+";");
   writeFileSync(path.join(dir,file),source);
  }
