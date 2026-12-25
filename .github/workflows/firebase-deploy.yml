@@ -128,6 +128,8 @@ jobs:
               scope=operations_deployment_evidence
             elif [[ "$changes" == "$(printf '%s\n' functions/index.js functions/platform-operations-insights.js functions/platform-operations-monitor.js)" ]]; then
               scope=operations_scheduler_receipts
+            elif [[ "$changes" == "$(printf '%s\n' functions/platform-operations-model.js functions/platform-operations-monitor.js functions/platform-operations.js)" ]]; then
+              scope=operations_deployment_evidence
             elif [[ "$changes" == "$(printf '%s\n' functions/platform-governance-read.js functions/platform-operations.js functions/school-onboarding-readiness.js)" ]]; then
               scope=institution_oversight
             elif [[ "$changes" == "$(printf '%s\n' functions/people-directory.js functions/platform-governance-read.js functions/platform-operations.js)" ]]; then
