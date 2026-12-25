@@ -107,7 +107,7 @@ export function admissionPickerAvailable(uid,client=globalThis.window?.adminerva
 }
 /** Camera availability is a UI hint, not a permission or school grant. */
 export function admissionCameraAvailable(uid,client=globalThis.window?.adminervaClient){
- return admissionPickerAvailable(uid,client)&&client.kind==="ios"&&client.channel==="restricted-pilot"&&typeof client.captureAdmissionPhoto==="function";
+ return admissionPickerAvailable(uid,client)&&client.channel==="restricted-pilot"&&typeof client.captureAdmissionPhoto==="function";
 }
 /** Local image review only; never render PDFs, HTML or unvalidated bytes. */
 export function admissionImagePreview(payload){
