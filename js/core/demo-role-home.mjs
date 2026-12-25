@@ -61,7 +61,7 @@ async function load(){
       list.append(item);
     }
     panel.append(el("h2","My classes","text-lg font-bold"),receipt.classPreview.classes.length?list:el("p","No active classes assigned or enrolled yet."));
-    panel.hidden=false;status.textContent="Read-only session confirmed until "+new Date(receipt.validUntil).toLocaleString()+".";
+    panel.hidden=false;status.textContent=receipt.persistent===true?"Restricted access enabled until paused. Verification refreshes every minute.":"Read-only session confirmed until "+new Date(receipt.validUntil).toLocaleString()+".";
     schedule(turn,uid,receipt.validUntil);
   }catch(error){if(current()){clear();status.textContent="Demo class access is unavailable, paused or expired. Verify your account or ask your System Administrator.";}}
   finally{if(current())refresh.disabled=false;}

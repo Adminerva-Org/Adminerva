@@ -95,11 +95,18 @@ form.addEventListener("submit",async event=>{
       if(!current()||data?.schoolId!==schoolId||data.status!=="verified"||data.accessEnabled!==false||
          !["teacher","registrar","student"].includes(data.role)||!Number.isSafeInteger(data.validUntil)||data.validUntil<=Date.now())
         throw Error("Verification result could not be confirmed. Reload and try again.");
-      status.textContent="Verified demo "+data.role+" identity for "+schoolId+". Verification expires at "+new Date(data.validUntil).toLocaleTimeString()+". Normal school access remains disabled.";
+      status.textContent="Verified demo "+data.role+" identity for "+schoolId+". "+(data.persistent===true?"Restricted access remains enabled until paused; verification is refreshed regularly.":"Verification expires at "+new Date(data.validUntil).toLocaleTimeString()+".")+" Normal school access remains disabled.";
       if(data.classPreviewAllowed===true&&previewHost){
         const check=document.createElement("button");check.type="button";check.className="join-button";check.textContent="View my classes";
         previewHost.hidden=false;previewHost.append(check);
-        expiryTimer=setTimeout(()=>{clearPreview();status.textContent="Verification window expired. Ask your administrator to reopen it.";},Math.max(0,data.validUntil-Date.now()));
+        let leaseUntil=data.validUntil;
+        const renewLease=receipt=>{
+          leaseUntil=receipt.validUntil;clearTimeout(expiryTimer);
+          expiryTimer=setTimeout(()=>{clearPreview();status.textContent="Verification expired. Verify your account again.";},Math.max(0,leaseUntil-Date.now()));
+        };
+        const samePolicy=receipt=>Boolean(receipt.persistent)===Boolean(data.persistent)&&Number.isSafeInteger(receipt.validUntil)&&receipt.validUntil>Date.now()&&
+          (data.persistent===true||receipt.validUntil===data.validUntil);
+        renewLease(data);
         // A displayed preview is not authority. While it is visible, check
         // the same receipt at most once a minute; pause/removal changes the
         // revision and hides the view. All explicit reads recheck on server.
@@ -109,9 +116,9 @@ form.addEventListener("submit",async event=>{
             const latest=(await demoAction({demoAdmissionCheck:true,schoolId})).data;
             if(!current())return;
             if(latest.schoolId!==schoolId||latest.role!==data.role||latest.status!=="verified"||latest.accessEnabled!==false||
-               latest.classPreviewAllowed!==true||latest.checkRevision!==data.checkRevision||latest.validUntil!==data.validUntil||latest.validUntil<=Date.now())
+               latest.classPreviewAllowed!==true||latest.checkRevision!==data.checkRevision||!samePolicy(latest))
               throw Error("Verification session changed.");
-            reviewTimer=setTimeout(review,60000);
+            renewLease(latest);reviewTimer=setTimeout(review,60000);
           }catch(error){if(current()){clearPreview();status.textContent="Verification session changed or is unavailable. Verify again before viewing classes.";}}
         };
         reviewTimer=setTimeout(review,60000);
@@ -123,7 +130,7 @@ form.addEventListener("submit",async event=>{
             const result=(await demoAction({demoAdmissionCheck:true,schoolId,includeOwnClasses:true})).data;
             if(!current())return;
             if(result.schoolId!==schoolId||result.status!=="verified"||result.accessEnabled!==false||result.role!==data.role||
-               result.checkRevision!==data.checkRevision||result.validUntil!==data.validUntil||result.validUntil<=Date.now()||
+               result.checkRevision!==data.checkRevision||!samePolicy(result)||
                result.classPreview?.readOnly!==true||!Array.isArray(result.classPreview.classes)||result.classPreview.classes.length>50)
               throw Error("Class preview could not be confirmed.");
             const body=document.createElement("div"),heading=document.createElement("h2");
@@ -135,7 +142,7 @@ form.addEventListener("submit",async event=>{
             }
             if(result.classPreview.classes.length)body.append(list);
             else{const empty=document.createElement("p");empty.textContent="No active classes assigned or enrolled yet.";body.append(empty);}
-            previewHost.append(body);check.textContent="Refresh my classes";
+            renewLease(result);previewHost.append(body);check.textContent="Refresh my classes";
           }catch(error){if(current()){clearPreview();status.textContent=(error?.message||"Class preview unavailable.")+" Verify your account again.";}}
           finally{if(current())check.disabled=false;}
         });
