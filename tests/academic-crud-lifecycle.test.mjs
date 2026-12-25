@@ -530,3 +530,44 @@ test("faculty workload exposes reviewed staged demo teachers only to administrat
  assert.deepEqual(ordinary.teachers,[{uid:"ordinary",name:"Ordinary teacher"}]);
  assert.equal(ordinary.advisories.length,0);assert.equal(ordinary.offerings[0].invalidGrantCount,1);
 });
+
+test("section capacity is an optional bounded planning target, not a verified count on conflicting or compatibility records",()=>{
+ const {sectionCapacity,capacityComparison}=require("../functions/school-academics.js");
+ assert.equal(sectionCapacity(null),null);assert.equal(sectionCapacity(15),15);assert.equal(sectionCapacity(120),120);
+ for(const value of [0,1,14,121,1000,-1,15.5,"40",true,{},[]])assert.throws(()=>sectionCapacity(value),/whole number/);
+ const section={plannedCapacity:40};
+ assert.deepEqual(capacityComparison(section,38,0,true,0),{plannedCapacity:40,capacityState:"below_target",remainingPlaces:2});
+ assert.equal(capacityComparison(section,40,0,true,0).capacityState,"at_target");
+ assert.deepEqual(capacityComparison(section,43,0,true,0),{plannedCapacity:40,capacityState:"over_target",remainingPlaces:-3});
+ for(const args of [[43,1,true,0],[43,0,false,0],[43,0,true,1],[null,0,true,0]])assert.equal(capacityComparison(section,...args).remainingPlaces,null);
+ assert.equal(capacityComparison({},0,0,true,0).capacityState,"not_set");assert.equal(capacityComparison({plannedCapacity:"40"},0,0,true,0).capacityState,"invalid_target");
+});
+
+
+test("legacy out-of-range capacity targets require correction rather than silent clamping",()=>{
+ const {capacityComparison}=require("../functions/school-academics.js");
+ for(const plannedCapacity of [1,14,121,1000])assert.deepEqual(capacityComparison({plannedCapacity},40,0,true,0),{plannedCapacity:null,capacityState:"invalid_target",remainingPlaces:null});
+ const backend=readFileSync(new URL("../functions/school-academics.js",import.meta.url),"utf8");
+ const html=readFileSync(new URL("../school-academic-structure.html",import.meta.url),"utf8");
+ assert.match(html,/name="plannedCapacity" type="number" min="15" max="120"/);
+ assert.match(backend,/Population review authority changed/);
+});
+
+
+test("adviser coverage verifies year-wide uniqueness and active teacher membership before displaying period population",()=>{
+ const {sectionAdviserCoverage,rowKey,sectionGradeDistribution}=require("../functions/school-academics.js");
+ const scope={schoolId:"s",yearId:"y",canonical:true,invalidRows:0};
+ const section=(sectionId,population,extra={})=>({sectionId,gradeLevel:"9",population,verifiedPeople:population,reviewCount:0,...extra});
+ const grant=(sectionId,teacherUid,extra={})=>({id:rowKey("y",sectionId,teacherUid),schoolId:"s",yearId:"y",sectionId,teacherUid,status:"active",...extra});
+ const members=[{id:"t",schoolId:"s",roles:["teacher"],status:"active"},{id:"u",schoolId:"s",roles:["teacher"],status:"inactive"}];
+ const sections=[section("a",20),section("b",40),section("c",30)];
+ const args={...scope,sections,members,grants:[grant("a","t"),grant("b","u")]};
+ const rows=sectionAdviserCoverage(args);
+ assert.deepEqual(rows.map(row=>[row.adviserState,row.advisoryPopulation]),[["assigned",20],["review_required",null],["unassigned",null]]);
+ assert.equal(sectionAdviserCoverage({...args,grants:[...args.grants,grant("other-program","t")]} )[0].adviserState,"review_required");
+ assert.equal(sectionAdviserCoverage({...args,grants:[grant("a","t",{id:"invalid"})]})[0].adviserState,"review_required");
+ assert.equal(sectionAdviserCoverage({...args,canonical:false})[0].advisoryPopulation,null);
+ assert.equal(sectionAdviserCoverage({...args,invalidRows:1})[0].advisoryPopulation,null);
+ assert.deepEqual(sectionGradeDistribution(sections,scope),[{gradeLevel:"9",sectionCount:3,state:"comparable",minPopulation:20,maxPopulation:40,populationSpread:20}]);
+ assert.deepEqual(sectionGradeDistribution([section("a",20),section("b",40,{reviewCount:1})],scope),[{gradeLevel:"9",sectionCount:2,state:"review_required",minPopulation:null,maxPopulation:null,populationSpread:null}]);
+});
