@@ -19,7 +19,7 @@ const pages=[
   ["owner-schools.html",['data-home-experience="platform"','data-home-stable','id="owner-content"','id="owner-status"',"id=\"owner-registry-reload\""]],
   ["school-enrollment.html",['data-page="enrollment"','id="en-register-form"']],
   ["reclaim-inbox.html",['id="reclaimRefresh"','js/repo-review/reclaim-inbox.mjs']],
-  ["platform-operations.html",["id=\"opc-integrations\"","id=\"opc-visuals\"","id=\"opc-billing-metrics\"","id=\"opc-action-filter\"","id=\"opc-executive-report\"","id=\"opc-acceptance\"","id=\"opc-owner-filter\"","id=\"opc-reminder-report-load\"","id=\"opc-review-age-summary\""]],
+  ["platform-operations.html",["id=\"opc-integrations\"","id=\"opc-visuals\"","id=\"opc-billing-metrics\"","id=\"opc-action-filter\"","id=\"opc-executive-report\"","id=\"opc-acceptance\"","id=\"opc-owner-filter\"","id=\"opc-reminder-report-load\"","id=\"opc-review-age-summary\"","id=\"opc-evidence-dialog\"","id=\"opc-continuity-summary\""]],
   ["platform-logs.html",["id=\"pl-investigation-target\"","id=\"pl-retry-directory\"","id=\"pl-manage-account\"","js/core/platform-logs.mjs"]],
   ["system-users.html",["id=\"pu-stat-total\"","id=\"pu-page-label\""]],
   ["admin-analytics.html",["id=\"legacy-monitoring\"","id=\"pilot-research\""]],
