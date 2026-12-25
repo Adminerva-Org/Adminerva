@@ -203,3 +203,92 @@ test("demo mailbox discovery matches only the exact Gmail address and its nonemp
  for(const id of ["pu-demo-mailbox","pu-demo-show","pu-demo-clear","pu-demo-status"])assert.match(page,new RegExp('id="'+id+'"'));
  assert.match(page,/Matching a mailbox is discovery only/);
 });
+
+
+test("demo vault encrypts with fresh authenticated envelopes bound to exact account and owner",()=>{
+ const {encryptDemoPassword,decryptDemoPassword,requireRecentAuth}=require("../functions/demo-credential-vault.js");
+ const {randomBytes}=require("node:crypto");
+ const material={id:"test-v1",key:randomBytes(32)},binding={ownerUid:"owner",targetUid:"teacher",schoolId:"demo-test",personId:"p1",role:"teacher",emailHash:"synthetic",reservationRevision:1};
+ const synthetic="Synthetic! Example 🔑",first=encryptDemoPassword(synthetic,binding,material),second=encryptDemoPassword(synthetic,binding,material);
+ assert.notEqual(first.iv,second.iv);
+ assert.notEqual(first.ciphertext,second.ciphertext);
+ assert.equal(decryptDemoPassword(first,binding,material),synthetic);
+ assert.equal(JSON.stringify(first).includes(synthetic),false);
+ for(const changed of [{ownerUid:"other"},{targetUid:"other"},{schoolId:"other"},{reservationRevision:2},{emailHash:"other"}])
+  assert.throws(()=>decryptDemoPassword(first,{...binding,...changed},material),/cannot be opened/);
+ assert.throws(()=>decryptDemoPassword({...first,tag:Buffer.alloc(16).toString("base64")},binding,material),/cannot be opened/);
+ assert.throws(()=>decryptDemoPassword(first,binding,{...material,key:randomBytes(32)}),/cannot be opened/);
+ assert.throws(()=>encryptDemoPassword(synthetic,binding,null),/key is unavailable/);
+ assert.throws(()=>encryptDemoPassword("",binding,material),/nonempty/);
+ assert.throws(()=>encryptDemoPassword("x".repeat(1025),binding,material),/supported length/);
+ const now=1700000000000,auth_time=now/1000;
+ assert.equal(requireRecentAuth({auth:{token:{auth_time}}},now),auth_time);
+ for(const value of [undefined,auth_time-301,auth_time+1])
+  assert.throws(()=>requireRecentAuth({auth:{token:{auth_time:value}}},now),/Sign in again/);
+});
+
+test("demo vault requires explicit recent owner authority, staged binding and audited revision-safe operations",async()=>{
+ const {createDemoCredentialVault}=require("../functions/demo-credential-vault.js");
+ const {rosterEmailHash}=require("../functions/school-roster-identity.js");
+ const {randomBytes}=require("node:crypto");
+ const owner="vault-owner",target="vault-teacher",other="vault-other-owner",schoolId="demo-vault",personId="person1",invitationId="a".repeat(48),email="synthetic+teacher@example.test";
+ const now=1700000000000,root="schools/"+schoolId+"/",hash=rosterEmailHash(email);
+ const preparation={status:"staged",personId,invitationId},member={schoolId,status:"suspended",roles:["teacher"],personId,demoPreparation:preparation,revision:1};
+ const designation={kind:"demo",status:"reserved",uid:target,schoolId,personId,role:"teacher",staged:true,emailHash:hash,invitationId,revision:1};
+ const grant={role:"platform_admin",status:"active"};
+ const docs=new Map([
+  ["platform_admins/"+owner,grant],["platform_admins/"+other,grant],
+  ["platform_schools/"+schoolId,{tenantPurpose:"demo",state:"draft",productionAuthorized:false,compatibilityMode:"v4_only",provisioningMode:"standard"}],
+  ["platform_test_accounts/"+target,designation],
+  [root+"memberships/"+target,member],["platform_users/"+target+"/memberships/"+schoolId,member],
+  [root+"people/"+personId,{schoolId,kind:"staff",status:"active",authUid:target,revision:1}],
+  [root+"invitations/"+invitationId,{schoolId,personId,requestedRole:"teacher",status:"demo_staged",stagedUid:target,email,
+    demoAdmissionReview:{status:"staged",uid:target,personId,role:"teacher"}}]
+ ]);
+ const ref=path=>({path,get:async()=>snapshot(path)}),snapshot=path=>({exists:docs.has(path),data:()=>docs.get(path)});
+ let auditId=0,failAudit=false,key={id:"test-key",key:randomBytes(32)};
+ const db={doc:ref,collection:path=>({doc:()=>ref(path+"/event"+(++auditId))}),runTransaction:async cb=>{
+  const writes=[],out=await cb({get:async r=>snapshot(r.path),set:(r,value)=>writes.push([r.path,value]),
+   create:(r,value)=>{if(failAudit)throw Error("Synthetic audit unavailable");writes.push([r.path,value]);}});
+  for(const [path,value] of writes)docs.set(path,value);
+  return out;
+ }};
+ const users=new Map([[owner,{uid:owner,email:"owner@example.test",emailVerified:true}],[other,{uid:other,email:"other@example.test",emailVerified:true}],[target,{uid:target,email,emailVerified:true}]]);
+ const auth={getUser:async uid=>users.get(uid)},service=createDemoCredentialVault({db,auth,FieldValue:{serverTimestamp:()=>now},resolveKey:async()=>key,clock:()=>now});
+ const request=(action,extra={},actor=owner,auth_time=now/1000)=>({auth:{uid:actor,token:{email_verified:true,email:users.get(actor)?.email,auth_time}},data:{targetUid:target,schoolId,action,...extra}});
+ const run=(action,extra={},actor=owner)=>service(request(action,extra,actor));
+ const synthetic="Synthetic only! 123";
+ const vaultPath="system_private/demo_credentials/owners/"+owner+"/accounts/"+target;
+ assert.equal((await run("status")).saved,false);
+ await assert.rejects(service(request("status",{},owner,now/1000-301)),/Sign in again/);
+ await assert.rejects(run("status",{},target),/Explicit System Administrator/);
+ await assert.rejects(run("save",{password:synthetic,expectedRevision:0}),/Explicitly confirm/);
+ key=null;
+ await assert.rejects(run("save",{password:synthetic,confirm:true,expectedRevision:0}),/key is unavailable/);
+ key={id:"test-key",key:randomBytes(32)};
+ const saved=await run("save",{password:synthetic,confirm:true,expectedRevision:0});
+ assert.equal(saved.revision,1);assert.equal(saved.password,undefined);assert.equal(saved.passwordVerified,false);
+ assert.equal(JSON.stringify(docs.get(vaultPath)).includes(synthetic),false);
+ assert.equal((await run("status")).password,undefined);
+ assert.equal((await run("status",{},other)).saved,false);
+ await assert.rejects(run("save",{password:synthetic,confirm:true,expectedRevision:0}),/changed/);
+ failAudit=true;
+ await assert.rejects(run("reveal",{confirm:true,expectedRevision:1}),/Synthetic audit unavailable/);
+ failAudit=false;
+ assert.equal((await run("reveal",{confirm:true,expectedRevision:1})).password,synthetic);
+ assert.equal([...docs.values()].filter(x=>x.action==="demo_credential_reveal").length,1);
+ assert.equal(JSON.stringify([...docs.values()]).includes(synthetic),false);
+ docs.set("platform_test_accounts/"+target,{...designation,status:"retired"});
+ await assert.rejects(run("reveal",{confirm:true,expectedRevision:1}),/requires review/);
+ assert.equal((await run("status")).saved,true);
+ const removed=await run("forget",{confirm:true,expectedRevision:1});
+ assert.equal(removed.revision,2);assert.equal(removed.saved,false);
+ assert.equal(docs.get(vaultPath).envelope,undefined);
+ docs.set("platform_test_accounts/"+target,designation);
+ await assert.rejects(run("save",{password:synthetic,confirm:true,expectedRevision:0}),/changed/);
+ docs.delete("platform_test_accounts/"+target);
+ await assert.rejects(run("save",{password:synthetic,confirm:true,expectedRevision:2}),/requires review/);
+ docs.set("platform_test_accounts/"+target,designation);
+ docs.set("platform_admins/"+owner,{...grant,status:"archived"});
+ await assert.rejects(run("status"),/Explicit System Administrator/);
+});
