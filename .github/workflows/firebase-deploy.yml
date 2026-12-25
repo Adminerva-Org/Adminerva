@@ -282,7 +282,7 @@ jobs:
         if: steps.deploy_scope.outputs.scope == 'platform_schools'
         run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:platformSchools --non-interactive
       - name: Deploy school directory and invitation acceptance callable consumers
-        if: steps.deploy_scope.outputs.scope == 'school_directory' || steps.deploy_scope.outputs.scope == 'institution_data_governance'
+        if: steps.deploy_scope.outputs.scope == 'institution_data_governance' || steps.deploy_scope.outputs.scope == 'school_directory'
         run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:peopleDirectory,functions:acceptSchoolInvitation --non-interactive
       - name: Deploy historical assessment recovery callable only
         if: steps.deploy_scope.outputs.scope == 'historical_repository_recovery'
