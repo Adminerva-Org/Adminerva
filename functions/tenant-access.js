@@ -214,10 +214,19 @@ function demoWindowBindings(gate){
     throw new TenantAccessError("failed-precondition","Demo verification window requires administrative review.");
   return rows;
 }
+// Persistent authorization is explicit, never inferred from an expired or
+// missing timestamp. It is still a restricted, revision-bound demo policy.
+const DEMO_RECEIPT_LEASE_MS=120000;
 function demoWindowDuration(gate){
   const minutes=gate?.durationMinutes===undefined?15:gate.durationMinutes;
-  if(!DEMO_WINDOW_MINUTES.includes(minutes))throw new TenantAccessError("failed-precondition","Demo verification duration requires administrative review.");
+  if(gate?.persistent===true&&minutes===0&&gate.expiresAt===0)return 0;
+  if(gate?.persistent===true||!DEMO_WINDOW_MINUTES.includes(minutes))throw new TenantAccessError("failed-precondition","Demo verification duration requires administrative review.");
   return minutes;
+}
+function demoWindowIsOpen(gate,now=Date.now()){
+  if(gate?.status!=="open")return false;
+  const duration=demoWindowDuration(gate);
+  return duration===0||(Number.isSafeInteger(gate.expiresAt)&&gate.expiresAt>now&&gate.expiresAt<=now+duration*60000);
 }
 async function demoAdmissionReceipt({db,auth,request,now=Date.now()}){
   const uid=verifiedUid(request),schoolId=checkedSchoolId(request.data?.schoolId);
@@ -225,9 +234,8 @@ async function demoAdmissionReceipt({db,auth,request,now=Date.now()}){
   return db.runTransaction(async tx=>{
     const read=ref=>tx.get(ref),snap=await read(db.doc("platform_schools/"+schoolId)),school=snap.data(),gate=school?.demoAdmissionCheck;
     const denied=()=>{throw new TenantAccessError("permission-denied","No current demo verification window for this account. Ask the System Administrator.");};
-    if(!snap.exists||!isDraftDemoSchool(school)||gate?.status!=="open"||gate.schoolRevision!==school.revision||
-       !Number.isSafeInteger(gate.revision)||gate.revision<1||!Number.isSafeInteger(gate.expiresAt)||gate.expiresAt<=now||
-       gate.expiresAt>now+demoWindowDuration(gate)*60000)denied();
+    if(!snap.exists||!isDraftDemoSchool(school)||!demoWindowIsOpen(gate,now)||gate.schoolRevision!==school.revision||
+       !Number.isSafeInteger(gate.revision)||gate.revision<1)denied();
     const authorized=demoWindowBindings(gate).find(row=>row.uid===uid);
     if(!authorized)denied();
     // Token claims can outlive disablement, deletion and email changes.
@@ -250,8 +258,11 @@ async function demoAdmissionReceipt({db,auth,request,now=Date.now()}){
     if(includeSchedule&&!preview)
       throw new TenantAccessError("invalid-argument","Request the authorized own-class preview with the timetable.");
     const classes=preview?await readDemoOwnClasses({db,read,schoolId,binding,includeSchedule}):null;
-    if(gate.expiresAt<=Math.max(now,Date.now()))denied();
-    return {schoolId,role:binding.role,status:"verified",checkRevision:gate.revision,validUntil:gate.expiresAt,accessEnabled:false,
+    const checkedAt=Math.max(now,Date.now());
+    if(!demoWindowIsOpen(gate,checkedAt))denied();
+    const persistent=gate.persistent===true;
+    return {schoolId,role:binding.role,status:"verified",checkRevision:gate.revision,
+      validUntil:persistent?checkedAt+DEMO_RECEIPT_LEASE_MS:gate.expiresAt,...(persistent?{persistent:true}:{}),accessEnabled:false,
       ...(gate.allowOwnClasses===true&&["teacher","student"].includes(binding.role)?{classPreviewAllowed:true}:{}),
       ...(preview?{classPreview:{readOnly:true,classes}}:{})};
   },{readOnly:true});
@@ -350,4 +361,4 @@ function selectVerifiedSchool(options,preferredId) {
   const preferred=options.find(option=>option.schoolId===preferredId);
   return {state:preferred?"ready":"choose_school",schoolId:preferred?.schoolId||null,showSwitcher:true};
 }
-module.exports={demoNavigationHint,DEMO_WINDOW_MAX_ACCOUNTS,DEMO_WINDOW_MINUTES,demoWindowBindings,demoWindowDuration,readStagedDemoBinding,demoAdmissionReceipt,isDraftDemoSchool,isStagedDemoTeacher,TenantAccessError,checkedSchoolId,verifiedUid,activeRoles,schoolEnrollmentMode,getSchoolContext,listVerifiedSchools,selectVerifiedSchool,platformAuthority,isDemoIdentityReservation,assertOrdinarySchoolIdentity};
+module.exports={demoNavigationHint,DEMO_WINDOW_MAX_ACCOUNTS,DEMO_WINDOW_MINUTES,demoWindowBindings,demoWindowDuration,demoWindowIsOpen,readStagedDemoBinding,demoAdmissionReceipt,isDraftDemoSchool,isStagedDemoTeacher,TenantAccessError,checkedSchoolId,verifiedUid,activeRoles,schoolEnrollmentMode,getSchoolContext,listVerifiedSchools,selectVerifiedSchool,platformAuthority,isDemoIdentityReservation,assertOrdinarySchoolIdentity};

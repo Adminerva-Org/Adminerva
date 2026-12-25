@@ -624,6 +624,26 @@ test("staff staging consumes only an exact current reservation and keeps members
  await assert.rejects(demoAdmissionReceipt({db,auth,request:second}),/No current/);
  assert.equal((await demoAdmissionReceipt({db,auth,request:probe})).status,"verified");
  await assert.rejects(service(request({...baseCheck,mode:"revoke",targetUid:uid2,expectedCheckRevision:3})),/changed/);
+ await service(request({...baseCheck,mode:"pause",expectedCheckRevision:4}));
+ const ongoing={...batch,expectedCheckRevision:5,durationMinutes:0,persistent:true,confirmPersistent:true};
+ await assert.rejects(service(request({...ongoing,confirmPersistent:false})),/Explicitly confirm/);
+ await assert.rejects(service(request({...ongoing,persistent:false})),/duration/);
+ await assert.rejects(service(request({...ongoing,allowOwnClasses:false})),/Explicitly confirm/);
+ const enabled=await service(request(ongoing));
+ assert.equal(enabled.persistent,true);assert.equal(enabled.expiresAt,0);assert.equal(enabled.accountCount,2);
+ const later=Date.now()+24*60*60000;
+ const lease=await demoAdmissionReceipt({db,auth,request:probe,now:later});
+ assert.equal(lease.persistent,true);assert.equal(lease.validUntil,later+120000);assert.equal(lease.accessEnabled,false);
+ assert.equal((await demoAdmissionReceipt({db,auth,request:second,now:later})).status,"verified");
+ await assert.rejects(getSchoolContext({db,request:probe,schoolId,roles:["teacher"]}),/reserved/);
+ await assert.rejects(service(request({...ongoing,expectedCheckRevision:6})),/Pause the current/);
+ const ongoingRemoval=await service(request({...baseCheck,mode:"revoke",targetUid:uid2,expectedCheckRevision:6}));
+ assert.equal(ongoingRemoval.persistent,true);assert.equal(ongoingRemoval.accountCount,1);
+ await assert.rejects(demoAdmissionReceipt({db,auth,request:second,now:later}),/No current/);
+ const pausedOngoing=await service(request({...baseCheck,mode:"pause",expectedCheckRevision:7}));
+ assert.equal(pausedOngoing.persistent,false);assert.equal(pausedOngoing.accountCount,0);
+ await assert.rejects(demoAdmissionReceipt({db,auth,request:probe,now:later}),/No current/);
+ await service(request({...ongoing,targetUids:[uid],expectedCheckRevision:8}));
  const users=createPlatformUserService({db,auth}),retire={action:"retire_demo_reservation",uid,schoolId,expectedRevision:2,confirmKeepRestricted:true,confirmPreserveSchoolRecords:true,reason:"Quarantine incorrect staged synthetic identity."};
  const memberPath=prefix+"memberships/"+uid,indexPath="platform_users/"+uid+"/memberships/"+schoolId,personPath=prefix+"people/"+personId;
  const before=[memberPath,indexPath,personPath,invitePath].map(path=>[path,JSON.stringify(rows.get(path))]);
@@ -700,4 +720,14 @@ test("shared report, help and accessibility initialization works before and afte
   runInNewContext("mountAdminervaReportAndHelp()",context);
   assert.equal(calls.reports,1);assert.equal(calls.help,1);
  }
+});
+
+test("persistent demo policy requires an explicit consistent sentinel",()=>{
+ const {demoWindowIsOpen}=require("../functions/tenant-access.js");
+ assert.equal(demoWindowIsOpen({status:"open",persistent:true,durationMinutes:0,expiresAt:0}),true);
+ assert.equal(demoWindowIsOpen({status:"paused",persistent:true,durationMinutes:0,expiresAt:0}),false);
+ assert.throws(()=>demoWindowIsOpen({status:"open",durationMinutes:0,expiresAt:0}),/duration/);
+ assert.throws(()=>demoWindowIsOpen({status:"open",persistent:true,durationMinutes:15,expiresAt:0}),/duration/);
+ assert.throws(()=>demoWindowIsOpen({status:"open",persistent:true,durationMinutes:0,expiresAt:100}),/duration/);
+ assert.equal(demoWindowIsOpen({status:"open",durationMinutes:15,expiresAt:100},101),false);
 });
