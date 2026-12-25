@@ -417,3 +417,20 @@ test("notification reconciliation preserves current routing and staged demo quar
  assert.match(users,/confirmPreserveSchoolRecords:true/);assert.match(users,/schoolRecordsPreserved!==true/);assert.match(users,/if\(!current\(turn\)\)return;\s*await fetchDetail\(uid\);if\(!current\(turn\)\)return;el\("pu-test-status"\)/);
  assert.match(registry,/quarantinedStagedMemberships:"Quarantined staged identities/);
 });
+
+
+test("urgent unassigned worklist filters validated high/critical cases without broadcast",async()=>{
+ const {operationsWorklist,filterIncidentFollowups,normalizeOperationsPreferences}=await import("../js/core/platform-operations-attention.mjs");
+ const at=90000000;
+ const records=[
+ {id:"critical",status:"open",severity:"critical",updatedAt:at-1,ownership:{state:"unassigned"}},
+ {id:"low",status:"open",severity:"low",updatedAt:at-2,ownership:{state:"unassigned"}},
+ {id:"assigned",status:"investigating",severity:"high",updatedAt:at-3,ownership:{state:"assigned",uid:"owner"}},
+ {id:"unknown",status:"open",severity:"high",updatedAt:at-4,ownership:{state:"unknown"}}
+ ];
+ const work=operationsWorklist({generatedAt:at,sources:{incidents:"available"},incidents:records,incidentsTruncated:true});
+ assert.equal(work.snapshot.unassignedUrgent,1);assert.equal(work.snapshot.incidentCoverage,"partial");
+ assert.deepEqual(filterIncidentFollowups(work.followups,"unassigned_urgent","owner").map(x=>x.id),["critical"]);
+ assert.equal(normalizeOperationsPreferences({ownership:"unassigned_urgent"}).ownership,"unassigned_urgent");
+ assert.equal(operationsWorklist({generatedAt:at}).snapshot.unassignedUrgent,null);
+});
