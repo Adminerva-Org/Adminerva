@@ -448,8 +448,9 @@ function createSchoolAcademicsService({db}) {
   if(input.action==="faculty_workload"){
    requireAdmin();
    const prefix="schools/"+ctx.schoolId+"/";
-   // One bounded school-wide read. Only active course grants are used;
-   // suspended accounts cannot make a course appear staffed.
+   // One bounded school-wide read. Ordinary schools require active teacher
+   // memberships; a designated draft demo may show reviewed staged identities
+   // for administrative preparation only (never runtime teaching authority).
    const [members,offerings,grants,adviserGrants]=await Promise.all([
     db.collection(prefix+"memberships").where("roles","array-contains","teacher").limit(501).get(),
     db.collection(prefix+"course_offerings").where("status","==","active").limit(1001).get(),
@@ -458,8 +459,10 @@ function createSchoolAcademicsService({db}) {
    ]);
    if(members.size===501||offerings.size===1001||grants.size===2001||adviserGrants.size===1001)
     deny("resource-exhausted","Faculty workload exceeds its current review limit. No partial staffing or advisory counts are displayed.");
-   const teachers=members.docs.filter(doc=>doc.data().schoolId===ctx.schoolId&&doc.data().status==="active")
-    .map(doc=>({uid:doc.id,name:typeof doc.data().displayName==="string"?doc.data().displayName:"Teacher "+doc.id.slice(0,8)}));
+   const eligible=await Promise.all(members.docs.map(async doc=>({doc,ok:await teacherEligibleForSetup(doc,doc.id)})));
+   const teachers=eligible.filter(row=>row.ok).map(({doc})=>({uid:doc.id,
+    name:(typeof doc.data().displayName==="string"?doc.data().displayName:"Teacher "+doc.id.slice(0,8))+(ctx.demoDraftPreparation?" (demo setup only)":""),
+    ...(ctx.demoDraftPreparation?{preparationOnly:true}:{})}));
    const teacherIds=new Set(teachers.map(row=>row.uid));
    const classes=offerings.docs.filter(doc=>doc.data().schoolId===ctx.schoolId).map(doc=>{
     const row=doc.data();
@@ -509,7 +512,7 @@ function createSchoolAcademicsService({db}) {
     advisoryId:doc.id,teacherUid:doc.data().teacherUid,sectionId:doc.data().sectionId,
     yearId:doc.data().yearId,status:"active",revision:Number(doc.data().revision)||1
    }));
-   return {schoolId:ctx.schoolId,teachers,offerings:classes,advisories,unmatchedGrants};
+   return {schoolId:ctx.schoolId,teachers,offerings:classes,advisories,unmatchedGrants,...(ctx.demoDraftPreparation?{preparationOnly:true}:{})};
   }
 
   if(input.action==="section_population"){
@@ -565,6 +568,11 @@ function createSchoolAcademicsService({db}) {
        assignment.data().teacherUid!==teacherUid||assignment.data().offeringId!==offeringId||
        assignment.data().status!=="active")
      deny("failed-precondition","The primary teacher must already have an active teaching assignment in this class.");
+    if(ctx.demoDraftPreparation){
+     const member=await tx.get(schoolRoot.doc("memberships/"+teacherUid));
+     if(!await teacherEligibleForSetup(member,teacherUid,tx))
+      deny("failed-precondition","The staged demo teacher identity requires review before changing primary responsibility.");
+    }
     const prior=typeof data.primaryTeacherUid==="string"?data.primaryTeacherUid:"",now=FieldValue.serverTimestamp();
     if(prior===teacherUid){
      result={offeringId,teacherUid,revision,alreadyCurrent:true};return;
