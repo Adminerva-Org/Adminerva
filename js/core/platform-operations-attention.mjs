@@ -179,3 +179,54 @@ export async function platformScopedRequest(invoke,fields,{capture,isCurrent,onD
   throw error;
  }
 }
+
+// Session-local evidence only. Do not promote configuration or a successful query
+// to production acceptance. No personal identifiers, provider rows or credentials.
+const providerStates=["not_configured","permission_denied","no_data","incomplete","unavailable"];
+const observationTime=v=>Number.isSafeInteger(v)&&v>0&&v<=8640000000000000?v:null;
+const evidence=(state,at=null,observed=null,expected=null)=>({state,at:observationTime(at),observed,expected});
+export function readinessObservation(kind,result){
+ if(kind==="backend")return acceptanceReceiptValid(result)&&observationTime(result.observedAt)?evidence("contract_confirmed",result.observedAt):evidence("unverified");
+ if(kind==="overview"){
+  const keys=["impact","trends","incidents","health","jobs","monitoring"];
+  if(!observationTime(result?.generatedAt)||!keys.every(k=>["available","unavailable"].includes(result.sources?.[k])))return evidence("unverified");
+  const count=keys.filter(k=>result.sources[k]==="available").length;
+  return evidence(count===keys.length?"sources_returned":count?"partial":"unavailable",result.generatedAt,count,keys.length);
+ }
+ if(kind==="infrastructure"){
+  if(result?.scope!=="configured_project_only")return evidence("unverified");
+  if(providerStates.includes(result.state))return evidence(result.state,result.generatedAt);
+  const ids=["reads","writes","deletes","requests","received","sent","cpu","memory","storage"];
+  if(!["available","partial"].includes(result.state)||!observationTime(result.generatedAt)||!Array.isArray(result.metrics)||result.metrics.length!==ids.length||!ids.every(id=>result.metrics.filter(m=>m?.id===id).length===1))return evidence("unverified");
+  if(!result.metrics.every(m=>["available","partial",...providerStates].includes(m.state)))return evidence("unverified");
+  const observed=result.metrics.filter(m=>["available","partial"].includes(m.state)&&Array.isArray(m.points)&&m.points.some(p=>Number.isFinite(p?.value)&&p.value>=0)).length;
+  const complete=result.metrics.every(m=>m.state==="available"&&Array.isArray(m.points)&&m.points.length>0&&m.points.every(p=>Number.isFinite(p?.value)&&p.value>=0));
+  if(result.state==="available"&&!complete)return evidence("unverified");
+  const state=complete?"reported":observed?"partial":result.metrics.every(m=>m.state==="permission_denied")?"permission_denied":result.metrics.every(m=>m.state==="no_data")?"no_data":"unverified";
+  return evidence(state,result.generatedAt,observed,ids.length);
+ }
+ if(kind==="billing"){
+  if(result?.scope!=="configured_project_usage_cost")return evidence("unverified");
+  if(providerStates.includes(result.state))return evidence(result.state,result.generatedAt);
+  const start=Date.parse(result.start),end=Date.parse(result.endExclusive),days=(end-start)/86400000;
+  const validDay=v=>typeof v==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v))&&new Date(Date.parse(v)).toISOString().slice(0,10)===v;
+  if(result.state!=="reported"||!observationTime(result.generatedAt)||!validDay(result.start)||!validDay(result.endExclusive)||end>result.generatedAt||!Number.isSafeInteger(days)||days<1||days>60||!Array.isArray(result.totals)||!result.totals.length||result.totals.length>240)return evidence("unverified");
+  const seen=new Set();
+  for(const row of result.totals){if(!/^[A-Z]{3}$/.test(row?.currency||"")||seen.has(row.currency)||!Number.isSafeInteger(row.days)||row.days<1||row.days>days||!Number.isFinite(row.net))return evidence("unverified");seen.add(row.currency);}
+  const min=Math.min(...result.totals.map(r=>r.days));
+  return evidence(min===days?"reported":"partial",result.generatedAt,min,days);
+ }
+ return evidence("unverified");
+}
+const readinessRows=[["backend","Authenticated callable and audit"],["overview","Overview source coverage"],["infrastructure","Cloud Monitoring observations"],["billing","Billing export observations"]];
+const readinessStates=new Set(["contract_confirmed","sources_returned","reported","partial","not_configured","permission_denied","no_data","incomplete","unavailable","unverified"]);
+export function readinessReportRows(observations={}){
+ return readinessRows.map(([key,label])=>{
+  const v=observations[key],state=readinessStates.has(v?.state)?v.state:"not_run";
+  const count=Number.isSafeInteger(v?.observed)&&Number.isSafeInteger(v?.expected)&&v.observed>=0&&v.observed<=v.expected&&v.expected<=240?v.observed+"/"+v.expected:null;
+  return {key,label,state,at:observationTime(v?.at),coverage:count};
+ });
+}
+export function readinessReport(observations){
+ return ["Session-local readiness evidence (not production acceptance)",...readinessReportRows(observations).map(row=>row.label+": "+row.state.replaceAll("_"," ")+(row.coverage?" · "+row.coverage:"")+(row.at?" · "+new Date(row.at).toISOString():"")),"Published frontend, installed runtime, school-role denial, physical-device acceptance and actual provider continuity: not verified by these observations."].join("\n");
+}
