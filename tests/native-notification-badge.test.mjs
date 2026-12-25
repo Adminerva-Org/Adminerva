@@ -208,7 +208,7 @@ test("native token expiration uses a dedicated server-only TTL and legacy admin 
 
 test("native push possession proof is transport-only, expiring, bounded, and does not enable delivery",async()=>{
  const {createNativePushRegistration,PROOF_MS}=require("../functions/native-push-registration.js");
- const {nativePushProofMessage}=require("../functions/push-transport-policy.js");
+ const {nativePushProofMessage,nativePushEligible}=require("../functions/push-transport-policy.js");
  const rows=new Map(),sent=[];
  const db={doc:path=>path,runTransaction:async fn=>{
   const pending=[];
@@ -217,11 +217,11 @@ test("native push possession proof is transport-only, expiring, bounded, and doe
   for(const [op,path,value] of pending){if(op==="set")rows.set(path,value);else rows.delete(path);}
   return result;
  }};
- let clock=1700000000000,enabled=false,verdict="valid",failTransport=false;
+ let clock=1700000000000,enabled=false,delivery=false,verdict="valid",failTransport=false;
  const auth={uid:"a",token:{adminerva_native_handoff:1,adminerva_native_kind:"android",firebase:{sign_in_provider:"custom"},email_verified:true,auth_time:clock/1000}};
  const token="synthetic_registration_token_"+ "b".repeat(32);
  const request=(action,extra={},identity=auth)=>({auth:identity,data:{action,expectedUid:identity.uid,clientKind:identity.token.adminerva_native_kind,...extra}});
- const service=createNativePushRegistration({db,Timestamp:{fromMillis:ms=>ms},now:()=>clock,enabled:()=>enabled,
+ const service=createNativePushRegistration({db,Timestamp:{fromMillis:ms=>ms},now:()=>clock,enabled:()=>enabled,deliveryEnabled:()=>delivery,
   validateSession:async()=>({state:verdict}),limitRevocation:async()=>{},
   sendProof:async payload=>{if(failTransport)throw Error("synthetic transport failure");sent.push(payload);}});
  const register=()=>service(request("register_native_push",{token,consent:true}));
@@ -259,6 +259,16 @@ test("native push possession proof is transport-only, expiring, bounded, and doe
  assert.equal(rows.get(path).state,"verified-inactive");
  assert.equal(Object.hasOwn(rows.get(path),"proofDigest"),false);
  await assert.rejects(confirm(deviceId,replacement),{code:"permission-denied"});
+ const activate=()=>service(request("activate_native_push",{deviceId}));
+ await assert.rejects(activate(),{code:"failed-precondition"});
+ assert.equal(nativePushEligible(rows.get(path),"a",clock),false);
+ delivery=true;
+ assert.deepEqual(await activate(),{state:"active",deviceId,expiresAtMs:rows.get(path).expiresAtMs});
+ assert.equal(nativePushEligible(rows.get(path),"a",clock),true);
+ assert.equal(nativePushEligible(rows.get(path),"b",clock),false);
+ assert.equal(nativePushEligible(rows.get(path),"a",rows.get(path).expiresAtMs),false);
+ assert.equal(browserPushEligibleForNativeRecord(rows.get(path)),false);
+ function browserPushEligibleForNativeRecord(row){return require("../functions/push-transport-policy.js").browserPushEligible(row,"a");}
  // A failed send retains a disabled candidate until timeout; no nonce leaks.
  await register();failTransport=true;
  await assert.rejects(ask(deviceId),{code:"unavailable"});
