@@ -105,8 +105,8 @@ function applicationHistoryMatches(row,events,stages){
 function appliedCorrectionMatches({row,head,header,priorHeader,receipt,appliedEvent,previousGrades,grades,events,stages}){
  try{
   const o=head.officialRecording,review=head.academicRecordReview,revision=row.appliedRevision,prior=row.officialRevision;
-  const same=x=>x&&["schoolId","offeringId",...scopeKeys].every(k=>x[k]===row[k]);
-  if(![head,header,priorHeader,receipt,appliedEvent].every(same)||row.state!=="applied"||
+  const same=x=>x&&["schoolId","offeringId",...scopeKeys.filter(k=>k!=="programId")].every(k=>x[k]===row[k])&&(x.programId===undefined||x.programId===row.programId);
+  if(![head,header,priorHeader,receipt,appliedEvent].every(same)||receipt.programId!==row.programId||appliedEvent.programId!==row.programId||row.state!=="applied"||
      !Number.isSafeInteger(prior)||prior<1||revision!==prior+1||head.revision!==revision||header.revision!==revision||priorHeader.revision!==prior||
      row.caseId!==hash(row.offeringId,row.personId,prior)||row.appliedByPersonId!==row.reviewers?.at(-1)||
      !id(row.appliedByPersonId)||!id(o?.recordedByUid)||row.revision!==row.proposalRevision+stages.length+1||
@@ -254,7 +254,7 @@ async function correctionOperation({db,ctx,input,prefix,officialRecordingMatches
       ]);
       const originalHead={...header,officialRecording:originalReceipt.officialRecording,...(Object.hasOwn(originalReceipt,"submissionFreeze")?{submissionFreeze:originalReceipt.submissionFreeze}:{})},
         before=previousGrades.map(d=>d.data()),after=grades.map(d=>d.data());
-      if(!recordedApprovalReleaseMatches({head:originalHead,submission:originalReceipt,decisions:originalDecisions.map(d=>d.data()),recordingEvent:originalRecording.data(),schoolId:ctx.schoolId,offeringId})||
+      if(!recordedApprovalReleaseMatches({head:originalHead,submission:originalReceipt,decisions:originalDecisions.map(d=>d.data()),recordingEvent:originalRecording.data(),schoolId:ctx.schoolId,offeringId,offering})||
          !gradeSubmissionEvidenceMatches({schoolId:ctx.schoolId,offeringId,offering,revision:officialRevision,sheetRevision:header.sheetRevision,sourceDigest:header.sourceDigest,head:originalHead,header,grades:before})||
          !gradeSubmissionEvidenceMatches({schoolId:ctx.schoolId,offeringId,offering,revision,sheetRevision:replacement.sheetRevision,sourceDigest:replacement.sourceDigest,head,header:replacement,grades:after})||
          !appliedCorrectionMatches({row,head,header:replacement,priorHeader:header,receipt:receipt.data(),appliedEvent:appliedEvent.data(),previousGrades:before,grades:after,events:events.map(d=>d.data()),stages})||
@@ -290,7 +290,7 @@ async function correctionOperation({db,ctx,input,prefix,officialRecordingMatches
       Promise.all(stages.map((_,i)=>tx.get(receiptRef.collection("decisions").doc(String(i+2))))),
       tx.get(receiptRef.collection("decisions").doc(String(stages.length+2)))
     ]);
-    if(typeof recordedApprovalReleaseMatches!=="function"||!recordedApprovalReleaseMatches({head,submission:receipt,decisions:decisions.map(d=>d.data()),recordingEvent:recordingEvent.data(),schoolId:ctx.schoolId,offeringId}))
+    if(typeof recordedApprovalReleaseMatches!=="function"||!recordedApprovalReleaseMatches({head,submission:receipt,decisions:decisions.map(d=>d.data()),recordingEvent:recordingEvent.data(),schoolId:ctx.schoolId,offeringId,offering}))
       deny("data-loss","Original official approval, recording or submission lock requires reconciliation before grade correction.");
     const teacherAction=["get_grade_correction","submit_grade_correction","withdraw_grade_correction"].includes(input.action);
     if(teacherAction)await verifyPrimary({db,tx,prefix,ctx,member,offering,offeringId});
