@@ -82,3 +82,13 @@ test("mobile notification center reprojects on native resume and discloses push 
  assert.ok(source.includes('Background push notifications are not enabled'));
  assert.ok(source.includes('close.setAttribute("aria-label","Close notification center")'));
 });
+
+
+test("in-app notification links reject duplicate scope selectors including encoded aliases",()=>{
+ const context={uid:"a",authUid:"a",epoch:1,contextEpoch:2,href:"https://example.test/student-home.html",roleReady:true,native:{kind:"android",channel:"restricted-pilot",protocol:1,accountUid:"a"}};
+ const valid="student-subject.html?offeringId=class-1&schoolId=school-a#class-stream";
+ assert.equal(captureNotificationRoute(valid,context).target,valid);
+ for(const target of ["student-subject.html?offeringId=a&offeringId=b","student-assessments.html?schoolId=a&%73choolId=b","student-assessments.html?assessmentId=a&assessmentId=b","people-access.html?personId=a&personId=b","student-dashboard.html?studentId=a&studentId=b"]){
+  assert.equal(captureNotificationRoute(target,context).target,"issues.html");
+ }
+});
