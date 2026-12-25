@@ -1,0 +1,38 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {createRequire} from "node:module";
+const require=createRequire(import.meta.url);
+function checks({attendanceExcusal,mergeAttendanceExcusal,cleanEntries,prepareHistoricalCorrection,officerMarks,projectAttendance,conductAttendanceReadiness}){
+ let n=0;const ck=v=>{assert.ok(v);n++;},reject=fn=>{assert.throws(fn);n++;};
+ const allowed=new Set(["a"]),entry=(status,excusal)=>({personId:"a",status,...(excusal!==undefined?{excusal}:{})});
+ ck(attendanceExcusal({status:"late"})===null);ck(attendanceExcusal({status:"absent",note:"excused"})===null);
+ ck(attendanceExcusal(cleanEntries([entry("late","excused")],allowed).a)==="excused");
+ ck(attendanceExcusal(cleanEntries([entry("absent","unexcused")],allowed).a)==="unexcused");
+ reject(()=>cleanEntries([entry("present","excused")],allowed));reject(()=>cleanEntries([entry("late","maybe")],allowed));
+ reject(()=>cleanEntries([entry("late","excused")],new Set(["b"])));
+ const prior={status:"late",note:"",excusal:"excused"};
+ ck(mergeAttendanceExcusal({status:"late",note:"new"},prior).excusal==="excused");
+ ck(mergeAttendanceExcusal({status:"late",note:"",excusal:null},prior).excusal===null);
+ ck(!Object.hasOwn(mergeAttendanceExcusal({status:"absent",note:""},prior),"excusal"));
+ ck(!Object.hasOwn(mergeAttendanceExcusal({status:"present",note:""},prior),"excusal"));
+ const saved={dayType:"instruction",entries:{a:prior,b:{status:"present",note:""}}};
+ const correction=prepareHistoricalCorrection(saved,[entry("late","unexcused")],"Verified classification");
+ ck(correction.entries.a.excusal==="unexcused"&&correction.changed.length===1);ck(correction.entries.b===saved.entries.b);ck(saved.entries.a.excusal==="excused");
+ reject(()=>prepareHistoricalCorrection(saved,[entry("late","excused")],"No change"));
+ reject(()=>officerMarks([entry("late","excused")],[{personId:"a"}]));
+ const scope={schoolId:"school",yearId:"year",sectionId:"section"},dates=["2026-12-07","2026-12-08","2026-12-09"];
+ const record=(i,status,excusal)=>({exists:true,data:()=>({...scope,date:dates[i],status:"active",revision:1,dayType:"instruction",entries:{a:{status,...(excusal!==undefined?{excusal}:{}),note:"private"}}})});
+ const args={scope,dates,records:[record(0,"absent","unexcused"),record(1,"late","excused"),record(2,"present")],calendar:dates.map(()=>({type:"instruction",revision:0})),schedule:{revision:1,versions:[{effectiveFrom:"2026-12-01",weekdays:[1,2,3,4,5]}]},personIds:["a"]};
+ const summary=projectAttendance(args),ready=conductAttendanceReadiness(summary,"a",dates[2]);
+ ck(ready.coverageReady&&ready.unexcused_absences.value===1&&ready.unexcused_tardiness.value===0&&ready.excusedTardiness===1);
+ ck(!JSON.stringify(summary).includes("private"));
+ ck(!conductAttendanceReadiness(summary,"a","2026-12-10").coverageReady);
+ const unknown=conductAttendanceReadiness(projectAttendance({...args,records:[record(0,"absent"),...args.records.slice(1)]}),"a",dates[2]);
+ ck(unknown.coverageReady&&!unknown.unexcused_absences.complete&&unknown.unexcused_absences.value===null&&unknown.unexcused_tardiness.complete);
+ ck(!conductAttendanceReadiness(projectAttendance({...args,records:[{exists:false},...args.records.slice(1)]}),"a",dates[2]).coverageReady);
+ ck(!conductAttendanceReadiness(projectAttendance({...args,records:[record(0,"unmarked"),...args.records.slice(1)]}),"a",dates[2]).coverageReady);
+ ck(!conductAttendanceReadiness(projectAttendance({...args,calendar:[{type:"holiday",revision:1},...args.calendar.slice(1)]}),"a",dates[2]).coverageReady);
+ ck(!conductAttendanceReadiness(summary,"other",dates[2]).coverageReady);
+ return n;
+}
+test("canonical attendance excusal preserves history and verifies conduct readiness",()=>assert.equal(checks({...require("../functions/school-attendance.js"),...require("../functions/school-deliberation-attendance.js")}),24));
