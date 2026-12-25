@@ -1,3 +1,4 @@
+import {weeklyResourceComparison} from "./platform-operations-visuals.mjs?v=20261225-resource-review1";
 import {platformWorkspaceAdmitted} from "./platform-operations-attention.mjs?v=20261225-usability1";
 import {app,auth} from "./firebase-core.js?v=1.3.0";
 import {onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
@@ -100,7 +101,7 @@ function renderResources(result){
   $("pg-coverage").textContent="Fixed service catalog; live topology, credentials and provider access are not verified.";
  }else if(view==="capacity"){
   if(result?.coverage!=="project_capacity_observations"||!Array.isArray(result.metrics))throw Error("Capacity evidence unavailable");
-  row("Project resource observations",[human(result.sourceState)+" · window ended "+time(result.windowEndAt),"Fixed 24-hour window. No per-school allocation or provider quota inferred."]).append(link("Open existing resource charts","platform-operations.html?view=details"));
+  row("Project resource observations",[human(result.sourceState)+" · window ended "+time(result.windowEndAt),"Fixed 24-hour window. No per-school allocation or provider quota inferred."]).append(link("Open existing resource charts","platform-operations.html?view=details#opc-cloud-metrics"));
   for(const metric of result.metrics){
    const statistic=metric.statistic==="peak_p95"?"Peak reported P95":metric.statistic==="latest_mean"?"Latest reported aligned mean":"Sum of reported intervals";
    row(metric.label+" · "+human(metric.state),[statistic+": "+number(metric.value)+(metric.value===null?"":" "+metric.unit),(metric.observedIntervals??"Unknown")+" / "+metric.expectedIntervals+" intervals reported"]);
@@ -108,7 +109,7 @@ function renderResources(result){
   $("pg-coverage").textContent="Project aggregate observations, not capacity limits, resource assignments or institution usage.";
  }else{
   if(result?.coverage!=="project_month_to_date_reported_cost"||!Array.isArray(result.totals)||!result.applicationLimits)throw Error("Budget evidence unavailable");
-  row("Month-to-date reported usage cost",[human(result.state)+" · "+result.monthStart+" to "+result.endExclusive+" (exclusive, UTC)",result.expectedDays+" completed days · configured budget: "+(result.budgetPHP===null?"Not recorded":"PHP "+number(result.budgetPHP)),human(result.comparison)+(result.reportedBudgetPercent===null?"":" · "+number(result.reportedBudgetPercent)+"% of budget")]).append(link("Open existing billing charts","platform-operations.html?view=details"));
+  row("Month-to-date reported usage cost",[human(result.state)+" · "+result.monthStart+" to "+result.endExclusive+" (exclusive, UTC)",result.expectedDays+" completed days · configured budget: "+(result.budgetPHP===null?"Not recorded":"PHP "+number(result.budgetPHP)),human(result.comparison)+(result.reportedBudgetPercent===null?"":" · "+number(result.reportedBudgetPercent)+"% of budget")]).append(link("Open existing billing charts","platform-operations.html?view=details#opc-billing-metrics"));
   for(const total of result.totals)row(total.currency+" "+number(total.net)+" net reported",["Gross "+number(total.gross)+" · signed credits "+number(total.credits),total.days+" / "+result.expectedDays+" days reported"]);
   const limits=result.applicationLimits;row("Known application limits",["Diagnostic events per account per day: "+limits.diagnosticDailyLimit,"Configured attachment-size options: "+limits.attachmentSizeOptionsBytes.map(x=>number(x/1048576)+" MiB").join(", "),"Attachment retention options (days): "+limits.attachmentRetentionOptionsDays.join(", ")]);
   $("pg-coverage").textContent="A budget comparison requires all completed days in PHP; not a final invoice, enforced spending cap, provider quota or tenant entitlement.";
@@ -200,13 +201,24 @@ function renderMaintenancePanel(host,plan=null){
   actionButton("Cancel plan",()=>void change("cancel"));
  }
 }
+function appendWeeklyComparison(host,metric,number){
+ const m=weeklyResourceComparison(metric);
+ if(m.state!=="comparable"){host.append(el("p","Visual comparison unavailable: both complete seven-day observations are required."));return;}
+ const plot=el("div");plot.className="pg-weekly-comparison";
+ for(const [label,value,width] of [["Previous",m.previous,m.previousWidth],["Recent",m.recent,m.recentWidth]]){
+  const line=el("div");line.className="pg-weekly-line";const caption=el("div");caption.className="pg-weekly-label";caption.append(el("span",label),el("strong",number(value)+" "+metric.unit));
+  const track=el("div");track.className="pg-weekly-track";track.setAttribute("aria-hidden","true");const bar=el("span");bar.style.width=width+"%";track.append(bar);line.append(caption,track);plot.append(line);
+ }
+ plot.append(el("p",m.changePercent===null?"Percentage change undefined from a zero baseline.":"Change: "+number(m.changePercent)+"% · same metric only."));
+ host.append(plot);
+}
 function renderReadiness(result){
  const host=$("pg-exact"),row=(title,details)=>{const n=el("article");n.className="pg-row";n.append(el("strong",title),...details.map(x=>el("p",String(x))));host.append(n);return n;};
  const number=v=>Number.isFinite(v)?new Intl.NumberFormat("en-PH",{maximumFractionDigits:2}).format(v):"Not observed";
  if(view==="trends"){
   if(result?.coverage!=="project_weekly_resource_trends"||!Array.isArray(result.metrics))throw Error("Trends unavailable");
   row("Project resource trends",[human(result.sourceState)+" · window ended "+time(result.windowEndAt),result.stale===true?"Stale observations; do not extrapolate.":"Two seven-day windows within existing 30-day evidence."]);
-  for(const m of result.metrics){const stat=m.statistic==="sum"?"Seven-day sum":m.statistic==="peak_p95"?"Peak reported daily P95":"Latest reported daily mean";row(m.label+" · "+human(m.state),[stat+" ("+m.unit+")","Previous: "+number(m.previous)+" · "+m.previousDays+"/7 days","Recent: "+number(m.recent)+" · "+m.recentDays+"/7 days","Change: "+(m.changePercent===null?"Not comparable":number(m.changePercent)+"%"),...(m.repeatWeekScenario===null?[]:["Repeat-week scenario (not forecast): "+number(m.repeatWeekScenario)+" "+m.unit])]);}
+  for(const m of result.metrics){const stat=m.statistic==="sum"?"Seven-day sum":m.statistic==="peak_p95"?"Peak reported daily P95":"Latest reported daily mean";const card=row(m.label+" · "+human(m.state),[stat+" ("+m.unit+")","Previous: "+number(m.previous)+" · "+m.previousDays+"/7 days","Recent: "+number(m.recent)+" · "+m.recentDays+"/7 days",...(m.repeatWeekScenario===null||result.stale===true?[]:["Repeat-week scenario (not forecast): "+number(m.repeatWeekScenario)+" "+m.unit])]);appendWeeklyComparison(card,m,number);if(result.stale===true)card.append(el("p","Historical comparison only; evidence is stale."));}
   $("pg-coverage").textContent="Complete weekly intervals required for totals and comparison. No school allocation, quota or future demand is verified.";
  }else{
   if(result?.coverage!=="recorded_workflow_and_maintenance_prerequisites"||!Array.isArray(result.runs)||!Array.isArray(result.requirements))throw Error("Deployment evidence unavailable");
@@ -358,7 +370,7 @@ $("pg-form").addEventListener("submit",async e=>{
    rows=result.rows;
    $("pg-coverage").textContent=result.sources.map(s=>s.source+": "+human(s.state)+(s.capped?" (newest 100 only)":"")).join(" · ")+(view==="security"?" · "+result.scannedRows+" audit rows reviewed; absence is not proof of security.":"");
   }
-  $("pg-results").hidden=false;render();status("Review loaded; records are read-only.");
+  $("pg-results").hidden=false;render();status(view==="deployments"?"Review loaded. Planning records can be changed only through confirmed planning actions; execution remains disabled.":"Review loaded; records are read-only.");
  }catch(e){if(turn===epoch&&uid===owner){clear();status(e?.code==="functions/permission-denied"?"Platform Administrator access required.":"Review unavailable. Retry.");}}
  finally{if(turn===epoch){busy=false;sync();}}
 });
