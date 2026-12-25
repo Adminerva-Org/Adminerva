@@ -103,6 +103,8 @@ export function createGradeApprovalPanel(host,{allowPolicy=false}={}){
           node("p","Original revision "+result.officialRevision+" · replacement revision "+result.appliedRevision+" · released revision "+(result.releasedRevision||"none"),"text-sm"),
           node("p",result.studentCount+" grade records verified · deliberation: "+result.deliberationState,"text-sm"),
           node("p","Original approval, correction audit, immutable roster and live computation verified. Release remains blocked until downstream academic record reconciliation is supported.","text-sm font-bold"));
+        if(Array.isArray(result.releaseBlockers))for(const blocker of result.releaseBlockers)detail.append(node("p",String(blocker),"text-sm"));
+        if(result.previousClosedRevision)detail.append(node("p","Previous deliberation closure revision: "+result.previousClosedRevision+" (retained)","text-sm"));
         status.textContent="Read-only reconciliation completed. No grades or release pointers changed.";return;
       }
       const data=result.case;
