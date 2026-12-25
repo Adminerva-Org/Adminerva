@@ -774,3 +774,49 @@ test("recipient identity failure prevents inbox and receipt creation",async()=>{
   assert.ok(![...docs.keys()].some(k=>k.startsWith("notifications/")||k.includes("/history/reminder_")));
  }
 });
+
+
+test("manual reminder policy supports a global pause and bounded configurable cooldown",async()=>{
+ const {api,docs,advance}=fixture(),id="policy-test",path="platform_operations_incidents/"+id;
+ docs.set(path,{status:"open",severity:"critical",revision:1,assignedUid:"owner"});
+ const send={incidentId:id,revision:1,confirm:true};
+ const update={manualEnabled:false,cooldownMinutes:60,revision:0,confirm:true};
+ assert.deepEqual((await api(request("escalation_policy"))).policy,{state:"default",revision:0,manualEnabled:true,cooldownMinutes:30});
+ await assert.rejects(api(request("update_escalation_policy",update,"teacher")),/System Administrator/);
+ await assert.rejects(api(request("update_escalation_policy",{...update,cooldownMinutes:29})),/30 to 1440/);
+ await api(request("update_escalation_preference",{enabled:true,revision:0,confirm:true}));
+ await api(request("update_escalation_policy",update));
+ await assert.rejects(api(request("queue_incident_reminder",send)),/paused/);
+ await assert.rejects(api(request("update_escalation_policy",{...update,manualEnabled:true})),/policy changed/);
+ await api(request("update_escalation_policy",{...update,manualEnabled:true,revision:1}));
+ await api(request("queue_incident_reminder",send));
+ docs.set(path,{...docs.get(path),revision:2});
+ advance(30*60000);
+ await assert.rejects(api(request("queue_incident_reminder",{...send,revision:2})),/60 minutes/);
+ advance(30*60000);
+ assert.equal((await api(request("queue_incident_reminder",{...send,revision:2}))).state,"queued");
+ docs.set("platform_operations/escalation_policy",{schema:"invalid"});
+ docs.set(path,{...docs.get(path),revision:3});advance(60*60000);
+ await assert.rejects(api(request("queue_incident_reminder",{...send,revision:3})),/paused or the policy/);
+});
+test("exact reminder evidence separates read marker from owner acknowledgement and preserves incident state",async()=>{
+ const {api,docs,advance}=fixture(),id="ack-test",path="platform_operations_incidents/"+id;
+ docs.set("platform_admins/second",{role:"platform_admin",status:"active"});
+ docs.set(path,{status:"open",severity:"high",revision:1,assignedUid:"second"});
+ const args={incidentId:id,revision:1,confirm:true};
+ await api(request("update_escalation_preference",{enabled:true,revision:0,confirm:true},"second"));
+ await api(request("queue_incident_reminder",args));
+ let r=await api(request("incident_history",{incidentId:id},"second"));
+ assert.equal(r.reminder.state,"queued");assert.equal(r.reminder.canAcknowledge,true);
+ await assert.rejects(api(request("acknowledge_incident_reminder",args)),/Only the current assigned owner/);
+ const inbox=[...docs.keys()].find(k=>k.startsWith("notifications/second/items/"));
+ advance(1000);docs.set(inbox,{...docs.get(inbox),readAt:1001000});
+ r=await api(request("incident_history",{incidentId:id},"second"));assert.equal(r.reminder.state,"read_marker_recorded");assert.equal(r.reminder.acknowledgedAt,null);
+ const ack=await api(request("acknowledge_incident_reminder",args,"second"));assert.equal(ack.state,"acknowledged");
+ assert.equal((await api(request("acknowledge_incident_reminder",args,"second"))).state,"already_acknowledged");
+ r=await api(request("incident_history",{incidentId:id}));assert.equal(r.reminder.state,"acknowledged");assert.equal(r.reminder.canAcknowledge,false);
+ assert.equal(r.history.filter(x=>x.transition==="reminder_acknowledged").length,1);assert.equal(docs.get(path).status,"open");assert.equal(docs.get(path).revision,1);
+ docs.set(path,{...docs.get(path),revision:2});assert.equal((await api(request("incident_history",{incidentId:id},"second"))).reminder.state,"not_queued");
+ await assert.rejects(api(request("acknowledge_incident_reminder",args,"second")),/Incident changed/);
+ await assert.rejects(api(request("acknowledge_incident_reminder",{...args,revision:2},"second")),/No verified reminder/);
+});
