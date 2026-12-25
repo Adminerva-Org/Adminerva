@@ -2,6 +2,18 @@ import {Capacitor,registerPlugin} from "./capacitor-core.js";
 import {mountMobileSignIn} from "./mobile-signin-view.mjs";
 import {exchangeMobilePairing} from "./mobile-pairing.mjs";
 const root=document.querySelector("#school-signin"),notice=document.querySelector("#notice");
+// A device connectivity hint is not proof of backend availability. Do not
+// auto-retry authentication, reload the shell or change admission decisions.
+const connectivity=document.querySelector("#mobile-connectivity");
+function refreshConnectivity(){
+ const offline=navigator.onLine===false;
+ if(!connectivity)return;
+ connectivity.textContent=offline?"Device reports offline. Reconnect to sign in or check updates.": "";
+ connectivity.hidden=!offline;
+}
+window.addEventListener("online",refreshConnectivity);
+window.addEventListener("offline",refreshConnectivity);
+refreshConnectivity();
 async function main(){
  const kind=Capacitor.getPlatform();
  if(!Capacitor.isNativePlatform()||!["android","ios"].includes(kind)||!Capacitor.isPluginAvailable("AdminervaPilotHost"))throw Error("Native host unavailable");
@@ -87,7 +99,7 @@ async function main(){
    badge.disabled=true;
    try{
     const result=await host.configureUnreadBadge();
-    status.textContent=result?.opened===true?"Allow badges in your device notification settings.":"Badge permission unavailable.";
+    status.textContent=result?.opened===true?"Allow badges in your device notification settings. This does not enable background push alerts.":"Badge permission unavailable.";
    }catch{status.textContent="Badge settings unavailable.";}
    finally{badge.disabled=false;}
   });
