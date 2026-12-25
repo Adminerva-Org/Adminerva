@@ -584,3 +584,13 @@ test("operations readiness uses existing requests and clears session evidence on
  assert.match(ops,/recordReadiness\("billing",result\)/);
  assert.match(ops,/report=combinedReport\(\)/);
 });
+
+test("continuity and release comparisons retain explicit verification boundaries",()=>{
+ const gov=read("js/core/platform-governance.mjs"),ops=read("platform-operations.html");
+ assert.match(gov,/Administrator access continuity/);
+ assert.match(gov,/Do not revoke your own or another grant based on this summary/);
+ assert.match(gov,/Same commits do not prove compatibility or installed runtime/);
+ assert.match(gov,/ADMINERVA_CLOUD_METRICS_ENABLED=true/);
+ assert.match(gov,/ADMINERVA_BILLING_VIEW/);
+ assert.match(ops,/review administrator access continuity/);
+});
