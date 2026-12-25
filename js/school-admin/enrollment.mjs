@@ -2,7 +2,7 @@ import {app,auth} from "../core/firebase-core.js?v=1.3.0";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs";
 import {buildTabularXlsx} from "../core/tabular-xlsx.mjs?v=20261207-1";
-import {captureSchoolDocumentExport,admissionDocumentBlob,saveSchoolDocument,schoolDocumentStatus,readAdmissionUpload,chooseAdmissionUpload} from "../core/native-document-export.mjs?v=20261207-school-bound-export1";
+import {captureSchoolDocumentExport,admissionDocumentBlob,saveSchoolDocument,schoolDocumentStatus,readAdmissionUpload,chooseAdmissionUpload,admissionPickerAvailable,admissionImagePreview} from "../core/native-document-export.mjs?v=20261225-mobile-file-review1";
 import {rosterReviewLabel,preparationLabel,attendanceComparisonLabel,movementLabels,appendCandidatePage,attachReverseReview,reverseReviewLabel,registerWorkingRows} from "./register-working-report.mjs?v=20261207-3";
 
 const get=id=>document.getElementById(id);
@@ -1213,10 +1213,27 @@ get("en-correction-form").addEventListener("submit",event=>{
     finally{setSaving(false);}
   })();
 });
-let documentReview=null,documentRun=0,selectedAdmission=null,admissionPickRun=0,admissionPicking=false;
+let documentReview=null,documentRun=0,selectedAdmission=null,admissionPickRun=0,admissionPicking=false,admissionPreviewUrl="";
+function clearAdmissionPreview(){
+  const image=get("en-documents-preview");
+  image.hidden=true;image.removeAttribute("src");
+  if(admissionPreviewUrl)URL.revokeObjectURL(admissionPreviewUrl);
+  admissionPreviewUrl="";
+}
+function showAdmissionPreview(selection){
+  clearAdmissionPreview();
+  if(!selection?.receipt.stillCurrent())return;
+  try{
+    const blob=admissionImagePreview(selection.payload);
+    if(!blob)return;
+    admissionPreviewUrl=URL.createObjectURL(blob);
+    const image=get("en-documents-preview");
+    image.src=admissionPreviewUrl;image.hidden=false;
+  }catch{clearAdmissionPreview();}
+}
 const nativeAdmission=()=>["android","ios"].includes(window.adminervaClient?.kind);
 function clearAdmissionSelection(){
-  ++admissionPickRun;admissionPicking=false;selectedAdmission=null;
+  ++admissionPickRun;admissionPicking=false;selectedAdmission=null;clearAdmissionPreview();
   get("en-documents-file").value="";
   get("en-documents-native-summary").textContent="No file selected.";
 }
@@ -1225,8 +1242,15 @@ function syncAdmissionPicker(){
   get("en-documents-browser-file").hidden=native;
   get("en-documents-file").required=!native;
   get("en-documents-native-field").hidden=!native;
-  get("en-documents-native-select").disabled=saving||admissionPicking||!ready;
-  get("en-documents-upload").disabled=saving||admissionPicking||(native&&(!selectedAdmission||!selectedAdmission.receipt.stillCurrent()));
+  const available=native&&admissionPickerAvailable(auth.currentUser?.uid);
+  const selected=Boolean(selectedAdmission?.receipt.stillCurrent());
+  if(!selected&&admissionPreviewUrl)clearAdmissionPreview();
+  get("en-documents-native-unavailable").hidden=!native||available;
+  get("en-documents-native-select").disabled=saving||admissionPicking||!ready||!available;
+  get("en-documents-native-select").textContent=selected?"Replace file":"Choose file";
+  get("en-documents-native-remove").hidden=!selected;
+  get("en-documents-native-remove").disabled=saving||admissionPicking;
+  get("en-documents-upload").disabled=saving||admissionPicking||(native&&(!available||!selected));
 }
 function admissionSelectionScope(){
   return registrarExportScope(()=>[documentReview,documentReview?.applicationId,documentReview?.revision,documentRun,
@@ -1286,9 +1310,20 @@ get("en-documents-requirement").addEventListener("change",()=>{
   clearAdmissionSelection();syncAdmissionPicker();
   get("en-documents-status").textContent="";
 });
-window.addEventListener("pagehide",clearAdmissionSelection);
+window.addEventListener("pagehide",()=>{clearAdmissionSelection();syncAdmissionPicker();});
+window.addEventListener("pageshow",event=>{if(event.persisted)syncAdmissionPicker();});
+document.addEventListener("adminerva:context-changed",()=>{
+  clearAdmissionSelection();syncAdmissionPicker();
+});
+get("en-documents-preview").addEventListener("error",clearAdmissionPreview);
+get("en-documents-native-remove").addEventListener("click",()=>{
+  if(saving||admissionPicking)return;
+  clearAdmissionSelection();syncAdmissionPicker();
+  get("en-documents-status").textContent="Selection removed. No file uploaded.";
+  get("en-documents-native-select").focus();
+});
 get("en-documents-native-select").addEventListener("click",async()=>{
-  if(saving||admissionPicking||!documentReview||!get("en-documents-requirement").value)return;
+  if(saving||admissionPicking||!documentReview||!get("en-documents-requirement").value||!admissionPickerAvailable(auth.currentUser?.uid))return;
   clearAdmissionSelection();const run=admissionPickRun;
   let receipt;
   try{
@@ -1297,7 +1332,7 @@ get("en-documents-native-select").addEventListener("click",async()=>{
     const payload=await chooseAdmissionUpload(receipt);
     if(!receipt.stillCurrent())return;
     if(!payload){get("en-documents-status").textContent="Selection canceled.";return;}
-    selectedAdmission={receipt,payload};
+    selectedAdmission={receipt,payload};showAdmissionPreview(selectedAdmission);
     const type=({"application/pdf":"PDF","image/jpeg":"JPEG","image/png":"PNG"})[payload.contentType];
     get("en-documents-native-summary").textContent=type+" · "+Math.ceil(payload.size/1024)+" KB · Ready to upload";
     get("en-documents-status").textContent="File selected. Upload to store it in the school's admission record.";
