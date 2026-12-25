@@ -144,3 +144,15 @@ test("admitted mobile workspaces reuse canonical sheets without extending the Ho
  assert.match(nav,/\.av-account-menu\[open\] \.av-shared-phone-close\) \.av-phone-dock\{visibility:hidden;pointer-events:none\}/);
  assert.match(nav,/if\(phoneHome&&root\.dataset\.verifiedRole&&root\.dataset\.verifiedAccountUid\)/);
 });
+
+
+test("local mobile shell reports connectivity and uses optional emblem motion without gating admission",()=>{
+ const shell=read("apps/mobile/pilot/school-index.html"),entry=read("apps/mobile/pilot/school-entry.mjs"),css=read("apps/mobile/pilot/school-shell.css");
+ assert.match(shell,/id="mobile-connectivity" role="status" aria-live="polite" hidden/);
+ assert.ok(entry.includes('window.addEventListener("online",refreshConnectivity)'));
+ assert.ok(entry.includes('window.addEventListener("offline",refreshConnectivity)'));
+ assert.ok(entry.includes('navigator.onLine===false'));
+ assert.match(css,/prefers-reduced-motion: no-preference/);
+ assert.match(css,/animation: mobile-emblem-enter \.42s/);
+ assert.doesNotMatch(css,/@import|https?:\/\//);
+});
