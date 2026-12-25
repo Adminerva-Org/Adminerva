@@ -846,3 +846,9 @@ test("Android capture uses private camera output, bounded normalization and exis
  assert.match(owner,/data.length <= 2 \* 1024 \* 1024 && documentSignature\(data, "jpg"\)/);
  assert.doesNotMatch(wire,/android.permission.CAMERA|READ_MEDIA_IMAGES|WRITE_EXTERNAL_STORAGE/);
 });
+
+test("Android generated activity keeps public lifecycle override visibility",()=>{
+ const wire=readFileSync(new URL("../apps/mobile/pilot/wire-native-pilot.mjs",import.meta.url),"utf8");
+ assert.match(wire,/@Override public void onDestroy\(\)/);
+ assert.doesNotMatch(wire,/@Override protected void onDestroy\(\)/);
+});
