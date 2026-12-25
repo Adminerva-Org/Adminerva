@@ -109,3 +109,26 @@ test("native push status and explicit controls fail before browser registration 
  assert.doesNotMatch(click,/savePushPreferences\(/);
  assert.ok(click.includes("result?.enabled"));
 });
+
+test("legacy browser push excludes native or unknown transports, including test and release fan-out",()=>{
+ const {browserPushEligible,nativeInboxSignal}=require("../functions/push-transport-policy.js");
+ const record={ownerUid:"a",enabled:true,token:"synthetic-token-".repeat(3),platform:"Android"};
+ assert.equal(browserPushEligible(record,"a"),true);
+ for(const patch of [{transport:"native-android"},{transport:"native-ios"},{transport:null},{transport:"unknown"},{ownerUid:"b"},{enabled:false},{token:"short"},{token:"x".repeat(4097)}])
+  assert.equal(browserPushEligible({...record,...patch},"a"),false);
+ const source=readFileSync("functions/index.js","utf8");
+ assert.ok(source.includes("filter(device=>browserPushEligible(device.data(),uid))"));
+ assert.ok(source.includes("if(!browserPushEligible(data,uid))return"));
+ assert.ok(source.includes("filter(data=>browserPushEligible(data,data?.ownerUid))"));
+ for(const platform of ["android","ios"]){
+  const signal=nativeInboxSignal(platform);
+  assert.deepEqual(signal.data,{adminervaKind:"inbox_refresh",protocol:"1"});
+  assert.equal(Object.hasOwn(signal,"notification"),false);
+  assert.doesNotMatch(JSON.stringify(signal),/token|ownerUid|schoolId|sourceId|title|body|target/);
+ }
+ assert.equal(nativeInboxSignal("web"),null);
+ const rules=readFileSync("firestore.rules","utf8");
+ const deviceRules=rules.slice(rules.indexOf("match /push_devices/"),rules.indexOf("function practiceMissionIds"));
+ assert.match(deviceRules,/data.keys\(\).hasOnly\(\["ownerUid","token","enabled","platform","userAgent","updatedAt"\]\)/);
+ assert.doesNotMatch(deviceRules,/"transport"/);
+});
