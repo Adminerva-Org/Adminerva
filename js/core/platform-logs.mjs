@@ -3,7 +3,7 @@
  * is canonical platformUsers; event/audit history stays in platformAccountDiagnostics.
  * Every server-side log read requires a reason and creates a platform audit entry.
  */
-import {platformWorkspaceAdmitted} from "./platform-operations-attention.mjs?v=20261225-usability1";
+import {platformWorkspaceAdmitted,platformScopedRequest} from "./platform-operations-attention.mjs?v=20261225-resilience1";
 import {app,auth} from "./firebase-core.js?v=1.3.0";
 import {onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
@@ -14,7 +14,7 @@ const usersApi=httpsCallable(functions,"platformUsers");
 const logsApi=httpsCallable(functions,"platformAccountDiagnostics");
 const admitted=()=>Boolean(auth.currentUser?.emailVerified&&platformWorkspaceAdmitted($("adminerva-nav").dataset,auth.currentUser.uid));
 let workspaceOwner="",directoryLoading=false;
-async function scopedCall(call,fields){const epoch=state.epoch,uid=auth.currentUser?.uid;if(!admitted()||workspaceOwner!==uid)throw Error("Verified platform workspace required.");const result=await call(fields);if(epoch!==state.epoch||uid!==auth.currentUser?.uid||!admitted())throw Error("Workspace changed.");return result;}
+const scopedCall=(call,fields)=>platformScopedRequest(call,fields,{capture:()=>({epoch:state.epoch,uid:auth.currentUser?.uid}),isCurrent:scope=>scope.epoch===state.epoch&&scope.uid===auth.currentUser?.uid&&scope.uid===workspaceOwner&&admitted(),onDenied:()=>{workspaceOwner="";clearWorkspace(auth.currentUser);$("pl-purpose-status").textContent="Backend access denied. Account and log data cleared."; $("pl-retry-directory").disabled=!admitted();}});
 const getUsers=fields=>scopedCall(usersApi,fields),getLogs=fields=>scopedCall(logsApi,fields);
 const LIMIT=35,LIVE_LIMIT=60,LIVE_INTERVAL_MS=3000,LIVE_MAX_LINES=240;
 const flags=["normal","warning","failure","unknown"];
@@ -242,6 +242,8 @@ function updateHead(){
     :"Server-received browser, notification, and selected backend process events across accounts. Newest first; this stream covers events indexed since the global feed was enabled.";
   const target=individual?"Account: "+labelFor(state.selectedUid):live?"All accounts · live watch":latest?"Recent accounts":state.fingerprint?"Related error pattern · "+$("pl-window").selectedOptions?.[0]?.textContent:"All accounts · event history";
   $("pl-investigation-target").textContent=target;
+  const manage=$("pl-manage-account"),canManage=individual&&state.directoryReady&&state.eligible&&admitted()&&state.byUid.has(state.selectedUid);
+  manage.hidden=!canManage;manage.href=canManage?"system-users.html#"+new URLSearchParams({account:state.selectedUid}):"system-users.html";
   $("pl-load-recent").textContent=individual?"Load account timeline":live?"Start / resume live watch":latest?"Load recent accounts":state.fingerprint?"Load related events":"Load event history";
   $("pl-show-recent").setAttribute("aria-pressed",String(latest));
   $("pl-show-global").setAttribute("aria-pressed",String(state.view==="global"));
@@ -1124,6 +1126,6 @@ function reconcileWorkspace(){
  if(initialRoutePending){state.selectedUid=initialUid;state.fingerprint=initialPattern;state.view=initialUid?"user":"global";initialRoutePending=false;}
  void loadDirectory(user,state.epoch);
 }
-$("pl-retry-directory").addEventListener("click",()=>{if(admitted()&&!directoryLoading){workspaceOwner=auth.currentUser.uid;clearWorkspace(auth.currentUser);void loadDirectory(auth.currentUser,state.epoch);}});
+$("pl-retry-directory").addEventListener("click",()=>{if(admitted()&&!directoryLoading){const same=workspaceOwner===auth.currentUser.uid,selected=same?state.selectedUid:"",fingerprint=same?state.fingerprint:"";workspaceOwner=auth.currentUser.uid;clearWorkspace(auth.currentUser);state.selectedUid=selected;state.fingerprint=fingerprint;state.view=selected?"user":"global";void loadDirectory(auth.currentUser,state.epoch);}});
 document.addEventListener("adminerva:role-ready",reconcileWorkspace);
 onAuthStateChanged(auth,user=>{workspaceOwner="";clearWorkspace(user);reconcileWorkspace();});
