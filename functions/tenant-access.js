@@ -107,7 +107,7 @@ async function readStagedDemoBinding({db,read,schoolId,school,uid,email}){
   if(revisions.some(n=>!Number.isSafeInteger(n)||n<1))deny();
   return {uid,personId,role,reservationRevision:revisions[0],membershipRevision:revisions[1],indexRevision:revisions[2],personRevision:revisions[3]};
 }
-async function demoAdmissionReceipt({db,request,now=Date.now()}){
+async function demoAdmissionReceipt({db,auth,request,now=Date.now()}){
   const uid=verifiedUid(request),schoolId=checkedSchoolId(request.data?.schoolId);
   const email=verifiedAuthEmail(request);
   return db.runTransaction(async tx=>{
@@ -115,8 +115,20 @@ async function demoAdmissionReceipt({db,request,now=Date.now()}){
     const denied=()=>{throw new TenantAccessError("permission-denied","No current demo verification window for this account. Ask the System Administrator.");};
     if(!snap.exists||!isDraftDemoSchool(school)||gate?.status!=="open"||gate.uid!==uid||gate.schoolRevision!==school.revision||
        !Number.isSafeInteger(gate.revision)||gate.revision<1||!Number.isSafeInteger(gate.expiresAt)||gate.expiresAt<=now||gate.expiresAt>now+900000)denied();
+    // Token claims can outlive disablement, deletion and email changes.
+    // The window is verification-only; require a current enabled Auth identity
+    // in addition to the transactionally reviewed school binding.
+    let account;
+    try{account=await auth.getUser(uid);}catch{
+      throw new TenantAccessError("permission-denied","The staged demo account requires review.");
+    }
+    if(!account||account.uid!==uid||account.disabled!==false||account.emailVerified!==true||
+       typeof account.email!=="string"||account.email.trim().toLowerCase()!==email||
+       !email)
+      throw new TenantAccessError("permission-denied","The staged demo account requires review.");
     const binding=await readStagedDemoBinding({db,read,schoolId,school,uid,email});
     if(Object.entries(binding).some(([key,value])=>gate[key]!==value))denied();
+    if(gate.expiresAt<=Math.max(now,Date.now()))denied();
     return {schoolId,role:binding.role,status:"verified",checkRevision:gate.revision,validUntil:gate.expiresAt,accessEnabled:false};
   },{readOnly:true});
 }

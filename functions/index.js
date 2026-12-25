@@ -109,7 +109,7 @@ const {listVerifiedSchools,selectVerifiedSchool,platformAuthority,getSchoolConte
 const {createTeacherBlueprintService}=require("./teacher-blueprints.js");
 const teacherBlueprints=createTeacherBlueprintService({db});
 exports.tenantSchools=onCall(callOptions,safeCallable(async request=>{
-  if(request.data?.demoAdmissionCheck===true)return demoAdmissionReceipt({db,request});
+  if(request.data?.demoAdmissionCheck===true)return demoAdmissionReceipt({db,auth:getAuth(),request});
   const [schools,authority,legacySchool]=await Promise.all([
     listVerifiedSchools({db,request}),platformAuthority({db,request}),
     db.doc("platform_schools/mcs-manila").get()
