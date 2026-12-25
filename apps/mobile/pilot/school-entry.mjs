@@ -124,6 +124,27 @@ async function main(){
    finally{biometricBusy=false;button.disabled=false;syncShell();}
   });
  }
+ if(kind==="android"&&info.nativePushConnectionTest===true){
+  const button=document.querySelector("#pilot-push-test"),status=document.querySelector("#pilot-push-test-status");
+  button.hidden=false;
+  status.textContent="Temporary Firebase connection test; no school account or background alerts are connected.";
+  button.addEventListener("click",async()=>{
+   if(root.inert||!["idle","canceled","expired","unavailable","error"].includes(mounted.controller.getStatus().state)){
+    status.textContent="Finish or cancel sign-in first.";return;
+   }
+   // Reuse the existing mutually exclusive device diagnostic busy state.
+   biometricBusy=true;button.disabled=true;syncShell();
+   try{
+    const result=await host.testNativePushConnection();
+    const messages={passed:"FCM registration and cleanup passed. Background alerts remain disabled.",cleaned:"Unfinished test registration removed. Run the test again if needed.",
+     "permission-required":"Allow device notifications in badge settings first.",
+     "cleanup-pending":"The test did not confirm cleanup. Retry the test control to finish cleanup; if it is still running, reopen the development app.",
+     "configuration-error":"Firebase configuration differs from this school-pilot build.",canceled:"Test canceled.",unavailable:"The connection test was not completed."};
+    status.textContent=Object.hasOwn(messages,result?.state)?messages[result.state]:messages.unavailable;
+   }catch{status.textContent="Connection test unavailable.";}
+   finally{biometricBusy=false;button.disabled=false;syncShell();}
+  });
+ }
  if(kind==="ios"&&info.testFlightEnabled===true){
   const button=document.querySelector("#pilot-update"),status=document.querySelector("#pilot-update-status");
   button.hidden=false;button.textContent="TestFlight updates";
