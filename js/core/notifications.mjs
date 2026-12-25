@@ -120,6 +120,10 @@ function render(){
   const escalation=el("av-alert-platform-escalation");
   if(escalation){const admitted=roleReady&&state.user?.uid===auth.currentUser?.uid&&auth.currentUser?.emailVerified&&platformWorkspaceAdmitted(el("adminerva-nav")?.dataset,auth.currentUser.uid);escalation.hidden=!admitted;if(admitted)escalation.href="platform-governance.html?view=support";else escalation.removeAttribute("href");}
   const items=collectionItems(),count=unreadNotificationCount(items,state.muted,state.read);
+  const nativeNote=el("av-native-notification-note"),native=window.adminervaClient;
+  if(nativeNote)nativeNote.hidden=!(roleReady&&state.user?.uid&&state.user.uid===auth.currentUser?.uid&&
+    ["android","ios"].includes(native?.kind)&&native.protocol===1&&native.accountUid===state.user.uid&&
+    ["restricted-pilot","release"].includes(native.channel));
   publishNativeUnreadBadge({native:window.adminervaClient,uid:state.user?.uid,currentUid:auth.currentUser?.uid,count:roleReady?count:0});
   badge.textContent=count>99?"99+":String(count);
   badge.classList.toggle("hidden",count===0);
@@ -330,7 +334,12 @@ export function mountNotificationCenter(){
   preferencesLink.id="av-alert-preferences-link";preferencesLink.href="student-settings.html#notifications";
   const all=make("button","text-[11px] text-blue-700 font-semibold hover:underline","Mark read");
   all.type="button";all.title="Mark all notifications as read";all.addEventListener("click",()=>{void markAllRead()});
-  headerActions.append(preferencesLink,all);header.append(headerActions);panel.append(header);
+  const close=make("button","text-[11px] text-blue-700 font-semibold hover:underline","Close");
+  close.type="button";close.setAttribute("aria-label","Close notification center");
+  close.addEventListener("click",()=>{state.open=false;panel.classList.add("hidden");button.setAttribute("aria-expanded","false");button.focus({preventScroll:true});});
+  headerActions.append(preferencesLink,all,close);header.append(headerActions);panel.append(header);
+  const nativeNote=make("p","px-3 py-2 text-xs text-slate-600 border-b","In-app alerts and supported launcher badges are available. Background push notifications are not enabled in this app build.");
+  nativeNote.id="av-native-notification-note";nativeNote.hidden=true;panel.append(nativeNote);
   const tabs=make("div","av-notification-tabs flex border-b");
   for(const [filter,label] of [["all","All"],["unread","Unread"],["saved","Saved"],["issues","Reports"]]){
     const tab=make("button","flex-1 min-w-[72px] py-2 text-xs text-slate-700 hover:bg-slate-50 font-semibold",label);
@@ -393,6 +402,7 @@ export function mountNotificationCenter(){
       publishNativeUnreadBadge({native:window.adminervaClient,uid:state.user?.uid,currentUid:auth.currentUser?.uid,count:unreadNotificationCount(collectionItems(),state.muted,state.read)});
     };
     window.addEventListener("adminerva-native-workspace-visible",projectBadge);
+    window.addEventListener("adminerva-native-workspace-foreground",projectBadge);
     document.addEventListener("visibilitychange",projectBadge);
     if(window.adminervaClient.kind==="android")setInterval(projectBadge,60000);
   }
