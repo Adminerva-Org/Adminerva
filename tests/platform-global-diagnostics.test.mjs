@@ -25,7 +25,7 @@ const offline=n=>({eventId:id(n),sessionId:id(1000),kind:"system",
 
 function mockDb(){
   const values=new Map([["platform_admins/"+ADMIN,{role:"platform_admin",status:"active"}]]);
-  const audit=[];
+  const audit=[],globalReads=[];
   function collection(path){
     const parts=path.split("/");
     return {
@@ -55,6 +55,7 @@ function mockDb(){
       limit(value){size=value;return q;},
       startAfter(last){afterPath=last.ref.path;return q;},
       async get(){
+        if(group)globalReads.push({limit:size,filters:[...filters]});
         let keys=[...values.keys()].filter(key=>group?
           key.split("/").length>=4&&key.split("/").at(-2)===path:
           key.startsWith(path+"/")&&key.slice(path.length+1).split("/").length===1);
@@ -77,7 +78,7 @@ function mockDb(){
     return q;
   }
   return {
-    values,audit,collection,doc,
+    values,audit,globalReads,collection,doc,
     collectionGroup:key=>query(key,true),
     runTransaction:async callback=>callback({
       get:async ref=>snapshot(ref.path),
@@ -374,4 +375,23 @@ test("trends disclose truncation rather than pretending the sampled period is co
   assert.equal(result.sampleCap,800);
   assert.equal(result.summary.failure,800);
   assert.ok(result.oldestSampleAt>NOW-801000);
+});
+
+
+test("overview projections share one bounded query while retaining independent audit and limits",async()=>{
+ const {db,api}=create(),purpose="Review bounded operational diagnostic evidence";
+ await api.service(request(ACCOUNT_A,{action:"record",event:normal(999)}));
+ const entry=[...db.values.entries()].find(([path])=>path.includes("/entries/"))[1];
+ for(let n=1;n<=805;n++)db.values.set("platform_account_diagnostics/"+ACCOUNT_A+"/entries/"+id(n),{...entry,eventId:id(n),createdAt:stamp(NOW-n)});
+ db.values.set("other_tenant/school/entries/"+id(900),{...entry,createdAt:stamp(NOW)});
+ await assert.rejects(api.overviewSample(request(ACCOUNT_B,{}),{reason:purpose,windowHours:24}),/Platform Administrator/);
+ assert.equal(db.globalReads.length,0);
+ const [impact,trends]=await api.overviewSample(request(ADMIN,{}),{reason:purpose,windowHours:24});
+ assert.equal(db.globalReads.length,1);assert.equal(db.globalReads[0].limit,801);
+ assert.equal(impact.status,"fulfilled");assert.equal(trends.status,"fulfilled");
+ assert.equal(impact.value.sampleCap,400);assert.equal(trends.value.sampleCap,800);
+ assert.equal(impact.value.truncated,true);assert.equal(trends.value.truncated,true);
+ assert.equal(impact.value.eventsSampled,399);assert.equal(trends.value.eventsSampled,799);
+ assert.deepEqual(new Set(db.audit.slice(-2).map(x=>x.action)),new Set(["platform_user_diagnostics_impact_viewed","platform_user_diagnostics_trends_viewed"]));
+ const standalone=await api.service(request(ADMIN,{action:"global_impact",reason:purpose,windowHours:24}));assert.deepEqual(impact.value,standalone);
 });
