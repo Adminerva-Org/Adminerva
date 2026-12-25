@@ -349,8 +349,8 @@ byId("owner-demo-review")?.addEventListener("click",()=>void loadDemoOnboardingR
 
 async function loadDemoStaffCandidates(){
   if(busy||selected?.tenantPurpose!=="demo"||selected.state!=="draft")return;
-  const schoolId=selected.schoolId,turn=selectionEpoch,host=byId("owner-demo-candidate-result"),button=byId("owner-demo-candidates");
-  const current=()=>turn===selectionEpoch&&selected?.schoolId===schoolId;
+  const schoolId=selected.schoolId,turn=selectionEpoch,actor=auth.currentUser?.uid,host=byId("owner-demo-candidate-result"),button=byId("owner-demo-candidates");
+  const current=()=>turn===selectionEpoch&&selected?.schoolId===schoolId&&Boolean(actor)&&auth.currentUser?.uid===actor;
   button.disabled=true;host.textContent="Loading pending staff invitations…";
   try{
     const result=await execute("list_demo_staff_candidates",{schoolId});
@@ -362,24 +362,27 @@ async function loadDemoStaffCandidates(){
       const card=document.createElement("section");card.style.cssText="display:grid;gap:.5rem;border:1px solid #cbd5e1;border-radius:.5rem;padding:.75rem;min-width:0;overflow-wrap:anywhere";
       const title=document.createElement("strong");title.textContent=item.displayName+" · "+item.role;
       const email=document.createElement("p");email.textContent=item.email;
-      const state=document.createElement("p");state.textContent=item.reviewed?"Candidate review recorded (not access authorization).":"Not reviewed.";
+      const state=document.createElement("p"),reserved=item.reservationState==="reserved",conflict=item.reservationState==="review_required";
+      state.textContent=reserved?"Demo-only login reserved. No school access is enabled.":conflict?"Existing account designation requires review. No changes can be made here.":item.reviewed?"Candidate review recorded. Ready for explicit demo-only reservation.":"Not reviewed.";
+      if(reserved||conflict){card.append(title,email,state);host.append(card);continue;}
+      const reserving=item.reviewed===true;
       const form=document.createElement("form");form.style.cssText="display:grid;gap:.5rem";
       const confirmLabel=document.createElement("label"),confirmInput=document.createElement("input");
       confirmInput.type="checkbox";confirmInput.required=true;confirmLabel.append(confirmInput,document.createTextNode(" I confirm this exact account is intended only for synthetic demonstration."));
       const reason=document.createElement("input");reason.className="own-field";reason.required=true;reason.minLength=12;reason.maxLength=500;reason.placeholder="Reason for synthetic-only candidate review";reason.setAttribute("aria-label","Review reason");
-      const submit=document.createElement("button");submit.type="submit";submit.className="own-button";submit.textContent="Record candidate review";
+      const submit=document.createElement("button");submit.type="submit";submit.className="own-button";submit.textContent=reserving?"Reserve demo-only login":"Record candidate review";
       form.append(confirmLabel,reason,submit);
       form.addEventListener("submit",async event=>{
         event.preventDefault();if(busy||!current()||submit.disabled)return;
-        if(!confirm("Review "+item.email+" for "+schoolId+" only? This records a candidate, not access."))return;
+        if(!confirm(reserving?"Reserve "+item.email+" only for "+schoolId+"? This blocks ordinary canonical school and platform access. No membership is granted. Reservation removal is not available in this workflow.":"Review "+item.email+" for "+schoolId+" only? This records a candidate, not access."))return;
         submit.disabled=true;state.textContent="Reviewing exact verified login and existing identity records…";
         try{
-          const saved=await execute("record_demo_staff_candidate",{schoolId,personId:item.personId,invitationId:item.invitationId,
+          const saved=await execute(reserving?"reserve_demo_staff_identity":"record_demo_staff_candidate",{schoolId,personId:item.personId,invitationId:item.invitationId,
             expectedSchoolRevision:result.schoolRevision,expectedPersonRevision:item.personRevision,expectedInvitationRevision:item.invitationRevision,
             confirmEmail:item.email,confirmSyntheticOnly:confirmInput.checked,reason:reason.value});
           if(!current())return;
-          if(saved.schoolId!==schoolId||saved.status!=="prepared_only"||saved.accessEnabled!==false)throw Error("Review outcome could not be confirmed.");
-          state.textContent="Candidate review recorded. No school access granted. Reload candidates before another review.";form.hidden=true;
+          if(saved.schoolId!==schoolId||saved.invitationId!==item.invitationId||saved.status!==(reserving?"reserved_only":"prepared_only")||saved.accessEnabled!==false)throw Error("Review outcome could not be confirmed.");
+          state.textContent=reserving?"Demo-only login reserved. No membership or access granted. Reload candidates.":"Candidate review recorded. Reload candidates to reserve the reviewed login.";form.hidden=true;
         }catch(error){if(current())state.textContent=(error?.message||"Review outcome unconfirmed.")+" Reload candidates before retrying.";}
       });
       card.append(title,email,state,form);host.append(card);
