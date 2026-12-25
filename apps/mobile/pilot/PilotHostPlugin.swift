@@ -84,7 +84,7 @@ public class PilotHostPlugin: CAPPlugin, CAPBridgedPlugin {
                 call.resolve(["state": "unsupported"])
                 return
             }
-            guard self.isolationProbe == nil, !self.schoolBusy else {
+            guard self.isolationProbe == nil, !self.schoolBusy, self.biometricTest == nil else {
                 call.reject("Isolation test already running")
                 return
             }
@@ -102,7 +102,7 @@ public class PilotHostPlugin: CAPPlugin, CAPBridgedPlugin {
             guard #available(iOS 17.0, *) else {
                 call.resolve(["state": "unsupported"]); return
             }
-            guard self.isolationProbe == nil, !self.schoolBusy else {
+            guard self.isolationProbe == nil, !self.schoolBusy, self.biometricTest == nil else {
                 call.reject("Another diagnostic is running"); return
             }
             let probe = MobileGrantProbe { [weak self] state in
@@ -143,7 +143,7 @@ public class PilotHostPlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc public func configureUnreadBadge(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
-            guard SchoolPilotBuild.enabled, #available(iOS 17.0, *), !self.schoolBusy, self.isolationProbe == nil else {
+            guard SchoolPilotBuild.enabled, #available(iOS 17.0, *), !self.schoolBusy, self.isolationProbe == nil, self.biometricTest == nil else {
                 call.reject("Finish school activity before changing badge permission"); return
             }
             MobileUnreadBadge.shared.request { granted in
@@ -157,7 +157,7 @@ public class PilotHostPlugin: CAPPlugin, CAPBridgedPlugin {
     @objc public func openPilotTestFlight(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
             guard SchoolPilotBuild.enabled, SchoolPilotBuild.testflight, !self.schoolBusy,
-                  self.isolationProbe == nil,
+                  self.isolationProbe == nil, self.biometricTest == nil,
                   let url = URL(string: "https://apps.apple.com/app/testflight/id899247664") else {
                 call.reject("TestFlight access unavailable during school activity"); return
             }
