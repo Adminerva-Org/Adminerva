@@ -450,3 +450,17 @@ test("review deadlines are advisory current-cycle targets, never inferred from l
  assert.match(executiveOperationsReport(work.snapshot),/1 review targets due; 1 cycle ages unknown/);
  assert.equal(operationsWorklist({generatedAt:at}).snapshot.reviewDue,null);
 });
+
+
+test("continuity aggregates distinguish reopened cycles and missing service and resolution evidence",async()=>{
+ const {operationsWorklist,executiveOperationsReport,incidentRecurrence}=await import("../js/core/platform-operations-attention.mjs");
+ const at=10000000,base={status:"open",severity:"high",createdAt:100,cycleOpenedAt:200,updatedAt:300,serviceId:"firestore",serviceRegistered:true,ownership:{state:"assigned",uid:"private-owner"},handoverReviewState:"recorded"};
+ const records=[{...base,id:"case-a"},{...base,id:"case-b",status:"resolved",resolutionReviewState:"recorded",resolutionVerification:"not_verified"},{...base,id:"case-c",cycleOpenedAt:null,serviceId:"private-service",serviceRegistered:false,status:"resolved",resolutionReviewState:"legacy_unstructured"}];
+ assert.equal(incidentRecurrence(base,at),"reopened_cycle");assert.equal(incidentRecurrence({...base,cycleOpenedAt:100},at),"initial_cycle");assert.equal(incidentRecurrence({...base,cycleOpenedAt:400},at),"unknown");
+ const work=operationsWorklist({generatedAt:at,sources:{incidents:"available"},incidents:records,incidentsTruncated:true});
+ assert.equal(work.snapshot.reopened,2);assert.equal(work.snapshot.recurrenceUnknown,1);assert.equal(work.snapshot.resolutionRecorded,1);assert.equal(work.snapshot.resolutionNotVerified,1);assert.equal(work.snapshot.resolutionUnknown,1);assert.equal(work.snapshot.handoverRecorded,1);assert.equal(work.snapshot.serviceUnknown,1);
+ assert.deepEqual(work.snapshot.serviceGroups,[{serviceId:"firestore",total:2,active:1,reopened:2}]);
+ const report=executiveOperationsReport(work.snapshot);assert.match(report,/2 cases in reopened cycles/);assert.doesNotMatch(report,/private-owner|case-a|private-service/);
+ assert.equal(operationsWorklist({generatedAt:at}).snapshot.reopened,null);
+ const page=read("platform-operations.html");assert.match(page,/id="opc-evidence-dialog"/);assert.match(page,/id="opc-continuity-summary"/);
+});
