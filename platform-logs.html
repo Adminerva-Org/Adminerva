@@ -57,7 +57,7 @@
           </summary>
           <div class="pl-directory-body">
             <label for="pl-search">Name, email, or account ID</label>
-            <input id="pl-search" type="search" autocomplete="off" placeholder="Find an account…" disabled>
+            <input id="pl-search" type="search" autocomplete="off" placeholder="Find an account…" disabled><button id="pl-retry-directory" type="button" class="pl-button pl-secondary" disabled>Reload account directory</button>
 
         <div id="pl-accounts" class="pl-account-list" aria-label="Accounts"></div>
         <p class="pl-directory-note">All platform login accounts, including those without recorded diagnostics.</p>
@@ -72,7 +72,7 @@
           <button id="pl-show-recent" class="pl-button pl-secondary" type="button" disabled>Recent accounts</button>
         </nav><button id="pl-toggle-directory" type="button" class="pl-button pl-secondary" aria-controls="pl-directory-disclosure" aria-expanded="true">Accounts</button><button id="pl-focus-mode" type="button" class="pl-button pl-secondary" aria-pressed="false">Focus view</button><details class="pl-panel-settings"><summary>Panels</summary><div><label>Accounts <input id="pl-directory-width" type="range" min="210" max="320" value="250" step="10"></label><label>Inspector <input id="pl-inspector-width" type="range" min="285" max="440" value="340" step="10"></label></div></details></div>
         <div class="pl-card-heading pl-view-heading">
-          <div><p id="pl-view-eyebrow" class="pl-eyebrow">All accounts · chronological</p><h2 id="pl-view-title">Global Event Stream</h2>
+          <div><p id="pl-view-eyebrow" class="pl-eyebrow">All accounts · chronological</p><h2 id="pl-view-title">Global Event Stream</h2><a id="pl-manage-account" class="pl-button pl-secondary" href="system-users.html" hidden>Manage selected account</a>
             <p id="pl-view-description" class="pl-visually-hidden">Individual user and backend events across Adminerva, ordered by server receipt time. Select any event’s account for its longer diagnostic history.</p>
           </div>
           <button id="pl-refresh" class="pl-button pl-secondary" type="button" disabled>Refresh</button>
@@ -210,7 +210,7 @@
   <script src="js/core/adminerva-loader.js?v=236ff3af4c0f"></script>
   <script defer src="js/core/adminerva-nav.js?v=236ff3af4c0f"></script>
   <script type="module" src="js/core/auth-guard-v4-pilot.js?v=236ff3af4c0f"></script>
-  <script type="module" src="js/core/platform-logs.mjs?v=20261213-activity5"></script>
+  <script type="module" src="js/core/platform-logs.mjs?v=20261225-resilience1"></script>
   
   <script defer src="js/core/release-footer.js?v=236ff3af4c0f"></script>
 </body>
