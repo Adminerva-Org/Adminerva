@@ -3,7 +3,7 @@
  * No telemetry emitter, academic data or additional event store. */
 const {createHash}=require("node:crypto");
 const {platformAuthority,checkedSchoolId,TenantAccessError,isDemoIdentityReservation}=require("./tenant-access.js");
-const {SERVICE_CATALOG,SEVERITIES,INCIDENT_STATES,ACTIONS,fail,required,optional,docId,timestamp,enumValue,incidentOwner,parseResolutionReview,recordedResolutionReview,recordedHandover,incidentSummary}=require("./platform-operations-model.js");
+const {SERVICE_CATALOG,SEVERITIES,INCIDENT_STATES,ACTIONS,fail,required,optional,docId,timestamp,enumValue,incidentOwner,parseResolutionReview,recordedResolutionReview,recordedHandover,recordedPrevention,incidentSummary}=require("./platform-operations-model.js");
 const {deriveInsights,readJobs}=require("./platform-operations-insights.js");
 const {runCompiler}=require("./studio-compiler-relay.js");
 const {readMonitoring,updateMonitoring}=require("./platform-operations-monitor.js");
@@ -332,6 +332,31 @@ function createPlatformOperationsService({db,auth,diagnostics,FieldValue,fetcher
     });
     return result;
   }
+  async function changePreventiveAction(uid,input){
+    noEscalationScope(input);
+    if(input.confirm!==true||!["plan","complete"].includes(input.preventionAction))fail("invalid-argument","Confirm the preventive action change.");
+    const id=docId(input.incidentId),ref=db.doc(INCIDENTS+"/"+id),at=now(),note=required(input.note,"Preventive action or completion observation",12,500);
+    let result;
+    await db.runTransaction(async tx=>{
+      const [grant,demo,record]=await Promise.all([tx.get(db.doc("platform_admins/"+uid)),tx.get(db.doc("platform_test_accounts/"+uid)),tx.get(ref)]);
+      if(!explicitGrant(grant)||!nonDemo(demo))fail("permission-denied","An active explicit Platform Administrator grant is required.");
+      if(!record.exists)fail("not-found","The incident no longer exists.");
+      const row=record.data(),old=recordedPrevention(row);
+      if(!INCIDENT_STATES.has(row.status)||!Number.isSafeInteger(row.revision)||row.revision<1)fail("failed-precondition","Incident requires review.");
+      assertRevision(input.revision,row.revision);
+      if(old.revision===null||old.revision>=Number.MAX_SAFE_INTEGER||input.preventionRevision!==old.revision)fail("failed-precondition","Preventive action changed or requires review.");
+      const planning=input.preventionAction==="plan";
+      if(planning&&(row.status!=="resolved"||old.state==="pending"))fail("failed-precondition","Plan prevention after resolution and complete any outstanding action first.");
+      if(!planning&&old.state!=="pending")fail("failed-precondition","No pending preventive action.");
+      const next=planning?{state:"pending",revision:old.revision+1,plannedAt:at,resolutionRevision:row.revision,action:note,completedAt:null,completionNote:null}:{...old,state:"completed",revision:old.revision+1,completedAt:at,completionNote:note};
+      // Separate revision avoids resetting lifecycle age or invalidating reminder receipts.
+      tx.update(ref,{preventiveAction:next,updatedAt:at});
+      tx.create(db.collection(INCIDENTS+"/"+id+"/history").doc(),{transition:planning?"prevention_planned":"prevention_completed",from:row.status,to:row.status,note,at,actorUid:uid,preventionRevision:next.revision});
+      tx.create(db.collection("platform_operations_audit").doc(),audit({action:planning?"incident_prevention_planned":"incident_prevention_completed",uid,schoolId:row.schoolId||"",resourceId:id,reason:note}));
+      result={prevention:next,incidentRevision:row.revision};
+    });
+    return result;
+  }
   async function incidentHistory(uid,input){
     const purpose="Routine incident history review";
     const byPattern=input.fingerprint!==undefined;
@@ -344,7 +369,7 @@ function createPlatformOperationsService({db,auth,diagnostics,FieldValue,fetcher
     const snapshot=await db.collection(INCIDENTS+"/"+id+"/history").orderBy("at","desc").limit(31).get();
     const summary=incidentSummary(incident);
     if(!INCIDENT_STATES.has(incident.data()?.status))summary.status="unknown";
-    return {incidentId:id,incident:summary,resolutionReview:recordedResolutionReview(incident.data()),handoverReview:recordedHandover(incident.data()),reminder:await currentReminderEvidence(id,incident.data(),uid),historyTruncated:snapshot.docs.length>30,history:snapshot.docs.slice(0,30).map(event=>{
+    return {incidentId:id,incident:summary,prevention:recordedPrevention(incident.data()),resolutionReview:recordedResolutionReview(incident.data()),handoverReview:recordedHandover(incident.data()),reminder:await currentReminderEvidence(id,incident.data(),uid),historyTruncated:snapshot.docs.length>30,history:snapshot.docs.slice(0,30).map(event=>{
       const row=event.data()||{};
       return {id:event.id,transition:clean(row.transition,32),from:clean(row.from,24),
         to:clean(row.to,24),note:clean(row.note,500),at:timestamp(row.at),
@@ -484,6 +509,10 @@ function createPlatformOperationsService({db,auth,diagnostics,FieldValue,fetcher
      case "create_incident":return createIncident(uid,input,request);
      case "change_incident":return changeIncident(uid,input);
      case "change_incident_ownership":return changeIncidentOwnership(uid,input);
+     case "change_preventive_action":{
+       if(authority.authoritySource!=="platform_admin_grant")fail("permission-denied","An active explicit Platform Administrator grant is required.");
+       return changePreventiveAction(uid,input);
+     }
      case "escalation_preference":
      case "update_escalation_preference":
      case "queue_incident_reminder":
