@@ -231,7 +231,7 @@ function demoWindowIsOpen(gate,now=Date.now()){
 async function demoAdmissionReceipt({db,auth,request,now=Date.now()}){
   const uid=verifiedUid(request),schoolId=checkedSchoolId(request.data?.schoolId);
   const email=verifiedAuthEmail(request),classroom=request.data?.classroom;
-  if(classroom!==undefined&&(!classroom||typeof classroom!=="object"||!["list","publish"].includes(classroom.action)||
+  if(classroom!==undefined&&(!classroom||typeof classroom!=="object"||!["list","publish","assessments"].includes(classroom.action)||
     typeof classroom.offeringId!=="string"||classroom.offeringId.length<1||classroom.offeringId.length>330||classroom.offeringId.includes("/")||
     !Number.isSafeInteger(classroom.expectedCheckRevision)))
     throw new TenantAccessError("invalid-argument","Review the selected classroom and current demo session.");
@@ -263,14 +263,18 @@ async function demoAdmissionReceipt({db,auth,request,now=Date.now()}){
     if(includeSchedule&&!preview)
       throw new TenantAccessError("invalid-argument","Request the authorized own-class preview with the timetable.");
     const classes=preview||classroom?await readDemoOwnClasses({db,read,schoolId,binding,includeSchedule}):null;
-    let posts=null,publication=null;
+    let posts=null,publication=null,assessmentCatalog=null;
     if(classroom){
       if(gate.allowOwnClasses!==true||gate.allowDemoClassroom!==true||classroom.expectedCheckRevision!==gate.revision||
          !classes.some(row=>row.offeringId===classroom.offeringId))
         throw new TenantAccessError("permission-denied","This classroom or demo session is not authorized. Refresh before continuing.");
       const {readRestrictedDemoPosts,prepareRestrictedDemoPost}=require("./school-classroom-stream.js");
       if(publishing)publication=await prepareRestrictedDemoPost({db,read,schoolId,offeringId:classroom.offeringId,binding,input:classroom});
-      else posts=await readRestrictedDemoPosts({db,read,schoolId,offeringId:classroom.offeringId});
+      else if(classroom.action==="assessments"){
+        if(gate.allowDemoAssessmentList!==true)throw new TenantAccessError("permission-denied","Assessment catalog access is not enabled.");
+        const {readRestrictedDemoAssessmentCatalog}=require("./school-assessments.js");
+        assessmentCatalog=await readRestrictedDemoAssessmentCatalog({db,read,schoolId,offeringId:classroom.offeringId,now:Math.max(now,Date.now())});
+      }else posts=await readRestrictedDemoPosts({db,read,schoolId,offeringId:classroom.offeringId});
     }
     const checkedAt=Math.max(now,Date.now());
     if(!demoWindowIsOpen(gate,checkedAt))denied();
@@ -285,8 +289,9 @@ async function demoAdmissionReceipt({db,auth,request,now=Date.now()}){
       validUntil:persistent?checkedAt+DEMO_RECEIPT_LEASE_MS:gate.expiresAt,...(persistent?{persistent:true}:{}),accessEnabled:false,
       ...(gate.allowOwnClasses===true&&["teacher","student"].includes(binding.role)?{classPreviewAllowed:true}:{}),
       ...(gate.allowOwnClasses===true&&gate.allowDemoClassroom===true&&["teacher","student"].includes(binding.role)?{demoClassroomAllowed:true}:{}),
+      ...(gate.allowOwnClasses===true&&gate.allowDemoClassroom===true&&gate.allowDemoAssessmentList===true&&["teacher","student"].includes(binding.role)?{demoAssessmentListAllowed:true}:{}),
       ...(classroom?{classroom:{offeringId:classroom.offeringId,canPublish:binding.role==="teacher",
-        ...(publishing?{publication:{postId:publication.postId,status:publication.status,alreadyPublished:publication.alreadyPublished}}:{posts})}}:{}),
+        ...(publishing?{publication:{postId:publication.postId,status:publication.status,alreadyPublished:publication.alreadyPublished}}:classroom.action==="assessments"?{assessments:assessmentCatalog}:{posts})}}:{}),
       ...(preview?{classPreview:{readOnly:true,classes}}:{})};
   },publishing?{}:{readOnly:true});
 }
