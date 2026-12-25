@@ -98,7 +98,7 @@ public class MainActivity extends BridgeActivity {
   java.io.File[] abandoned = new java.io.File(getCacheDir(), "admission-camera-v1").listFiles();
   if(abandoned != null) for(java.io.File file : abandoned) if(file.isFile() && file.getName().matches("capture-[A-Za-z0-9_-]+[.]jpg")) file.delete();
  }
- @Override protected void onDestroy() {
+ @Override public void onDestroy() {
   cameraResult = null;
   if(cameraFile != null) cameraFile.delete();
   cameraFile = null;
