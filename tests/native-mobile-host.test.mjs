@@ -252,11 +252,12 @@ test("Android update is native, school-pilot-only and guarded by an OS installer
  assert.match(entry,/updateBlocked=blocked;updateBusy=running;syncShell\(\)/);
  const sync=entry.match(/const syncShell=\(\)=>\{([^}]+)\}/)?.[1];
  assert.ok(sync);
- const root={inert:false};
- const apply=new Function("root","passwordBusy","updateBusy","updateBlocked",sync);
- for(const passwordBusy of [false,true])for(const updateBusy of [false,true])for(const updateBlocked of [false,true]){
-  apply(root,passwordBusy,updateBusy,updateBlocked);
-  assert.equal(root.inert,passwordBusy||updateBusy||updateBlocked);
+ const root={inert:false},protectControl={disabled:false};
+ const apply=new Function("root","protectControl","passwordBusy","updateBusy","biometricBusy","updateBlocked",sync);
+ for(const passwordBusy of [false,true])for(const updateBusy of [false,true])for(const biometricBusy of [false,true])for(const updateBlocked of [false,true]){
+  apply(root,protectControl,passwordBusy,updateBusy,biometricBusy,updateBlocked);
+  assert.equal(root.inert,passwordBusy||updateBusy||biometricBusy||updateBlocked);
+  assert.equal(protectControl.disabled,root.inert);
  }
  assert.doesNotMatch(source,/clearApplicationUserData|deleteData|ACTION_DELETE|pm install/);
 });
@@ -354,7 +355,7 @@ test("mobile background lifecycle preserves the workspace and only sends bounded
  assert.match(plugin,/handleOnResume\(\)[\s\S]{0,240}schoolSession.setForeground\(true\)/);
  const lifecycle=android.slice(android.indexOf("void setForeground("),android.indexOf("void redeem("));
  assert.match(lifecycle,/view.setVisibility\(View.INVISIBLE\)/);
- assert.match(lifecycle,/grant.isConfirmed\(\) && grant.allowsWorkspace\(view.getUrl\(\)\)/);
+ assert.match(lifecycle,/grant == null \|\| !grant.isConfirmed\(\) \|\| !grant.allowsWorkspace\(view.getUrl\(\)\)/);
  assert.match(android,/if \(foreground\) view.setVisibility\(View.VISIBLE\)/);
  assert.match(ios,/privateView\?\.accessibilityElementsHidden = true/);
  assert.match(ios,/gate.confirmed, !gate.closed, gate.allowsWorkspace\(address\)/);
@@ -401,7 +402,7 @@ test("Android ZIP selection is origin-bound, single-flight, scoped to the curren
  assert.match(owner,/generation == attempt && documentEpoch == epoch && owner == view && active/);
  assert.match(owner,/grant.isConfirmed\(\) && grant.allowsWorkspace\(owner.getUrl\(\)\)/);
  assert.match(owner,/PREFIX \+ "student-playground.html"/);
- assert.match(owner,/!foreground \|\| !studioZipContext/);
+ assert.match(owner,/!foreground \|\| sessionLocked \|\| !studioZipContext/);
  assert.match(owner,/request != zipRequest \|\| generation != attempt/);
  assert.match(owner,/"content".equals\(uri.getScheme\(\)\)/);
  assert.match(owner,/bytes.size\(\) \+ count > MAX_ZIP_BYTES/);
@@ -597,7 +598,7 @@ test("Android Back only requests cancellation of the focused or sole modal, neve
  assert.equal(run([veto],null),true);assert.equal(closed,0);
  assert.equal(run([allowed],null),true);assert.equal(closed,1);
  assert.match(java,/backPending \|\| zipPending \|\| !workspaceBackCurrent/);
- assert.match(java,/generation == attempt && documentEpoch == epoch &&\s+active && foreground && grant != null && grant.isConfirmed\(\)/);
+ assert.match(java,/generation == attempt && documentEpoch == epoch &&\s+active && foreground && !sessionLocked && grant != null && grant.isConfirmed\(\)/);
  assert.doesNotMatch(java,/\.goBack\(|\.goBackOrForward\(/);
 });
 
@@ -624,8 +625,8 @@ test("Android password flow uses native credential entry and Firebase-authentica
  assert.match(owner,/uid.equals\(result.optString\("uid"\)\)/);
  assert.match(owner,/FLAG_SECURE/);
  assert.match(plugin,/schoolSession\(\).signInWithPassword\(call\)/);
- assert.match(entry,/await host.signInWithPassword\(\)/);
- assert.doesNotMatch(entry,/host.signInWithPassword\(\{/);
+ assert.match(entry,/await host.signInWithPassword\(\{protectSession:protectSession\(\)\}\)/);
+ assert.doesNotMatch(entry,/host.signInWithPassword\(\{[^}]*\b(?:email|password|token)\s*:/);
 });
 
 
