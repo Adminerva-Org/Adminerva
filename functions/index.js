@@ -207,9 +207,27 @@ const nativeHandoffHandler=createNativeClientHandoffService({
   passwordAccountAllowed:nativePilot.passwordAccountAllowed,
   limiter:nativeHandoffLimiter
 });
+const {createNativeDeviceResume}=require("./native-device-resume.js");
+const nativeDeviceResume=createNativeDeviceResume({
+ db,Timestamp,auth:getAuth(),limit:nativeHandoffLimiter,
+ // Independent rollout requires physical Keystore and revocation acceptance.
+ enabled:()=>false,
+ validatePassword:async request=>(await nativeHandoffHandler.verifyPasswordEnrollment({...request,data:{action:"password_sign_in",expectedUid:request.auth.uid,clientKind:"android"}})).state,
+ validateStored:async row=>(await nativeHandoffHandler({data:{action:"validate",expectedUid:row.uid,clientKind:"android"},auth:{uid:row.uid,token:{
+  email:row.email,email_verified:true,auth_time:row.passwordAt,adminerva_native_handoff:1,adminerva_native_kind:"android",
+  adminerva_native_password:1,adminerva_native_password_at:row.passwordAt,firebase:{sign_in_provider:"custom"}
+ }}})).state
+});
+async function validateNativeAdmission(request){
+ if(request?.data?.action==="validate"&&Object.hasOwn(request?.auth?.token||{},"adminerva_native_resume_id")){
+  const claim=await nativeDeviceResume.validateClaim(request);
+  if(claim.state!=="valid")return claim;
+ }
+ return nativeHandoffHandler(request);
+}
 const {createNativePushRegistration}=require("./native-push-registration.js");
 const nativePushRegistration=createNativePushRegistration({
- db,Timestamp,validateSession:nativeHandoffHandler,
+ db,Timestamp,validateSession:validateNativeAdmission,
  limitRevocation:(request,clock)=>nativeHandoffLimiter(request,request.auth.token.adminerva_native_password===1?"password_validate":"validate",clock),
  // Registration explicitly inactive until native token custody, platform credentials,
  // revocation on departure and delivery acceptance are reviewed.
@@ -222,8 +240,12 @@ const nativePushRegistration=createNativePushRegistration({
 });
 exports.nativeClientHandoff=onCall(
  {...callOptions,cors:[...callOptions.cors,"https://localhost","capacitor://localhost"],secrets:[defineSecret("ADMINERVA_NATIVE_HANDOFF_RATE_SECRET")],maxInstances:1,concurrency:5,timeoutSeconds:20},
- safeCallable(request=>["register_native_push","revoke_native_push","request_native_push_proof","confirm_native_push"].includes(request?.data?.action)
-  ?nativePushRegistration(request):nativeHandoffHandler(request))
+ safeCallable(request=>{
+  const action=request?.data?.action;
+  if(["enroll_native_resume","begin_native_resume","redeem_native_resume","revoke_native_resume"].includes(action))return nativeDeviceResume.handle(request);
+  if(["register_native_push","revoke_native_push","request_native_push_proof","confirm_native_push"].includes(action))return nativePushRegistration(request);
+  return validateNativeAdmission(request);
+ })
 );
 
 // Teacher Open/Close writes a durable outbox atomically with its exam state.
