@@ -975,3 +975,42 @@ test("maintenance planning requires independent platform review and never author
  assert.equal(r.plan.maintenanceExecutable,false);
  r=await api(request("change_maintenance_plan",{planAction:"cancel",revision:4,confirm:true}));assert.equal(r.plan.state,"cancelled");
 });
+
+
+test("maintenance communication and readiness evidence never implies delivery or safe interruption",async()=>{
+ const {api,docs,advance}=fixture();
+ docs.set("platform_admins/second",{role:"platform_admin",status:"active"});
+ docs.set("platform_schools/school-a",{state:"active"});
+ docs.set("platform_schools/demo-school",{state:"pilot",tenantPurpose:"demo"});
+ const draft={planAction:"draft",revision:0,confirm:true,component:"backend",startAt:4600000,endAt:8200000,summary:"Review proposed service maintenance and continuity limitations."};
+ const ids=["assessment","studio","grades","finance","scope","recovery"];
+ const checks=Object.fromEntries(ids.map(k=>[k,"Review recorded; live activity remains unverified."]));
+ const areas=Object.fromEntries(ids.map(k=>[k,{state:"limitations",note:"Actual school activity requires separate verification."}]));
+ await api(request("change_maintenance_plan",draft));
+ await api(request("change_maintenance_plan",{planAction:"submit",revision:1,confirm:true,checks}));
+ const notice={planAction:"record_notice",revision:2,confirm:true,noticeSchoolId:"school-a",noticeState:"prepared",reference:"External notice prepared for institutional review."};
+ await assert.rejects(api(request("change_maintenance_plan",{...notice,noticeSchoolId:"demo-school"})),/non-demo institution/);
+ await assert.rejects(api(request("change_maintenance_plan",{...notice,noticeSchoolId:"missing-school"})),/non-demo institution/);
+ await assert.rejects(api(request("change_maintenance_plan",{...notice,noticeState:"reported_acknowledged"})),/stages in order/);
+ let r=await api(request("change_maintenance_plan",notice));assert.equal(r.plan.notices[0].state,"prepared");
+ assert.equal(r.plan.notices[0].deliveryVerified,false);assert.equal(r.plan.notices[0].acknowledgementVerified,false);
+ await assert.rejects(api(request("change_maintenance_plan",notice)),/changed/);
+ r=await api(request("change_maintenance_plan",{...notice,revision:3,noticeState:"reported_sent"}));assert.equal(r.plan.notices[0].state,"reported_sent");
+ r=await api(request("change_maintenance_plan",{...notice,revision:4,noticeState:"reported_acknowledged"}));assert.equal(r.plan.notices[0].acknowledgementVerified,false);
+ await api(request("change_maintenance_plan",{planAction:"approve",revision:5,confirm:true},"second"));
+ const readiness={planAction:"record_readiness",revision:6,confirm:true,areas};
+ await assert.rejects(api(request("change_maintenance_plan",readiness)),/Independent readiness/);
+ await assert.rejects(api(request("change_maintenance_plan",{...readiness,areas:{}},"second")),/six readiness/);
+ r=await api(request("change_maintenance_plan",readiness,"second"));
+ assert.equal(r.plan.readiness.areas.finance.state,"limitations");assert.equal(r.plan.activeWorkVerified,false);
+ const closeout={planAction:"record_closeout",revision:7,confirm:true,outcome:"reported_performed",recovery:"operator_check_reported",note:"Operator reported recovery checks; independent evidence unavailable.",followup:"Review the service evidence before declaring recovery."};
+ await assert.rejects(api(request("change_maintenance_plan",closeout)),/expired approved plan/);
+ advance(7200000);
+ await assert.rejects(api(request("change_maintenance_plan",{...closeout,outcome:"not_performed"})),/appropriate reported outcome/);
+ r=await api(request("change_maintenance_plan",closeout,"second"));
+ assert.equal(r.plan.closeout.recoveryVerified,false);assert.equal(r.plan.maintenanceExecutable,false);assert.equal(r.plan.activeWorkVerified,false);
+ await assert.rejects(api(request("change_maintenance_plan",{...closeout,revision:8})),/without a recorded closeout/);
+ assert.equal((await api(request("maintenance_plan"))).plan.closeout.outcome,"reported_performed");
+ assert.ok([...docs.values()].some(v=>v.action==="maintenance_plan_record_closeout"&&v.planSnapshot.closeout.outcome==="reported_performed"));
+ assert.ok(![...docs.keys()].some(k=>k.startsWith("notifications/")||k.startsWith("schools/")));
+});
