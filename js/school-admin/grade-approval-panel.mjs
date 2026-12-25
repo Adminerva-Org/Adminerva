@@ -3,7 +3,7 @@ import {createDeliberationPanel} from "./deliberation-panel.mjs?v=20261214-condu
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 const api=httpsCallable(getFunctions(app,"asia-southeast1"),"schoolClassRecord");
 const academics=httpsCallable(getFunctions(app,"asia-southeast1"),"schoolAcademics");
-const labels={sac:"Subject Area Coordinator",shs_coordinator:"SHS Coordinator",principal:"Principal",registrar:"Registrar",recording:"Registrar recording readiness",application:"Registrar correction application"};
+const labels={sac:"Subject Area Coordinator",shs_coordinator:"SHS Coordinator",principal:"Principal",registrar:"Registrar",recording:"Registrar recording readiness",application:"Registrar correction application",reconciliation:"Registrar corrected-grade reconciliation"};
 const date=value=>Number.isFinite(value)&&value>0?new Date(value).toLocaleString():"Unavailable";
 const controlClass="block w-full border rounded-lg p-2 mt-1 text-sm";
 const buttonClass="rounded-lg border px-3 py-2 font-bold text-sm bg-white text-slate-900";
@@ -93,8 +93,18 @@ export function createGradeApprovalPanel(host,{allowPolicy=false}={}){
     if(busy||!current())return;const c=context,g=generation,turn=++reviewRun;busy=true;detail.hidden=false;detail.replaceChildren(node("p","Loading official correction evidence…"));
     const scope={offeringId:row.offeringId,personId:row.personId,officialRevision:row.officialRevision};
     try{
-      const result=await call("review_grade_correction",scope,c,g);
+      const result=await call(row.currentStage==="reconciliation"?"review_corrected_grade_release":"review_grade_correction",scope,c,g);
       if(!current(c,g)||turn!==reviewRun)return;
+      if(row.currentStage==="reconciliation"){
+        if(result?.schoolId!==c.schoolId||result.caseId!==row.caseId||result.offeringId!==row.offeringId||result.personId!==row.personId||result.officialRevision!==row.officialRevision||
+           result.state!=="verified_pending_reconciliation"||result.canRelease!==false||result.appliedRevision!==row.officialRevision+1||
+           !Number.isSafeInteger(result.originalFinalGrade)||!Number.isSafeInteger(result.correctedFinalGrade))throw Error("Correction reconciliation context changed. Refresh the queue.");
+        detail.replaceChildren(node("h3","Corrected grade reconciliation","font-extrabold"),node("p","Original "+result.originalFinalGrade+" → corrected "+result.correctedFinalGrade,"font-bold"),
+          node("p","Original revision "+result.officialRevision+" · replacement revision "+result.appliedRevision+" · released revision "+(result.releasedRevision||"none"),"text-sm"),
+          node("p",result.studentCount+" grade records verified · deliberation: "+result.deliberationState,"text-sm"),
+          node("p","Original approval, correction audit, immutable roster and live computation verified. Release remains blocked until downstream academic record reconciliation is supported.","text-sm font-bold"));
+        status.textContent="Read-only reconciliation completed. No grades or release pointers changed.";return;
+      }
       const data=result.case;
       if(data.caseId!==row.caseId||data.officialRevision!==row.officialRevision||data.currentStage!==row.currentStage)throw Error("Correction stage changed. Refresh the queue.");
       detail.replaceChildren(node("h3",result.studentName+" · Grade correction","font-extrabold break-words"),
