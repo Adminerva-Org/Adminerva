@@ -11,7 +11,7 @@ const {getSchoolContext,TenantAccessError}=require("./tenant-access.js");
 function deny(code,message){throw new TenantAccessError(code,message)}
 async function bounded(db,path,limit=1001){
   const snapshot=await db.collection(path).limit(limit).get();
-  if(snapshot.size===limit)
+  if(!Array.isArray(snapshot.docs)||snapshot.size>=limit||snapshot.docs.length>=limit)
     deny("resource-exhausted","School setup readiness exceeded its bounded review limit for "+path+".");
   return snapshot.docs;
 }
@@ -22,7 +22,7 @@ function row(id,label,ok,detail,{blocking=true,optional=false,count=null}={}){
     ...(Number.isInteger(count)?{count}: {})
   };
 }
-async function evaluateSchoolOnboardingReadiness({db,schoolId}){
+async function evaluateSchoolOnboardingReadiness({db,schoolId,includeOptionalConfiguration=true,strictScope=false}){
   const prefix="schools/"+schoolId+"/";
   const school=await db.doc("platform_schools/"+schoolId).get();
   if(!school.exists)deny("not-found","The verified school record is unavailable.");
@@ -42,10 +42,12 @@ async function evaluateSchoolOnboardingReadiness({db,schoolId}){
     bounded(db,prefix+"enrollments"),
     bounded(db,prefix+"staff_assignments"),
     bounded(db,prefix+"invitations"),
-    db.doc(prefix+"private_config/file_policy").get(),
-    db.doc(prefix+"private_config/ai").get()
+    includeOptionalConfiguration?db.doc(prefix+"private_config/file_policy").get():null,
+    includeOptionalConfiguration?db.doc(prefix+"private_config/ai").get():null
   ]);
 
+  if(strictScope&&[memberships,people,programs,years,terms,subjects,sections,offerings,enrollments,assignments,invitations].some(rows=>rows.some(doc=>doc.data()?.schoolId!==schoolId)))
+    deny("failed-precondition","School setup record scope requires review.");
   const schoolData=school.data();
   const activeMemberships=memberships.filter(doc=>
     doc.data().schoolId===schoolId&&doc.data().status==="active");
@@ -103,8 +105,8 @@ async function evaluateSchoolOnboardingReadiness({db,schoolId}){
     return !member||!Array.isArray(member.roles)||!member.roles.includes("teacher")||
       !activeOfferingById.has(data.offeringId);
   });
-  const fileData=filePolicy.exists?filePolicy.data():null;
-  const aiData=aiConfig.exists?aiConfig.data():null;
+  const fileData=filePolicy?.exists?filePolicy.data():null;
+  const aiData=aiConfig?.exists?aiConfig.data():null;
 
   const steps=[
     row("institution","Institution verification",schoolData.state==="active"&&institutionalReady,
@@ -135,6 +137,7 @@ async function evaluateSchoolOnboardingReadiness({db,schoolId}){
     row("student_enrollments","Student enrollments",activeEnrollments.length>0&&invalidEnrollments.length===0,
       activeEnrollments.length+" active course enrollment(s); "+invalidEnrollments.length+
       " have invalid student/offering access dependencies.",{count:activeEnrollments.length}),
+    ...(includeOptionalConfiguration?[
     row("file_policy","School file policy",
       Boolean(fileData?.enabled&&fileData?.supportAttachmentsEnabled),
       fileData?.enabled
@@ -147,7 +150,7 @@ async function evaluateSchoolOnboardingReadiness({db,schoolId}){
       aiData?.enabled&&aiData?.apiKey
         ?"A school-scoped AI connection is configured."
         :"School AI is optional and remains unavailable until a school administrator configures it.",
-      {blocking:false,optional:true})
+      {blocking:false,optional:true})]:[])
   ];
 
   const blocking=steps.filter(item=>item.blocking);
