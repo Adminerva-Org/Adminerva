@@ -4,16 +4,18 @@ export function createDemoVaultControls({el,call,isCurrent,isBusy}){
     output=el("pu-vault-revealed"),check=el("pu-vault-check"),save=el("pu-vault-save"),
     reveal=el("pu-vault-reveal"),forget=el("pu-vault-forget"),hide=el("pu-vault-hide"),copy=el("pu-vault-copy");
   let epoch=0,account=null,scope=null,receipt=null,pending=false,hideTimer=null;
+  const inFlight=new Set();
   function clearSecret(){
     clearTimeout(hideTimer);hideTimer=null;field.value="";output.value="";output.hidden=true;
     hide.hidden=true;copy.hidden=true;
   }
   function render(){
     const active=Boolean(account&&isCurrent()),eligible=receipt?.eligible===true&&Boolean(scope);
-    check.disabled=!active||pending;
-    save.disabled=!active||pending||!eligible;field.disabled=save.disabled;
-    reveal.disabled=!active||pending||!eligible||receipt?.saved!==true;
-    forget.disabled=!active||pending||receipt?.saved!==true;
+    const blocked=!active||pending||isBusy()||inFlight.has(account?.uid);
+    check.disabled=blocked;
+    save.disabled=blocked||!eligible;field.disabled=save.disabled;
+    reveal.disabled=blocked||!eligible||receipt?.saved!==true;
+    forget.disabled=blocked||receipt?.saved!==true;
   }
   function reset(){
     epoch++;account=null;scope=null;receipt=null;pending=false;clearSecret();
@@ -48,10 +50,10 @@ export function createDemoVaultControls({el,call,isCurrent,isBusy}){
     }
   };
   async function request(action,extra={}){
-    if(!account||!isCurrent()||pending||isBusy())return;
+    if(!account||!isCurrent()||pending||isBusy()||inFlight.has(account.uid))return;
     const turn=epoch,targetUid=account.uid;
     const still=()=>turn===epoch&&account?.uid===targetUid&&isCurrent();
-    pending=true;render();status.textContent="Checking the private demo credential vault…";
+    inFlight.add(targetUid);pending=true;render();status.textContent="Checking the private demo credential vault…";
     try{
       const result=(await call({action,targetUid,...scope,...extra})).data;
       if(!still())return;
@@ -78,14 +80,20 @@ export function createDemoVaultControls({el,call,isCurrent,isBusy}){
           hideTimer=setTimeout(clearSecret,30000);
         }
       }else if(action==="forget"){
-        if(result.saved!==false)throw Error("Invalid receipt");
+        if(result.saved!==false||result.revision!==receipt.revision+1)throw Error("Invalid receipt");
         receipt={revision:result.revision,saved:false,eligible:false};
       }
       status.textContent=action==="reveal"?"Saved password revealed for 30 seconds. It is a manual copy, not verified against Firebase.":
         receipt.eligible?(receipt.saved?"Saved copy available. Reveal only on a private device.":"No saved password. Set or recover the login password first, then save a copy here."):
         receipt.saved?"A saved copy exists. Demo eligibility is not confirmed; removal only.":"No saved copy. Check eligibility before saving.";
     }catch(error){if(still()){receipt=null;clearSecret();status.textContent=message(error);}}
-    finally{if(still()){pending=false;render();}}
+    finally{
+      inFlight.delete(targetUid);
+      if(still())pending=false;
+      // A reset/invalidation can discard the receipt, but must not unblock a
+      // second request for the same account until the first actually settles.
+      render();
+    }
   }
   check.addEventListener("click",()=>{clearSecret();void request("status");});
   save.addEventListener("click",()=>{
@@ -102,7 +110,7 @@ export function createDemoVaultControls({el,call,isCurrent,isBusy}){
     clearSecret();if(!forget.disabled&&!isBusy()&&isCurrent()&&receipt?.saved&&confirm("Remove this encrypted saved copy? The actual Firebase password will not change."))
       void request("forget",{confirm:true,expectedRevision:receipt.revision});
   });
-  hide.addEventListener("click",clearSecret);
+  hide.addEventListener("click",()=>{clearSecret();if(account)status.textContent="Password concealed. Reveal again only on a private device.";});
   copy.addEventListener("click",async()=>{
     if(!isCurrent()||output.hidden||!output.value)return;
     const turn=epoch;
@@ -110,6 +118,7 @@ export function createDemoVaultControls({el,call,isCurrent,isBusy}){
     catch{if(turn===epoch&&isCurrent())status.textContent="Clipboard unavailable. Select the revealed password and copy manually.";}
   });
   document.addEventListener("visibilitychange",()=>{if(document.hidden)invalidate();});
+  window.addEventListener("blur",clearSecret);
   window.addEventListener("pagehide",invalidate);
   reset();
   return {configure,reset,invalidate,render};
