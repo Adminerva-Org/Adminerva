@@ -156,10 +156,12 @@ function reviewPlacementRelationships({people,offerings,activeEnrollments,active
   }
   return {validPlacementPeople,issues};
 }
-function createPeopleDirectoryService({db}) {
+function createPeopleDirectoryService({db,platformSummaryOnly=false}) {
   return async request=>{
     const input=request.data||{};
+    if(platformSummaryOnly&&input.action!=="reconcile_directory")throw new TenantAccessError("permission-denied","Only directory reconciliation is available in this review.");
     const ctx=await getSchoolContext({db,request,schoolId:input.schoolId,roles:["school_admin"],allowDraftAdmin:true});
+    if(platformSummaryOnly&&!ctx.platformOverride)throw new TenantAccessError("permission-denied","Platform authority required.");
     const base=db.collection("schools/"+ctx.schoolId+"/people");
     const schoolRef=db.doc("platform_schools/"+ctx.schoolId);
     const adminRef=db.doc("schools/"+ctx.schoolId+"/memberships/"+ctx.uid);
@@ -309,6 +311,7 @@ function createPeopleDirectoryService({db}) {
         await requireCurrentAdmin(tx);
         const school=await tx.get(schoolRef);
         if(!school.exists||!["draft","active","pilot"].includes(school.data().state)||
+           (platformSummaryOnly&&school.data().tenantPurpose==="demo")||
            (ctx.enrollmentMode==="canonical")!==(school.data().compatibilityMode==="v4_only"&&(school.data().provisioningMode||"standard")==="standard"))
           throw new TenantAccessError("failed-precondition","School enrollment context changed. Refresh before reviewing.");
         return Promise.all(names.map(name=>{
@@ -318,11 +321,12 @@ function createPeopleDirectoryService({db}) {
           return tx.get(query.limit(limits[name]));
         }));
       },{readOnly:true});
-      const exceeded=names.filter((name,index)=>snapshots[index].size===limits[name]);
+      const exceeded=names.filter((name,index)=>!Array.isArray(snapshots[index].docs)||snapshots[index].size>=limits[name]||snapshots[index].docs.length>=limits[name]);
       if(exceeded.length)
         throw new TenantAccessError("resource-exhausted",
           "Directory reconciliation exceeded its bounded review for "+exceeded.join(", ")+". No partial counts are shown.");
       const byName=Object.fromEntries(names.map((name,index)=>[name,snapshots[index].docs]));
+      if(platformSummaryOnly&&names.some(name=>byName[name].some(doc=>doc.data()?.schoolId!==ctx.schoolId)))throw new TenantAccessError("failed-precondition","Directory record scope requires review.");
       const people=new Map(byName.people.filter(doc=>doc.data().schoolId===ctx.schoolId)
         .map(doc=>[doc.id,doc.data()]));
       const members=new Map(byName.memberships.filter(doc=>doc.data().schoolId===ctx.schoolId)
@@ -500,6 +504,11 @@ function createPeopleDirectoryService({db}) {
         a.label.localeCompare(b.label));
       const counts={integrity:0,attention:0,review:0,total:issues.length};
       for(const issue of issues)if(Object.hasOwn(counts,issue.severity))counts[issue.severity]++;
+      if(platformSummaryOnly){
+        const byType=new Map();
+        for(const issue of issues){const key=issue.type+"|"+issue.severity;byType.set(key,(byType.get(key)||0)+1);}
+        return {schoolId:ctx.schoolId,counts,findings:[...byType].map(([key,count])=>{const [type,severity]=key.split("|");return {type,severity,count};}),enrollmentMode:ctx.enrollmentMode};
+      }
       return {
         schoolId:ctx.schoolId,counts,
         coverage:{
