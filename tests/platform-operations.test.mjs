@@ -444,3 +444,97 @@ test("directory metrics separate designated demo tenants from ordinary lifecycle
  assert.equal(result.schools.groups.find(row=>row.label==="active").value,1);
  assert.equal(result.schools.groups.find(row=>row.label==="draft").value,0);
 });
+
+
+test("integration and dependency review uses the existing catalog without contacting providers",async()=>{
+ const calls=[];const cloud=async()=>{calls.push("cloud");throw Error("unexpected query");},billing=async()=>{calls.push("billing");throw Error("unexpected query");};
+ cloud.configuration=()=>"configured";billing.configuration=()=>"incomplete";
+ const {api,docs,advance}=fixture({cloudMetrics:cloud,billingMetrics:billing});
+ docs.set("platform_operations/latest_probe",{at:900000,services:[{id:"firestore",state:"healthy",latencyMs:8,note:"private raw diagnostic"},{id:"github_status",state:"healthy"},{id:"github_status",state:"degraded"},{id:"unknown",state:"healthy"}]});
+ for(const action of ["governance_integrations","governance_dependencies","governance_capacity","governance_budget"])await assert.rejects(api(request(action,{},"teacher")),/System Administrator/);
+ await assert.rejects(api(request("governance_integrations",{reviewSchoolId:"school-a"})),/Exit the school/);
+ const first=await api(request("governance_integrations"));
+ assert.equal(first.freshness,"recent");assert.equal(first.configuration.infrastructure,"configured");assert.equal(first.configuration.billing,"incomplete");assert.equal(first.providerAccessVerified,false);
+ assert.equal(first.services.find(x=>x.id==="firestore").state,"healthy");assert.equal(first.services.find(x=>x.id==="github_status").state,"not_observed");assert.equal(first.services.some(x=>x.id==="unknown"),false);
+ assert.doesNotMatch(JSON.stringify(first),/private raw diagnostic/);assert.deepEqual(calls,[]);
+ advance(86400000);assert.equal((await api(request("governance_dependencies"))).freshness,"stale");
+ docs.set("platform_operations/latest_probe",{at:999999999,services:[]});assert.equal((await api(request("governance_dependencies"))).sourceState,"invalid_receipt");
+ assert.ok([...docs.values()].some(v=>v.action==="governance_dependencies_viewed"));
+});
+test("resource review preserves fixed project scope, actual zero and partial coverage",async()=>{
+ const {CATALOG}=require("../functions/platform-cloud-metrics.js");const end=86400000*30,points=Array.from({length:24},(_,i)=>({at:end-(23-i)*3600000,value:i===0?null:i===1?0:2}));
+ const make=(id,unit,statistic)=>({id,unit,statistic,state:"partial",points});
+ const rows=CATALOG.map(([id,label,metric,resource,unit,statistic="sum"])=>make(id,unit,statistic));
+ let data={scope:"configured_project_only",state:"partial",windowStartAt:end-86400000,windowEndAt:end,bucketSeconds:3600,metrics:rows};
+ const calls=[];const {api,advance}=fixture({cloudMetrics:async hours=>{calls.push(hours);return data;}});advance(end);
+ const result=await api(request("governance_capacity"));assert.deepEqual(calls,[24]);
+ const read=result.metrics.find(x=>x.id==="reads");assert.equal(read.observedIntervals,23);assert.equal(read.value,44);assert.equal(read.state,"partial");
+ assert.equal(result.metrics.find(x=>x.id==="cpu").value,2);assert.equal(result.capacityLimitVerified,false);assert.equal(result.tenantAllocationVerified,false);
+ data={...data,metrics:rows.map(x=>x.id==="reads"?{...x,points:points.map(p=>({...p,value:0})),state:"available"}:x)};
+ assert.equal((await api(request("governance_capacity"))).metrics.find(x=>x.id==="reads").value,0);
+ data={...data,scope:"other-project"};assert.equal((await api(request("governance_capacity"))).sourceState,"incomplete");
+});
+test("budget comparison requires complete UTC days in one PHP currency",async()=>{
+ const now=Date.parse("2026-12-04T12:00:00Z"),end="2026-12-04",start="2026-11-04";
+ const rows=[1,2,3].map(day=>({day:"2026-12-0"+day,currency:"PHP",gross:120,credits:-20}));
+ let data={state:"reported",scope:"configured_project_usage_cost",start,endExclusive:end,series:rows};
+ const calls=[];const {api,docs,advance}=fixture({billingMetrics:async hours=>{calls.push(hours);return data;}});advance(now-1000000);
+ docs.set("platform_operations/monitoring_policy",{monthlyBudgetPHP:400});
+ const full=await api(request("governance_budget"));assert.deepEqual(calls,[720]);assert.equal(full.comparison,"reported_below_budget");assert.equal(full.reportedBudgetPercent,75);assert.equal(full.expectedDays,3);assert.equal(full.totals[0].net,300);assert.equal(full.finalInvoiceVerified,false);
+ assert.ok(full.applicationLimits.diagnosticDailyLimit>0);
+ data={...data,series:rows.slice(0,2)};const partial=await api(request("governance_budget"));assert.equal(partial.state,"partial");assert.equal(partial.comparison,"not_comparable");assert.equal(partial.reportedBudgetPercent,null);
+ data={...data,series:[...rows,{...rows[0],currency:"USD"}]};assert.equal((await api(request("governance_budget"))).comparison,"not_comparable");
+ data={...data,series:[...rows,rows[0]]};assert.equal((await api(request("governance_budget"))).state,"incomplete");
+ data={...data,series:rows};docs.delete("platform_operations/monitoring_policy");assert.equal((await api(request("governance_budget"))).comparison,"not_comparable");
+});
+
+
+test("institution resource review is exact-school scoped and metadata-only",async()=>{
+ const {api,docs}=fixture(),input={reviewSchoolId:"school-a"};
+ const {MAX_ASSETS,MAX_BYTES}=require("../functions/school-display-media.js"),{POLICY_SCHEMA}=require("../functions/school-file-policy.js");
+ docs.set("platform_schools/school-a",{state:"active",storageEnabled:false});
+ docs.set("platform_schools/school-b",{state:"draft",tenantPurpose:"demo"});
+ const root="schools/school-a/",mediaPath=root+"configuration/display_media",policyPath=root+"private_config/file_policy";
+ for(const action of ["governance_institution_usage","governance_institution_quotas","governance_trends","governance_deployment_readiness"])await assert.rejects(api(request(action,input,"teacher")),/System Administrator/);
+ await assert.rejects(api(request("governance_institution_usage",{...input,schoolId:"school-a"})),/Exit the school/);
+ await assert.rejects(api(request("governance_institution_usage",{reviewSchoolId:"unknown-school"})),/not registered/);
+ const absent=await api(request("governance_institution_usage",input));assert.equal(absent.media.registeredAssets,null);assert.equal(absent.filePolicy.state,"not_recorded");
+ const assets=Array.from({length:Math.ceil(MAX_ASSETS*.8)},(_,i)=>({assetId:i.toString(16).padStart(64,"0"),title:"Private poster "+i,status:i===0?"retired":"draft",byteLength:MAX_BYTES,width:100,height:100}));
+ docs.set(mediaPath,{schoolId:"school-a",revision:2,assets});
+ docs.set(policyPath,{schema:POLICY_SCHEMA,schoolId:"school-a",revision:1,enabled:true,supportAttachmentsEnabled:true,maxBytes:1048576,retentionDays:30,updatedByUid:"private-admin"});
+ const result=await api(request("governance_institution_quotas",input));
+ assert.equal(result.media.registeredAssets,assets.length);assert.equal(result.media.registeredBytes,assets.length*MAX_BYTES);assert.equal(result.media.retiredAssets,1);assert.equal(result.filePolicy.registryAgreement,"review_required");assert.equal(result.warnings.find(x=>x.id==="media_capacity").level,"advisory");assert.equal(result.providerUsageVerified,false);
+ assert.doesNotMatch(JSON.stringify(result),/Private poster|private-admin|assetId/);
+ docs.set(mediaPath,{schoolId:"school-b",revision:2,assets});assert.equal((await api(request("governance_institution_usage",input))).media.state,"invalid");
+ docs.set(policyPath,{...docs.get(policyPath),schoolId:"school-b"});assert.equal((await api(request("governance_institution_usage",input))).filePolicy.state,"invalid");
+ const other=await api(request("governance_institution_usage",{reviewSchoolId:"school-b"}));assert.equal(other.tenantPurpose,"demo");assert.equal(other.media.registeredAssets,null);
+ assert.ok([...docs.values()].some(v=>v.action==="governance_institution_quotas_viewed"&&v.schoolId==="school-a"));
+});
+test("permission review does not treat demo tenants as ordinary production access",async()=>{
+ const {api,docs}=fixture(),input={targetUid:"target",reviewSchoolId:"demo-school"};
+ docs.set("platform_schools/demo-school",{state:"active",tenantPurpose:"demo"});
+ docs.set("schools/demo-school/memberships/target",{schoolId:"demo-school",status:"active",roles:["teacher","school_admin"]});
+ let result=await api(request("governance_permission",input));assert.equal(result.membershipEligible,false);assert.equal(result.draftAdminEligible,false);assert.equal(result.demoState,"review_required");
+ docs.set("platform_schools/demo-school",{state:"draft",tenantPurpose:"demo",productionAuthorized:false,compatibilityMode:"v4_only",provisioningMode:"standard"});
+ result=await api(request("governance_permission",input));assert.equal(result.draftAdminEligible,true);assert.equal(result.demoState,"draft_only");
+});
+test("resource trends require complete weekly coverage and suppress stale scenarios",async()=>{
+ const {CATALOG}=require("../functions/platform-cloud-metrics.js"),day=86400000,end=40*day;
+ const points=Array.from({length:30},(_,i)=>({at:end-(29-i)*day,value:i>=23?4:2}));
+ const metrics=CATALOG.map(([id,label,metric,resource,unit,statistic="sum"])=>({id,unit,statistic,state:"available",points}));
+ let data={state:"available",scope:"configured_project_only",windowEndAt:end,windowStartAt:end-30*day,bucketSeconds:86400,metrics};
+ const calls=[];const {api,advance}=fixture({cloudMetrics:async hours=>{calls.push(hours);return data;}});advance(end);
+ let result=await api(request("governance_trends"));assert.deepEqual(calls,[720]);let reads=result.metrics.find(x=>x.id==="reads");assert.equal(reads.previous,14);assert.equal(reads.recent,28);assert.equal(reads.changePercent,100);assert.equal(reads.repeatWeekScenario,28);
+ data={...data,metrics:metrics.map(x=>x.id==="reads"?{...x,state:"partial",points:points.map((p,i)=>i===29?{...p,value:null}:p)}:x)};
+ reads=(await api(request("governance_trends"))).metrics.find(x=>x.id==="reads");assert.equal(reads.recent,null);assert.equal(reads.recentDays,6);assert.equal(reads.changePercent,null);
+ data={...data,metrics};advance(3*day);result=await api(request("governance_trends"));assert.equal(result.stale,true);assert.equal(result.metrics.find(x=>x.id==="reads").repeatWeekScenario,null);
+ data={...data,scope:"foreign"};assert.equal((await api(request("governance_trends"))).sourceState,"incomplete");
+});
+test("deployment readiness reviews recorded workflow evidence without runtime or maintenance claims",async()=>{
+ const {api,docs,advance}=fixture(),path="platform_operations/latest_monitoring";
+ assert.equal((await api(request("governance_deployment_readiness"))).sourceState,"not_recorded");
+ docs.set(path,{status:"returned",deployments:{state:"observed",source:"successful_github_workflow",observedAt:900000,runs:[{kind:"backend",runId:1,sha:"a".repeat(40),completedAt:800000,evidence:{state:"deployment_step_succeeded",privateNote:"secret provider response"}},{kind:"frontend",runId:2,sha:"b".repeat(40),completedAt:800000,evidence:{state:"recognized_steps_skipped"}}]}});
+ let result=await api(request("governance_deployment_readiness"));assert.equal(result.sourceState,"observed");assert.equal(result.runs[0].evidence,"deployment_step_succeeded");assert.equal(result.runtimeVerified,false);assert.equal(result.maintenanceExecutable,false);assert.ok(result.requirements.every(x=>x.state==="not_verified"));assert.doesNotMatch(JSON.stringify(result),/secret provider response/);
+ advance(86400000);assert.equal((await api(request("governance_deployment_readiness"))).stale,true);
+ docs.set(path,{status:"failed"});assert.equal((await api(request("governance_deployment_readiness"))).sourceState,"unverified");
+});
