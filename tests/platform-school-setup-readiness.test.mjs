@@ -278,7 +278,8 @@ test("student staging validates official registrations and retains a suspended c
    update:(ref,row)=>{assert.ok(rows.has(ref.path));writes.push([ref.path,{...rows.get(ref.path),...row}]);}});
   for(const [path,row] of writes)rows.set(path,row);return result;
  }};
- const auth={getUserByEmail:async address=>({uid:targetUid,email:address,emailVerified:true,disabled:false})};
+ const auth={getUserByEmail:async address=>({uid:targetUid,email:address,emailVerified:true,disabled:false}),
+  getUser:async uid=>({uid,email,emailVerified:true,disabled:false})};
  const service=createPlatformSchoolService({db,auth});
  const request={auth:{uid:actorUid,token:{email_verified:true,email:"owner@example.test"}},data:{action:"stage_demo_student_identity",schoolId,personId,email,expectedSchoolRevision:2,expectedPersonRevision:3,confirmSyntheticOnly:true,reason:"Stage synthetic student for class setup."}};
  rows.set("schools/other-school/people/conflict",{activationEmailHash:rosterEmailHash(email)});
@@ -298,6 +299,29 @@ test("student staging validates official registrations and retains a suspended c
  assert.equal(rows.get(prefix+"student_registrations/reg1").revision,8);
  assert.equal(rows.get("platform_schools/"+schoolId).state,"draft");
  await assert.rejects(service(request),/unlinked student/);
+ const {demoAdmissionReceipt,getSchoolContext}=require("../functions/tenant-access.js");
+ const gate=await service({...request,data:{action:"set_demo_admission_check",schoolId,mode:"open",targetUid,expectedSchoolRevision:2,
+  expectedCheckRevision:0,confirmSyntheticOnly:true,reason:"Verify registered synthetic student identity."}});
+ assert.equal(gate.status,"open");
+ const probe={auth:{uid:targetUid,token:{email_verified:true,email}},data:{schoolId,demoAdmissionCheck:true}};
+ const receipt=await demoAdmissionReceipt({db,auth,request:probe});assert.equal(receipt.role,"student");assert.equal(receipt.accessEnabled,false);
+ await assert.rejects(getSchoolContext({db,request:probe,schoolId,roles:["student"]}),/reserved/);
+ const regPath=prefix+"student_registrations/reg1",current=rows.get(regPath);
+ for(const change of [{...current,status:"ended"},{...current,accountLinked:false},{...current,accountResponsibility:"guardian"},
+  {...current,studentEmailRequired:false},{...current,schoolId:"other-school"}]){
+  rows.set(regPath,change);
+  await assert.rejects(demoAdmissionReceipt({db,auth,request:probe}),/requires review/);
+ }
+ rows.set(regPath,current);
+ rows.set(prefix+"student_registrations/reg2",{...current});
+ await assert.rejects(demoAdmissionReceipt({db,auth,request:probe}),/requires review/);
+ rows.delete(prefix+"student_registrations/reg2");
+ assert.equal((await demoAdmissionReceipt({db,auth,request:probe})).status,"verified");
+ // A changed membership or person revision invalidates the exact window binding.
+ const personPath=prefix+"people/"+personId,linked=rows.get(personPath);
+ rows.set(personPath,{...linked,revision:linked.revision+1});
+ await assert.rejects(demoAdmissionReceipt({db,auth,request:probe}),/No current/);
+ rows.set(personPath,linked);
 });
 
 test("bulk student login preparation reviews every registration before writes, preserves plus aliases and stops after uncertainty",async()=>{
@@ -474,6 +498,28 @@ test("staff staging consumes only an exact current reservation and keeps members
  assert.equal(rows.get(invitePath).status,"demo_staged");
  assert.equal(rows.get("platform_users/"+uid+"/memberships/"+schoolId).status,"suspended");
  await assert.rejects(getSchoolContext({db,request:request({},uid,email),schoolId,allowDraftAdmin:true}),/reserved/);
+ const {demoAdmissionReceipt}=require("../functions/tenant-access.js");
+ const check={action:"set_demo_admission_check",schoolId,mode:"open",targetUid:uid,expectedSchoolRevision:2,expectedCheckRevision:0,confirmSyntheticOnly:true,reason:"Verify exact staged demo login."};
+ const probe=request({schoolId,demoAdmissionCheck:true},uid,email);
+ await assert.rejects(demoAdmissionReceipt({db,auth,request:probe}),/No current/);
+ const opened=await service(request(check));assert.equal(opened.status,"open");assert.equal(opened.accessEnabled,false);
+ const receipt=await demoAdmissionReceipt({db,auth,request:probe});assert.equal(receipt.role,"teacher");assert.equal(receipt.accessEnabled,false);
+ // The signed token is unchanged throughout these live account changes.
+ const liveLookup=auth.getUser;
+ for(const replacement of [{...account,disabled:true},{...account,emailVerified:false},{...account,email:"changed@example.test"},{...account,uid:"other"},null]){
+  auth.getUser=async()=>replacement;
+  await assert.rejects(demoAdmissionReceipt({db,auth,request:probe}),/requires review/);
+ }
+ auth.getUser=async()=>{throw Object.assign(Error("missing"),{code:"auth/user-not-found"});};
+ await assert.rejects(demoAdmissionReceipt({db,auth,request:probe}),/requires review/);
+ auth.getUser=liveLookup;
+ await assert.rejects(demoAdmissionReceipt({db,auth,request:request({schoolId},uid,"wrong@example.test")}),/requires review/);
+ await assert.rejects(demoAdmissionReceipt({db,auth,request:probe,now:opened.expiresAt}),/No current/);
+ await assert.rejects(demoAdmissionReceipt({db,auth,request:request({schoolId},"other",email)}),/No current/);
+ await assert.rejects(service(request(check)),/changed/);
+ const paused=await service(request({...check,mode:"pause",expectedCheckRevision:1}));assert.equal(paused.status,"paused");
+ await assert.rejects(demoAdmissionReceipt({db,auth,request:probe}),/No current/);
+ await service(request({...check,expectedCheckRevision:2}));
  const users=createPlatformUserService({db,auth}),retire={action:"retire_demo_reservation",uid,schoolId,expectedRevision:2,confirmKeepRestricted:true,confirmPreserveSchoolRecords:true,reason:"Quarantine incorrect staged synthetic identity."};
  const memberPath=prefix+"memberships/"+uid,indexPath="platform_users/"+uid+"/memberships/"+schoolId,personPath=prefix+"people/"+personId;
  const before=[memberPath,indexPath,personPath,invitePath].map(path=>[path,JSON.stringify(rows.get(path))]);
@@ -486,6 +532,7 @@ test("staff staging consumes only an exact current reservation and keeps members
  assert.equal(rows.get(testPath).revision,3);assert.equal(rows.get(testPath).staged,true);
  for(const [path,value] of before)assert.equal(JSON.stringify(rows.get(path)),value);
  assert.ok([...rows.values()].some(row=>row.action==="demo_staged_identity_quarantined"&&row.targetUid===uid));
+ await assert.rejects(demoAdmissionReceipt({db,auth,request:probe}),/requires review/);
  await assert.rejects(users(request(retire)),/changed/);
  await assert.rejects(getSchoolContext({db,request:request({},uid,email),schoolId,allowDraftAdmin:true}),/reserved/);
 });

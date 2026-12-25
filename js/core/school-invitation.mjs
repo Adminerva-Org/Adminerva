@@ -3,6 +3,7 @@ import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.
 const functions=getFunctions(app,"asia-southeast1");
 const invitationAction=httpsCallable(functions,"acceptSchoolInvitation");
 const rosterAction=httpsCallable(functions,"activateSchoolRosterAccess");
+const demoAction=httpsCallable(functions,"tenantSchools");
 const form=document.getElementById("join-form"),account=document.getElementById("join-account"),
   status=document.getElementById("join-result"),title=document.getElementById("join-title"),
   intro=document.getElementById("join-intro"),help=document.getElementById("join-help"),
@@ -10,6 +11,7 @@ const form=document.getElementById("join-form"),account=document.getElementById(
 const params=new URLSearchParams(location.search);
 const school=params.get("schoolId"),invitation=params.get("invitationId");
 const rosterMode=params.get("mode")==="roster"&&school==="manila-cathedral-school";
+const demoMode=params.get("mode")==="demo-check";
 
 if(/^[a-z][a-z0-9-]{1,63}$/.test(school||""))
   form.elements.schoolId.value=school;
@@ -29,6 +31,13 @@ if(rosterMode){
   submit.textContent="Activate my student account";
 }
 
+if(demoMode){
+  title.textContent="Verify demo school sign-in";
+  intro.textContent="Use the exact verified synthetic login prepared by your System Administrator. This checks the current identity binding only.";
+  help.textContent="The administrator must open a current 15-minute verification window for your account. A successful check does not grant access to classes or other school records.";
+  document.getElementById("join-invite-field").hidden=true;form.elements.invitationId.required=false;
+  submit.textContent="Verify my demo sign-in";
+}
 await auth.authStateReady();
 if(!auth.currentUser){
   account.textContent=rosterMode
@@ -56,6 +65,7 @@ if(!auth.currentUser){
 form.addEventListener("submit",async event=>{
   event.preventDefault();
   if(!form.reportValidity())return;
+  const actor=auth.currentUser?.uid;
   const button=form.querySelector("button");
   const schoolId=form.elements.schoolId.value.trim();
   const invitationId=form.elements.invitationId.value.trim();
@@ -64,6 +74,15 @@ form.addEventListener("submit",async event=>{
     ?"Checking your verified email against the active school enrollment roster…"
     :"Validating invitation and activating school access…";
   try{
+    if(demoMode){
+      status.textContent="Checking the current demo verification window…";
+      const data=(await demoAction({demoAdmissionCheck:true,schoolId})).data;
+      if(!actor||auth.currentUser?.uid!==actor||data?.schoolId!==schoolId||data.status!=="verified"||data.accessEnabled!==false||
+         !["teacher","registrar","student"].includes(data.role)||!Number.isSafeInteger(data.validUntil)||data.validUntil<=Date.now())
+        throw Error("Verification result could not be confirmed. Reload and try again.");
+      status.textContent="Verified demo "+data.role+" identity for "+schoolId+". Verification expires at "+new Date(data.validUntil).toLocaleTimeString()+". School workspace access remains disabled.";
+      return;
+    }
     const data=rosterMode
       ?(await rosterAction({schoolId})).data
       :(await invitationAction({schoolId,invitationId})).data;
