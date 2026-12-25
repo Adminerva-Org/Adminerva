@@ -668,3 +668,13 @@ test("incident ownership is explicit, revision-fenced and audited without changi
  await assert.rejects(api(request("change_incident_ownership",{...args,revision:5})),/lifecycle requires review/);
  assert.ok([...docs.values()].some(x=>x.action==="incident_ownership_claim"&&x.schoolId==="school-a"&&x.resourceId===id));
 });
+
+
+test("authenticated acceptance check verifies authority and audit without exposing records",async()=>{
+ const {api,docs,reads,documentReads}=fixture();
+ await assert.rejects(api(request("acceptance_check",{},"teacher")),/System Administrator/);
+ await assert.rejects(api(request("acceptance_check",{platformAssistMode:true})),/Exit the school workspace/);
+ await assert.rejects(api(request("acceptance_check",{reviewSchoolId:"school-a"})),/platform-wide/);
+ const receipt=await api(request("acceptance_check"));assert.deepEqual(receipt,{contract:"platform-operations-acceptance-v1",authoritySource:"platform_admin_grant",observedAt:1000000,auditRecorded:true});assert.equal(reads.length,0);assert.ok(documentReads.every(p=>p.startsWith("platform_admins/")));assert.ok([...docs.values()].some(v=>v.action==="platform_acceptance_checked"&&v.actorUid==="owner"));
+ await assert.rejects(api(request("overview",{platformViewSchool:"school-a"})),/Exit the school workspace/);
+});
