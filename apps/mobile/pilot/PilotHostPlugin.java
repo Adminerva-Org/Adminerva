@@ -84,7 +84,7 @@ public class PilotHostPlugin extends Plugin {
     }
     @PluginMethod public void configureUnreadBadge(PluginCall call){
         getActivity().runOnUiThread(()->{
-            if(!SchoolPilotBuild.ENABLED||updateBlocked()||probeBusy||(schoolSession!=null&&schoolSession.isBusy())){
+            if(!SchoolPilotBuild.ENABLED||updateBlocked()||probeBusy||biometricTest!=null||(schoolSession!=null&&schoolSession.isBusy())){
                 call.reject("Finish school activity before changing badge permission");return;
             }
             JSObject result=new JSObject();
@@ -102,7 +102,7 @@ public class PilotHostPlugin extends Plugin {
     }
     @PluginMethod public void checkPilotUpdate(PluginCall call){
         getActivity().runOnUiThread(()->{
-            if(!AndroidPilotUpdate.enabled()||probeBusy||(schoolSession!=null&&schoolSession.isBusy())){
+            if(!AndroidPilotUpdate.enabled()||probeBusy||biometricTest!=null||(schoolSession!=null&&schoolSession.isBusy())){
                 call.reject("Update unavailable during school activity");return;
             }
             updater().check(call);
@@ -110,7 +110,7 @@ public class PilotHostPlugin extends Plugin {
     }
     @PluginMethod public void cancelPilotUpdate(PluginCall call){
         getActivity().runOnUiThread(()->{
-            if(!AndroidPilotUpdate.enabled()||(schoolSession!=null&&schoolSession.isBusy())){
+            if(!AndroidPilotUpdate.enabled()||biometricTest!=null||(schoolSession!=null&&schoolSession.isBusy())){
                 call.reject("Update cancellation unavailable");return;
             }
             updater().cancelPending(call);
@@ -124,7 +124,7 @@ public class PilotHostPlugin extends Plugin {
         return schoolSession;
     }
     @Override protected void handleOnDestroy() {
-        if(biometricTest!=null){biometricTest.cancel();biometricTest=null;}
+        if(biometricTest!=null){android.os.CancellationSignal old=biometricTest;biometricTest=null;old.cancel();}
         if (schoolSession != null) schoolSession.dispose();
         if(updater!=null)updater.dispose();
         PilotUpdateReceiver.paused(getActivity());
@@ -157,7 +157,7 @@ public class PilotHostPlugin extends Plugin {
     @PluginMethod
     public void testIsolation(PluginCall call) {
         getActivity().runOnUiThread(() -> {
-            if (probeBusy || (schoolSession != null && schoolSession.isBusy())) { call.reject("Isolation test already running"); return; }
+            if (probeBusy || biometricTest!=null || (schoolSession != null && schoolSession.isBusy())) { call.reject("Isolation test already running"); return; }
             if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
                 JSObject result = new JSObject();
                 result.put("state", "unsupported");
@@ -265,7 +265,7 @@ public class PilotHostPlugin extends Plugin {
     @PluginMethod
     public void testGrantBridge(PluginCall call) {
         getActivity().runOnUiThread(() -> {
-            if (probeBusy || (schoolSession != null && schoolSession.isBusy())) { call.reject("Another diagnostic is running"); return; }
+            if (probeBusy || biometricTest!=null || (schoolSession != null && schoolSession.isBusy())) { call.reject("Another diagnostic is running"); return; }
             if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE) ||
                 !WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) ||
                 !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
@@ -374,7 +374,7 @@ public class PilotHostPlugin extends Plugin {
     public void signInWithPassword(PluginCall call) {
         if (!SchoolPilotBuild.ENABLED) { call.reject("Private session host is not enabled"); return; }
         getActivity().runOnUiThread(() -> {
-            if (updateBlocked() || probeBusy) { call.reject("School sign-in unavailable during update or diagnostic"); return; }
+            if (updateBlocked() || probeBusy || biometricTest!=null) { call.reject("School sign-in unavailable during update or diagnostic"); return; }
             // The owner checks all session guards and reports outstanding SDK work.
 
             schoolSession().signInWithPassword(call);
