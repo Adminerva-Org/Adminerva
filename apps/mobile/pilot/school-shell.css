@@ -88,3 +88,12 @@ body.mobile-school-shell {
  .mobile-school-shell button{border:1px solid ButtonText}
  .mobile-signin-code{border:1px solid CanvasText}
 }
+
+
+/* Local startup accent using the existing emblem, not the separate approved
+   animation asset. No overlay, network fetch or artificial launch delay. */
+@media (prefers-reduced-motion: no-preference) {
+ .mobile-school-brand img { animation: mobile-emblem-enter .42s ease-out both; }
+ @keyframes mobile-emblem-enter { from { opacity:.45; transform:scale(.9); } to { opacity:1; transform:scale(1); } }
+}
+.mobile-school-shell #mobile-connectivity:not([hidden]) { padding:.55rem .7rem;border:1px solid var(--mobile-border);border-radius:10px;color:var(--mobile-text);background:var(--mobile-code); }
