@@ -94,6 +94,7 @@ function createSchoolRosterActivationService({db}){
       if(prior?.status==="active"&&priorRoles.includes("student")&&person.data().authUid===uid){
         alreadyActive=true;return;
       }
+      if(registrationDocs.some(doc=>doc.data().transferHandoffId))throw new TenantAccessError("failed-precondition","Ask your receiving School Administrator for reviewed transfer account activation.");
       if(registrations.size===101||!hasEligibleRegistration(registrationDocs.map(doc=>doc.data()),schoolId,personId)||person.data().accountResponsibility==="guardian")
         throw new TenantAccessError("failed-precondition","An eligible active student-managed official registration is required before first account activation. Contact your Registrar.");
       const revision=(prior?.revision||0)+1,now=FieldValue.serverTimestamp(),roles=["student"];
