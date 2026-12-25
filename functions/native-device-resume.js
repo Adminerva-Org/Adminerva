@@ -33,6 +33,10 @@ function createNativeDeviceResume({db,Timestamp,auth,validatePassword,validateSt
  }
  async function handle(request){
   const data=request?.data,action=data?.action,clock=now();
+  if(action==="native_resume_status"){
+   if(data.clientKind!=="android"||Object.keys(data).some(key=>!["action","clientKind"].includes(key)))fail("invalid-argument","Invalid device status request.");
+   return {available:enabled()===true};
+  }
   if(action!=="revoke_native_resume"&&enabled()!==true)fail("failed-precondition","Persistent device sign-in is not enabled.");
   if(!Number.isSafeInteger(clock)||clock<0||!data||data.clientKind!=="android"||typeof data.credentialId!=="string"||!ID.test(data.credentialId))
    fail("invalid-argument","Invalid device sign-in reference.");
