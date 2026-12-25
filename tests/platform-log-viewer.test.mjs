@@ -504,3 +504,14 @@ test("maintenance observations use the current plan revision and never advertise
  assert.match(source,/Record post-window review/);
  assert.match(source,/Recovery is not independently verified/);
 });
+
+
+test("dashboard incident review metrics are local filters and reminder administration is consolidated",()=>{
+ const page=read("platform-operations.html"),source=read("js/core/platform-operations.mjs");
+ assert.match(page,/id="opc-review-metrics"/);assert.match(page,/id="opc-reminder-tools"/);
+ assert.ok(page.indexOf('id="opc-attention-title"')<page.indexOf('id="opc-reminder-tools"'));
+ const metric=source.slice(source.indexOf("function renderReviewMetrics"),source.indexOf("function renderAttention"));
+ assert.match(metric,/snap\.unassignedUrgent/);assert.match(metric,/snap\.reviewDue/);assert.match(metric,/count===null\?"Unavailable"/);
+ assert.match(metric,/incidentCoverage==="partial"/);assert.match(metric,/renderWorklist\(\)/);
+ assert.doesNotMatch(metric,/await |call\(/);
+});
