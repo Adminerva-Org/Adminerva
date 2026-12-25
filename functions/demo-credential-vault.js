@@ -159,8 +159,7 @@ function createDemoCredentialVault({db,auth,FieldValue,resolveKey,clock=Date.now
         if(!schoolSnap.exists||!isDraftDemoSchool(schoolSnap.data()))
           fail("permission-denied","Only a designated non-production demo draft is eligible.");
         const scope={db,read,schoolId,school:schoolSnap.data(),uid:targetUid,email:target.email.trim().toLowerCase()};
-        const designation=await read(db.doc("platform_test_accounts/"+targetUid));
-        const staged=designation.exists?await readStagedDemoBinding(scope):await readDemoAdminBinding({...scope,customClaims:target.customClaims});
+        const staged=input.role==="school_admin"?await readDemoAdminBinding({...scope,customClaims:target.customClaims}):await readStagedDemoBinding(scope);
         binding={ownerUid,targetUid,schoolId,personId:staged.personId,role:staged.role,
           emailHash:rosterEmailHash(target.email),reservationRevision:staged.reservationRevision};
         if(previous&&!exactBinding(previous.binding,binding))
