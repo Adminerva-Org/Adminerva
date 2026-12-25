@@ -1,5 +1,6 @@
 import {platformWorkspaceAdmitted,platformScopedRequest} from "./platform-operations-attention.mjs?v=20261225-resilience1";
 import {app,auth} from "./firebase-core.js?v=1.3.0";
+import {demoMailbox,matchesDemoMailbox} from "./demo-account-discovery.mjs?v=20261225-demo-directory1";
 import {sendPasswordResetEmail,onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 
@@ -13,7 +14,7 @@ const current=turn=>turn===workspaceEpoch&&admitted();
 const scopedCall=(call,fields)=>platformScopedRequest(call,fields,{capture:()=>workspaceEpoch,isCurrent:current,onDenied:()=>{workspaceOwner="";clearWorkspace();status.textContent="Backend access denied. Account data cleared. Reload and verify Platform Administrator access before continuing.";}});
 const api=fields=>scopedCall(usersApi,fields),schoolAccessApi=fields=>scopedCall(peopleApi,fields);
 const list=el("pu-list"),status=el("pu-status"),dialog=el("pu-detail"),createDialog=el("pu-create-dialog");
-let displayPage=0,directoryLoaded=false,directoryError=false,creationNeedsRefresh=false;
+let displayPage=0,directoryLoaded=false,directoryError=false,creationNeedsRefresh=false,selectedDemoMailbox="";
 const displayPageSize=30;
 let items=[],busy=false,listRun=0,detailRun=0,currentAccount=null,currentMemberships=[],currentTestAccount={active:false,status:"none",revision:0},testSchoolTargets=null;
 
@@ -34,7 +35,7 @@ function when(value){
 }
 function setBusy(value,message=""){
   busy=value;
-  for(const id of ["pu-refresh","pu-create","pu-consent-open","pu-save-profile","pu-reset-password","pu-platform-authority","pu-lifecycle","pu-create-submit","pu-test-toggle","pu-test-grant"]){
+  for(const id of ["pu-refresh","pu-demo-show","pu-create","pu-consent-open","pu-save-profile","pu-reset-password","pu-platform-authority","pu-lifecycle","pu-create-submit","pu-test-toggle","pu-test-grant"]){
     const target=el(id);if(target)target.disabled=value||!admitted()||(id==="pu-create"&&creationNeedsRefresh);
   }
   if(message)status.textContent=message;
@@ -48,6 +49,7 @@ function replaceItem(account){
   sortItems();
 }
 function visible(item){
+  if(selectedDemoMailbox&&!matchesDemoMailbox(item.email,selectedDemoMailbox))return false;
   const query=el("pu-search").value.trim().toLocaleLowerCase("en");
   const account=el("pu-account-filter").value,role=el("pu-role-filter").value;
   if(query&&![item.displayName,item.email,item.uid].some(value=>String(value||"").toLocaleLowerCase("en").includes(query)))return false;
@@ -63,6 +65,12 @@ function visible(item){
 function render(){
   list.replaceChildren();
   const rows=items.filter(visible);
+  el("pu-directory-title").textContent=selectedDemoMailbox?"Demo accounts matching mailbox":"Account directory";
+  el("pu-demo-clear").hidden=!selectedDemoMailbox;
+  if(selectedDemoMailbox){
+    const count=items.filter(item=>matchesDemoMailbox(item.email,selectedDemoMailbox)).length;
+    el("pu-demo-status").textContent=directoryLoaded?count+" existing login"+(count===1?"":"s")+" match this mailbox. Manage an account to review its school memberships or generate a recovery link.":directoryError?"Directory unavailable. Refresh to retry.":"Waiting for verified account directory.";
+  }
   const pages=Math.max(1,Math.ceil(rows.length/displayPageSize));displayPage=Math.max(0,Math.min(displayPage,pages-1));
   const start=displayPage*displayPageSize,end=Math.min(start+displayPageSize,rows.length);
   for(const [id,value] of [["total",items.length],["enabled",items.filter(item=>!item.disabled).length],["disabled",items.filter(item=>item.disabled).length],["unverified",items.filter(item=>!item.emailVerified).length],["admins",items.filter(item=>item.platformAdmin).length]])el("pu-stat-"+id).textContent=directoryLoaded?String(value):"—";
@@ -84,10 +92,17 @@ function render(){
           item.platformAdminStatus==="active"?"Platform Admin":
           item.platformAdminStatus==="archived"?"Platform Admin retired":"Standard user"].join(" · "))
     );
-    const actions=node("div","flex items-center gap-2 shrink-0");
+    const actions=node("div","flex flex-wrap items-center gap-2");
 
     const open=node("button","pu-btn","Manage");open.type="button";
     open.addEventListener("click",()=>void openDetail(item));
+    if(selectedDemoMailbox&&item.email){
+      const copy=node("button","pu-btn","Copy email");copy.type="button";
+      copy.addEventListener("click",async()=>{
+        const turn=workspaceEpoch;if(!current(turn)||!directoryLoaded||!matchesDemoMailbox(item.email,selectedDemoMailbox))return;
+        try{await navigator.clipboard.writeText(item.email);if(current(turn))el("pu-demo-status").textContent="Login email copied.";}catch{if(current(turn))el("pu-demo-status").textContent="Clipboard unavailable. Select the displayed email and copy it manually.";}
+      });actions.append(copy);
+    }
     actions.append(open);row.append(info,actions);list.append(row);
   }
 }
@@ -366,6 +381,17 @@ for(const id of ["pu-search","pu-account-filter","pu-role-filter"])el(id).addEve
 el("pu-page-back").addEventListener("click",()=>{displayPage--;render();});
 el("pu-page-forward").addEventListener("click",()=>{displayPage++;render();});
 el("pu-refresh").addEventListener("click",()=>void loadAll());
+function applyDemoMailbox(value){
+  if(!admitted()||busy)return;
+  const mailbox=demoMailbox(value);
+  if(!mailbox){el("pu-demo-status").textContent="Enter the base Gmail address without a plus alias.";el("pu-demo-mailbox").focus();return;}
+  selectedDemoMailbox=mailbox;el("pu-demo-mailbox").value=mailbox;
+  for(const id of ["pu-search","pu-account-filter","pu-role-filter"])el(id).value="";
+  displayPage=0;render();
+}
+el("pu-demo-show").addEventListener("click",()=>applyDemoMailbox(el("pu-demo-mailbox").value));
+el("pu-demo-mailbox").addEventListener("keydown",event=>{if(event.key==="Enter"){event.preventDefault();applyDemoMailbox(event.currentTarget.value);}});
+el("pu-demo-clear").addEventListener("click",()=>{if(!admitted()||busy)return;selectedDemoMailbox="";el("pu-demo-mailbox").value="";el("pu-demo-status").textContent="Enter a base Gmail address to find its existing aliases.";displayPage=0;render();});
 const consentDialog=el("pu-consent-dialog"),consentPreview=el("pu-consent-preview"),consentApply=el("pu-consent-apply"),consentInput=el("pu-consent-accounts"),consentConfirm=el("pu-consent-confirm"),consentResult=el("pu-consent-result");
 let eligibleConsent=[],consentRowsSnapshot=[],consentBusy=false,consentVersion=0;
 function invalidateConsent(){++consentVersion;eligibleConsent=[];consentRowsSnapshot=[];consentConfirm.checked=false;consentApply.disabled=true;consentResult.replaceChildren();}
@@ -556,7 +582,8 @@ el("pu-create-form").addEventListener("submit",async event=>{
 // Clear account data and private setup links immediately when the workspace changes.
 let routePending=true;
 function clearWorkspace(){
- ++workspaceEpoch;++listRun;++detailRun;items=[];displayPage=0;directoryLoaded=false;directoryError=false;creationNeedsRefresh=false;
+ ++workspaceEpoch;++listRun;++detailRun;items=[];displayPage=0;directoryLoaded=false;directoryError=false;creationNeedsRefresh=false;selectedDemoMailbox="";
+ el("pu-demo-mailbox").value="";el("pu-demo-status").textContent="Enter a base Gmail address to find its existing aliases.";
  currentAccount=null;currentMemberships=[];currentTestAccount={active:false,status:"none",revision:0};testSchoolTargets=null;
  invalidateConsent();consentBusy=false;consentInput.value="";consentInput.disabled=false;consentPreview.disabled=false;consentConfirm.disabled=false;
  for(const d of [dialog,createDialog,consentDialog])if(d.open)d.close();
@@ -571,9 +598,10 @@ async function reconcileWorkspace(){
  if(uid&&uid===workspaceOwner)return;
  workspaceOwner=uid;clearWorkspace();
  if(!uid){status.textContent=user?"Waiting for verified platform workspace access…":"Sign in with a verified System Administrator account.";return;}
- const turn=workspaceEpoch,target=routePending?new URLSearchParams(location.hash.slice(1)).get("account"):null;routePending=false;
+ const turn=workspaceEpoch,route=routePending?new URLSearchParams(location.hash.slice(1)):null,target=route?.get("account");routePending=false;
  await loadAll();
  if(!current(turn)||!directoryLoaded)return;
+ if(route?.has("demo"))applyDemoMailbox(route.get("demo"));
  if(target){const item=items.find(row=>row.uid===target);if(item)await openDetail(item);else status.textContent="The requested account is not in the returned directory. Review the account identity before creating or restoring anything.";}
 }
 document.addEventListener("adminerva:role-ready",()=>void reconcileWorkspace());
