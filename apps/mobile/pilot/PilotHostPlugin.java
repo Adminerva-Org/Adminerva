@@ -87,6 +87,7 @@ public class PilotHostPlugin extends Plugin {
             if(!foreground||updateBlocked()||probeBusy||biometricTest!=null||NativePushProbe.busy()||(schoolSession!=null&&schoolSession.isBusy())){
                 JSObject result=new JSObject();result.put("state","unavailable");call.resolve(result);return;
             }
+            if(!NativePushSession.probeAllowed(getActivity())){call.resolve(new JSObject().put("state","cleanup-pending"));return;}
             NativePushProbe.start(getActivity(),state->{
                 JSObject result=new JSObject();result.put("state",state);call.resolve(result);
             });
