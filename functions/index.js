@@ -107,10 +107,10 @@ exports.tenantSchools=onCall(callOptions,safeCallable(async request=>{
     listVerifiedSchools({db,request}),platformAuthority({db,request}),
     db.doc("platform_schools/mcs-manila").get()
   ]);
-  const legacyCompatibilityAllowed=!legacySchool.exists||
-    legacySchool.data().compatibilityMode!=="v4_only";
+  const legacyCompatibilityAllowed=!authority.demoReserved&&(!legacySchool.exists||
+    legacySchool.data().compatibilityMode!=="v4_only");
   let practicePilot=null;
-  if(request.data?.includePracticePilot===true&&!authority.platformAdmin&&!schools.length&&
+  if(request.data?.includePracticePilot===true&&!authority.demoReserved&&!authority.platformAdmin&&!schools.length&&
      legacySchool.exists&&["active","pilot"].includes(legacySchool.data().state)){
     // Recover the Games context from a canonical membership even if its discovery index is missing.
     try{
