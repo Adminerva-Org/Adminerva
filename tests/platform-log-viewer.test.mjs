@@ -481,3 +481,15 @@ test("preventive queue includes resolved incidents and job reliability rejects a
  assert.equal(operationsWorklist({generatedAt:at}).snapshot.preventionPending,null);
  assert.match(read("platform-operations.html"),/platform-governance.html\?view=deployments/);
 });
+
+
+test("maintenance planning is embedded in deployment review and explicitly non-executable",()=>{
+ const source=read("js/core/platform-governance.mjs"),page=read("platform-governance.html");
+ assert.match(page,/id="pg-maintenance-boundary"/);
+ assert.match(source,/planning\.id="pg-maintenance-plan"/);
+ assert.match(source,/plan\.authorUid!==owner/);
+ assert.match(source,/result\.plan\?\.maintenanceExecutable!==false/);
+ assert.match(source,/turn!==epoch\|\|uid!==owner\|\|!admitted\(\)\|\|!host\.isConnected/);
+ assert.match(source,/Date\.parse\(start\.value\+"Z"\)/);
+ assert.match(source,/Approve plan only/);
+});
