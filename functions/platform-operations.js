@@ -1,7 +1,8 @@
 "use strict";
 /** Recovered Operations Center incident lifecycle, using the canonical diagnostic reader.
  * No telemetry emitter, academic data or additional event store. */
-const {platformAuthority,checkedSchoolId,TenantAccessError}=require("./tenant-access.js");
+const {createHash}=require("node:crypto");
+const {platformAuthority,checkedSchoolId,TenantAccessError,isDemoIdentityReservation}=require("./tenant-access.js");
 const {SERVICE_CATALOG,SEVERITIES,INCIDENT_STATES,ACTIONS,fail,required,optional,docId,timestamp,enumValue,incidentOwner,incidentSummary}=require("./platform-operations-model.js");
 const {deriveInsights,readJobs}=require("./platform-operations-insights.js");
 const {runCompiler}=require("./studio-compiler-relay.js");
@@ -122,6 +123,94 @@ function createPlatformOperationsService({db,auth,diagnostics,FieldValue,fetcher
       changed={id,...before,...patch};
     });
     return {incident:incidentSummary({id,data:()=>changed})};
+  }
+  // A reminder is a generic account-owned inbox item, never an access grant,
+  // push delivery or a copy of incident/school data.
+  const escalationKey=(...parts)=>createHash("sha256").update(JSON.stringify(parts)).digest("hex");
+  const preferenceRef=uid=>db.doc("platform_operations/escalation_preference_"+escalationKey(uid));
+  const explicitGrant=doc=>doc.exists&&doc.data()?.role==="platform_admin"&&doc.data()?.status==="active";
+  const nonDemo=doc=>!doc.exists||!isDemoIdentityReservation(doc.data());
+  function escalationPreference(doc,uid){
+    if(!doc.exists)return {state:"not_configured",enabled:false,revision:0};
+    const d=doc.data();
+    if(d?.schema!=="platform_incident_reminders_v1"||d.ownerUid!==uid||typeof d.enabled!=="boolean"||!Number.isSafeInteger(d.revision)||d.revision<1)return {state:"invalid",enabled:false,revision:null};
+    return {state:"recorded",enabled:d.enabled,revision:d.revision};
+  }
+  function noEscalationScope(input){
+    if(["schoolId","reviewSchoolId","targetUid","recipientUid","assignedUid","recipients","channel","title","body","target"].some(key=>Object.hasOwn(input,key)))fail("invalid-argument","Incident reminders use the verified workspace and existing assigned owner only.");
+  }
+  async function verifyEscalationIdentity(uid){
+    let found;
+    try{found=await auth.getUsers([{uid}]);}catch{fail("unavailable","Recipient identity could not be verified.");}
+    if(!Array.isArray(found?.users)||!Array.isArray(found?.notFound)||found.users.length!==1||found.notFound.length!==0||found.users[0]?.uid!==uid||found.users[0].disabled!==false||found.users[0].emailVerified!==true)fail("failed-precondition","Recipient identity is not verified and enabled.");
+  }
+  async function readEscalationPreference(uid,input){
+    noEscalationScope(input);
+    const [grant,demo,pref]=await Promise.all([db.doc("platform_admins/"+uid).get(),db.doc("platform_test_accounts/"+uid).get(),preferenceRef(uid).get()]);
+    if(!explicitGrant(grant)||!nonDemo(demo))fail("permission-denied","An active explicit Platform Administrator grant is required.");
+    return {preference:escalationPreference(pref,uid),channel:"in_app_only",automaticDelivery:false};
+  }
+  async function updateEscalationPreference(uid,input){
+    noEscalationScope(input);
+    if(typeof input.enabled!=="boolean"||input.confirm!==true)fail("invalid-argument","Explicitly confirm your own in-app reminder preference.");
+    const reason=required(input.reason,"Preference change reason",12,300),ref=preferenceRef(uid);
+    let preference;
+    await db.runTransaction(async tx=>{
+      const [grant,demo,doc]=await Promise.all([tx.get(db.doc("platform_admins/"+uid)),tx.get(db.doc("platform_test_accounts/"+uid)),tx.get(ref)]);
+      if(!explicitGrant(grant)||!nonDemo(demo))fail("permission-denied","An active explicit Platform Administrator grant is required.");
+      const old=escalationPreference(doc,uid);
+      if(old.revision===null||input.revision!==old.revision||old.revision>=Number.MAX_SAFE_INTEGER)fail("failed-precondition","Preference changed or requires review. Reload before saving.");
+      preference={state:"recorded",enabled:input.enabled,revision:old.revision+1};
+      tx.set(ref,{schema:"platform_incident_reminders_v1",ownerUid:uid,enabled:preference.enabled,revision:preference.revision,updatedAt:now()});
+      tx.create(db.collection("platform_operations_audit").doc(),audit({action:"incident_reminder_preference_changed",uid,reason}));
+    });
+    return {preference,channel:"in_app_only",automaticDelivery:false};
+  }
+  async function queueIncidentReminder(uid,input){
+    noEscalationScope(input);
+    if(input.confirm!==true)fail("invalid-argument","Confirm the generic in-app reminder.");
+    const id=docId(input.incidentId),reason=required(input.reason,"Reminder reason",12,300),ref=db.doc(INCIDENTS+"/"+id);
+    const observed=await ref.get();
+    if(!observed.exists)fail("not-found","The incident no longer exists.");
+    const candidate=observed.data(),recipient=incidentOwner(candidate?.assignedUid);
+    if(recipient.state!=="assigned"||!["high","critical"].includes(candidate.severity)||!["open","acknowledged","investigating"].includes(candidate.status))fail("failed-precondition","An active high or critical incident with an assigned owner is required.");
+    if(!Number.isSafeInteger(candidate.revision)||candidate.revision<1)fail("failed-precondition","Incident revision requires review.");
+    assertRevision(input.revision,candidate.revision);
+    // Auth identity is checked immediately before the transaction; the explicit
+    // grants, demo restrictions, recipient preference and case revision are re-read inside it.
+    await verifyEscalationIdentity(recipient.uid);
+    const at=now(),eventId="platform_reminder_"+escalationKey(id,input.revision,recipient.uid);
+    const history=db.doc(INCIDENTS+"/"+id+"/history/reminder_"+input.revision);
+    const notification=db.doc("notifications/"+recipient.uid+"/items/"+eventId);
+    let result;
+    await db.runTransaction(async tx=>{
+      const [senderGrant,senderDemo,recipientGrant,recipientDemo,pref,record,receipt,inbox]=await Promise.all([
+        tx.get(db.doc("platform_admins/"+uid)),tx.get(db.doc("platform_test_accounts/"+uid)),
+        tx.get(db.doc("platform_admins/"+recipient.uid)),tx.get(db.doc("platform_test_accounts/"+recipient.uid)),
+        tx.get(preferenceRef(recipient.uid)),tx.get(ref),tx.get(history),tx.get(notification)
+      ]);
+      if(!explicitGrant(senderGrant)||!nonDemo(senderDemo))fail("permission-denied","An active explicit Platform Administrator grant is required.");
+      if(!explicitGrant(recipientGrant)||!nonDemo(recipientDemo))fail("failed-precondition","The assigned owner is not eligible for reminders.");
+      if(!record.exists)fail("not-found","The incident no longer exists.");
+      const row=record.data();
+      assertRevision(input.revision,row.revision);
+      if(row.assignedUid!==recipient.uid||!["high","critical"].includes(row.severity)||!["open","acknowledged","investigating"].includes(row.status))fail("failed-precondition","Incident ownership or lifecycle changed. Refresh before retrying.");
+      if(receipt.exists||inbox.exists){
+        if(receipt.exists&&inbox.exists&&receipt.data()?.transition==="reminder_queued"&&receipt.data()?.notificationKey===eventId&&inbox.data()?.type==="platform_incident") {result={state:"already_queued",channel:"in_app_only",incidentRevision:row.revision};return;}
+        fail("failed-precondition","Reminder evidence requires review. No duplicate was created.");
+      }
+      if(!escalationPreference(pref,recipient.uid).enabled)fail("failed-precondition","The assigned owner has not opted in to incident reminders.");
+      if(row.lastReminderAt!==undefined&&row.lastReminderAt!==null){
+        if(!Number.isSafeInteger(row.lastReminderAt)||row.lastReminderAt<=0||row.lastReminderAt>at)fail("failed-precondition","Reminder history requires review.");
+        if(at-row.lastReminderAt<30*60000)fail("resource-exhausted","Wait 30 minutes between reminders for the same incident.");
+      }
+      tx.create(notification,{type:"platform_incident",title:"Platform operations reminder",body:"Review your assigned work in Operations Center.",target:"platform-operations.html",createdAt:FieldValue.serverTimestamp(),readAt:null});
+      tx.create(history,{transition:"reminder_queued",from:row.status,to:row.status,note:"Generic in-app reminder queued. Receipt does not verify viewing or push delivery.",at,actorUid:uid,notificationKey:eventId});
+      tx.update(ref,{lastReminderAt:at});
+      tx.create(db.collection("platform_operations_audit").doc(),audit({action:"incident_reminder_queued",uid,schoolId:row.schoolId||"",resourceId:id,reason}));
+      result={state:"queued",channel:"in_app_only",incidentRevision:row.revision};
+    });
+    return result;
   }
   async function incidentHistory(uid,input){
     const purpose="Routine incident history review";
@@ -273,6 +362,9 @@ function createPlatformOperationsService({db,auth,diagnostics,FieldValue,fetcher
      case "create_incident":return createIncident(uid,input,request);
      case "change_incident":return changeIncident(uid,input);
      case "change_incident_ownership":return changeIncidentOwnership(uid,input);
+     case "escalation_preference":return readEscalationPreference(uid,input);
+     case "update_escalation_preference":return updateEscalationPreference(uid,input);
+     case "queue_incident_reminder":return queueIncidentReminder(uid,input);
      case "incident_history":return incidentHistory(uid,input);
      case "run_probes":return runProbes(uid,input);
      case "update_monitoring":return updateMonitoring({db,FieldValue,uid,input,purpose:required(input.reason,"Investigation reason",12,300)});
