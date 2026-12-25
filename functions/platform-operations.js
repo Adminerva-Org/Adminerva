@@ -332,6 +332,140 @@ function createPlatformOperationsService({db,auth,diagnostics,FieldValue,fetcher
     });
     return result;
   }
+  // Planning only: nothing consumes this record to interrupt traffic or change access.
+  const maintenanceRef=()=>db.doc("platform_operations/maintenance_plan");
+  const maintenanceChecks=["assessment","studio","grades","finance","scope","recovery"];
+  const maintenanceComponents=["frontend","backend","platform_infrastructure"];
+  const maintenanceStates=["draft","submitted","planning_approved","cancelled"];
+  function validPlanChecks(value){
+    return value&&typeof value==="object"&&!Array.isArray(value)&&Object.keys(value).length===maintenanceChecks.length&&maintenanceChecks.every(k=>Object.hasOwn(value,k)&&typeof value[k]==="string"&&value[k].trim().length>=12&&value[k].length<=500);
+  }
+  const noticeStates=["prepared","reported_sent","reported_acknowledged"];
+  const readinessStates=["not_verified","limitations","operator_reviewed"];
+  const validObservation=v=>typeof v==="string"&&v.trim().length>=12&&v.length<=500;
+  function projectMaintenanceEvidence(p,at){
+    const validAt=v=>Number.isSafeInteger(v)&&v>=p.createdAt&&v<=p.updatedAt&&v<=at;
+    const validActor=v=>incidentOwner(v).state==="assigned";
+    const raw=p.notices??[],seen=new Set(),notices=[];
+    if(!Array.isArray(raw)||raw.length>20)return null;
+    for(const n of raw){
+      try{checkedSchoolId(n?.schoolId);}catch{return null;}
+      if(seen.has(n.schoolId)||!noticeStates.includes(n.state)||!validObservation(n.reference)||!validAt(n.at)||!validActor(n.actorUid))return null;
+      seen.add(n.schoolId);notices.push({schoolId:n.schoolId,state:n.state,reference:n.reference,at:n.at,actorUid:n.actorUid,deliveryVerified:false,acknowledgementVerified:false});
+    }
+    let readiness=null,closeout=null;
+    if(p.readinessReview!=null){
+      const v=p.readinessReview;
+      if(!validAt(v.at)||v.at>=p.startAt||!validActor(v.actorUid)||v.actorUid===p.authorUid||!v.areas||Object.keys(v.areas).length!==maintenanceChecks.length||!maintenanceChecks.every(k=>Object.hasOwn(v.areas,k)&&readinessStates.includes(v.areas[k]?.state)&&validObservation(v.areas[k]?.note)))return null;
+      readiness={at:v.at,actorUid:v.actorUid,areas:Object.fromEntries(maintenanceChecks.map(k=>[k,{state:v.areas[k].state,note:v.areas[k].note}])),activeWorkVerified:false};
+    }
+    if(p.closeout!=null){
+      const v=p.closeout;
+      if(!validAt(v.at)||v.at<p.endAt||!validActor(v.actorUid)||!["not_performed","reported_performed","unknown"].includes(v.outcome)||!["not_verified","operator_check_reported","not_applicable"].includes(v.recovery)||!validObservation(v.note)||!validObservation(v.followup)||(v.recovery==="not_applicable")!==(v.outcome==="not_performed")||(v.recovery==="operator_check_reported"&&v.outcome!=="reported_performed"))return null;
+      closeout={at:v.at,actorUid:v.actorUid,outcome:v.outcome,recovery:v.recovery,note:v.note,followup:v.followup,recoveryVerified:false};
+    }
+    return {notices,readiness,closeout};
+  }
+  function maintenanceView(doc,at){
+    const empty={state:"not_recorded",revision:0,maintenanceExecutable:false,activeWorkVerified:false};
+    if(!doc.exists)return empty;
+    const p=doc.data();
+    const invalid={...empty,state:"unverified",revision:null};
+    if(p?.schema!=="platform_maintenance_plan_v1"||!maintenanceStates.includes(p.state)||!Number.isSafeInteger(p.revision)||p.revision<1||
+       !maintenanceComponents.includes(p.component)||!Number.isSafeInteger(p.startAt)||!Number.isSafeInteger(p.endAt)||p.startAt<=0||p.endAt<=p.startAt||p.endAt-p.startAt>8*3600000||
+       typeof p.summary!=="string"||p.summary.trim().length<12||p.summary.length>500||incidentOwner(p.authorUid).state!=="assigned"||
+       !Number.isSafeInteger(p.createdAt)||p.createdAt<=0||p.createdAt>at||!Number.isSafeInteger(p.updatedAt)||p.updatedAt<p.createdAt||p.updatedAt>at||
+       (["submitted","planning_approved"].includes(p.state)&&!validPlanChecks(p.checks))||
+       (p.state==="planning_approved"&&(incidentOwner(p.reviewerUid).state!=="assigned"||p.reviewerUid===p.authorUid||!Number.isSafeInteger(p.reviewedAt)||p.reviewedAt<p.createdAt||p.reviewedAt>p.updatedAt||p.riskReview?.activeUrgent!==0||!Number.isSafeInteger(p.riskReview?.activeObserved)||p.riskReview.activeObserved<0||p.riskReview.activeObserved>150)))
+      return invalid;
+    const evidence=projectMaintenanceEvidence(p,at);if(!evidence)return invalid;
+    return {state:p.state,revision:p.revision,component:p.component,...evidence,startAt:p.startAt,endAt:p.endAt,summary:p.summary,authorUid:p.authorUid,
+      checks:validPlanChecks(p.checks)?Object.fromEntries(maintenanceChecks.map(k=>[k,p.checks[k]])):null,reviewerUid:p.state==="planning_approved"?p.reviewerUid:null,
+      reviewedAt:p.state==="planning_approved"?p.reviewedAt:null,activeObserved:p.state==="planning_approved"?p.riskReview.activeObserved:null,
+      expired:at>=p.endAt,maintenanceExecutable:false,activeWorkVerified:false};
+  }
+  function checkMaintenanceInput(input){
+    if(["schoolId","reviewSchoolId","targetUid","recipientUid","execution","activate","override"].some(k=>Object.hasOwn(input,k)))fail("invalid-argument","Maintenance planning is platform-wide and cannot activate or override service controls.");
+  }
+  function validateWindow(startAt,endAt,at){
+    if(!Number.isSafeInteger(startAt)||!Number.isSafeInteger(endAt)||startAt<at+30*60000||startAt>at+90*86400000||endAt<=startAt||endAt-startAt>8*3600000)
+      fail("invalid-argument","Choose a future window at least 30 minutes ahead, within 90 days and at most eight hours long.");
+  }
+  async function readMaintenancePlan(uid,input){
+    checkMaintenanceInput(input);
+    const reason=required(input.reason,"Review reason",12,300),at=now();
+    const [grant,demo,doc]=await Promise.all([db.doc("platform_admins/"+uid).get(),db.doc("platform_test_accounts/"+uid).get(),maintenanceRef().get()]);
+    if(!explicitGrant(grant)||!nonDemo(demo))fail("permission-denied","An active explicit Platform Administrator grant is required.");
+    await db.collection("platform_operations_audit").add(audit({action:"maintenance_plan_viewed",uid,reason}));
+    return {plan:maintenanceView(doc,at),observedAt:at,scope:"platform_planning_only"};
+  }
+  async function changeMaintenancePlan(uid,input){
+    checkMaintenanceInput(input);
+    if(input.confirm!==true||!["draft","submit","approve","cancel","record_notice","record_readiness","record_closeout"].includes(input.planAction))fail("invalid-argument","Confirm a planning-only maintenance action.");
+    const reason=required(input.reason,"Planning decision reason",12,300),at=now(),ref=maintenanceRef();
+    let result;
+    await db.runTransaction(async tx=>{
+      const [grant,demo,doc]=await Promise.all([tx.get(db.doc("platform_admins/"+uid)),tx.get(db.doc("platform_test_accounts/"+uid)),tx.get(ref)]);
+      if(!explicitGrant(grant)||!nonDemo(demo))fail("permission-denied","An active explicit Platform Administrator grant is required.");
+      const old=maintenanceView(doc,at),action=input.planAction;
+      if(old.revision===null||old.revision>=Number.MAX_SAFE_INTEGER||input.revision!==old.revision)fail("failed-precondition","Maintenance plan changed or requires review. Reload before saving.");
+      let next;
+      if(action==="draft"){
+        if(!["not_recorded","cancelled"].includes(old.state)&&!old.expired)fail("failed-precondition","A current plan already exists; cancel or complete its planning window before replacing it.");
+        validateWindow(input.startAt,input.endAt,at);
+        if(!maintenanceComponents.includes(input.component))fail("invalid-argument","Choose a registered planning component.");
+        next={schema:"platform_maintenance_plan_v1",state:"draft",component:input.component,startAt:input.startAt,endAt:input.endAt,summary:required(input.summary,"Maintenance purpose",12,500),authorUid:uid,createdAt:at,checks:null};
+      }else{
+        if(old.state==="not_recorded"||old.state==="cancelled"||(old.expired&&action!=="record_closeout"))fail("failed-precondition","No current maintenance plan for this action.");
+        next={...doc.data()};
+        if(action==="submit"){
+          if(old.state!=="draft"||old.authorUid!==uid)fail("permission-denied","Only the draft author can submit the plan.");
+          validateWindow(old.startAt,old.endAt,at);
+          if(!validPlanChecks(input.checks))fail("invalid-argument","Record all six continuity and recovery review observations.");
+          next.state="submitted";next.checks=Object.fromEntries(maintenanceChecks.map(k=>[k,input.checks[k].trim()]));
+        }else if(action==="approve"){
+          if(old.state!=="submitted")fail("failed-precondition","Submit the plan before independent review.");
+          if(old.authorUid===uid)fail("permission-denied","A different explicit Platform Administrator must review this plan.");
+          validateWindow(old.startAt,old.endAt,at);
+          // Bounded exact active-state queries; a cap, unavailable source or urgent
+          // incident blocks approval. This is not a live school activity check.
+          const active=await Promise.all(["open","acknowledged","investigating"].map(status=>tx.get(db.collection(INCIDENTS).where("status","==",status).limit(51))));
+          let activeObserved=0;
+          for(const snap of active){
+            if(!Array.isArray(snap.docs)||snap.docs.length>50)fail("failed-precondition","Active incident coverage is incomplete; planning approval blocked.");
+            for(const record of snap.docs){const row=record.data();if(!SEVERITIES.has(row?.severity)||["high","critical"].includes(row.severity))fail("failed-precondition","Urgent or unverified active incident evidence blocks planning approval.");activeObserved++;}
+          }
+          next.state="planning_approved";next.reviewerUid=uid;next.reviewedAt=at;next.riskReview={activeObserved,activeUrgent:0};
+        }else if(action==="record_notice"){
+          if(!["submitted","planning_approved"].includes(old.state)||at>=old.startAt)fail("failed-precondition","Record planned communications before the window starts.");
+          const schoolId=checkedSchoolId(input.noticeSchoolId),school=await tx.get(db.doc("platform_schools/"+schoolId));
+          if(!school.exists||!["active","pilot"].includes(school.data()?.state)||school.data()?.tenantPurpose==="demo")fail("failed-precondition","Select an existing active or pilot non-demo institution.");
+          if(!noticeStates.includes(input.noticeState))fail("invalid-argument","Choose a reported communication state.");
+          const notices=Array.isArray(next.notices)?next.notices.slice():[],index=notices.findIndex(n=>n.schoolId===schoolId);
+          const previous=index<0?-1:noticeStates.indexOf(notices[index].state);
+          if(noticeStates.indexOf(input.noticeState)!==previous+1)fail("failed-precondition","Record communication stages in order; reload before updating.");
+          if(index<0&&notices.length>=20)fail("resource-exhausted","At most 20 institutions in this planning record.");
+          const entry={schoolId,state:input.noticeState,reference:required(input.reference,"Communication evidence reference or limitation",12,500),at,actorUid:uid};
+          if(index<0)notices.push(entry);else notices[index]=entry;
+          next.notices=notices;
+        }else if(action==="record_readiness"){
+          if(old.state!=="planning_approved"||at>=old.startAt||uid===old.authorUid)fail("failed-precondition","Independent readiness observation requires an approved plan before its window.");
+          const areas=input.areas;
+          if(!areas||typeof areas!=="object"||Array.isArray(areas)||Object.keys(areas).length!==maintenanceChecks.length||!maintenanceChecks.every(k=>Object.hasOwn(areas,k)&&readinessStates.includes(areas[k]?.state)&&validObservation(areas[k]?.note)))fail("invalid-argument","Record all six readiness observations and limitations.");
+          next.readinessReview={at,actorUid:uid,areas:Object.fromEntries(maintenanceChecks.map(k=>[k,{state:areas[k].state,note:areas[k].note.trim()}]))};
+        }else if(action==="record_closeout"){
+          if(old.state!=="planning_approved"||!old.expired||old.closeout)fail("failed-precondition","Closeout requires an expired approved plan without a recorded closeout.");
+          if(!["not_performed","reported_performed","unknown"].includes(input.outcome)||!["not_verified","operator_check_reported","not_applicable"].includes(input.recovery)||(input.recovery==="not_applicable")!==(input.outcome==="not_performed")||(input.recovery==="operator_check_reported"&&input.outcome!=="reported_performed"))fail("invalid-argument","Record an appropriate reported outcome and recovery observation.");
+          next.closeout={at,actorUid:uid,outcome:input.outcome,recovery:input.recovery,note:required(input.note,"Post-window evidence or limitation",12,500),followup:required(input.followup,"Follow-up or remaining limitation",12,500)};
+        }else next.state="cancelled";
+      }
+      next.revision=old.revision+1;next.updatedAt=at;
+      tx.set(ref,next);
+      tx.create(db.collection("platform_operations_audit").doc(),{...audit({action:"maintenance_plan_"+action,uid,resourceId:"maintenance_plan",reason}),planRevision:next.revision,planSnapshot:next});
+      result=maintenanceView({exists:true,data:()=>next},at);
+    });
+    return {plan:result,observedAt:at,scope:"platform_planning_only"};
+  }
   async function changePreventiveAction(uid,input){
     noEscalationScope(input);
     if(input.confirm!==true||!["plan","complete"].includes(input.preventionAction))fail("invalid-argument","Confirm the preventive action change.");
@@ -509,6 +643,11 @@ function createPlatformOperationsService({db,auth,diagnostics,FieldValue,fetcher
      case "create_incident":return createIncident(uid,input,request);
      case "change_incident":return changeIncident(uid,input);
      case "change_incident_ownership":return changeIncidentOwnership(uid,input);
+     case "maintenance_plan":
+     case "change_maintenance_plan":{
+       if(authority.authoritySource!=="platform_admin_grant")fail("permission-denied","An active explicit Platform Administrator grant is required.");
+       return input.action==="maintenance_plan"?readMaintenancePlan(uid,input):changeMaintenancePlan(uid,input);
+     }
      case "change_preventive_action":{
        if(authority.authoritySource!=="platform_admin_grant")fail("permission-denied","An active explicit Platform Administrator grant is required.");
        return changePreventiveAction(uid,input);
