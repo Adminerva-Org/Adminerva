@@ -1272,7 +1272,7 @@ test("demo preparation records and canonical school namespaces remain callable-o
 
 test("reserved and retired demo identities cannot use legacy browser authority or personal notification routes",async()=>{
  const teacher=client("staff",TEACHER),student=client("alice",EMAIL_A),admin=client("admin",ADMIN);
- await assertSucceeds(getDoc(doc(teacher,"students","alice")));
+ await assertSucceeds(getDoc(doc(teacher,"assessments","peta")));
  await assertSucceeds(getDoc(doc(student,"students","alice")));
  await assertSucceeds(getDoc(doc(admin,"students","bob")));
  for(const status of ["reserved","retired"]){
@@ -1280,7 +1280,7 @@ test("reserved and retired demo identities cannot use legacy browser authority o
    const db=ctx.firestore();
    for(const uid of ["staff","alice","admin"])await setDoc(doc(db,"platform_test_accounts",uid),{uid,kind:"demo",status,schoolId:"demo-one"});
   });
-  await assertFails(getDoc(doc(teacher,"students","alice")));
+  await assertFails(getDoc(doc(teacher,"assessments","peta")));
   await assertFails(getDoc(doc(student,"students","alice")));
   await assertFails(getDoc(doc(admin,"students","bob")));
   await assertFails(getDoc(doc(student,"notifications","alice","items","note-1")));
