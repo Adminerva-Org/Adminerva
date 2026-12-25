@@ -113,7 +113,11 @@ public class MainActivity extends BridgeActivity {
  if(school){
   const manifest=path.join(root,"android/app/src/main/AndroidManifest.xml");
   const xml=readFileSync(manifest,"utf8");
-  if(!xml.includes("android.permission.POST_NOTIFICATIONS"))writeFileSync(manifest,replaceOne(xml,/<\/manifest>/,'<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n</manifest>'));
+  let permissions=xml;
+  for(const name of ["android.permission.POST_NOTIFICATIONS","android.permission.USE_BIOMETRIC"]){
+   if(!permissions.includes(name))permissions=replaceOne(permissions,/<\/manifest>/,'<uses-permission android:name="'+name+'" />\n</manifest>');
+  }
+  writeFileSync(manifest,permissions);
  }
  if(spki){
   const manifest=path.join(root,"android/app/src/main/AndroidManifest.xml");
@@ -138,6 +142,10 @@ public class MainActivity extends BridgeActivity {
  const source=readFileSync(delegate,"utf8");
  if(!source.includes("import Capacitor")||source.includes("class PilotHostPlugin"))throw Error("Unexpected iOS delegate");
  writeFileSync(delegate,source+readFileSync(path.join(here,"PilotHostPlugin.swift"),"utf8")+readFileSync(path.join(here,"MobileGrantBridge.swift"),"utf8")+readFileSync(path.join(here,"SchoolSessionOwner.swift"),"utf8")+readFileSync(path.join(here,"MobileUnreadBadge.swift"),"utf8")+'\nprivate enum SchoolPilotBuild { static let enabled = '+school+'; static let version = '+JSON.stringify(version)+'; static let testflight = '+testflight+' }\n'+'\nprivate enum MobileBridgeScript {\n static func make(_ config: [String: String]) throws -> String {\n let data = try JSONSerialization.data(withJSONObject: config, options: [])\n guard let json = String(data: data, encoding: .utf8), let raw = Data(base64Encoded: "'+encoded+'"), let source = String(data: raw, encoding: .utf8) else { throw NSError(domain: "AdminervaBridge", code: 1) }\n return source.replacingOccurrences(of: "/*__NATIVE_CONFIG__*/", with: json)\n }\n}\n');
+ if(school){
+  const plist=path.join(dir,"Info.plist"),info=readFileSync(plist,"utf8");
+  if(!info.includes("<key>NSFaceIDUsageDescription</key>"))writeFileSync(plist,replaceOne(info,/<\/dict>\s*<\/plist>/,'<key>NSFaceIDUsageDescription</key>\n<string>Test device biometric verification without signing in to Adminerva.</string>\n</dict>\n</plist>'));
+ }
  const xml=readFileSync(storyboard,"utf8");
  writeFileSync(storyboard,replaceOne(xml,/customClass="CAPBridgeViewController" customModule="Capacitor"/,'customClass="PilotViewController" customModule="App" customModuleProvider="target"'));
 }else throw Error("Unsupported platform");
