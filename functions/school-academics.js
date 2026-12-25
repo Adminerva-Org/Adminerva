@@ -158,6 +158,45 @@ function planCompatibilitySectionMove({schoolId,personId,sourceSectionId,section
  return {source,creates};
 }
 
+// Optional planning target, never a registration gate.
+function sectionCapacity(value){
+ if(value===null)return null;
+ if(!Number.isSafeInteger(value)||value<15||value>120)deny("invalid-argument","Planned capacity must be a whole number from 15 to 120, or null.");
+ return value;
+}
+function capacityComparison(section,population,reviewCount,canonical,invalidRows){
+ const configured=section.plannedCapacity!==undefined&&section.plannedCapacity!==null;
+ const capacity=Number.isSafeInteger(section.plannedCapacity)&&section.plannedCapacity>=15&&section.plannedCapacity<=120?section.plannedCapacity:null;
+ const state=configured&&capacity===null?"invalid_target":capacity===null?"not_set":!canonical||!Number.isSafeInteger(population)||population<0||reviewCount>0||invalidRows>0?"review_required":population>capacity?"over_target":population===capacity?"at_target":"below_target";
+ return {plannedCapacity:capacity,capacityState:state,remainingPlaces:["below_target","at_target","over_target"].includes(state)?capacity-population:null};
+}
+// Year-wide advisory uniqueness; compare only the selected period's population.
+function sectionAdviserCoverage({schoolId,yearId,sections,grants,members,canonical,invalidRows}){
+ const teachers=new Map(members.filter(row=>row.schoolId===schoolId&&row.status==="active"&&Array.isArray(row.roles)&&row.roles.includes("teacher")).map(row=>[row.id,row]));
+ const active=grants.filter(row=>row.status==="active"&&row.yearId===yearId);
+ const invalid=active.some(row=>row.schoolId!==schoolId||typeof row.sectionId!=="string"||!row.sectionId||typeof row.teacherUid!=="string"||!row.teacherUid);
+ return sections.map(section=>{
+  const matches=active.filter(row=>row.sectionId===section.sectionId),grant=matches[0];
+  const verified=!invalid&&matches.length===1&&teachers.has(grant.teacherUid)&&active.filter(row=>row.teacherUid===grant.teacherUid).length===1&&grant.id===rowKey(yearId,section.sectionId,grant.teacherUid);
+  const state=invalid?"review_required":!matches.length?"unassigned":verified?"assigned":"review_required";
+  const comparable=canonical&&invalidRows===0&&section.reviewCount===0&&Number.isSafeInteger(section.population)&&section.population>=0&&section.verifiedPeople===section.population;
+  return {...section,adviserState:state,adviserUid:verified?grant.teacherUid:null,advisoryPopulation:verified&&comparable?section.population:null};
+ });
+}
+function sectionGradeDistribution(sections,{canonical,invalidRows}){
+ const groups=new Map();
+ for(const row of sections){
+  const grade=typeof row.gradeLevel==="string"?row.gradeLevel.trim().toLowerCase():"";
+  if(!grade)continue;
+  if(!groups.has(grade))groups.set(grade,[]);
+  groups.get(grade).push(row);
+ }
+ return [...groups].map(([gradeLevel,rows])=>{
+  const comparable=canonical&&invalidRows===0&&rows.every(row=>row.reviewCount===0&&Number.isSafeInteger(row.population)&&row.population>=0&&row.verifiedPeople===row.population);
+  const counts=rows.map(row=>row.population);
+  return {gradeLevel,sectionCount:rows.length,state:comparable?"comparable":"review_required",minPopulation:comparable?Math.min(...counts):null,maxPopulation:comparable?Math.max(...counts):null,populationSpread:comparable?Math.max(...counts)-Math.min(...counts):null};
+ }).sort((a,b)=>a.gradeLevel.localeCompare(b.gradeLevel,undefined,{numeric:true}));
+}
 // Count distinct person references, not subject enrollment rows or logins.
 function summarizeSectionPopulation({schoolId,yearId,termId,programId,canonical,sections,offerings,relationships,people}){
  const validSections=new Map(sections.filter(row=>row.schoolId===schoolId&&row.status==="active"&&row.programId===programId&&(!row.yearId||row.yearId===yearId)).map(row=>[row.id,row]));
@@ -189,8 +228,9 @@ function summarizeSectionPopulation({schoolId,yearId,termId,programId,canonical,
  for(const [personId,ids] of byPerson)if(ids.size>1){conflictingPeople++;for(const id of ids)review.get(id).add(personId);}
  const rows=[...validSections.values()].map(section=>{
   const ids=groups.get(section.id),courseCount=[...automatic.values()].filter(row=>row.sectionId===section.id).length;
-  return {sectionId:section.id,name:section.name||section.id,population:canonical||courseCount?ids.size:null,
-    verifiedPeople:[...ids].filter(id=>activePeople.has(id)).length,reviewCount:review.get(section.id).size,courseCount};
+  return {sectionId:section.id,name:section.name||section.id,gradeLevel:typeof section.gradeLevel==="string"?section.gradeLevel:null,population:canonical||courseCount?ids.size:null,
+    verifiedPeople:[...ids].filter(id=>activePeople.has(id)).length,reviewCount:review.get(section.id).size,courseCount,
+    ...capacityComparison(section,canonical||courseCount?ids.size:null,review.get(section.id).size,canonical,invalidRows)};
  }).sort((a,b)=>String(a.name).localeCompare(String(b.name)));
  return {sections:rows,distinctPlacedPeople:byPerson.size,verifiedPlacedPeople:[...byPerson.keys()].filter(id=>activePeople.has(id)).length,
   activeDirectoryStudents:activePeople.size,conflictingPeople,invalidPeople:invalidPeople.size,invalidRows};
@@ -516,11 +556,12 @@ function createSchoolAcademicsService({db}) {
   }
 
   if(input.action==="section_population"){
-   requireAdmin();
+   if(!admin&&!(ctx.roles.includes("registrar")&&!ctx.platformOverride))deny("permission-denied","School Administrator or Registrar access is required for population review.");
    const yearId=checkId(input.yearId,"Academic year"),termId=checkId(input.termId,"Academic period"),prefix="schools/"+ctx.schoolId+"/";
    const canonical=ctx.enrollmentMode==="canonical",limit=canonical?3001:10001;
    return db.runTransaction(async tx=>{
-    const [school,year,term]=await Promise.all([tx.get(schoolRef),tx.get(schoolRoot.doc("academic_years/"+yearId)),tx.get(schoolRoot.doc("terms/"+termId))]);
+    const [school,year,term,membership]=await Promise.all([tx.get(schoolRef),tx.get(schoolRoot.doc("academic_years/"+yearId)),tx.get(schoolRoot.doc("terms/"+termId)),ctx.platformOverride?Promise.resolve(null):tx.get(memberRef)]);
+    if(!ctx.platformOverride&&(!membership?.exists||membership.data().schoolId!==ctx.schoolId||membership.data().status!=="active"||!Array.isArray(membership.data().roles)||!membership.data().roles.some(role=>["school_admin","registrar"].includes(role))))deny("permission-denied","Population review authority changed. Refresh your school access.");
     if(!school.exists||!["draft","active","pilot"].includes(school.data().state)||
        canonical!==(school.data().compatibilityMode==="v4_only"&&(school.data().provisioningMode||"standard")==="standard"))
      deny("failed-precondition","School enrollment mode changed. Refresh before reviewing population.");
@@ -540,6 +581,16 @@ function createSchoolAcademicsService({db}) {
     const records=snap=>snap.docs.map(doc=>({...doc.data(),id:doc.id}));
     const result=summarizeSectionPopulation({schoolId:ctx.schoolId,yearId,termId,programId,canonical,
      sections:records(sectionSnap),offerings:records(offeringSnap),relationships:records(relationshipSnap),people:records(peopleSnap)});
+    if(input.includeAdviserCoverage===true){
+      if(!admin||ctx.platformOverride)deny("permission-denied","Actual School Administrator membership is required for adviser coverage.");
+      const [grants,members]=await Promise.all([
+        tx.get(db.collection(prefix+"section_advisers").where("yearId","==",yearId).limit(2001)),
+        tx.get(db.collection(prefix+"memberships").where("roles","array-contains","teacher").limit(501))
+      ]);
+      if(grants.size>=2001||members.size>=501)deny("resource-exhausted","Adviser coverage exceeds the safe review limit.");
+      result.sections=sectionAdviserCoverage({schoolId:ctx.schoolId,yearId,sections:result.sections,grants:records(grants),members:records(members),canonical,invalidRows:result.invalidRows});
+      result.gradeDistribution=sectionGradeDistribution(result.sections,{canonical,invalidRows:result.invalidRows});
+    }
     return {schoolId:ctx.schoolId,yearId,termId,programId,mode:canonical?"canonical":"compatibility",...result};
    },{readOnly:true});
   }
@@ -723,6 +774,7 @@ function createSchoolAcademicsService({db}) {
    const parentYear=input.yearId?checkId(input.yearId,"Academic year ID"):null,
     parentProgram=input.programId?checkId(input.programId,"Academic program ID"):null,
     gradeLevel=kind==="sections"?sectionLevel(input.gradeLevel):null,
+    plannedCapacity=kind==="sections"&&input.plannedCapacity!==undefined?sectionCapacity(input.plannedCapacity):undefined,
     pathway=kind==="sections"?optionalShortText(input.pathway,"Track / Strand / Pathway",80):null,
     periodType=kind==="terms"?String(input.periodType||"term").trim().toLowerCase():null,
     sequence=kind==="terms"?Number(input.sequence):null,
@@ -764,6 +816,7 @@ function createSchoolAcademicsService({db}) {
       yearId:kind==="terms"?parentYear:null,
       programId:["terms","sections"].includes(kind)?parentProgram:null,
       gradeLevel:kind==="sections"?gradeLevel:null,
+      ...(kind==="sections"&&plannedCapacity!==undefined?{plannedCapacity}:{}),
       pathway:kind==="sections"?pathway:null,
       periodType:kind==="terms"?periodType:null,sequence:kind==="terms"?sequence:null,
       startMonth:kind==="academic_years"?startMonth:null,
@@ -771,7 +824,7 @@ function createSchoolAcademicsService({db}) {
       startDate:["academic_years","terms"].includes(kind)?startDate:null,
       endDate:["academic_years","terms"].includes(kind)?endDate:null,
       revision:1,createdByUid:uid,createdAt:now,updatedAt:now});
-    tx.create(auditRef,audit("academic_catalog_created",{kind,recordId:itemId}));
+    tx.create(auditRef,audit("academic_catalog_created",{kind,recordId:itemId,...(plannedCapacity!==undefined?{plannedCapacity}:{})}));
    });
    return {recordId:itemId,kind,status:"active"};
   }
@@ -786,6 +839,7 @@ function createSchoolAcademicsService({db}) {
    const name=checkName(input.name),parentYear=input.yearId?checkId(input.yearId,"Academic year ID"):null,
     parentProgram=input.programId?checkId(input.programId,"Academic program ID"):null,
     gradeLevel=kind==="sections"?sectionLevel(input.gradeLevel):null,
+    plannedCapacity=kind==="sections"&&input.plannedCapacity!==undefined?sectionCapacity(input.plannedCapacity):undefined,
     pathway=kind==="sections"?optionalShortText(input.pathway,"Track / Strand / Pathway",80):null,
     periodType=kind==="terms"?String(input.periodType||"term").trim().toLowerCase():null,
     sequence=kind==="terms"?Number(input.sequence):null,
@@ -885,6 +939,7 @@ function createSchoolAcademicsService({db}) {
       yearId:kind==="terms"?parentYear:null,
       programId:["terms","sections"].includes(kind)?parentProgram:null,
       gradeLevel:kind==="sections"?gradeLevel:null,
+      ...(kind==="sections"&&plannedCapacity!==undefined?{plannedCapacity}:{}),
       pathway:kind==="sections"?pathway:null,
       periodType:kind==="terms"?periodType:null,sequence:kind==="terms"?sequence:null,
       startMonth:kind==="academic_years"?startMonth:null,
@@ -893,7 +948,7 @@ function createSchoolAcademicsService({db}) {
       endDate:["academic_years","terms"].includes(kind)?endDate:null,
       revision:currentRevision+1,updatedByUid:uid,updatedAt:now
     });
-    tx.create(auditRef,audit("academic_catalog_updated",{kind,recordId:itemId}));
+    tx.create(auditRef,audit("academic_catalog_updated",{kind,recordId:itemId,...(plannedCapacity!==undefined?{previousPlannedCapacity:currentData.plannedCapacity??null,plannedCapacity}:{})}));
    });
    return {recordId:itemId,kind,status:"active",revision:expectedRevision+1};
   }
@@ -977,6 +1032,7 @@ function createSchoolAcademicsService({db}) {
    return {items:snap.docs.map(doc=>({id:doc.id,name:doc.data().name,
     yearId:doc.data().yearId,programId:doc.data().programId,
     gradeLevel:kind==="sections"?(doc.data().gradeLevel||null):null,
+    ...(kind==="sections"?{plannedCapacity:doc.data().plannedCapacity??null}:{}),
     pathway:kind==="sections"?(doc.data().pathway||null):null,
     periodType:doc.data().periodType,sequence:doc.data().sequence,
     startMonth:kind==="academic_years"?
@@ -2133,4 +2189,4 @@ function createSchoolAcademicsService({db}) {
   deny("invalid-argument","Unknown academic operation.");
  };
 }
-module.exports={resolveAdvisoryRoster,summarizeSectionPopulation,planCompatibilitySectionMove,createSchoolAcademicsService,checkId,rowKey,teachingLead,catalogArchiveDependencySpecs,assessmentBlocksOfferingArchive,academicPeriodFitsYear};
+module.exports={resolveAdvisoryRoster,summarizeSectionPopulation,sectionCapacity,capacityComparison,sectionAdviserCoverage,sectionGradeDistribution,planCompatibilitySectionMove,createSchoolAcademicsService,checkId,rowKey,teachingLead,catalogArchiveDependencySpecs,assessmentBlocksOfferingArchive,academicPeriodFitsYear};
