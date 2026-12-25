@@ -22,7 +22,7 @@ if(root===repo||root.startsWith(repo+path.sep))throw Error("Build the disposable
 const startupPath=path.join(repo,"assets/adminerva-startup.mp4");
 if(school){
  const bytes=readFileSync(startupPath);
- if(bytes.length!==248114||createHash("sha256").update(bytes).digest("hex")!=="0a78dbdc218331e0eac556c5619cddfc6490394bac9f12fdf942f337d099b089")throw Error("Invalid reviewed startup animation");
+ if(bytes.length!==3033956||createHash("sha256").update(bytes).digest("hex")!=="acc06106a8545cc2e1bd102ddb5c2f1abc24e14b44669727491e588339477d46")throw Error("Invalid reviewed startup animation");
 }
 const base=JSON.parse(readFileSync(path.join(here,"../package.json"),"utf8"));
 mkdirSync(path.join(root,"www"),{recursive:true});
