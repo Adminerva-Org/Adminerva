@@ -64,3 +64,21 @@ test("in-app notification clicks check current receipt before reads and again be
  assert.match(click,/request===openRequest&&notificationRouteCurrent\(receipt,routeContext\(\)\)\)window.location.assign\(receipt.target\)/);
  assert.doesNotMatch(click,/window.open\(|openExternal\(/);
 });
+
+
+test("mobile badge projection requires exact native owner UID even when absent",()=>{
+ const calls=[];
+ for(const kind of ["android","ios"]){
+  const native={kind,protocol:1,channel:"restricted-pilot",setNotificationBadge:(...args)=>calls.push(args)};
+  for(const accountUid of [undefined,"","other"])assert.equal(publishNativeUnreadBadge({native:{...native,accountUid},uid:"a",currentUid:"a",count:3}),false);
+  assert.equal(publishNativeUnreadBadge({native:{...native,accountUid:"a"},uid:"a",currentUid:"a",count:3}),true);
+ }
+ assert.deepEqual(calls,[["a",3],["a",3]]);
+});
+test("mobile notification center reprojects on native resume and discloses push boundary",()=>{
+ const source=readFileSync("js/core/notifications.mjs","utf8");
+ assert.ok(source.includes('window.addEventListener("adminerva-native-workspace-foreground",projectBadge)'));
+ assert.ok(source.includes('native.accountUid===state.user.uid'));
+ assert.ok(source.includes('Background push notifications are not enabled'));
+ assert.ok(source.includes('close.setAttribute("aria-label","Close notification center")'));
+});
