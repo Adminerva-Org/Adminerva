@@ -15,7 +15,7 @@ const panel=el("section","","av-panel");panel.hidden=true;panel.setAttribute("ar
 document.body.replaceChildren(main);document.body.classList.remove("hidden");
 document.title=title.textContent+" | Adminerva";
 let epoch=0,timer=null,expiry=null,signingOut=false,selectedOffering="",draftUid="",drafts=new Map(),publishing=false;
-function resetDraftScope(uid){if(draftUid!==uid){draftUid=uid;drafts.clear();selectedOffering="";publishing=false;}}
+function resetDraftScope(uid){if(draftUid!==uid){draftUid=uid;drafts.clear();selectedOffering="";}}
 function clear(){++epoch;clearTimeout(timer);clearTimeout(expiry);timer=expiry=null;panel.hidden=true;panel.replaceChildren();refresh.disabled=false;}
 function schedule(turn,uid,until){
   expiry=setTimeout(()=>{if(turn===epoch){clear();status.textContent="Session expired. Ask your System Administrator to reopen it.";}},Math.max(0,until-Date.now()));
@@ -64,7 +64,7 @@ async function load(){
       }else throw Error("Official timetable requires review.");
       if(receipt.demoClassroomAllowed===true){
         const open=el("button",selectedOffering===row.offeringId?"Close classroom":"Open classroom","av-secondary-link");open.type="button";
-        open.addEventListener("click",()=>{selectedOffering=selectedOffering===row.offeringId?"":row.offeringId;void load();});item.append(open);
+        open.addEventListener("click",()=>{if(publishing)return;selectedOffering=selectedOffering===row.offeringId?"":row.offeringId;void load();});item.append(open);
       }
       list.append(item);
     }
@@ -98,7 +98,7 @@ async function load(){
         let draft=drafts.get(offering)||{kind:"announcement",title:"",body:"",operationId:null,uncertain:false};
         drafts.set(offering,draft);kind.value=draft.kind;titleInput.value=draft.title;bodyInput.value=draft.body;
         const publish=el("button",draft.uncertain?"Retry same publication":"Publish text","av-primary-button");publish.type="submit";
-        const message=el("p",draft.uncertain?"Previous publication unconfirmed. Retry uses the same operation ID to prevent duplicate posts.":"Visible only to authorized demo class members. No notifications are sent.");message.setAttribute("role","status");
+        const message=el("p",draft.uncertain?"Previous publication unconfirmed. Retry uses the same operation ID to prevent duplicate posts. Do not reload this page until resolved.":"Visible only to authorized demo class members. No notifications are sent.");message.setAttribute("role","status");
         const capture=()=>{if(!draft.uncertain&&!publishing){draft.kind=kind.value;draft.title=titleInput.value;draft.body=bodyInput.value;}};
         form.addEventListener("input",capture);form.append(el("h3","Publish classroom text"),kind,titleInput,bodyInput,publish,message);
         if(draft.uncertain)for(const field of [kind,titleInput,bodyInput])field.disabled=true;
@@ -117,13 +117,13 @@ async function load(){
             if(draftUid===uid&&drafts.get(offering)===draft)drafts.delete(offering);
             if(current())message.textContent="Published.";
           }catch(error){if(current())message.textContent="Publication unconfirmed. Retry the same text after checking access; no automatic replay.";}
-          finally{publishing=false;if(auth.currentUser?.uid===uid&&!document.hidden&&!signingOut)void load();}
+          finally{publishing=false;if(!document.hidden&&!signingOut)void load();}
         });
         section.append(form);
       }
       section.append(items);panel.append(section);
     }
-    panel.hidden=false;status.textContent=receipt.persistent===true?"Restricted access enabled until paused. Verification refreshes every minute.":"Read-only session confirmed until "+new Date(receipt.validUntil).toLocaleString()+".";
+    panel.hidden=false;status.textContent=receipt.persistent===true?"Restricted access enabled until paused. Verification refreshes every minute.":(receipt.demoClassroomAllowed===true?"Restricted Classroom session":"Read-only session")+" confirmed until "+new Date(receipt.validUntil).toLocaleString()+".";
     schedule(turn,uid,receipt.validUntil);
   }catch(error){if(current()){clear();status.textContent="Demo class access is unavailable, paused or expired. Verify your account or ask your System Administrator.";}}
   finally{if(current())refresh.disabled=false;}
