@@ -328,6 +328,29 @@ test("student staging validates official registrations and retains a suspended c
  await service({...request,data:{action:"set_demo_admission_check",schoolId,mode:"open",targetUid,expectedSchoolRevision:2,
   expectedCheckRevision:4,confirmSyntheticOnly:true,allowOwnClasses:true,allowDemoClassroom:true,reason:"Enable student classroom reading."}});
  listRequest.data.classroom.expectedCheckRevision=5;
+ const catalogRequest={...listRequest,data:{...listRequest.data,classroom:{...listRequest.data.classroom,action:"assessments"}}};
+ await assert.rejects(demoAdmissionReceipt({db,auth,request:catalogRequest}),/Assessment catalog access is not enabled/);
+ await service({...request,data:{action:"set_demo_admission_check",schoolId,mode:"pause",expectedSchoolRevision:2,expectedCheckRevision:5,reason:"Pause before assessment catalog testing."}});
+ await service({...request,data:{action:"set_demo_admission_check",schoolId,mode:"open",targetUid,expectedSchoolRevision:2,
+  expectedCheckRevision:6,confirmSyntheticOnly:true,allowOwnClasses:true,allowDemoClassroom:true,allowDemoAssessmentList:true,reason:"Enable published assessment catalog."}});
+ listRequest.data.classroom.expectedCheckRevision=7;
+ catalogRequest.data.classroom.expectedCheckRevision=7;
+ const time=Date.now(),task={...course,offeringId:"course",status:"deployed",published:true,lifecycle:"active",title:"Written practice",assessmentType:"Activity",
+  submissionSource:"text",opensAt:{toMillis:()=>time-60000},dueAt:{toMillis:()=>time+3600000},
+  instructions:"PRIVATE INSTRUCTIONS",multipleChoiceQuestions:[{answer:"PRIVATE KEY"}],ownerUid:"private-teacher"};
+ rows.set(prefix+"assessments/visible",task);
+ rows.set(prefix+"assessments/draft",{...task,published:false});
+ rows.set(prefix+"assessments/archived",{...task,lifecycle:"archived"});
+ rows.set(prefix+"assessments/cancelled",{...task,lifecycle:"cancelled"});
+ rows.set(prefix+"assessments/other",{...task,offeringId:"other-course"});
+ rows.set(prefix+"assessments/wrong-school",{...task,schoolId:"other-school"});
+ const catalogReceipt=await demoAdmissionReceipt({db,auth,request:catalogRequest});
+ assert.deepEqual(catalogReceipt.classroom.assessments,[{taskId:"visible",title:"Written practice",assessmentType:"Activity",opensAt:time-60000,dueAt:time+3600000,windowStatus:"open"}]);
+ assert.equal(catalogReceipt.classroom.canPublish,false);
+ await assert.rejects(demoAdmissionReceipt({db,auth,request:{...catalogRequest,data:{...catalogRequest.data,classroom:{...catalogRequest.data.classroom,offeringId:"other-course"}}}}),/not authorized/);
+ rows.set(prefix+"assessments/visible",{...task,sectionId:"wrong-section"});
+ await assert.rejects(demoAdmissionReceipt({db,auth,request:catalogRequest}),/requires administrator review/);
+ rows.set(prefix+"assessments/visible",task);
  const post={schoolId,offeringId:"course",status:"active",authorRole:"teacher",kind:"material",title:"Lesson",body:"Synthetic text",authorName:"Demo teacher",authorUid:"teacher-private",linkUrl:"https://example.test/private"};
  rows.set(prefix+"classroom_posts/visible",post);
  rows.set(prefix+"classroom_posts/other",{...post,offeringId:"other-course"});
@@ -562,7 +585,7 @@ test("staff staging consumes only an exact current reservation and keeps members
  assert.equal(rows.get("platform_users/"+uid+"/memberships/"+schoolId).status,"suspended");
  await assert.rejects(getSchoolContext({db,request:request({},uid,email),schoolId,allowDraftAdmin:true}),/reserved/);
  const {demoAdmissionReceipt}=require("../functions/tenant-access.js");
- const check={action:"set_demo_admission_check",schoolId,mode:"open",targetUid:uid,expectedSchoolRevision:2,expectedCheckRevision:0,confirmSyntheticOnly:true,allowOwnClasses:true,allowDemoClassroom:true,reason:"Verify exact staged demo login."};
+ const check={action:"set_demo_admission_check",schoolId,mode:"open",targetUid:uid,expectedSchoolRevision:2,expectedCheckRevision:0,confirmSyntheticOnly:true,allowOwnClasses:true,allowDemoClassroom:true,allowDemoAssessmentList:true,reason:"Verify exact staged demo login."};
  const probe=request({schoolId,demoAdmissionCheck:true},uid,email);
  await assert.rejects(demoAdmissionReceipt({db,auth,request:probe}),/No current/);
  const opened=await service(request(check));assert.equal(opened.status,"open");assert.equal(opened.accessEnabled,false);
@@ -582,6 +605,15 @@ test("staff staging consumes only an exact current reservation and keeps members
  rows.set(prefix+"class_schedules/course",{...course,offeringId:"course",meetings:[{day:"fri",startTime:"07:30",endTime:"08:30",room:"Laboratory"}]});
  assert.deepEqual((await demoAdmissionReceipt({db,auth,request:timetableRequest})).classPreview.classes[0].schedule,{state:"scheduled",meetings:[{day:"fri",startTime:"07:30",endTime:"08:30",room:"Laboratory"}]});
  const classroomRequest=input=>request({schoolId,demoAdmissionCheck:true,classroom:{offeringId:"course",expectedCheckRevision:1,...input}},uid,email);
+ const clock=Date.now(),catalogTask={...course,offeringId:"course",status:"deployed",published:true,lifecycle:"active",
+  title:"Studio exam",assessmentType:"Exam",submissionSource:"studio",manualOpenRequired:true,manualAccessState:"waiting",
+  opensAt:{toMillis:()=>clock-1000},dueAt:{toMillis:()=>clock+600000},rubric:[{answer:"not returned"}]};
+ rows.set(prefix+"assessments/exam",catalogTask);
+ const teacherCatalog=classroomRequest({action:"assessments"});
+ assert.deepEqual((await demoAdmissionReceipt({db,auth,request:teacherCatalog})).classroom.assessments,
+  [{taskId:"exam",title:"Studio exam",assessmentType:"Exam",opensAt:clock-1000,dueAt:clock+600000,windowStatus:"waiting_for_teacher"}]);
+ rows.set(prefix+"assessments/exam",{...catalogTask,lifecycle:"closed"});
+ assert.equal((await demoAdmissionReceipt({db,auth,request:teacherCatalog})).classroom.assessments[0].windowStatus,"closed");
  const publication={action:"publish",kind:"announcement",title:"Synthetic announcement",body:"Text for this class",operationId:"12345678-1234-1234-1234-123456789abc"};
  const saved=await demoAdmissionReceipt({db,auth,request:classroomRequest(publication)});
  assert.equal(saved.classroom.publication.status,"active");assert.equal(saved.classroom.publication.alreadyPublished,false);
@@ -597,6 +629,7 @@ test("staff staging consumes only an exact current reservation and keeps members
  assert.deepEqual((await demoAdmissionReceipt({db,auth,request:ownPreview})).classPreview.classes,[]);
  assert.deepEqual((await demoAdmissionReceipt({db,auth,request:timetableRequest})).classPreview.classes,[]);
  await assert.rejects(demoAdmissionReceipt({db,auth,request:classroomRequest(publication)}),/not authorized/);
+ await assert.rejects(demoAdmissionReceipt({db,auth,request:teacherCatalog}),/not authorized/);
  rows.set(grantPath,{...grant,schoolId:"other-school"});
  await assert.rejects(demoAdmissionReceipt({db,auth,request:ownPreview}),/Class relationships/);
  rows.set(grantPath,grant);
@@ -659,7 +692,8 @@ test("staff staging consumes only an exact current reservation and keeps members
  await assert.rejects(service(request({...ongoing,confirmPersistent:false})),/Explicitly confirm/);
  await assert.rejects(service(request({...ongoing,persistent:false})),/duration/);
  await assert.rejects(service(request({...ongoing,allowOwnClasses:false})),/Classroom testing requires explicit own-class access/);
- await assert.rejects(service(request({...ongoing,allowOwnClasses:false,allowDemoClassroom:false})),/Explicitly confirm/);
+ await assert.rejects(service(request({...ongoing,allowDemoClassroom:false})),/Assessment catalog testing requires Classroom access/);
+ await assert.rejects(service(request({...ongoing,allowOwnClasses:false,allowDemoClassroom:false,allowDemoAssessmentList:false})),/Explicitly confirm/);
  const enabled=await service(request(ongoing));
  assert.equal(enabled.persistent,true);assert.equal(enabled.expiresAt,0);assert.equal(enabled.accountCount,2);
  const later=Date.now()+24*60*60000;
@@ -669,14 +703,18 @@ test("staff staging consumes only an exact current reservation and keeps members
  await assert.rejects(getSchoolContext({db,request:probe,schoolId,roles:["teacher"]}),/reserved/);
  await assert.rejects(service(request({...ongoing,expectedCheckRevision:6})),/Pause the current/);
  const ongoingRemoval=await service(request({...baseCheck,mode:"revoke",targetUid:uid2,expectedCheckRevision:6}));
- assert.equal(ongoingRemoval.persistent,true);assert.equal(ongoingRemoval.accountCount,1);assert.equal(ongoingRemoval.allowDemoClassroom,true);
+ assert.equal(ongoingRemoval.persistent,true);assert.equal(ongoingRemoval.accountCount,1);assert.equal(ongoingRemoval.allowDemoClassroom,true);assert.equal(ongoingRemoval.allowDemoAssessmentList,true);
  const currentClassroom=classroomRequest({action:"list",expectedCheckRevision:7});
+ const currentCatalog=classroomRequest({action:"assessments",expectedCheckRevision:7});
+ assert.equal((await demoAdmissionReceipt({db,auth,request:currentCatalog})).demoAssessmentListAllowed,true);
+ await assert.rejects(demoAdmissionReceipt({db,auth,request:classroomRequest({action:"assessments",expectedCheckRevision:6})}),/not authorized/);
  assert.equal((await demoAdmissionReceipt({db,auth,request:currentClassroom})).classroom.canPublish,true);
  await assert.rejects(demoAdmissionReceipt({db,auth,request:classroomRequest({action:"list",expectedCheckRevision:6})}),/not authorized/);
  await assert.rejects(demoAdmissionReceipt({db,auth,request:second,now:later}),/No current/);
  const pausedOngoing=await service(request({...baseCheck,mode:"pause",expectedCheckRevision:7}));
- assert.equal(pausedOngoing.persistent,false);assert.equal(pausedOngoing.accountCount,0);assert.equal(pausedOngoing.allowDemoClassroom,false);
+ assert.equal(pausedOngoing.persistent,false);assert.equal(pausedOngoing.accountCount,0);assert.equal(pausedOngoing.allowDemoClassroom,false);assert.equal(pausedOngoing.allowDemoAssessmentList,false);
  await assert.rejects(demoAdmissionReceipt({db,auth,request:currentClassroom}),/No current/);
+ await assert.rejects(demoAdmissionReceipt({db,auth,request:currentCatalog}),/No current/);
  await assert.rejects(demoAdmissionReceipt({db,auth,request:probe,now:later}),/No current/);
  await service(request({...ongoing,targetUids:[uid],expectedCheckRevision:8}));
  const users=createPlatformUserService({db,auth}),retire={action:"retire_demo_reservation",uid,schoolId,expectedRevision:2,confirmKeepRestricted:true,confirmPreserveSchoolRecords:true,reason:"Quarantine incorrect staged synthetic identity."};

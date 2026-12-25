@@ -59,6 +59,44 @@ async function activeOfferingPeople(db,prefix,offeringId){
  return people;
 }
 
+// Shared publication predicate for ordinary student discovery and the
+// restricted demo catalog. The latter never exposes assessment content.
+function publishedAssessmentVisible(task,schoolId,offeringId){
+ return task.schoolId===schoolId&&task.offeringId===offeringId&&task.status==="deployed"&&
+  task.published===true&&!["archived","cancelled"].includes(task.lifecycle||"active");
+}
+function assessmentWindowStatus(task,now,open,due){
+ const manual=task.submissionSource==="studio"&&task.manualOpenRequired===true;
+ return task.lifecycle==="closed"?"closed":
+  manual&&task.manualAccessState!=="open"?"waiting_for_teacher":
+  !manual&&now<open?"upcoming":
+  !manual&&now>due&&task.allowLateSubmissions!==true?"closed":"open";
+}
+async function readRestrictedDemoAssessmentCatalog({db,read,schoolId,offeringId,now}){
+ const prefix="schools/"+schoolId+"/";
+ const [course,snap]=await Promise.all([
+  read(db.doc(prefix+"course_offerings/"+offeringId)),
+  read(db.collection(prefix+"assessments").where("offeringId","==",offeringId).limit(201))
+ ]);
+ if(!course.exists||course.data().schoolId!==schoolId||course.data().status!=="active")
+  deny("permission-denied","This class is unavailable.");
+ if(snap.size>200)deny("resource-exhausted","This assessment catalog requires pagination.");
+ const offering=course.data(),items=[];
+ for(const doc of snap.docs){
+  const task=doc.data();
+  if(!publishedAssessmentVisible(task,schoolId,offeringId))continue;
+  const opensAt=task.opensAt?.toMillis?.(),dueAt=task.dueAt?.toMillis?.();
+  if(!["active","closed"].includes(task.lifecycle||"active")||
+     !["yearId","termId","subjectId","sectionId"].every(key=>typeof offering[key]==="string"&&task[key]===offering[key])||
+     !Number.isSafeInteger(opensAt)||!Number.isSafeInteger(dueAt)||dueAt<=opensAt||
+     typeof task.title!=="string"||!task.title.trim())
+   deny("failed-precondition","Published assessment metadata requires administrator review.");
+  items.push({taskId:doc.id,title:task.title.trim().slice(0,160),
+   assessmentType:typeof task.assessmentType==="string"?task.assessmentType.slice(0,80):"Assessment",
+   opensAt,dueAt,windowStatus:assessmentWindowStatus(task,now,opensAt,dueAt)});
+ }
+ return items.sort((a,b)=>a.dueAt-b.dueAt||a.taskId.localeCompare(b.taskId));
+}
 function createSchoolAssessmentService({db}){
  const examIntegrityStatus=createExamIntegrityStatusService({db});
  const examPolicyDraft=createExamPolicyDraftService({db});
@@ -893,8 +931,7 @@ function createSchoolAssessmentService({db}){
     for(const doc of snap.docs){
      const task=doc.data();
      const lifecycle=task.lifecycle||"active";
-     if(task.schoolId!==ctx.schoolId||task.status!=="deployed"||task.published!==true||
-        ["archived","cancelled"].includes(lifecycle)||!offered.includes(task.offeringId))continue;
+     if(!offered.includes(task.offeringId)||!publishedAssessmentVisible(task,ctx.schoolId,task.offeringId))continue;
      const now=Date.now(),open=task.opensAt.toMillis(),due=task.dueAt.toMillis();
      const manualExam=task.submissionSource==="studio"&&task.manualOpenRequired===true;
      const waiting=manualExam&&task.manualAccessState!=="open";
@@ -923,9 +960,7 @@ function createSchoolAssessmentService({db}){
       allowLateSubmissions:task.allowLateSubmissions===true,
       late:task.allowLateSubmissions===true&&now>due,
       lifecycle,submissionDeadlinePassed:now>due&&task.allowLateSubmissions!==true,
-      windowStatus:lifecycle==="closed"?"closed":
-       waiting?"waiting_for_teacher":(!manualExam&&now<open)?"upcoming":
-       (!manualExam&&now>due&&task.allowLateSubmissions!==true)?"closed":"open"});
+      windowStatus:assessmentWindowStatus(task,now,open,due)});
     }
    }
    if(input.action==="student_task")return {taskId:input.taskId,assignment:results[0]||null};
@@ -934,4 +969,4 @@ function createSchoolAssessmentService({db}){
   deny("invalid-argument","Unknown school assessment operation.");
  };
 }
-module.exports={createSchoolAssessmentService,timestamp,activeOfferingPeople};
+module.exports={createSchoolAssessmentService,timestamp,activeOfferingPeople,publishedAssessmentVisible,assessmentWindowStatus,readRestrictedDemoAssessmentCatalog};

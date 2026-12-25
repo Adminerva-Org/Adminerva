@@ -121,7 +121,37 @@ async function load(){
         });
         section.append(form);
       }
-      section.append(items);panel.append(section);
+      section.append(items);
+      if(receipt.demoAssessmentListAllowed===true){
+        const catalog=el("section","","av-panel");catalog.append(el("h2","Published assessments","text-lg font-bold"));
+        const notice=el("p","Read-only catalog. Opening questions and submitting answers are not yet enabled.");catalog.append(notice);
+        const button=el("button","Load assessments","av-secondary-link");button.type="button";catalog.append(button);
+        button.addEventListener("click",async()=>{
+          if(!current()||publishing||button.disabled)return;
+          button.disabled=true;
+          catalog.querySelector("ul")?.remove();
+          notice.textContent="Checking published assessments…";
+          try{
+            const response=(await api({demoAdmissionCheck:true,schoolId,classroom:{action:"assessments",offeringId:offering,expectedCheckRevision:receipt.checkRevision}})).data;
+            if(!current())return;
+            if(!valid(response)||response.demoAssessmentListAllowed!==true||!Array.isArray(response.classroom.assessments)||response.classroom.assessments.length>200)
+              throw Error("Assessment catalog access could not be confirmed.");
+            const list=el("ul","","space-y-2"),labels={open:"Open",closed:"Closed",upcoming:"Upcoming",waiting_for_teacher:"Waiting for teacher"};
+            for(const task of response.classroom.assessments){
+              if(typeof task.title!=="string"||typeof task.assessmentType!=="string"||!Object.hasOwn(labels,task.windowStatus)||
+                 !Number.isSafeInteger(task.opensAt)||!Number.isSafeInteger(task.dueAt)||task.dueAt<=task.opensAt)throw Error("Assessment metadata requires review.");
+              const li=el("li","","av-panel");li.style.overflowWrap="anywhere";
+              li.append(el("strong",task.title),el("p",task.assessmentType+" · "+labels[task.windowStatus]),
+                el("p","Opens "+new Date(task.opensAt).toLocaleString()+" · Due "+new Date(task.dueAt).toLocaleString()));list.append(li);
+            }
+            notice.textContent=response.classroom.assessments.length?"Published tasks only. Read-only.":"No published assessments yet.";
+            catalog.append(list);button.textContent="Refresh assessments";
+          }catch(error){if(current())notice.textContent="Assessment catalog unavailable. Refresh the classroom and try again.";}
+          finally{if(current())button.disabled=false;}
+        });
+        section.append(catalog);
+      }
+      panel.append(section);
     }
     panel.hidden=false;status.textContent=receipt.persistent===true?"Restricted access enabled until paused. Verification refreshes every minute.":(receipt.demoClassroomAllowed===true?"Restricted Classroom session":"Read-only session")+" confirmed until "+new Date(receipt.validUntil).toLocaleString()+".";
     schedule(turn,uid,receipt.validUntil);

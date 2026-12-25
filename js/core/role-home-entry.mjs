@@ -2,7 +2,7 @@
 // only its restricted Home renderer; no ordinary workspace initialization.
 const template=document.getElementById("role-home-standard-scripts");
 if(new URLSearchParams(location.search).get("mode")==="demo"){
-  try{await import("./demo-role-home.mjs?v=20261225-demo-classroom2");}
+  try{await import("./demo-role-home.mjs?v=20261225-demo-assessment-catalog1");}
   catch{document.body.replaceChildren();const p=document.createElement("p");p.textContent="Demo home could not load. Reload or return to sign in.";p.style.cssText="margin:2rem;font:16px system-ui";document.body.append(p);document.body.classList.remove("hidden");}
 }else if(template){
   const scripts=[...template.content.querySelectorAll("script[src]")];
