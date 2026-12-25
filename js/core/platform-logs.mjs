@@ -1108,12 +1108,14 @@ window.addEventListener("online",()=>{
 function clearWorkspace(user){
   state.epoch++;directoryLoading=false;resetRead({clearRecent:true});
   state.live.rows=[];state.live.seen.clear();state.live.highlighted.clear();
-  state.live.cursor="";state.live.reason="";state.live.baseline=false;
+  state.live.cursor="";state.live.reason="";state.live.baseline=false;state.live.added=0;state.live.lastBatch=0;state.live.lastChecked=0;state.live.errors=0;
+  $("pl-live-console").replaceChildren();liveStats();
   state.accounts=[];state.byUid.clear();state.directoryReady=false;state.eligible=false;
   state.selectedUid="";state.fingerprint="";state.view="global";$("pl-search").value="";$("pl-event-search").value="";$("pl-retry-directory").disabled=true;
   $("pl-search").disabled=true;$("pl-show-recent").disabled=true;$("pl-show-global").disabled=true;$("pl-show-live").disabled=true;$("pl-load-recent").disabled=true;
   $("pl-refresh").disabled=true;$("pl-reason").value="";$("pl-access-summary").textContent="Reason required";$("pl-access-disclosure").open=true;
   $("pl-purpose-status").textContent=user?"Checking Platform Administrator access…":"Sign in with an authorized Platform Administrator account.";
+  $("pl-log-status").textContent="No logs loaded. Verified workspace access and an investigation reason are required.";
   liveStatus(user?"Monitoring stopped while Platform Administrator access is rechecked.":"Signed out. Live monitoring is stopped.");
   renderAccounts();renderEvents();
 }
