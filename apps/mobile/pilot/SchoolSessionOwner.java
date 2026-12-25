@@ -409,8 +409,8 @@ final class SchoolSessionOwner {
                     if(rememberDevice&&generation==attempt){
                         try{
                             candidate=NativeDeviceKey.create(activity);
-                            JSONObject fields=new JSONObject().put("expectedUid",uid).put("publicKey",candidate.publicKey);
-                            JSONObject enrolled=deviceResumeRequest("enroll_native_resume",candidate.id,fields,idToken);
+                            JSONObject enrollmentFields=new JSONObject().put("expectedUid",uid).put("publicKey",candidate.publicKey);
+                            JSONObject enrolled=deviceResumeRequest("enroll_native_resume",candidate.id,enrollmentFields,idToken);
                             if(!"enrolled".equals(enrolled.optString("state"))||!candidate.id.equals(enrolled.optString("credentialId")))
                                 throw new IllegalStateException("Device enrollment unavailable");
                             candidateExpiry=enrolled.optLong("expiresAtMs",0);
