@@ -1311,3 +1311,24 @@ test("reserved and retired demo identities cannot use legacy browser authority o
   await assertFails(updateDoc(doc(admin,"platform_test_accounts","admin"),{kind:"student"}));
  }
 });
+
+test("native push records are server-owned and cannot be converted to browser delivery",async()=>{
+  const nativeId="a".repeat(40),browserId="b".repeat(40),forgedId="c".repeat(40);
+  const token="synthetic-token-for-notification-tests";
+  const native={ownerUid:"alice",token,enabled:false,transport:"native-android",platform:"android",authEpoch:123,consent:true,state:"pending-verification",updatedAt:Timestamp.fromMillis(1000)};
+  await env.withSecurityRulesDisabled(async ctx=>setDoc(doc(ctx.firestore(),"push_devices",nativeId),native));
+  const owner=client("alice",EMAIL_A),other=client("bob",EMAIL_B),admin=client("admin",ADMIN);
+  const browser={ownerUid:"alice",token,enabled:true,platform:"Android",userAgent:"test",updatedAt:serverTimestamp()};
+  await assertSucceeds(setDoc(doc(owner,"push_devices",browserId),browser));
+  await assertSucceeds(getDoc(doc(owner,"push_devices",browserId)));
+  await assertSucceeds(updateDoc(doc(owner,"push_devices",browserId),{enabled:false,updatedAt:serverTimestamp()}));
+  for(const database of [owner,other,admin]){
+    const record=doc(database,"push_devices",nativeId);
+    await assertFails(getDoc(record));
+    await assertFails(setDoc(record,browser));
+    await assertFails(updateDoc(record,{enabled:true,updatedAt:serverTimestamp()}));
+    await assertFails(deleteDoc(record));
+  }
+  await assertFails(setDoc(doc(owner,"push_devices",forgedId),{...browser,transport:"native-android"}));
+  await assertSucceeds(deleteDoc(doc(owner,"push_devices",browserId)));
+});
