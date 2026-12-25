@@ -546,3 +546,11 @@ test("institutional oversight views are admitted only in platform governance",()
   assert.notEqual(nav("platform-governance.html","?view="+view,"",{isSchoolAdmin:true}).activeWorkspaceId,"platform-governance");
  }
 });
+
+
+test("institution data governance routes are platform-only",()=>{
+ for(const view of ["integrity","identity","privacy","retention"]){
+  assert.equal(nav("platform-governance.html","?view="+view,"",{isPlatformOwner:true}).activeWorkspaceId,"platform-governance");
+  assert.notEqual(nav("platform-governance.html","?view="+view,"",{isSchoolAdmin:true}).activeWorkspaceId,"platform-governance");
+ }
+});
