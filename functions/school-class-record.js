@@ -722,7 +722,7 @@ function officialApprovalHistoryMatches(row,decisions,schoolId,submissionId){
 }
 // Revalidate the immutable approval chain and recording event before a
 // recorded grade is released. This does not confer any new release authority.
-function recordedApprovalReleaseMatches({head,submission,decisions,recordingEvent,schoolId,offeringId}){
+function recordedApprovalReleaseMatches({head,submission,decisions,recordingEvent,schoolId,offeringId,offering}){
  try{
   if(!officialRecordingMatches(head,schoolId,offeringId)||submission?.state!=="officially_recorded"||
      submission.approval?.officialRecordingEnabled!==true||!approvalId(submission.teacherPersonId)||
@@ -732,7 +732,12 @@ function recordedApprovalReleaseMatches({head,submission,decisions,recordingEven
   const coordinates=["schoolId","offeringId","yearId","termId","programId","sectionId","subjectId"];
   const binding=["schoolId","offeringId","submissionId","finalizationRevision","sourceDigest","computationEvidenceDigest","computationEvidenceVersion","exactAssignmentDigest","exactGradeSetDigest","policyRevision","recordedByPersonId","recordedByUid"];
   if(!r||!recordingEvent||!approvalId(o.recordedByUid)||o.recordedByPersonId===submission.teacherPersonId||
-     coordinates.some(k=>typeof head[k]!=="string"||!head[k]||submission[k]!==head[k]||recordingEvent[k]!==head[k])||
+     coordinates.some(k=>{
+       // Historical ordinary finalization headers did not persist programId.
+       // Bind it to the independently read canonical offering, never to a fabricated header.
+       const expected=k==="programId"?offering?.programId??head.programId:head[k];
+       return typeof expected!=="string"||!expected||(head[k]!==undefined&&head[k]!==expected)||submission[k]!==expected||recordingEvent[k]!==expected;
+     })||
      submission.finalizationRevision!==head.revision||submission.sheetRevision!==head.sheetRevision||submission.studentCount!==head.studentCount||
      submission.sourceDigest!==head.sourceDigest||submission.computationEvidenceDigest!==head.computationEvidence?.digest||
      !submissionBindingMatches(submission,head)||a.policyRevision!==o.policyRevision||submission.revision!==stages.length+2||
@@ -2411,7 +2416,7 @@ function createSchoolClassRecordService({db,resolveUsers=null}){
           const stages=gradeApprovalStages(submission.approval.requiresShsCoordinator);
           const history=await Promise.all(stages.map((_,i)=>tx.get(submissionRef.collection("decisions").doc(String(i+2)))));
           const recordingEvent=(await tx.get(submissionRef.collection("decisions").doc(String(stages.length+2)))).data();
-          if(!recordedApprovalReleaseMatches({head,submission,decisions:history.map(d=>d.data()),recordingEvent,schoolId:ctx.schoolId,offeringId}))deny("data-loss","Complete exact approval and recording history required.");
+          if(!recordedApprovalReleaseMatches({head,submission,decisions:history.map(d=>d.data()),recordingEvent,schoolId:ctx.schoolId,offeringId,offering}))deny("data-loss","Complete exact approval and recording history required.");
           await verifyCanonicalOfficialSources({db,tx,schoolId:ctx.schoolId,prefix,offeringId,offering,sheet,header,grades});
           if(releaseDoc.exists){
             if(!exactReleasedRecordsMatch({header,grades,head,release:releaseDoc.data()}))deny("data-loss","Existing exact release requires reconciliation.");
@@ -2467,7 +2472,7 @@ function createSchoolClassRecordService({db,resolveUsers=null}){
           if(typeof receipt?.approval?.requiresShsCoordinator!=="boolean")deny("data-loss","Official approval history requires reconciliation.");
           const stages=gradeApprovalStages(receipt.approval.requiresShsCoordinator),history=await Promise.all(stages.map((_,i)=>tx.get(submissionRef.collection("decisions").doc(String(i+2)))));
           const recordingEvent=(await tx.get(submissionRef.collection("decisions").doc(String(stages.length+2)))).data();
-          if(!recordedApprovalReleaseMatches({head,submission:receipt,decisions:history.map(d=>d.data()),recordingEvent,schoolId:ctx.schoolId,offeringId}))deny("data-loss","Official grade recording and approval history require reconciliation.");
+          if(!recordedApprovalReleaseMatches({head,submission:receipt,decisions:history.map(d=>d.data()),recordingEvent,schoolId:ctx.schoolId,offeringId,offering:currentOffering.data()}))deny("data-loss","Official grade recording and approval history require reconciliation.");
           if(head.releasedRevision===expectedFinalizationRevision)return;
         }
         const now=FieldValue.serverTimestamp();
