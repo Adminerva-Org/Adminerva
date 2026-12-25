@@ -187,7 +187,14 @@ export async function departPushAccount(uid=auth.currentUser?.uid){
   if(!uid||auth.currentUser?.uid!==uid)return {removed:false};
   // Native token custody must be revoked through its server-managed
   // lifecycle, never via a remembered browser token or WebView storage.
-  if(["desktop","android","ios"].includes(window.adminervaClient?.kind))return {removed:false,reason:"native-push-not-configured"};
+  if(["desktop","android","ios"].includes(window.adminervaClient?.kind)){
+    const bridge=window.adminervaClient,id=bridge.resumeCredentialId;
+    if(bridge.kind==="android"&&bridge.protocol===1&&bridge.accountUid===uid&&typeof id==="string"&&/^[A-Za-z0-9_-]{43}$/.test(id)){
+      try{await httpsCallable(functions(),"nativeClientHandoff",{timeout:5000})({action:"revoke_native_resume",clientKind:"android",expectedUid:uid,credentialId:id});}
+      catch{} // Native owner deletes the local key even if server cleanup is offline.
+    }
+    return {removed:false,reason:"native-push-not-configured"};
+  }
   const id=await currentDeviceId(uid);
   if(auth.currentUser?.uid!==uid)return {removed:false};
   if(id)await deleteDoc(doc(db,"push_devices",id));
