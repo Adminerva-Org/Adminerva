@@ -744,6 +744,16 @@ test('twenty selected commits can be submitted, audited and approved within rule
   await assertSucceeds(auditedEvidence(alice,{submittedAt:serverTimestamp()}));
   await assertFails(auditedEvidence(alice,{selectedCommits:[...selectedCommits,'b'.repeat(40)],submittedAt:serverTimestamp()}));
   await assertSucceeds(auditedEvidence(staff,approval(),{actor:'staff'}));
+  // A reservation must still block these high-budget paths, even with the
+  // same otherwise valid teacher/student identity and exact email.
+  await env.withSecurityRulesDisabled(async ctx=>{
+    const db=ctx.firestore();
+    await setDoc(doc(db,"platform_test_accounts","alice"),{kind:"demo",status:"reserved"});
+    await setDoc(doc(db,"platform_test_accounts","staff"),{kind:"demo",status:"retired"});
+  });
+  await assertFails(getDoc(doc(alice,"assessment_evidence","alice_v2")));
+  await assertFails(getDoc(doc(staff,"assessment_evidence","alice_v2")));
+  await assertFails(auditedEvidence(staff,approval(),{actor:"staff"}));
 });
 
 test('discovered evidence requires verified staff access to both the student and assessment',async()=>{
@@ -1267,5 +1277,24 @@ test("demo preparation records and canonical school namespaces remain callable-o
   }
   await assertFails(getDocs(collection(db,"schools",real,"people")));
   await assertFails(setDoc(doc(db,"schools",demo,"memberships","candidate"),{schoolId:demo,status:"active",roles:["teacher"]}));
+ }
+});
+
+test("reserved and retired demo identities cannot use legacy browser authority or personal notification routes",async()=>{
+ const teacher=client("staff",TEACHER),student=client("alice",EMAIL_A),admin=client("admin",ADMIN);
+ await assertSucceeds(getDoc(doc(teacher,"assessments","peta")));
+ await assertSucceeds(getDoc(doc(student,"students","alice")));
+ await assertSucceeds(getDoc(doc(admin,"students","bob")));
+ for(const status of ["reserved","retired"]){
+  await env.withSecurityRulesDisabled(async ctx=>{
+   const db=ctx.firestore();
+   for(const uid of ["staff","alice","admin"])await setDoc(doc(db,"platform_test_accounts",uid),{uid,kind:"demo",status,schoolId:"demo-one"});
+  });
+  await assertFails(getDoc(doc(teacher,"assessments","peta")));
+  await assertFails(getDoc(doc(student,"students","alice")));
+  await assertFails(getDoc(doc(admin,"students","bob")));
+  await assertFails(getDoc(doc(student,"notifications","alice","items","note-1")));
+  await assertFails(setDoc(doc(student,"activity_preferences","alice"),activityPreference(false)));
+  await assertFails(updateDoc(doc(admin,"platform_test_accounts","admin"),{kind:"student"}));
  }
 });

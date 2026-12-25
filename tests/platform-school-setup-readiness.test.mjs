@@ -176,6 +176,30 @@ test("demo review counts revision-bound staff preparation only when the current 
  uid="u1";person.revision++;assert.equal((await review()).staffCandidateReview.reviewedWithCurrentVerifiedLogin,0);
 });
 
+test("staged demo staff has a suspended membership and only exact staged teachers qualify for draft class preparation",async()=>{
+ const {assertCurrentDemoStaffReview,stagedDemoStaffMembership}=require("../functions/platform-schools.js");
+ const {isStagedDemoTeacher,getSchoolContext}=require("../functions/tenant-access.js");
+ const schoolId="demo-one",uid="teacher-uid",personId="staff-one",invitationId="a".repeat(48);
+ const school={tenantPurpose:"demo",state:"draft",productionAuthorized:false,compatibilityMode:"v4_only",provisioningMode:"standard"};
+ const person={schoolId,kind:"staff",status:"active",authUid:uid};
+ const review={status:"prepared_only",uid,personId,role:"teacher",schoolRevision:2,personRevision:3,invitationRevision:4};
+ const pending={schoolId,personId,requestedRole:"teacher",demoAdmissionReview:review};
+ const input={invitation:pending,account:{uid},schoolRevision:2,personRevision:3,invitationRevision:4,personId};
+ assert.doesNotThrow(()=>assertCurrentDemoStaffReview(input));
+ for(const change of [{account:{uid:"another"}},{schoolRevision:3},{personRevision:4},{invitationRevision:5},{personId:"another"}])
+  assert.throws(()=>assertCurrentDemoStaffReview({...input,...change}));
+ const membership=stagedDemoStaffMembership({schoolId,personId,invitationId,role:"teacher",actorUid:"owner",now:123,displayName:"Demo teacher"});
+ const invitation={...pending,status:"demo_staged",stagedUid:uid,demoAdmissionReview:{...review,status:"staged"}};
+ const reservation={kind:"demo",status:"reserved",staged:true,uid,schoolId,personId,role:"teacher",invitationId};
+ const eligibility={school,schoolId,uid,membership,person,invitation,reservation};
+ assert.equal(membership.status,"suspended");assert.deepEqual(membership.roles,["teacher"]);
+ assert.equal(isStagedDemoTeacher(eligibility),true);
+ for(const change of [{reservation:null},{reservation:{...reservation,status:"retired"}},{reservation:{...reservation,schoolId:"other"}},{school:{...school,state:"active"}},{school:{...school,tenantPurpose:null}},{membership:{...membership,status:"active"}},{membership:{...membership,roles:["teacher","school_admin"]}},{person:{...person,authUid:"another"}},{invitation:{...invitation,status:"pending"}},{invitation:{...invitation,stagedUid:"another"}}])
+  assert.equal(isStagedDemoTeacher({...eligibility,...change}),false);
+ const db={doc:path=>({get:async()=>{const row=path.startsWith("platform_schools/")?school:path.startsWith("schools/")?membership:null;return {exists:!!row,data:()=>row};}})};
+ await assert.rejects(getSchoolContext({db,request:{auth:{uid,token:{email:"teacher@example.test",email_verified:true}}},schoolId,roles:["teacher"],allowDraftAdmin:true}),error=>error.code==="permission-denied");
+});
+
 
 test("demo identity conflict review covers every tenant, pending invitations and unlinked roster hashes",async()=>{
  const {demoIdentityHasConflicts}=require("../functions/platform-schools.js"),{rosterEmailHash}=require("../functions/school-roster-identity.js");
@@ -232,4 +256,222 @@ test("demo identity conflict review covers every tenant, pending invitations and
  rows.set("platform_schools/demo-one",{state:"draft"});
  for(let i=0;i<100;i++)rows.set("platform_schools/extra-"+i,{state:"active"});
  await assert.rejects(student(),/bounded school registry/);
+});
+
+test("student staging validates official registrations and retains a suspended canonical membership without granting access",async()=>{
+ const {createPlatformSchoolService}=require("../functions/platform-schools.js"),{rosterEmailHash}=require("../functions/school-roster-identity.js");
+ const schoolId="demo-one",personId="student-one",targetUid="student-login",actorUid="platform-owner",email="demo+student@example.test",prefix="schools/"+schoolId+"/";
+ const school={tenantPurpose:"demo",state:"draft",productionAuthorized:false,compatibilityMode:"v4_only",provisioningMode:"standard",revision:2};
+ const student={schoolId,kind:"student",status:"active",accountResponsibility:"student",activationEmailHash:rosterEmailHash(email),revision:3,displayName:"Demo Student"};
+ const registration={schoolId,personId,status:"active",accountResponsibility:"student",studentEmailRequired:true,revision:7,accountLinked:false};
+ const rows=new Map([["platform_schools/"+schoolId,school],["platform_schools/other-school",{state:"active"}],
+  ["platform_admins/"+actorUid,{status:"active",role:"platform_admin"}],[prefix+"people/"+personId,student],[prefix+"student_registrations/reg1",registration]]);
+ let seq=0;
+ const doc=path=>({path,id:path.split("/").at(-1),get:async()=>snap(path)});
+ const snap=path=>({id:path.split("/").at(-1),ref:doc(path),exists:rows.has(path),data:()=>rows.get(path)});
+ const query=(path,filters=[],cap=Infinity)=>({path,query:true,doc:(id="audit-"+(++seq))=>doc(path+"/"+id),
+  where:(key,op,value)=>{assert.equal(op,"==");return query(path,[...filters,[key,value]],cap);},
+  limit:n=>query(path,filters,n),get:async()=>snapshot([...rows.keys()].filter(key=>key.startsWith(path+"/")&&key.split("/").length===path.split("/").length+1&&filters.every(([field,value])=>rows.get(key)[field]===value)).slice(0,cap).map(snap))});
+ const db={doc,collection:path=>query(path),runTransaction:async fn=>{
+  const writes=[];const result=await fn({get:ref=>ref.get(),
+   create:(ref,row)=>{assert.equal(rows.has(ref.path),false);writes.push([ref.path,row]);},
+   update:(ref,row)=>{assert.ok(rows.has(ref.path));writes.push([ref.path,{...rows.get(ref.path),...row}]);}});
+  for(const [path,row] of writes)rows.set(path,row);return result;
+ }};
+ const auth={getUserByEmail:async address=>({uid:targetUid,email:address,emailVerified:true,disabled:false})};
+ const service=createPlatformSchoolService({db,auth});
+ const request={auth:{uid:actorUid,token:{email_verified:true,email:"owner@example.test"}},data:{action:"stage_demo_student_identity",schoolId,personId,email,expectedSchoolRevision:2,expectedPersonRevision:3,confirmSyntheticOnly:true,reason:"Stage synthetic student for class setup."}};
+ rows.set("schools/other-school/people/conflict",{activationEmailHash:rosterEmailHash(email)});
+ await assert.rejects(service(request),/reconciliation/);
+ assert.equal(rows.has(prefix+"memberships/"+targetUid),false);
+ rows.delete("schools/other-school/people/conflict");
+ const result=await service(request);
+ assert.equal(result.state,"staged");assert.equal(result.accessEnabled,false);
+ assert.equal(rows.get(prefix+"memberships/"+targetUid).status,"suspended");
+ assert.equal(rows.get("platform_test_accounts/"+targetUid).kind,"demo");
+ assert.equal(rows.get("platform_test_accounts/"+targetUid).staged,true);
+ assert.equal(rows.get("platform_test_accounts/"+targetUid).schoolId,schoolId);
+ assert.deepEqual(rows.get(prefix+"memberships/"+targetUid).roles,["student"]);
+ assert.equal(rows.get("platform_users/"+targetUid+"/memberships/"+schoolId).status,"suspended");
+ assert.equal(rows.get(prefix+"people/"+personId).authUid,targetUid);
+ assert.equal(rows.get(prefix+"student_registrations/reg1").accountLinked,true);
+ assert.equal(rows.get(prefix+"student_registrations/reg1").revision,8);
+ assert.equal(rows.get("platform_schools/"+schoolId).state,"draft");
+ await assert.rejects(service(request),/unlinked student/);
+});
+
+test("bulk student login preparation reviews every registration before writes, preserves plus aliases and stops after uncertainty",async()=>{
+ const {normalizeDemoStudentBatch,prepareDemoStudentBatch}=await import("../js/core/demo-student-batch.mjs");
+ const people=[{personId:"p1",personRevision:2,displayName:"Student A",state:"review_email"},{personId:"p2",personRevision:1,displayName:"Student B",state:"review_email"},{personId:"p3",personRevision:1,displayName:"Student C",state:"review_email"}];
+ const inputs=people.map((row,i)=>({personId:row.personId,email:"Demo+"+i+"@example.test",confirmSyntheticOnly:true}));
+ const rows=normalizeDemoStudentBatch(inputs,people);
+ assert.equal(rows[0].email,"demo+0@example.test");
+ assert.throws(()=>normalizeDemoStudentBatch([inputs[0],{...inputs[1],email:inputs[0].email}],people),/unique/);
+ assert.throws(()=>normalizeDemoStudentBatch([{...inputs[0],confirmSyntheticOnly:false}],people),/synthetic/);
+ const events=[];
+ const options={checkScope:()=>{},review:async row=>{events.push("review:"+row.personId);return row.personId==="p3"?"verified_login":"missing_login";},
+  confirmCreate:async missing=>{assert.equal(missing.length,2);events.push("confirm");return true;},
+  createLogin:async row=>{events.push("create:"+row.personId);return {uid:row.personId,email:row.email,disabled:false};},
+  sendSetup:async row=>{events.push("email:"+row.personId);if(row.personId==="p1")throw Error("Delivery request failed");}};
+ const failed=await prepareDemoStudentBatch(rows,options);
+ assert.equal(failed.stopped,true);
+ assert.deepEqual(events,["review:p1","review:p2","review:p3","confirm","review:p1","create:p1","email:p1"]);
+ assert.equal(failed.results[0].state,"email_unconfirmed");assert.equal(failed.results[0].loginConfirmed,true);
+ assert.equal(failed.results[1].state,"missing_login");assert.equal(failed.results[2].state,"verified_login");
+ const blocked=await prepareDemoStudentBatch(rows,{...options,review:async row=>row.personId==="p2"?"identity_review":"missing_login",confirmCreate:()=>{throw Error("Unexpected creation");}});
+ assert.equal(blocked.stopped,true);
+ const cancelled=await prepareDemoStudentBatch(rows,{...options,confirmCreate:()=>false});
+ assert.equal(cancelled.cancelled,true);
+});
+
+
+test("reviewed synthetic staff reservation is an atomic UID designation, never a membership grant",async()=>{
+ const {createPlatformSchoolService}=require("../functions/platform-schools.js");
+ const {createPlatformUserService}=require("../functions/platform-users.js");
+ const {getSchoolContext,listVerifiedSchools,platformAuthority}=require("../functions/tenant-access.js");
+ const {createHash}=require("node:crypto"),{rosterEmailHash}=require("../functions/school-roster-identity.js");
+ const schoolId="demo-one",personId="p1",uid="demo-login",actor="owner-login",email="demo+teacher@example.test";
+ const invitationId=createHash("sha256").update("teacher\0"+email).digest("hex").slice(0,48);
+ const prefix="schools/"+schoolId+"/",invitePath=prefix+"invitations/"+invitationId,testPath="platform_test_accounts/"+uid;
+ const account={uid,email,emailVerified:true,disabled:false,displayName:"Demo teacher"};
+ const school={state:"draft",tenantPurpose:"demo",compatibilityMode:"v4_only",provisioningMode:"standard",productionAuthorized:false,revision:2};
+ const person={schoolId,kind:"staff",status:"active",revision:3};
+ const invitation={schoolId,personId,email,requestedRole:"teacher",status:"pending",revision:4,expiresAt:{toMillis:()=>Date.now()+600000},
+  demoAdmissionReview:{status:"prepared_only",uid,personId,role:"teacher",schoolRevision:2,personRevision:3,invitationRevision:4}};
+ const rows=new Map([["platform_schools/"+schoolId,school],["platform_schools/real-school",{state:"active",productionAuthorized:true}],
+  ["platform_admins/"+actor,{role:"platform_admin",status:"active"}],[prefix+"people/"+personId,person],[invitePath,invitation]]);
+ const snap=path=>({id:path.split("/").at(-1),exists:rows.has(path),data:()=>rows.get(path)});
+ const ref=path=>({path,get:async()=>snap(path)});
+ let serial=0;
+ const collection=(path,filters=[],cap=Infinity)=>({
+  doc:id=>ref(path+"/"+(id||"audit-"+(++serial))),
+  where:(key,op,value)=>{assert.equal(op,"==");return collection(path,[...filters,[key,value]],cap);},
+  limit:n=>collection(path,filters,n),
+  get:async()=>snapshot([...rows.keys()].filter(key=>key.startsWith(path+"/")&&key.split("/").length===path.split("/").length+1&&filters.every(([field,value])=>rows.get(key)[field]===value)).slice(0,cap).map(snap))
+ });
+ const writes=[];
+ const db={doc:ref,collection,runTransaction:async fn=>{
+  const pending=[];
+  const result=await fn({get:r=>r.get(),create:(r,v)=>{assert(!rows.has(r.path));pending.push([r.path,v]);},update:(r,v)=>pending.push([r.path,{...rows.get(r.path),...v}]),set:(r,v)=>pending.push([r.path,v])});
+  for(const [path,value] of pending){rows.set(path,value);writes.push(path);}return result;
+ }};
+ const auth={getUserByEmail:async()=>account,getUser:async()=>account};
+ const service=createPlatformSchoolService({db,auth});
+ const request=(data,actorUid=actor,actorEmail="owner@example.test")=>({auth:{uid:actorUid,token:{email:actorEmail,email_verified:true}},data});
+ const input={action:"reserve_demo_staff_identity",schoolId,personId,invitationId,confirmEmail:email,confirmSyntheticOnly:true,
+  expectedSchoolRevision:2,expectedPersonRevision:3,expectedInvitationRevision:4,reason:"Reserve dedicated synthetic demo staff login."};
+ await assert.rejects(service(request({...input,confirmSyntheticOnly:false})));
+ await assert.rejects(service(request({...input,expectedInvitationRevision:3})));
+ invitation.demoAdmissionReview.uid="other";await assert.rejects(service(request(input)),/current review/);invitation.demoAdmissionReview.uid=uid;
+ rows.set("schools/real-school/invitations/other",{email});await assert.rejects(service(request(input)),/reconciliation/);rows.delete("schools/real-school/invitations/other");
+ assert.equal(writes.length,0);
+ const result=await service(request(input));
+ assert.equal(result.status,"reserved_only");assert.equal(result.accessEnabled,false);
+ const reservation=rows.get(testPath);
+ assert.equal(reservation.kind,"demo");assert.equal(reservation.status,"reserved");assert.equal(reservation.schoolId,schoolId);
+ assert.equal(reservation.emailHash,rosterEmailHash(email));assert.equal(reservation.invitationRevision,4);
+ assert.equal(writes.length,2);assert.equal(rows.get(invitePath),invitation);assert.equal(person.authUid,undefined);
+ assert.ok(![...rows.keys()].some(key=>key.includes("/memberships/"+uid)));
+ await assert.rejects(service(request(input)),/reconciliation/);assert.equal(writes.length,2);
+ const listed=await service(request({action:"list_demo_staff_candidates",schoolId}));
+ assert.equal(listed.candidates[0].reservationState,"reserved");
+ const userRequest=request({},uid,email);
+ rows.set("schools/real-school/memberships/"+uid,{schoolId:"real-school",status:"active",roles:["teacher"]});
+ rows.set("platform_admins/"+uid,{role:"platform_admin",status:"active"});
+ await assert.rejects(getSchoolContext({db,request:userRequest,schoolId:"real-school"}),/reserved/);
+ await assert.rejects(getSchoolContext({db,request:userRequest,schoolId,allowDraftAdmin:true}),/reserved/);
+ assert.deepEqual(await listVerifiedSchools({db,request:userRequest}),[]);
+ assert.equal((await platformAuthority({db,request:userRequest})).platformAdmin,false);
+ rows.delete("platform_admins/"+uid);
+ const users=createPlatformUserService({db,auth});
+ await assert.rejects(users(request({action:"mark_test_student",uid,reason:"Try cross-school test conversion"})),/demo-only reservation/);
+ await assert.rejects(users(request({action:"grant_platform_admin",uid,reason:"Try platform authority escalation"})),/reserved/);
+ assert.equal(rows.get(testPath),reservation);
+ const retirement={action:"retire_demo_reservation",uid,schoolId,expectedRevision:1,confirmKeepRestricted:true,reason:"Retire the reviewed demo reservation without releasing access."};
+ await assert.rejects(users(request({...retirement,expectedRevision:2})),/changed/);
+ await assert.rejects(users(request({...retirement,confirmKeepRestricted:false})),/confirm/);
+ rows.set(prefix+"memberships/"+uid,{schoolId,status:"active",roles:["teacher"]});
+ await assert.rejects(users(request(retirement)),/membership/);
+ rows.delete(prefix+"memberships/"+uid);
+ const retired=await users(request(retirement));
+ assert.equal(retired.status,"retired");assert.equal(retired.ordinaryAccessRestricted,true);assert.equal(retired.accessEnabled,false);
+ assert.equal(rows.get(testPath).kind,"demo");assert.equal(rows.get(testPath).revision,2);
+ assert.equal(rows.get(testPath).emailHash,reservation.emailHash);
+ assert.equal(rows.get(testPath).invitationId,reservation.invitationId);
+ await assert.rejects(users(request(retirement)),/changed/);
+ await assert.rejects(getSchoolContext({db,request:userRequest,schoolId:"real-school"}),/reserved/);
+ await assert.rejects(users(request({action:"mark_test_student",uid,reason:"Try converting the retired reservation"})),/demo-only reservation/);
+ assert.deepEqual(await listVerifiedSchools({db,request:userRequest}),[]);
+});
+
+
+test("staff staging consumes only an exact current reservation and keeps membership suspended",async()=>{
+ const {createPlatformSchoolService}=require("../functions/platform-schools.js");
+ const {createPlatformUserService}=require("../functions/platform-users.js");
+ const {getSchoolContext,listVerifiedSchools,platformAuthority}=require("../functions/tenant-access.js");
+ const {createHash}=require("node:crypto"),{rosterEmailHash}=require("../functions/school-roster-identity.js");
+ const schoolId="demo-one",personId="p1",uid="demo-login",actor="owner-login",email="demo+teacher@example.test";
+ const invitationId=createHash("sha256").update("teacher\0"+email).digest("hex").slice(0,48);
+ const prefix="schools/"+schoolId+"/",invitePath=prefix+"invitations/"+invitationId,testPath="platform_test_accounts/"+uid;
+ const account={uid,email,emailVerified:true,disabled:false,displayName:"Demo teacher"};
+ const school={state:"draft",tenantPurpose:"demo",compatibilityMode:"v4_only",provisioningMode:"standard",productionAuthorized:false,revision:2};
+ const person={schoolId,kind:"staff",status:"active",revision:3};
+ const invitation={schoolId,personId,email,requestedRole:"teacher",status:"pending",revision:4,expiresAt:{toMillis:()=>Date.now()+600000},
+  demoAdmissionReview:{status:"prepared_only",uid,personId,role:"teacher",schoolRevision:2,personRevision:3,invitationRevision:4}};
+ const rows=new Map([["platform_schools/"+schoolId,school],["platform_schools/real-school",{state:"active",productionAuthorized:true}],
+  ["platform_admins/"+actor,{role:"platform_admin",status:"active"}],[prefix+"people/"+personId,person],[invitePath,invitation]]);
+ const snap=path=>({id:path.split("/").at(-1),exists:rows.has(path),data:()=>rows.get(path)});
+ const ref=path=>({path,get:async()=>snap(path)});
+ let serial=0;
+ const collection=(path,filters=[],cap=Infinity)=>({
+  doc:id=>ref(path+"/"+(id||"audit-"+(++serial))),
+  where:(key,op,value)=>{assert.equal(op,"==");return collection(path,[...filters,[key,value]],cap);},
+  limit:n=>collection(path,filters,n),
+  get:async()=>snapshot([...rows.keys()].filter(key=>key.startsWith(path+"/")&&key.split("/").length===path.split("/").length+1&&filters.every(([field,value])=>rows.get(key)[field]===value)).slice(0,cap).map(snap))
+ });
+ const writes=[];
+ const db={doc:ref,collection,runTransaction:async fn=>{
+  const pending=[];
+  const result=await fn({get:r=>r.get(),create:(r,v)=>{assert(!rows.has(r.path));pending.push([r.path,v]);},update:(r,v)=>pending.push([r.path,{...rows.get(r.path),...v}]),set:(r,v)=>pending.push([r.path,v])});
+  for(const [path,value] of pending){rows.set(path,value);writes.push(path);}return result;
+ }};
+ const auth={getUserByEmail:async()=>account,getUser:async()=>account};
+ const service=createPlatformSchoolService({db,auth});
+ const request=(data,actorUid=actor,actorEmail="owner@example.test")=>({auth:{uid:actorUid,token:{email:actorEmail,email_verified:true}},data});
+ const input={action:"reserve_demo_staff_identity",schoolId,personId,invitationId,confirmEmail:email,confirmSyntheticOnly:true,
+  expectedSchoolRevision:2,expectedPersonRevision:3,expectedInvitationRevision:4,reason:"Reserve dedicated synthetic demo staff login."};
+ await assert.rejects(service(request({...input,confirmSyntheticOnly:false})));
+ await assert.rejects(service(request({...input,expectedInvitationRevision:3})));
+ invitation.demoAdmissionReview.uid="other";await assert.rejects(service(request(input)),/current review/);invitation.demoAdmissionReview.uid=uid;
+ rows.set("schools/real-school/invitations/other",{email});await assert.rejects(service(request(input)),/reconciliation/);rows.delete("schools/real-school/invitations/other");
+ assert.equal(writes.length,0);
+ const result=await service(request(input));
+ assert.equal(result.status,"reserved_only");assert.equal(result.accessEnabled,false);
+ const reservation=rows.get(testPath);
+ assert.equal(reservation.kind,"demo");assert.equal(reservation.status,"reserved");assert.equal(reservation.schoolId,schoolId);
+ assert.equal(reservation.emailHash,rosterEmailHash(email));assert.equal(reservation.invitationRevision,4);
+ assert.equal(writes.length,2);assert.equal(rows.get(invitePath),invitation);assert.equal(person.authUid,undefined);
+ assert.ok(![...rows.keys()].some(key=>key.includes("/memberships/"+uid)));
+ await assert.rejects(service(request(input)),/reconciliation/);assert.equal(writes.length,2);
+ const listed=await service(request({action:"list_demo_staff_candidates",schoolId}));
+ assert.equal(listed.candidates[0].reservationState,"reserved");
+
+ const staging={...input,action:"stage_demo_staff_candidate"};
+ const original=rows.get(testPath);
+ rows.set(testPath,{...original,status:"retired"});
+ await assert.rejects(service(request(staging)),/Reserve the exact current/);
+ rows.set(testPath,{...original,schoolId:"real-school"});
+ await assert.rejects(service(request(staging)),/Reserve the exact current/);
+ rows.set(testPath,original);
+ rows.set("schools/real-school/invitations/competing",{email});
+ await assert.rejects(service(request(staging)),/reconciliation/);
+ rows.delete("schools/real-school/invitations/competing");
+ const staged=await service(request(staging));
+ assert.equal(staged.status,"staged");assert.equal(staged.accessEnabled,false);
+ assert.equal(rows.get(testPath).staged,true);assert.equal(rows.get(testPath).revision,2);
+ assert.equal(rows.get(prefix+"memberships/"+uid).status,"suspended");
+ assert.equal(rows.get(prefix+"people/"+personId).authUid,uid);
+ assert.equal(rows.get(invitePath).status,"demo_staged");
+ assert.equal(rows.get("platform_users/"+uid+"/memberships/"+schoolId).status,"suspended");
+ await assert.rejects(getSchoolContext({db,request:request({},uid,email),schoolId,allowDraftAdmin:true}),/reserved/);
 });

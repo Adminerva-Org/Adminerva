@@ -97,7 +97,7 @@ test("demo admission fence covers expedited staff, test-student and restore oper
  assert.throws(()=>assertDemoAdmissionBlocked({tenantPurpose:"demo",state:"active"}),/Demonstration account admission/);
  assert.doesNotThrow(()=>assertDemoAdmissionBlocked({state:"active"}));
  const source=readFileSync(new URL("../functions/people-directory.js",import.meta.url),"utf8");
- assert.match(source,/DEMO_ADMISSION_ACTIONS=new Set\(\["activate_test_student_access","activate_linked_staff","restore_access"\]\)/);
+ assert.match(source,/DEMO_ADMISSION_ACTIONS=new Set\(\["activate_test_student_access","activate_linked_staff","restore_access","recover_student_account"\]\)/);
  assert.match(source,/const admission=DEMO_ADMISSION_ACTIONS.has\(input.action\);[\s\S]*?assertDemoAdmissionBlocked\(school.data\(\)\)/);
 });
 test("staff readiness distinguishes invitation, directory link, membership and unknown login evidence",()=>{
@@ -160,4 +160,13 @@ test("batch server refuses conflicting invitation history while preserving exact
  assert.throws(()=>assertBatchStaffInvitationHistory({...input,personMatches:snap("other")}),/Conflicting invitation/);
  assert.throws(()=>assertBatchStaffInvitationHistory({...input,emailMatches:snap("exact",{...row,status:"revoked"})}),/Conflicting invitation/);
  assert.throws(()=>assertBatchStaffInvitationHistory({...input,emailMatches:{size:51,docs:[]}}),/too large/);
+});
+
+
+test("a demo-reserved login cannot accept ordinary invitations even with an exact verified email",async()=>{
+ const f=fixture();
+ f.rows.set("platform_test_accounts/"+uid,{kind:"demo",status:"reserved",schoolId:"demo-other",uid});
+ await assert.rejects(f.accept(),/reserved/);
+ await assert.rejects(f.accept({schoolId,invitationId:f.key}),/reserved/);
+ assert.equal(f.writes.length,0);
 });
