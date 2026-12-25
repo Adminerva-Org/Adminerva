@@ -793,7 +793,7 @@ test("iOS resume protection keeps the existing view covered until matching local
  assert.doesNotMatch(lock,/customToken|FirebaseAuth|redeem\(|web.load\(/);
 });
 
-test("iOS camera returns only bounded JPEG selection through the existing Registrar document flow",async()=>{
+test("native camera returns only bounded JPEG selection through the existing Registrar document flow",async()=>{
  const {admissionCameraAvailable,chooseAdmissionUpload}=await import("../js/core/native-document-export.mjs");
  const read=name=>readFileSync(new URL("../"+name,import.meta.url),"utf8");
  let current=true,calls=0;
@@ -802,7 +802,8 @@ test("iOS camera returns only bounded JPEG selection through the existing Regist
   pickAdmissionDocument:async()=>{throw Error("wrong picker");},
   captureAdmissionPhoto:async()=>{calls++;return {state:"selected",base64:"/9j/"};}};
  assert.equal(admissionCameraAvailable("registrar",client),true);
- for(const value of [{...client,kind:"android"},{...client,channel:"public-preview"},{...client,accountUid:"other"},{...client,protocol:2}]){
+ assert.equal(admissionCameraAvailable("registrar",{...client,kind:"android"}),true);
+ for(const value of [{...client,kind:"desktop"},{...client,channel:"public-preview"},{...client,accountUid:"other"},{...client,protocol:2}]){
   assert.equal(admissionCameraAvailable("registrar",value),false);
   await assert.rejects(chooseAdmissionUpload(receipt,{client:value,camera:true}));
  }
@@ -820,9 +821,28 @@ test("iOS camera returns only bounded JPEG selection through the existing Regist
  assert.match(swift,/camera.delegate = nil/);
  assert.doesNotMatch(swift,/UIImageWriteToSavedPhotosAlbum|PHPhotoLibrary/);
  assert.match(wire,/NSCameraUsageDescription/);
- assert.match(bridge,/admissionPicker&&config.kind==="ios"&&config.admissionCamera==="true"/);
+ assert.match(bridge,/admissionPicker&&config.admissionCamera==="true"/);
  assert.match(bridge,/exchangeFile\("capture-admission:"\+id/);
  assert.match(ui,/chooseAdmissionUpload\(receipt,\{camera\}\)/);
  assert.match(ui,/get\("en-documents-native-camera"\).addEventListener\("click",\(\)=>void pickNativeAdmission\(true\)\)/);
  assert.match(ui,/await perform\("save_admission_document"/);
+});
+
+test("Android capture uses private camera output, bounded normalization and existing owner receipts",()=>{
+ const read=name=>readFileSync(new URL("../apps/mobile/pilot/"+name,import.meta.url),"utf8");
+ const wire=read("wire-native-pilot.mjs"),owner=read("SchoolSessionOwner.java");
+ assert.match(wire,/ActivityResultContracts.TakePicture\(\)/);
+ assert.match(wire,/getPackageName\(\)\+"[.]admissioncamera"/);
+ assert.match(wire,/android:exported="false" android:grantUriPermissions="true"/);
+ assert.match(wire,/path="admission-camera-v1\/"/);
+ assert.match(wire,/cameraResult != null/);
+ assert.match(owner,/capture-admission:\[0-9\]/);
+ assert.match(owner,/!foreground \|\| sessionLocked \|\| !admissionPickContext/);
+ assert.match(owner,/zipWriteCurrent\(attempt, epoch, request\)/);
+ assert.match(owner,/finally \{ file.delete\(\); \}/);
+ assert.match(owner,/options.inJustDecodeBounds = true/);
+ assert.match(owner,/android.media.ExifInterface/);
+ assert.match(owner,/1800f/);
+ assert.match(owner,/data.length <= 2 \* 1024 \* 1024 && documentSignature\(data, "jpg"\)/);
+ assert.doesNotMatch(wire,/android.permission.CAMERA|READ_MEDIA_IMAGES|WRITE_EXTERNAL_STORAGE/);
 });
