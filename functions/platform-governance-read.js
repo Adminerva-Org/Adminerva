@@ -484,32 +484,9 @@ async function readComplianceReadiness(db,{reviewSchoolId,now}){
  ];
  return {schoolId:policy.schoolId,coverage:"recorded_compliance_prerequisites",observedAt:now,registry,rows,decisionState:d.state,legalComplianceVerified:false,activationChanged:false};
 }
-const receiptStatuses=["returned","failed","skipped"];
-function jobEntry(row,now,allowRunning=false){
- const start=time(row?.startedAt),end=time(row?.finishedAt),status=row?.status;
- if(start===null||start>now)return null;
- if(allowRunning&&status==="running")return row.finishedAt==null?{status,startedAt:start,finishedAt:null,durationMs:null}:null;
- if(!receiptStatuses.includes(status)||end===null||end<start||end>now)return null;
- return {status,startedAt:start,finishedAt:end,durationMs:end-start};
-}
 async function readJobExecutionReview(db,now){
- const {JOBS}=require("./platform-operations-insights.js");
- const jobs=await Promise.all(Object.entries(JOBS).map(async ([name,minutes])=>{
-  const base={name,expectedIntervalMinutes:minutes,state:"not_recorded",latest:null,history:[],historyState:"not_recorded",consecutiveFailures:null,stale:null,prolonged:null};
-  let snap;try{snap=await db.doc("platform_operations/job_"+name).get();}catch{return {...base,state:"unavailable"};}
-  if(!snap.exists)return base;
-  const d=snap.data(),latest=d?.name===name?jobEntry(d,now,true):null;
-  if(!latest)return {...base,state:"invalid"};
-  const history=[],seen=new Set();let invalid=!Array.isArray(d.history)||d.history.length>10;
-  if(Array.isArray(d.history))for(const raw of d.history.slice(0,10)){
-   const item=jobEntry(raw,now);
-   if(!item||item.startedAt>latest.startedAt||seen.has(item.startedAt)){invalid=true;continue;}
-   seen.add(item.startedAt);history.push(item);
-  }
-  if(latest.status!=="running"&&!history.some(x=>x.startedAt===latest.startedAt&&x.finishedAt===latest.finishedAt&&x.status===latest.status))invalid=true;
-  return {...base,state:"recorded",latest,history:history.sort((a,b)=>b.startedAt-a.startedAt),historyState:invalid?"partial":"recorded",consecutiveFailures:Number.isSafeInteger(d.consecutiveFailures)&&d.consecutiveFailures>=0?d.consecutiveFailures:null,stale:now-latest.startedAt>(minutes*2+15)*60000,prolonged:latest.status==="running"&&now-latest.startedAt>10*60000};
- }));
- return {coverage:"registered_job_receipts",observedAt:now,jobs,schedulerConfigurationVerified:false,executionTriggered:false};
+ const {readJobReceipts}=require("./platform-operations-insights.js");
+ return {coverage:"registered_job_receipts",observedAt:now,jobs:await readJobReceipts(db,now),schedulerConfigurationVerified:false,executionTriggered:false};
 }
 async function readRolloutGovernance(db,{reviewSchoolId,now}){
  const registry=await institutionRegistry(db,reviewSchoolId);

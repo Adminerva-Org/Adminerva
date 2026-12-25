@@ -57,17 +57,38 @@ async function recordJob({db,name,run,now=Date.now}){
  try{const result=await run();await receipt(result==="platform_job_skipped"?"skipped":"returned",now());return result==="platform_job_skipped"?undefined:result;}
  catch(error){await receipt("failed",now());throw error;}
 }
-async function readJobs(db,now){
+// One allowlisted receipt projection for Operations Center and Governance.
+const receiptStatuses=["returned","failed","skipped"];
+function jobEntry(row,now,allowRunning=false){
+ const at=v=>{const n=typeof v?.toMillis==="function"?v.toMillis():v;return Number.isSafeInteger(n)&&n>0&&n<=now?n:null;};
+ const start=at(row?.startedAt),end=at(row?.finishedAt),status=row?.status;
+ if(start===null)return null;
+ if(allowRunning&&status==="running")return row.finishedAt==null&&row.durationMs==null?{status,startedAt:start,finishedAt:null,durationMs:null}:null;
+ if(!receiptStatuses.includes(status)||end===null||end<start||(row.durationMs!=null&&row.durationMs!==end-start))return null;
+ return {status,startedAt:start,finishedAt:end,durationMs:end-start};
+}
+async function readJobReceipts(db,now){
  return Promise.all(Object.entries(JOBS).map(async ([name,minutes])=>{
-   let doc;try{doc=await db.doc("platform_operations/job_"+name).get();}catch{
-     return {name,expectedIntervalMinutes:minutes,status:"unavailable",startedAt:null,finishedAt:null,durationMs:null,consecutiveFailures:null,history:[],stale:null,prolonged:null};
-   }
-   const row=doc.data()||{};
-   const startedAt=Number.isFinite(row.startedAt)?row.startedAt:null;
-   const status=["running","returned","failed","skipped"].includes(row.status)?row.status:"not_observed";
-   return {name,expectedIntervalMinutes:minutes,status,startedAt,finishedAt:Number.isFinite(row.finishedAt)?row.finishedAt:null,durationMs:Number.isFinite(row.durationMs)?row.durationMs:null,
-     consecutiveFailures:Number.isInteger(row.consecutiveFailures)?row.consecutiveFailures:0,history:Array.isArray(row.history)?row.history.slice(0,10):[],
-     stale:startedAt!==null&&now-startedAt>(minutes*2+15)*60000,prolonged:status==="running"&&startedAt!==null&&now-startedAt>10*60000};
+  const base={name,expectedIntervalMinutes:minutes,state:"not_recorded",latest:null,history:[],historyState:"not_recorded",consecutiveFailures:null,stale:null,prolonged:null,recoveryState:"unknown",lastFailureAt:null,returnedAfterFailureAt:null};
+  let snap;try{snap=await db.doc("platform_operations/job_"+name).get();}catch{return {...base,state:"unavailable"};}
+  const d=snap.data();if(snap.exists===false||d==null)return base;
+  const latest=d?.name===name?jobEntry(d,now,true):null;
+  if(!latest)return {...base,state:"invalid"};
+  const history=[],seen=new Set();let invalid=!Array.isArray(d.history)||d.history.length>10;
+  if(Array.isArray(d.history))for(const raw of d.history.slice(0,10)){
+   const item=jobEntry(raw,now);
+   if(!item||item.startedAt>latest.startedAt||seen.has(item.startedAt)||(latest.status==="running"&&item.startedAt===latest.startedAt)){invalid=true;continue;}
+   seen.add(item.startedAt);history.push(item);
+  }
+  history.sort((a,b)=>b.startedAt-a.startedAt);
+  if(latest.status!=="running"&&!history.some(x=>x.startedAt===latest.startedAt&&x.finishedAt===latest.finishedAt&&x.status===latest.status))invalid=true;
+  const historyState=invalid?"partial":history.length?"recorded":"not_recorded";
+  const lastFailure=history.find(x=>x.status==="failed"),laterReturn=lastFailure&&history.find(x=>x.status==="returned"&&x.startedAt>lastFailure.startedAt);
+  const recoveryState=invalid?"unknown":!lastFailure?"no_failure_in_sample":laterReturn?"return_after_failure_observed":"no_later_return_observed";
+  return {...base,state:"recorded",latest,history,historyState,consecutiveFailures:Number.isSafeInteger(d.consecutiveFailures)&&d.consecutiveFailures>=0?d.consecutiveFailures:null,stale:now-latest.startedAt>(minutes*2+15)*60000,prolonged:latest.status==="running"&&now-latest.startedAt>10*60000,recoveryState,lastFailureAt:invalid?null:lastFailure?.finishedAt??null,returnedAfterFailureAt:invalid?null:laterReturn?.finishedAt??null};
  }));
 }
-module.exports={deriveInsights,recordJob,readJobs,JOBS};
+async function readJobs(db,now){
+ return (await readJobReceipts(db,now)).map(({state,latest,...row})=>({...row,status:latest?.status??(state==="invalid"?"unverified":state==="not_recorded"?"not_observed":"unavailable"),startedAt:latest?.startedAt??null,finishedAt:latest?.finishedAt??null,durationMs:latest?.durationMs??null}));
+}
+module.exports={deriveInsights,recordJob,readJobs,readJobReceipts,JOBS};
