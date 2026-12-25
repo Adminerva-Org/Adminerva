@@ -677,7 +677,7 @@ function createPeopleDirectoryService({db}) {
           createdAt:doc.data().createdAt?.toMillis?.()||null,actorUid:doc.data().actorUid||""
         }));
       return {
-        schoolId:ctx.schoolId,staffAppointment,person:{
+        schoolId:ctx.schoolId,staffAppointment,demoDraftPreparation:ctx.demoDraftPreparation===true,person:{
           personId,accountReadiness,displayName:data.displayName,kind:data.kind,status:data.status,
           studentNumber:data.studentNumber||"",birthDate:data.birthDate||"",
           primaryGuardianName:data.primaryGuardianName||"",

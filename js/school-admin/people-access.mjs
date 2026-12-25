@@ -1390,13 +1390,14 @@ function renderPersonInvitations(items){
 }
 const accountReadinessLabel=value=>({school_access_active:"Active school membership (login not verified)",school_access_inactive:"Inactive school access",person_inactive:"Inactive person record",identity_review:"Identity / membership review required",compatibility_identity_review:"Compatibility account review required",registration_required:"Official registration required",guardian_managed:"Guardian-managed; student login not required",registration_review:"Registration account policy needs review",activation_not_enabled:"Roster activation not enabled",email_review_required:"Roster email review required",verified_email_activation_pending:"Verified email activation pending",unavailable:"Account readiness unavailable"})[value]||"Account readiness unavailable";
 let currentStaffAppointment=null;
-function renderStaffAppointment(person,appointment,membership){
+function renderStaffAppointment(person,appointment,membership,demoDraftPreparation=false){
   const card=get("pa-staff-appointment-card"),form=get("pa-staff-appointment-form"),status=get("pa-staff-appointment-status");
   card.hidden=person.kind!=="staff"||person.status!=="active"||picker.scope.current?.platformOverride===true;
-  currentStaffAppointment=card.hidden?null:{personId:person.personId,revision:appointment?.revision||0,status:appointment?.status||"unclassified",membership};
+  currentStaffAppointment=card.hidden?null:{personId:person.personId,revision:appointment?.revision||0,status:appointment?.status||"unclassified",membership,demoDraftPreparation};
   const explanation=get("pa-staff-appointment-unavailable");
-  if(explanation){explanation.hidden=person.kind!=="staff"||person.status!=="active"||(!card.hidden&&picker.scope.current?.schoolState!=="draft");}
-  if(card.hidden||picker.scope.current?.schoolState==="draft"){card.hidden=true;currentStaffAppointment=null;return;}
+  const draftBlocked=picker.scope.current?.schoolState==="draft"&&!demoDraftPreparation;
+  if(explanation){explanation.hidden=person.kind!=="staff"||person.status!=="active"||(!card.hidden&&!draftBlocked);}
+  if(card.hidden||draftBlocked){card.hidden=true;currentStaffAppointment=null;return;}
   form.reset();form.elements.classification.value=appointment?.classification||"";
   form.elements.managementLevel.value=appointment?.managementLevel||"none";
   form.elements.positionTitle.value=appointment?.positionTitle||"";
@@ -1420,7 +1421,7 @@ async function saveStaffAppointment(ending=false){
     const result=await perform(ending?"end_staff_appointment":"save_staff_appointment",payload);
     picker.scope.assertLease(lease);
     if(run!==detailRun||currentDetailPerson?.personId!==record.personId||!get("pa-person-detail-dialog").open)return;
-    renderStaffAppointment(person,result.appointment,record.membership);
+    renderStaffAppointment(person,result.appointment,record.membership,record.demoDraftPreparation);
     status.textContent=ending?"Appointment ended. Historical revisions preserved.":"Staff appointment saved. Access roles unchanged.";
   }catch(error){if(run===detailRun)status.textContent=error?.message||"Appointment save could not be confirmed.";}
   finally{pendingWrite=false;for(const field of form.elements)field.disabled=false;}
@@ -1446,7 +1447,7 @@ async function openPersonDetail(person){
     if(!dialog.open||run!==detailRun||!schoolReady)return;
     picker.scope.assertLease(lease);
     const p=result.person;if(result.schoolId!==lease.schoolId||p?.personId!==person.personId)throw Error("Person scope could not be verified.");currentDetailPerson=p;
-    renderStaffAppointment(p,result.staffAppointment,result.membership);
+    renderStaffAppointment(p,result.staffAppointment,result.membership,result.demoDraftPreparation===true);
     get("pa-person-detail-account-readiness").textContent=p.kind==="student"?accountReadinessLabel(p.accountReadiness)+". School membership does not verify Firebase password or sign-in availability.":staffOnboardingReadiness({person:p,membership:result.membership,invitations:result.invitations,schoolState:picker.scope.current?.schoolState}).message;
     const personQuery=new URLSearchParams({schoolId:lease.schoolId,personId:p.personId});
     get("pa-person-detail-title").textContent=p.displayName;

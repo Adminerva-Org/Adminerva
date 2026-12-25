@@ -6,7 +6,7 @@
  */
 const {FieldValue}=require("firebase-admin/firestore");
 const {createHash}=require("node:crypto");
-const {getSchoolContext,TenantAccessError}=require("./tenant-access.js");
+const {getSchoolContext,TenantAccessError,isStagedDemoTeacher}=require("./tenant-access.js");
 const {writeSchoolNotification}=require("./school-notifications.js");
 const CATALOG=new Set(["academic_years","academic_programs","terms","subjects","sections"]);
 const PERIOD_TYPES=new Set(["term","semester","quarter","trimester","custom"]);
@@ -250,6 +250,21 @@ function createSchoolAcademicsService({db}) {
   const schoolRef=db.doc("platform_schools/"+ctx.schoolId);
   const memberRef=db.doc("schools/"+ctx.schoolId+"/memberships/"+uid);
   function requireAdmin(){if(!admin)deny("permission-denied","School administration is required.");}
+  async function teacherEligibleForSetup(snapshot,targetUid,tx=null){
+   const member=snapshot?.exists?snapshot.data():null;
+   if(!ctx.demoDraftPreparation)return member?.schoolId===ctx.schoolId&&member.status==="active"&&Array.isArray(member.roles)&&member.roles.includes("teacher");
+   if(member?.schoolId!==ctx.schoolId||member.status!=="suspended"||member.demoPreparation?.status!=="staged"||
+      !/^[A-Za-z0-9_-]{1,128}$/.test(member.personId||"")||!/^[a-f0-9]{48}$/.test(member.demoPreparation.invitationId||""))return false;
+   const read=ref=>tx?tx.get(ref):ref.get();
+   const [school,person,invitation]=await Promise.all([read(schoolRef),read(schoolRoot.doc("people/"+member.personId)),
+     read(schoolRoot.doc("invitations/"+member.demoPreparation.invitationId))]);
+   if(tx&&ctx.platformOverride){
+     const actor=await tx.get(db.doc("platform_admins/"+uid));
+     if(input.platformMode!=="assist"||actor.data()?.status!=="active"||actor.data()?.role!=="platform_admin")
+       deny("permission-denied","Explicit System Admin Assist is required for demo class preparation.");
+   }
+   return isStagedDemoTeacher({school:school.data(),schoolId:ctx.schoolId,uid:targetUid,membership:member,person:person.data(),invitation:invitation.data()});
+  }
   async function ensureTeacherScheduleAvailable(tx,teacherUid,offeringId){
    const targetScheduleRef=schoolRoot.doc("class_schedules/"+offeringId),
     grantsQuery=db.collection("schools/"+ctx.schoolId+"/staff_assignments").where("teacherUid","==",teacherUid).limit(201);
@@ -592,10 +607,8 @@ function createSchoolAcademicsService({db}) {
      deny("failed-precondition","Choose an active academic year in this school.");
     if(assignments.size===101)
      deny("resource-exhausted","This section has too much adviser history for the current workflow.");
-    if(setting&&(!teacherMember.exists||teacherMember.data().schoolId!==ctx.schoolId||
-       teacherMember.data().status!=="active"||!Array.isArray(teacherMember.data().roles)||
-       !teacherMember.data().roles.includes("teacher")))
-     deny("permission-denied","The adviser must be an active teacher in this school.");
+    if(setting&&!await teacherEligibleForSetup(teacherMember,teacherUid,tx))
+     deny("permission-denied","The adviser must be an active teacher in this school or a reviewed demo-only setup identity.");
     // One active advisory per teacher per school year. Check the canonical
     // assignment collection inside the same transaction before any writes.
     if(setting){
@@ -657,9 +670,10 @@ function createSchoolAcademicsService({db}) {
    const snap=await db.collection("schools/"+ctx.schoolId+"/memberships")
      .where("roles","array-contains","teacher").limit(101).get();
    if(snap.size===101)deny("resource-exhausted","Teacher directory requires pagination.");
-   return {teachers:snap.docs.filter(doc=>doc.data().status==="active"&&doc.data().schoolId===ctx.schoolId)
-     .map(doc=>({uid:doc.id,name:typeof doc.data().displayName==="string"?
-       doc.data().displayName:"Teacher "+doc.id.slice(0,8)}))};
+   const eligible=await Promise.all(snap.docs.map(async doc=>({doc,ok:await teacherEligibleForSetup(doc,doc.id)})));
+   return {teachers:eligible.filter(row=>row.ok).map(({doc})=>({uid:doc.id,name:(typeof doc.data().displayName==="string"?
+       doc.data().displayName:"Teacher "+doc.id.slice(0,8))+(ctx.demoDraftPreparation?" (demo setup only)":""),
+       ...(ctx.demoDraftPreparation?{preparationOnly:true}:{})}))};
   }
   if(input.action==="list_students"){
    requireAdmin();
@@ -1664,9 +1678,8 @@ function createSchoolAcademicsService({db}) {
      existing=records.slice(2+offeringIds.length);
     if(!section.exists||section.data().schoolId!==ctx.schoolId||section.data().status!=="active")
      deny("failed-precondition","Select an active section in this school.");
-    if(!member.exists||member.data().schoolId!==ctx.schoolId||member.data().status!=="active"||
-       !Array.isArray(member.data().roles)||!member.data().roles.includes("teacher"))
-     deny("permission-denied","The selected account must be an active teacher in this school.");
+    if(!await teacherEligibleForSetup(member,teacherUid,tx))
+     deny("permission-denied","The selected account must be an active teacher in this school or a reviewed demo-only setup identity.");
     if(offerings.some(offering=>!offering.exists||offering.data().schoolId!==ctx.schoolId||
        offering.data().status!=="active"||offering.data().sectionId!==sectionId))
      deny("failed-precondition","Every selected class must be an active course offering in the selected section.");
@@ -1728,10 +1741,9 @@ function createSchoolAcademicsService({db}) {
     if(!offering.exists||offering.data().schoolId!==ctx.schoolId||offering.data().status!=="active")
       deny("failed-precondition","Select an active school course offering.");
     const members=records.slice(0,teacherUids.length),existing=records.slice(teacherUids.length);
-    if(members.some(member=>!member.exists||member.data().schoolId!==ctx.schoolId||
-       member.data().status!=="active"||!Array.isArray(member.data().roles)||
-       !member.data().roles.includes("teacher")))
-      deny("permission-denied","Every selected account must be an active teacher in this school.");
+    const eligible=await Promise.all(members.map((member,index)=>teacherEligibleForSetup(member,teacherUids[index],tx)));
+    if(eligible.some(ok=>!ok))
+      deny("permission-denied","Every selected account must be an active teacher in this school or a reviewed demo-only setup identity.");
     for(let index=0;index<teacherUids.length;index++)
       if(!existing[index].exists)await ensureTeacherScheduleAvailable(tx,teacherUids[index],offeringId);
     const now=FieldValue.serverTimestamp();let created=0,alreadyActive=0,historyExists=0;
@@ -1944,10 +1956,8 @@ function createSchoolAcademicsService({db}) {
       deny("failed-precondition","Course offering is not in this school.");
     if(assignmentSnap.size===101)
       deny("resource-exhausted","This class has too much teaching-assignment history for the current workflow.");
-    if(!ending&&(!staff.exists||staff.data().schoolId!==ctx.schoolId||
-       staff.data().status!=="active"||!Array.isArray(staff.data().roles)||
-       !staff.data().roles.includes("teacher")))
-      deny("permission-denied","The account is not an active teacher of this school.");
+    if(!ending&&!await teacherEligibleForSetup(staff,teacherUid,tx))
+      deny("permission-denied","The account is not an active teacher of this school or a reviewed demo-only setup identity.");
     const activeUids=[...new Set(assignmentSnap.docs.filter(doc=>doc.data().schoolId===ctx.schoolId&&
       doc.data().status==="active").map(doc=>doc.data().teacherUid))],
      lead=teachingLead(offering.data().primaryTeacherUid,activeUids),

@@ -175,3 +175,26 @@ test("demo review counts revision-bound staff preparation only when the current 
  uid="other";assert.equal((await review()).staffCandidateReview.reviewedWithCurrentVerifiedLogin,0);
  uid="u1";person.revision++;assert.equal((await review()).staffCandidateReview.reviewedWithCurrentVerifiedLogin,0);
 });
+
+test("staged demo staff has a suspended membership and only exact staged teachers qualify for draft class preparation",async()=>{
+ const {assertCurrentDemoStaffReview,stagedDemoStaffMembership}=require("../functions/platform-schools.js");
+ const {isStagedDemoTeacher,getSchoolContext}=require("../functions/tenant-access.js");
+ const schoolId="demo-one",uid="teacher-uid",personId="staff-one",invitationId="a".repeat(48);
+ const school={tenantPurpose:"demo",state:"draft",productionAuthorized:false,compatibilityMode:"v4_only",provisioningMode:"standard"};
+ const person={schoolId,kind:"staff",status:"active",authUid:uid};
+ const review={status:"prepared_only",uid,personId,role:"teacher",schoolRevision:2,personRevision:3,invitationRevision:4};
+ const pending={schoolId,personId,requestedRole:"teacher",demoAdmissionReview:review};
+ const input={invitation:pending,account:{uid},schoolRevision:2,personRevision:3,invitationRevision:4,personId};
+ assert.doesNotThrow(()=>assertCurrentDemoStaffReview(input));
+ for(const change of [{account:{uid:"another"}},{schoolRevision:3},{personRevision:4},{invitationRevision:5},{personId:"another"}])
+  assert.throws(()=>assertCurrentDemoStaffReview({...input,...change}));
+ const membership=stagedDemoStaffMembership({schoolId,personId,invitationId,role:"teacher",actorUid:"owner",now:123,displayName:"Demo teacher"});
+ const invitation={...pending,status:"demo_staged",stagedUid:uid,demoAdmissionReview:{...review,status:"staged"}};
+ const eligibility={school,schoolId,uid,membership,person,invitation};
+ assert.equal(membership.status,"suspended");assert.deepEqual(membership.roles,["teacher"]);
+ assert.equal(isStagedDemoTeacher(eligibility),true);
+ for(const change of [{school:{...school,state:"active"}},{school:{...school,tenantPurpose:null}},{membership:{...membership,status:"active"}},{membership:{...membership,roles:["teacher","school_admin"]}},{person:{...person,authUid:"another"}},{invitation:{...invitation,status:"pending"}},{invitation:{...invitation,stagedUid:"another"}}])
+  assert.equal(isStagedDemoTeacher({...eligibility,...change}),false);
+ const db={doc:path=>({get:async()=>{const row=path.startsWith("platform_schools/")?school:path.startsWith("schools/")?membership:null;return {exists:!!row,data:()=>row};}})};
+ await assert.rejects(getSchoolContext({db,request:{auth:{uid,token:{email:"teacher@example.test",email_verified:true}}},schoolId,roles:["teacher"],allowDraftAdmin:true}),error=>error.code==="permission-denied");
+});

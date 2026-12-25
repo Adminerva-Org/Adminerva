@@ -39,6 +39,20 @@ function schoolEnrollmentMode(school){
   return school?.compatibilityMode==="v4_only" && (school?.provisioningMode||"standard")==="standard"?
     "canonical":"compatibility";
 }
+function isDraftDemoSchool(data){
+  return data?.tenantPurpose==="demo"&&data.state==="draft"&&data.productionAuthorized===false&&
+    data.compatibilityMode==="v4_only"&&data.provisioningMode==="standard"&&!data.activatedAt&&!data.activatedByUid&&!data.pilot;
+}
+function isStagedDemoTeacher({school,schoolId,uid,membership,person,invitation}){
+  return isDraftDemoSchool(school)&&membership?.schoolId===schoolId&&membership.status==="suspended"&&
+    Array.isArray(membership.roles)&&membership.roles.length===1&&membership.roles[0]==="teacher"&&membership.demoPreparation?.status==="staged"&&
+    typeof membership.personId==="string"&&membership.personId===membership.demoPreparation.personId&&
+    person?.schoolId===schoolId&&person.kind==="staff"&&person.status==="active"&&person.authUid===uid&&
+    invitation?.schoolId===schoolId&&invitation.personId===membership.personId&&invitation.requestedRole==="teacher"&&
+    invitation.status==="demo_staged"&&invitation.stagedUid===uid&&invitation.demoAdmissionReview?.status==="staged"&&
+    invitation.demoAdmissionReview.uid===uid&&invitation.demoAdmissionReview.personId===membership.personId&&
+    invitation.demoAdmissionReview.role==="teacher";
+}
 async function getSchoolContext({db,request,schoolId,roles=[],allowDraftAdmin=false}) {
   const uid=verifiedUid(request), id=checkedSchoolId(schoolId);
   const schoolRef=db.doc("platform_schools/"+id);
@@ -50,7 +64,7 @@ async function getSchoolContext({db,request,schoolId,roles=[],allowDraftAdmin=fa
   const grant=member.exists?member.data():null;
   let memberRoles=activeRoles(grant);
   const demo=data?.tenantPurpose==="demo";
-  if(demo&&(data.state!=="draft"||data.productionAuthorized!==false||data.compatibilityMode!=="v4_only"||data.provisioningMode!=="standard"||data.activatedAt||data.activatedByUid||data.pilot))
+  if(demo&&!isDraftDemoSchool(data))
     throw new TenantAccessError("permission-denied","Demonstration school state requires platform review.");
   if(demo)memberRoles=memberRoles.filter(role=>role==="school_admin");
   const platformOverride=Boolean((activePlatformGrant(platform)||legacyPlatformAdmin(request))&&
@@ -59,7 +73,7 @@ async function getSchoolContext({db,request,schoolId,roles=[],allowDraftAdmin=fa
     const overrideRoles=["school_admin","registrar","teacher","student"];
     return Object.freeze({uid,schoolId:id,roles:overrideRoles,membershipRevision:0,
       schoolState:data.state,productionAuthorized:data.productionAuthorized===true,compatibilityMode:data.compatibilityMode||"legacy_allowed",
-      enrollmentMode:schoolEnrollmentMode(data),platformOverride:true});
+      enrollmentMode:schoolEnrollmentMode(data),demoDraftPreparation:demo,platformOverride:true});
   }
   const stateAllowed=(!demo&&["active","pilot"].includes(data?.state)) ||
     (allowDraftAdmin===true&&data?.state==="draft"&&memberRoles.includes("school_admin"));
@@ -69,7 +83,7 @@ async function getSchoolContext({db,request,schoolId,roles=[],allowDraftAdmin=fa
     throw new TenantAccessError("permission-denied","This action is not granted for your school role.");
   return Object.freeze({uid,schoolId:id,roles:memberRoles,membershipRevision:grant.revision||0,
     schoolState:data.state,productionAuthorized:data.productionAuthorized===true,compatibilityMode:data.compatibilityMode||"legacy_allowed",
-    enrollmentMode:schoolEnrollmentMode(data),platformOverride:false});
+    enrollmentMode:schoolEnrollmentMode(data),demoDraftPreparation:demo,platformOverride:false});
 }
 async function platformAuthority({db,request}) {
   const uid=verifiedUid(request);
@@ -123,4 +137,4 @@ function selectVerifiedSchool(options,preferredId) {
   const preferred=options.find(option=>option.schoolId===preferredId);
   return {state:preferred?"ready":"choose_school",schoolId:preferred?.schoolId||null,showSwitcher:true};
 }
-module.exports={TenantAccessError,checkedSchoolId,verifiedUid,activeRoles,schoolEnrollmentMode,getSchoolContext,listVerifiedSchools,selectVerifiedSchool,platformAuthority};
+module.exports={isDraftDemoSchool,isStagedDemoTeacher,TenantAccessError,checkedSchoolId,verifiedUid,activeRoles,schoolEnrollmentMode,getSchoolContext,listVerifiedSchools,selectVerifiedSchool,platformAuthority};

@@ -311,7 +311,7 @@ async function loadDemoOnboardingReview(){
     if(result.schoolId!==schoolId||result.schoolRevision!==selected.revision||result.accessEnabled!==false)throw Error("Demo review scope could not be confirmed. Refresh the school.");
     host.replaceChildren();
     if(result.coverage!=="bounded"||!result.counts){host.textContent="Review limit reached. Use People & Access for a more detailed review; totals are not available.";return;}
-    const labels={staffProfiles:"Active staff profiles",studentProfiles:"Active student profiles",linkedStaff:"Staff with account references",linkedStudents:"Students with account references",studentsWithActiveRegistration:"Students with active registration records",activeTeacherMemberships:"Active teacher memberships",activeStudentMemberships:"Active student memberships",activeAdminMemberships:"Active administrator memberships",pendingInvitations:"Pending invitations"};
+    const labels={staffProfiles:"Active staff profiles",studentProfiles:"Active student profiles",linkedStaff:"Staff with account references",linkedStudents:"Students with account references",studentsWithActiveRegistration:"Students with active registration records",activeTeacherMemberships:"Active teacher memberships",activeStudentMemberships:"Active student memberships",activeAdminMemberships:"Active administrator memberships",pendingInvitations:"Pending invitations",stagedStaffMemberships:"Staged staff identities (sign-in blocked)"};
     const inviteLabels={missingLogin:"No matching login found",emailUnverified:"Email not verified",verifiedLogin:"Verified enabled login",disabled:"Login disabled",expired:"Expired invitation",review:"Invitation or identity needs review",unavailable:"Login lookup unavailable"};
     const append=(values,keys)=>{
       const list=document.createElement("ul");list.style.cssText="padding-left:1.2rem;display:grid;gap:.2rem;margin:.5rem 0";
@@ -349,8 +349,8 @@ byId("owner-demo-review")?.addEventListener("click",()=>void loadDemoOnboardingR
 
 async function loadDemoStaffCandidates(){
   if(busy||selected?.tenantPurpose!=="demo"||selected.state!=="draft")return;
-  const schoolId=selected.schoolId,turn=selectionEpoch,host=byId("owner-demo-candidate-result"),button=byId("owner-demo-candidates");
-  const current=()=>turn===selectionEpoch&&selected?.schoolId===schoolId;
+  const schoolId=selected.schoolId,turn=selectionEpoch,actor=auth.currentUser?.uid,host=byId("owner-demo-candidate-result"),button=byId("owner-demo-candidates");
+  const current=()=>turn===selectionEpoch&&selected?.schoolId===schoolId&&Boolean(actor)&&auth.currentUser?.uid===actor;
   button.disabled=true;host.textContent="Loading pending staff invitations…";
   try{
     const result=await execute("list_demo_staff_candidates",{schoolId});
@@ -367,19 +367,20 @@ async function loadDemoStaffCandidates(){
       const confirmLabel=document.createElement("label"),confirmInput=document.createElement("input");
       confirmInput.type="checkbox";confirmInput.required=true;confirmLabel.append(confirmInput,document.createTextNode(" I confirm this exact account is intended only for synthetic demonstration."));
       const reason=document.createElement("input");reason.className="own-field";reason.required=true;reason.minLength=12;reason.maxLength=500;reason.placeholder="Reason for synthetic-only candidate review";reason.setAttribute("aria-label","Review reason");
-      const submit=document.createElement("button");submit.type="submit";submit.className="own-button";submit.textContent="Record candidate review";
+      const submit=document.createElement("button");submit.type="submit";submit.className="own-button";submit.textContent=item.reviewed?"Stage identity for class setup":"Record candidate review";
       form.append(confirmLabel,reason,submit);
       form.addEventListener("submit",async event=>{
         event.preventDefault();if(busy||!current()||submit.disabled)return;
-        if(!confirm("Review "+item.email+" for "+schoolId+" only? This records a candidate, not access."))return;
-        submit.disabled=true;state.textContent="Reviewing exact verified login and existing identity records…";
+        const staging=item.reviewed===true;
+        if(!confirm((staging?"Link this reviewed synthetic identity for draft staff and class setup? School sign-in remains blocked. ":"Review this candidate without granting access? ")+item.email+" · "+schoolId))return;
+        submit.disabled=true;state.textContent="Checking exact verified login and existing identity records…";
         try{
-          const saved=await execute("record_demo_staff_candidate",{schoolId,personId:item.personId,invitationId:item.invitationId,
+          const saved=await execute(staging?"stage_demo_staff_candidate":"record_demo_staff_candidate",{schoolId,personId:item.personId,invitationId:item.invitationId,
             expectedSchoolRevision:result.schoolRevision,expectedPersonRevision:item.personRevision,expectedInvitationRevision:item.invitationRevision,
             confirmEmail:item.email,confirmSyntheticOnly:confirmInput.checked,reason:reason.value});
           if(!current())return;
-          if(saved.schoolId!==schoolId||saved.status!=="prepared_only"||saved.accessEnabled!==false)throw Error("Review outcome could not be confirmed.");
-          state.textContent="Candidate review recorded. No school access granted. Reload candidates before another review.";form.hidden=true;
+          if(saved.schoolId!==schoolId||saved.status!==(staging?"staged":"prepared_only")||saved.accessEnabled!==false)throw Error("Review outcome could not be confirmed.");
+          state.textContent=staging?"Identity linked for draft class setup. School sign-in remains blocked. Open Classes in School Admin Assist to prepare assignments.":"Candidate review recorded. Reload candidates to stage the identity. No school access granted.";form.hidden=true;
         }catch(error){if(current())state.textContent=(error?.message||"Review outcome unconfirmed.")+" Reload candidates before retrying.";}
       });
       card.append(title,email,state,form);host.append(card);
