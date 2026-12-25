@@ -248,7 +248,7 @@ test("Android update is native, school-pilot-only and guarded by an OS installer
  assert.match(wire,/android:exported="false"/);
  assert.match(wire,/REQUEST_INSTALL_PACKAGES/);
  // The combined gate must remain locked for either updater state or password work.
- assert.match(entry,/root.inert=passwordBusy\|\|updateBusy\|\|updateBlocked/);
+ assert.match(entry,/root.inert=passwordBusy\|\|updateBusy\|\|biometricBusy\|\|updateBlocked/);
  assert.match(entry,/updateBlocked=blocked;updateBusy=running;syncShell\(\)/);
  const sync=entry.match(/const syncShell=\(\)=>\{([^}]+)\}/)?.[1];
  assert.ok(sync);
@@ -674,9 +674,9 @@ test("interrupted Android password work cannot replay or overlap across Activity
  assert.match(close,/\+\+generation;\s*passwordAttempt = false;\s*finishPasswordProgress\(\)/);
  assert.doesNotMatch(close,/PASSWORD_WORK_PENDING\.set\(false\)/);
  assert.match(owner,/if \(disposed \|\| generation != attempt \|\| pending != call \|\| !foreground\) return;/);
- assert.match(entry,/root.inert=passwordBusy\|\|updateBusy\|\|updateBlocked/);
+ assert.match(entry,/root.inert=passwordBusy\|\|updateBusy\|\|biometricBusy\|\|updateBlocked/);
  assert.match(entry,/if\(generation!==refreshGeneration\)return/);
- assert.match(entry,/if\(running\|\|passwordBusy\|\|!idle\(\)\)/);
+ assert.match(entry,/if\(running\|\|passwordBusy\|\|biometricBusy\|\|!idle\(\)\)/);
  assert.match(entry,/"request-timeout"/);assert.match(entry,/"sign-in-finishing"/);assert.match(entry,/"workspace-unavailable"/);
 });
 
@@ -730,4 +730,23 @@ test("admission image preview is limited to validated selected images and exact 
  assert.ok(ui.includes('image.removeAttribute("src")'));
  assert.ok(ui.includes('document.addEventListener("adminerva:context-changed"'));
  assert.ok(ui.includes('get("en-documents-native-remove").addEventListener("click"'));
+});
+
+
+test("biometric verification is an explicit local diagnostic, never school admission",()=>{
+ const read=name=>readFileSync(new URL("../apps/mobile/pilot/"+name,import.meta.url),"utf8");
+ const android=read("PilotHostPlugin.java"),ios=read("PilotHostPlugin.swift"),entry=read("school-entry.mjs"),wire=read("wire-native-pilot.mjs");
+ const java=android.slice(android.indexOf("private boolean biometricReady()"),android.indexOf("private AndroidPilotUpdate updater"));
+ const swift=ios.slice(ios.indexOf("private func biometricReady()"),ios.indexOf("private var isolationProbe"));
+ assert.match(java,/BIOMETRIC_STRONG/);assert.match(java,/BiometricPrompt/);
+ assert.match(java,/biometricTest!=null/);assert.match(java,/schoolSession.isBusy\(\)/);
+ assert.match(java,/handler.postDelayed/);assert.match(java,/signal.cancel\(\)/);
+ assert.match(swift,/deviceOwnerAuthenticationWithBiometrics/);
+ assert.match(swift,/!self.schoolBusy/);assert.match(swift,/context.invalidate\(\)/);
+ assert.match(swift,/self.biometricTest === context/);
+ for(const source of [java,swift])assert.doesNotMatch(source,/customToken|signInWithPassword|redeem\(|confirmSignIn|allowsWorkspace|FirebaseAuth/);
+ assert.match(wire,/android.permission.USE_BIOMETRIC/);
+ assert.match(wire,/NSFaceIDUsageDescription/);
+ assert.match(entry,/await host.testDeviceBiometrics\(\)/);
+ assert.match(entry,/Adminerva sign-in is still required/);
 });
