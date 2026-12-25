@@ -6,6 +6,7 @@ const {rosterEmailHash}=require("./school-roster-identity.js");
 const {validLegacyStudentId}=require("./legacy-student-identity.js");
 const {readAccountReadiness}=require("./student-account-readiness.js");
 const {readStaffAppointment,changeStaffAppointment,refFor:staffAppointmentRef}=require("./staff-appointments.js");
+const {readAcademicAuthority,changeAcademicAuthority}=require("./school-academic-authority.js");
 function invalid(message){throw new TenantAccessError("invalid-argument",message)}
 function assertBatchStaffInvitationHistory({schoolId,personId,email,invitationId,personMatches,emailMatches}){
   for(const snap of [personMatches,emailMatches]){
@@ -648,6 +649,7 @@ function createPeopleDirectoryService({db,platformSummaryOnly=false}) {
       }
       return {schoolId:ctx.schoolId,generatedAt:Date.now(),rows};
     }
+    if(input.action==="save_academic_approval_authority")return changeAcademicAuthority({db,ctx,personId:id(input.personId),input});
     if(["save_staff_appointment","end_staff_appointment"].includes(input.action)){
       return changeStaffAppointment({db,ctx,personId:id(input.personId),input});
     }
@@ -679,6 +681,7 @@ function createPeopleDirectoryService({db,platformSummaryOnly=false}) {
         }catch{/* Optional account review cannot block person details. */}
       }
       const staffAppointment=data.kind==="staff"?await readStaffAppointment({db,schoolId:ctx.schoolId,personId}):null;
+      const academicAuthority=data.kind==="staff"&&!ctx.platformOverride?await readAcademicAuthority({db,schoolId:ctx.schoolId,personId}):null;
       const recentAudit=audits.docs.filter(doc=>doc.data().schoolId===ctx.schoolId)
         .sort((a,b)=>(b.data().createdAt?.toMillis?.()||0)-(a.data().createdAt?.toMillis?.()||0))
         .slice(0,20).map(doc=>({
@@ -686,7 +689,7 @@ function createPeopleDirectoryService({db,platformSummaryOnly=false}) {
           createdAt:doc.data().createdAt?.toMillis?.()||null,actorUid:doc.data().actorUid||""
         }));
       return {
-        schoolId:ctx.schoolId,staffAppointment,demoDraftPreparation:ctx.demoDraftPreparation===true,person:{
+        schoolId:ctx.schoolId,staffAppointment,academicAuthority,demoDraftPreparation:ctx.demoDraftPreparation===true,person:{
           personId,accountReadiness,displayName:data.displayName,kind:data.kind,status:data.status,
           studentNumber:data.studentNumber||"",birthDate:data.birthDate||"",
           primaryGuardianName:data.primaryGuardianName||"",
