@@ -97,14 +97,31 @@ export function createGradeApprovalPanel(host,{allowPolicy=false}={}){
       if(!current(c,g)||turn!==reviewRun)return;
       if(row.currentStage==="reconciliation"){
         if(result?.schoolId!==c.schoolId||result.caseId!==row.caseId||result.offeringId!==row.offeringId||result.personId!==row.personId||result.officialRevision!==row.officialRevision||
-           result.state!=="verified_pending_reconciliation"||result.canRelease!==false||result.appliedRevision!==row.officialRevision+1||
+           result.state!=="verified_pending_reconciliation"||typeof result.canRelease!=="boolean"||result.appliedRevision!==row.officialRevision+1||
+           (result.canRelease&&(!/^[a-f0-9]{64}$/.test(result.releaseDigest||"")||!Array.isArray(result.releaseBlockers)||result.releaseBlockers.length))||
            !Number.isSafeInteger(result.originalFinalGrade)||!Number.isSafeInteger(result.correctedFinalGrade))throw Error("Correction reconciliation context changed. Refresh the queue.");
         detail.replaceChildren(node("h3","Corrected grade reconciliation","font-extrabold"),node("p","Original "+result.originalFinalGrade+" → corrected "+result.correctedFinalGrade,"font-bold"),
           node("p","Original revision "+result.officialRevision+" · replacement revision "+result.appliedRevision+" · released revision "+(result.releasedRevision||"none"),"text-sm"),
           node("p",result.studentCount+" grade records verified · deliberation: "+result.deliberationState,"text-sm"),
-          node("p","Original approval, correction audit, immutable roster and live computation verified. Release remains blocked until downstream academic record reconciliation is supported.","text-sm font-bold"));
+          node("p","Original approval, correction audit, immutable roster and live computation verified. "+(result.canRelease?"Explicit Registrar confirmation is required.":"Release remains blocked."),"text-sm font-bold"));
         if(Array.isArray(result.releaseBlockers))for(const blocker of result.releaseBlockers)detail.append(node("p",String(blocker),"text-sm"));
         if(result.previousClosedRevision)detail.append(node("p","Previous deliberation closure revision: "+result.previousClosedRevision+" (retained)","text-sm"));
+        if(result.canRelease){
+          const reason=field(detail,"Release authorization reason",node("textarea"));reason.maxLength=500;
+          const confirm=field(detail,"I reviewed this exact corrected revision and release basis.",node("input"));confirm.type="checkbox";
+          const release=button("Release corrected final grades",async()=>{
+            if(busy||!current(c,g)||turn!==reviewRun)return;
+            if(!confirm.checked||reason.value.trim().length<8){status.textContent="Confirm review and document the authorization reason.";return;}
+            busy=true;release.disabled=true;
+            try{
+              const response=await call("release_corrected_grade",{...scope,expectedReleaseDigest:result.releaseDigest,confirmReviewed:true,reason:reason.value.trim()},c,g);
+              if(!current(c,g)||turn!==reviewRun)return;
+              if(response?.schoolId!==c.schoolId||response.offeringId!==row.offeringId||response.personId!==row.personId||response.caseId!==row.caseId||response.releasedRevision!==result.appliedRevision||response.releaseDigest!==result.releaseDigest||response.state!=="released")throw Error("Release receipt not verified. Refresh before retrying.");
+              detail.replaceChildren(node("p","Corrected grade revision released. Related deliberation and academic records require current evidence review.","font-bold"));queue.replaceChildren();cursor=null;more.hidden=true;status.textContent="Release recorded. Refresh the correction queue.";
+            }catch(error){if(current(c,g)&&turn===reviewRun)status.textContent=(error?.message||"Release not confirmed.")+" Refresh and review again before retrying.";}
+            finally{if(current(c,g))busy=false;}
+          });detail.append(release);
+        }
         status.textContent="Read-only reconciliation completed. No grades or release pointers changed.";return;
       }
       const data=result.case;
