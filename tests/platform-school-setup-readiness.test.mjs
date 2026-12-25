@@ -322,6 +322,28 @@ test("student staging validates official registrations and retains a suspended c
   rows.set(prefix+path,{schoolId,status:"active",...row});
  const own=await demoAdmissionReceipt({db,auth,request:preview});
  assert.deepEqual(own.classPreview,{readOnly:true,classes:[{offeringId:"course",year:"School year",period:"Term 1",division:"Division",section:"Section A",subject:"Mathematics"}]});
+ const scheduledPreview={...preview,data:{...preview.data,includeOwnSchedule:true}};
+ const schedulePath=prefix+"class_schedules/course",schedule={...course,offeringId:"course",revision:1,
+  meetings:[{day:"wed",startTime:"10:00",endTime:"11:00",room:"Room 2",privateNote:"not returned"},{day:"mon",startTime:"08:00",endTime:"09:00",room:"Room 1"}],updatedByUid:"administrator"};
+ assert.deepEqual((await demoAdmissionReceipt({db,auth,request:scheduledPreview})).classPreview.classes[0].schedule,{state:"unscheduled",meetings:[]});
+ rows.set(schedulePath,schedule);
+ rows.set(prefix+"class_schedules/other-course",{...schedule,offeringId:"other-course",meetings:[{day:"tue",startTime:"10:00",endTime:"11:00",room:"Unrelated"}]});
+ const scheduleReceipt=await demoAdmissionReceipt({db,auth,request:scheduledPreview});
+ assert.equal(scheduleReceipt.classPreview.classes.length,1);
+ assert.deepEqual(scheduleReceipt.classPreview.classes[0].schedule,{state:"scheduled",meetings:[{day:"mon",startTime:"08:00",endTime:"09:00",room:"Room 1"},{day:"wed",startTime:"10:00",endTime:"11:00",room:"Room 2"}]});
+ assert.equal((await demoAdmissionReceipt({db,auth,request:preview})).classPreview.classes[0].schedule,undefined);
+ for(const changed of [{...schedule,schoolId:"other-school"},{...schedule,offeringId:"other-course"},
+  {...schedule,termId:"other-term"},{...schedule,meetings:[{day:"sun",startTime:"08:00",endTime:"09:00",room:"Private"}]},
+  {...schedule,meetings:[{day:"mon",startTime:"09:00",endTime:"08:00",room:"Private"}]},
+  {...schedule,meetings:[{day:"mon",startTime:"08:00",endTime:"10:00",room:"Private"},{day:"mon",startTime:"09:00",endTime:"11:00",room:"Private"}]},
+  {...schedule,meetings:Array.from({length:19},()=>schedule.meetings[0])}]){
+  rows.set(schedulePath,changed);
+  assert.deepEqual((await demoAdmissionReceipt({db,auth,request:scheduledPreview})).classPreview.classes[0].schedule,{state:"review_required",meetings:[]});
+ }
+ rows.set(schedulePath,{...schedule,status:"archived"});
+ assert.deepEqual((await demoAdmissionReceipt({db,auth,request:scheduledPreview})).classPreview.classes[0].schedule,{state:"unscheduled",meetings:[]});
+ rows.set(schedulePath,schedule);
+ await assert.rejects(demoAdmissionReceipt({db,auth,request:{...probe,data:{...probe.data,includeOwnSchedule:true}}}),/own-class preview/);
  const enrollmentPath=prefix+"enrollments/own",ownEnrollment=rows.get(enrollmentPath);
  rows.set(enrollmentPath,{...ownEnrollment,registrationId:"other-reg"});
  await assert.rejects(demoAdmissionReceipt({db,auth,request:preview}),/Class relationships/);
@@ -539,9 +561,13 @@ test("staff staging consumes only an exact current reservation and keeps members
   rows.set(prefix+path,{schoolId,status:"active",...row});
  const preview=await demoAdmissionReceipt({db,auth,request:ownPreview});
  assert.deepEqual(preview.classPreview,{readOnly:true,classes:[{offeringId:"course",year:"School year",period:"Term 1",division:"Division",section:"Section A",subject:"Science"}]});
+ const timetableRequest=request({schoolId,demoAdmissionCheck:true,includeOwnClasses:true,includeOwnSchedule:true},uid,email);
+ rows.set(prefix+"class_schedules/course",{...course,offeringId:"course",meetings:[{day:"fri",startTime:"07:30",endTime:"08:30",room:"Laboratory"}]});
+ assert.deepEqual((await demoAdmissionReceipt({db,auth,request:timetableRequest})).classPreview.classes[0].schedule,{state:"scheduled",meetings:[{day:"fri",startTime:"07:30",endTime:"08:30",room:"Laboratory"}]});
  const grantPath=prefix+"staff_assignments/own",grant=rows.get(grantPath);
  rows.set(grantPath,{...grant,status:"ended"});
  assert.deepEqual((await demoAdmissionReceipt({db,auth,request:ownPreview})).classPreview.classes,[]);
+ assert.deepEqual((await demoAdmissionReceipt({db,auth,request:timetableRequest})).classPreview.classes,[]);
  rows.set(grantPath,{...grant,schoolId:"other-school"});
  await assert.rejects(demoAdmissionReceipt({db,auth,request:ownPreview}),/Class relationships/);
  rows.set(grantPath,grant);
@@ -560,6 +586,7 @@ test("staff staging consumes only an exact current reservation and keeps members
  await assert.rejects(service(request(check)),/changed/);
  const paused=await service(request({...check,mode:"pause",expectedCheckRevision:1}));assert.equal(paused.status,"paused");
  await assert.rejects(demoAdmissionReceipt({db,auth,request:ownPreview}),/No current/);
+ await assert.rejects(demoAdmissionReceipt({db,auth,request:timetableRequest}),/No current/);
  await assert.rejects(demoAdmissionReceipt({db,auth,request:probe}),/No current/);
  // Group verification: seed a second independently bound synthetic identity
  // using the same canonical staged records, then exercise the owner transaction.
