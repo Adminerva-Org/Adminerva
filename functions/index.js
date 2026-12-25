@@ -22,7 +22,7 @@ const db=getFirestore();
 const {createPlatformAccountDiagnostics,studioDiagnosticReason,clientCorrelation,isCorrelatedService}=require("./platform-account-diagnostics.js");
 const platformAccountDiagnostics=createPlatformAccountDiagnostics({db,FieldValue,Timestamp});
 const messaging=getMessaging();
-const {browserPushEligible,nativePushProofMessage}=require("./push-transport-policy.js");
+const {browserPushEligible,nativePushProofMessage,nativePushEligible,nativeInboxSignal}=require("./push-transport-policy.js");
 const practice=createPracticeService({db,Timestamp,resolveUser:uid=>getAuth().getUser(uid)});
 const {createSchoolPracticeSeasonService}=require("./school-practice-season-service.js");
 const schoolPractice=createSchoolPracticeSeasonService({
@@ -210,8 +210,8 @@ const nativeHandoffHandler=createNativeClientHandoffService({
 const {createNativeDeviceResume}=require("./native-device-resume.js");
 const nativeDeviceResume=createNativeDeviceResume({
  db,Timestamp,auth:getAuth(),limit:nativeHandoffLimiter,
- // Independent rollout requires physical Keystore and revocation acceptance.
- enabled:()=>false,
+ // Independent opt-in pilot, off unless exact accounts and edge readiness are configured.
+ enabled:nativePilot.persistentResumeEnabled,accountAllowed:nativePilot.persistentResumeAccountAllowed,
  validatePassword:async request=>(await nativeHandoffHandler.verifyPasswordEnrollment({...request,data:{action:"password_sign_in",expectedUid:request.auth.uid,clientKind:"android"}})).state,
  validateStored:async row=>(await nativeHandoffHandler({data:{action:"validate",expectedUid:row.uid,clientKind:"android"},auth:{uid:row.uid,token:{
   email:row.email,email_verified:true,auth_time:row.passwordAt,adminerva_native_handoff:1,adminerva_native_kind:"android",
@@ -229,9 +229,8 @@ const {createNativePushRegistration}=require("./native-push-registration.js");
 const nativePushRegistration=createNativePushRegistration({
  db,Timestamp,validateSession:validateNativeAdmission,
  limitRevocation:(request,clock)=>nativeHandoffLimiter(request,request.auth.token.adminerva_native_password===1?"password_validate":"validate",clock),
- // Registration explicitly inactive until native token custody, platform credentials,
- // revocation on departure and delivery acceptance are reviewed.
- enabled:()=>false,
+ // Independent registration/delivery gates default off and require exact pilot accounts.
+ enabled:nativePilot.nativePushEnabled,accountAllowed:nativePilot.nativePushAccountAllowed,deliveryEnabled:nativePilot.nativePushDeliveryEnabled,
  sendProof:async({kind,token,nonce})=>{
   const message=nativePushProofMessage(kind,nonce);
   if(!message)throw Error("Device verification transport unavailable.");
@@ -243,7 +242,7 @@ exports.nativeClientHandoff=onCall(
  safeCallable(request=>{
   const action=request?.data?.action;
   if(["native_resume_status","enroll_native_resume","begin_native_resume","redeem_native_resume","revoke_native_resume"].includes(action))return nativeDeviceResume.handle(request);
-  if(["register_native_push","revoke_native_push","request_native_push_proof","confirm_native_push"].includes(action))return nativePushRegistration(request);
+  if(["native_push_status","register_native_push","revoke_native_push","request_native_push_proof","confirm_native_push","activate_native_push"].includes(action))return nativePushRegistration(request);
   return validateNativeAdmission(request);
  })
 );
@@ -665,6 +664,27 @@ async function pushAllowed(uid,type){
   const data=snapshot.data()||{};
   return data.enabled!==false&&data[category]!==false;
 }
+async function nativePushSessionAllowed(uid,data){
+  if(!nativePilot.nativePushDeliveryEnabled()||!nativePilot.nativePushAccountAllowed(uid,data.platform))return false;
+  // Check live account and current admission from server-stored provenance.
+  // This trusted fan-out check does not consume anonymous sign-in quotas.
+  const person=await getAuth().getUser(uid);
+  const original=data.passwordAt??data.authEpoch;
+  const revokedAfter=Date.parse(person.tokensValidAfterTime||"")||0;
+  if(person.uid!==uid||person.disabled||person.emailVerified!==true||!person.email||
+     typeof data.authEmail!=="string"||person.email.toLowerCase()!==data.authEmail.toLowerCase()||
+     !Number.isSafeInteger(original)||original<=0||original>data.authEpoch||
+     (revokedAfter>0&&revokedAfter>=original*1000))return false;
+  if(data.resumeId){
+    const claim=await nativeDeviceResume.validateClaim({auth:{uid,token:{adminerva_native_resume_id:data.resumeId,adminerva_native_password_at:data.passwordAt}}});
+    if(claim.state!=="valid")return false;
+  }
+  if(data.passwordAt!=null){
+    if(data.platform!=="android"||!nativePilot.passwordEnabled()||!person.providerData?.some(row=>row.providerId==="password"))return false;
+    return await nativePilot.passwordAccountAllowed(uid,{auth:{uid,token:{email:person.email,email_verified:true}}})===true;
+  }
+  return nativePilot.enabled()&&nativePilot.clientKindEnabled(data.platform)&&await nativePilot.nativeAccountAllowed(uid,data.platform)===true;
+}
 async function pushToUser(uid,item){
   if(!uid||item.push!==true||!await pushAllowed(uid,item.type))return false;
   if(await demoNotificationRestricted(uid))return false;
@@ -673,9 +693,16 @@ async function pushToUser(uid,item){
   let sent=0;
   await Promise.all(devices.docs.map(async device=>{
     const data=device.data();
-    if(!browserPushEligible(data,uid))return;
+    const browser=browserPushEligible(data,uid),native=nativePushEligible(data,uid);
+    if(!browser&&!native)return;
     const token=data.token;
     try{
+      if(native){
+        if(!await nativePushSessionAllowed(uid,data))return;
+        // Never send the browser alert envelope to a native registration.
+        await messaging.send({...nativeInboxSignal(data.platform),token});
+        sent++;return;
+      }
       await messaging.send({
         token,
         data:{
