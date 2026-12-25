@@ -417,3 +417,36 @@ test("notification reconciliation preserves current routing and staged demo quar
  assert.match(users,/confirmPreserveSchoolRecords:true/);assert.match(users,/schoolRecordsPreserved!==true/);assert.match(users,/if\(!current\(turn\)\)return;\s*await fetchDetail\(uid\);if\(!current\(turn\)\)return;el\("pu-test-status"\)/);
  assert.match(registry,/quarantinedStagedMemberships:"Quarantined staged identities/);
 });
+
+
+test("urgent unassigned worklist filters validated high/critical cases without broadcast",async()=>{
+ const {operationsWorklist,filterIncidentFollowups,normalizeOperationsPreferences}=await import("../js/core/platform-operations-attention.mjs");
+ const at=90000000;
+ const records=[
+ {id:"critical",status:"open",severity:"critical",updatedAt:at-1,ownership:{state:"unassigned"}},
+ {id:"low",status:"open",severity:"low",updatedAt:at-2,ownership:{state:"unassigned"}},
+ {id:"assigned",status:"investigating",severity:"high",updatedAt:at-3,ownership:{state:"assigned",uid:"owner"}},
+ {id:"unknown",status:"open",severity:"high",updatedAt:at-4,ownership:{state:"unknown"}}
+ ];
+ const work=operationsWorklist({generatedAt:at,sources:{incidents:"available"},incidents:records,incidentsTruncated:true});
+ assert.equal(work.snapshot.unassignedUrgent,1);assert.equal(work.snapshot.incidentCoverage,"partial");
+ assert.deepEqual(filterIncidentFollowups(work.followups,"unassigned_urgent","owner").map(x=>x.id),["critical"]);
+ assert.equal(normalizeOperationsPreferences({ownership:"unassigned_urgent"}).ownership,"unassigned_urgent");
+ assert.equal(operationsWorklist({generatedAt:at}).snapshot.unassignedUrgent,null);
+});
+
+
+test("review deadlines are advisory current-cycle targets, never inferred from last update",async()=>{
+ const {incidentReviewAge,operationsWorklist,filterIncidentFollowups,executiveOperationsReport}=await import("../js/core/platform-operations-attention.mjs");
+ const start=1000000,at=start+4*3600000,base={id:"case",status:"open",severity:"high",createdAt:start,cycleOpenedAt:start,updatedAt:at-1,ownership:{state:"unassigned"}};
+ assert.deepEqual(incidentReviewAge(base,at),{state:"review_due",ageHours:4,targetHours:4,dueAt:at});
+ assert.equal(incidentReviewAge({...base,cycleOpenedAt:undefined},at).state,"unknown");
+ assert.equal(incidentReviewAge({...base,cycleOpenedAt:start-1},at).state,"unknown");
+ assert.equal(incidentReviewAge({...base,cycleOpenedAt:at+1},at).state,"unknown");
+ assert.equal(incidentReviewAge({...base,cycleOpenedAt:at-3600000},at).state,"within_target");
+ const work=operationsWorklist({generatedAt:at,sources:{incidents:"available"},incidents:[base,{...base,id:"older",cycleOpenedAt:null,ownership:{state:"assigned",uid:"owner"}}],incidentsTruncated:true});
+ assert.equal(work.snapshot.reviewDue,1);assert.equal(work.snapshot.ageUnknown,1);assert.equal(work.snapshot.assigned,1);assert.equal(work.snapshot.unassigned,1);
+ assert.deepEqual(filterIncidentFollowups(work.followups,"review_due","owner").map(x=>x.id),["case"]);
+ assert.match(executiveOperationsReport(work.snapshot),/1 review targets due; 1 cycle ages unknown/);
+ assert.equal(operationsWorklist({generatedAt:at}).snapshot.reviewDue,null);
+});
