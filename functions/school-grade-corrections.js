@@ -55,26 +55,31 @@ function gradeValueKey(g){
   return JSON.stringify(canonical({initialGrade:g.initialGrade,periodGrade:g.periodGrade,finalGrade:g.finalGrade,
     categoryScores:g.categoryScores,cellStatuses:g.cellStatuses,exactInitial:g.exactInitial,exactTransmutation:g.exactTransmutation}));
 }
+// A replacement may not add, drop, duplicate or substitute roster identities.
+function sameCorrectionRoster(before,after,personId){
+ if(!id(personId)||!Array.isArray(before)||!Array.isArray(after)||!before.length||before.length>100||before.length!==after.length)return false;
+ const left=before.map(g=>g?.personId),right=after.map(g=>g?.personId);
+ return left.every(id)&&right.every(id)&&new Set(left).size===left.length&&new Set(right).size===right.length&&left.includes(personId)&&right.every(x=>left.includes(x));
+}
 function planManualCorrection({inputs,snapshot,header,grades,personId,evidence,proposedManualScore,proposedFinalGrade,computePeriodSnapshot}){
-  if(!snapshot.ready||snapshot.sourceDigest!==header.sourceDigest||snapshot.grades.length!==grades.length||
+  if(!snapshot.ready||snapshot.sourceDigest!==header.sourceDigest||!sameCorrectionRoster(grades,snapshot.grades,personId)||
     snapshot.grades.some(g=>!grades.some(old=>old.personId===g.personId&&gradeValueKey(old)===gradeValueKey(g))))
     deny("failed-precondition","Original official evidence changed; reconcile before proposing a manual correction.");
   if(evidence?.kind!=="manual"||typeof proposedManualScore!=="number"||!Number.isFinite(proposedManualScore)||
     proposedManualScore<0||proposedManualScore>evidence.maxPoints||proposedManualScore===evidence.score)
     deny("invalid-argument","Enter a changed manual score within its original maximum.");
   const source=inputs.manualScores.filter(g=>g.columnId===evidence.columnId&&g.personId===personId);
-  if(source.length!==1||source[0].revision!==evidence.sourceRevision||source[0].score!==evidence.score||!Number.isSafeInteger(source[0].revision+1))
+  if(source.length!==1||source[0].revision!==evidence.sourceRevision||source[0].score!==evidence.score||!Number.isSafeInteger(source[0].revision)||source[0].revision<1||!Number.isSafeInteger(source[0].revision+1))
     deny("failed-precondition","The exact manual score changed.");
   const nextInputs={...inputs,manualScores:inputs.manualScores.map(g=>g===source[0]?{...g,score:proposedManualScore,revision:g.revision+1}:g)};
   const next=computePeriodSnapshot(nextInputs),target=next.grades.find(g=>g.personId===personId),old=grades.find(g=>g.personId===personId);
-  if(!next.ready||next.grades.length!==grades.length||!old||!target||target.finalGrade!==proposedFinalGrade||target.finalGrade===old.finalGrade||
+  if(!next.ready||!sameCorrectionRoster(grades,next.grades,personId)||!old||!target||target.finalGrade!==proposedFinalGrade||target.finalGrade===old.finalGrade||
     next.grades.some(g=>g.personId!==personId&&!grades.some(prior=>prior.personId===g.personId&&gradeValueKey(prior)===gradeValueKey(g))))
     deny("failed-precondition","The proposed score does not recompute to the requested final grade or changes another student's grade.");
   return {snapshot:next,proposal:{kind:"manual",proposedManualScore,sourceDigest:next.sourceDigest,sourceRevision:source[0].revision+1}};
 }
 function planEncodingCorrection({snapshot,header,grades,personId,proposedFinalGrade}){
-  if(!snapshot.ready||snapshot.sourceDigest!==header.sourceDigest||snapshot.grades.length!==grades.length||
-    new Set(snapshot.grades.map(g=>g.personId)).size!==snapshot.grades.length||new Set(grades.map(g=>g.personId)).size!==grades.length)
+  if(!snapshot.ready||snapshot.sourceDigest!==header.sourceDigest||!sameCorrectionRoster(grades,snapshot.grades,personId))
     return null;
   const target=snapshot.grades.find(g=>g.personId===personId),prior=grades.find(g=>g.personId===personId);
   if(!target||!prior||target.finalGrade!==proposedFinalGrade||prior.finalGrade===target.finalGrade||
@@ -137,7 +142,7 @@ function officialGradeEvidence({grade,officialRevision,sourceDigest}){
   return {kind:"official_grade",columnId:null,label:"Official final grade revision",sourceRevision:officialRevision,sourceDigest,finalGrade:grade.finalGrade};
 }
 function sameEvidence(a,b){return !!a&&!!b&&["columnId","kind","taskId","sourceId","sourceRevision","score","maxPoints","sourceDigest","finalGrade"].every(k=>a[k]===b[k]);}
-async function correctionOperation({db,ctx,input,prefix,officialRecordingMatches,validApprovalPolicy,gradeApprovalStages,readCanonicalOfficialSources,computePeriodSnapshot,gradeSubmissionEvidenceMatches,computationEvidenceSetMatches}){
+async function correctionOperation({db,ctx,input,prefix,officialRecordingMatches,validApprovalPolicy,gradeApprovalStages,readCanonicalOfficialSources,computePeriodSnapshot,gradeSubmissionEvidenceMatches,computationEvidenceSetMatches,recordedApprovalReleaseMatches}){
   if(ctx.platformOverride)deny("permission-denied","Actual school authority is required.");
   return db.runTransaction(async tx=>{
     const [schoolDoc,memberDoc]=await Promise.all([tx.get(db.doc("platform_schools/"+ctx.schoolId)),tx.get(db.doc(prefix+"memberships/"+ctx.uid))]);
@@ -184,6 +189,8 @@ async function correctionOperation({db,ctx,input,prefix,officialRecordingMatches
     const offering=offeringDoc.data(),head=headDoc.data(),header=headerDoc.data(),grade=gradeDoc.data(),row=caseDoc.data();
     if(offering?.schoolId!==ctx.schoolId||!scopeKeys.every(k=>id(offering[k]))||!officialRecordingMatches(head,ctx.schoolId,offeringId)||head.revision!==officialRevision)
       deny("failed-precondition","Current official grade revision is unavailable.");
+    if(head.academicRecordReview||head.officialRecording?.origin==="approved_grade_correction"||head.gradeComputation==="exact_table_v1")
+      deny("failed-precondition","A corrected or exact-computation official revision requires dedicated Registrar reconciliation before another correction.");
     const o=head.officialRecording;
     const [policyDoc,receiptDoc]=await Promise.all([tx.get(db.doc(prefix+"academic_grade_approval_policies/"+hash(offering.programId,offering.termId))),tx.get(db.doc(prefix+"academic_grade_submissions/"+o.submissionId))]);
     const policy=policyDoc.data(),receipt=receiptDoc.data();
@@ -195,7 +202,15 @@ async function correctionOperation({db,ctx,input,prefix,officialRecordingMatches
       !Number.isSafeInteger(grade.finalGrade)||grade.finalGrade<0||grade.finalGrade>100||
       ([head,header].some(x=>x?.gradeComputation==="exact_table_v1"||x&&Object.hasOwn(x,"computationEvidence"))||Object.hasOwn(grade,"computationEvidenceDigest"))&&!computationEvidenceSetMatches?.(head,header,[grade]))
       deny("data-loss","Official grade evidence requires reconciliation.");
-    const stages=gradeApprovalStages(policy.requiresShsCoordinator),teacherAction=["get_grade_correction","submit_grade_correction","withdraw_grade_correction"].includes(input.action);
+    const stages=gradeApprovalStages(policy.requiresShsCoordinator);
+    const receiptRef=db.doc(prefix+"academic_grade_submissions/"+o.submissionId);
+    const [decisions,recordingEvent]=await Promise.all([
+      Promise.all(stages.map((_,i)=>tx.get(receiptRef.collection("decisions").doc(String(i+2))))),
+      tx.get(receiptRef.collection("decisions").doc(String(stages.length+2)))
+    ]);
+    if(typeof recordedApprovalReleaseMatches!=="function"||!recordedApprovalReleaseMatches({head,submission:receipt,decisions:decisions.map(d=>d.data()),recordingEvent:recordingEvent.data(),schoolId:ctx.schoolId,offeringId}))
+      deny("data-loss","Original official approval, recording or submission lock requires reconciliation before grade correction.");
+    const teacherAction=["get_grade_correction","submit_grade_correction","withdraw_grade_correction"].includes(input.action);
     if(teacherAction)await verifyPrimary({db,tx,prefix,ctx,member,offering,offeringId});
     if(caseDoc.exists&&(!caseScopeMatches(row,ctx.schoolId,offeringId,personId,officialRevision,offering)||row.caseId!==caseId||row.officialSourceDigest!==head.sourceDigest||row.originalFinalGrade!==grade.finalGrade||row.policyRevision!==policy.revision||row.requiresShsCoordinator!==policy.requiresShsCoordinator))
       deny("data-loss","Correction case requires reconciliation.");
@@ -208,7 +223,7 @@ async function correctionOperation({db,ctx,input,prefix,officialRecordingMatches
     const audit=(action,revision,state,extra={})=>({...eventBase,action,revision,state,workflow:"academic_grade_correction",auditSchemaVersion:1,actorUid:ctx.uid,actorPersonId:member.personId,createdAt:FieldValue.serverTimestamp(),...extra});
     const append=(event)=>{tx.create(ref.collection("events").doc(String(event.revision)),event);tx.create(db.collection(prefix+"class_record_audit").doc(),event);};
     async function correctionBasis(){
-      if(!Array.isArray(header.personIds)||!header.personIds.length||header.personIds.length>100||header.personIds.some(x=>!id(x)))deny("data-loss","Frozen roster requires reconciliation.");
+      if(!Array.isArray(header.personIds)||!header.personIds.length||header.personIds.length>100||new Set(header.personIds).size!==header.personIds.length||header.personIds.some(x=>!id(x)))deny("data-loss","Frozen roster requires reconciliation.");
       const sheet=(await tx.get(db.doc(prefix+"class_records/"+offeringId))).data();
       if(sheet?.schoolId!==ctx.schoolId||sheet.offeringId!==offeringId||sheet.revision!==header.sheetRevision)deny("failed-precondition","Official Class Record layout changed.");
       const gradeRefs=header.personIds.map(x=>db.doc(prefix+"class_record_period_grades/"+hash(offeringId,x)));
@@ -289,6 +304,12 @@ async function correctionOperation({db,ctx,input,prefix,officialRecordingMatches
         sourceRef=db.doc(prefix+"class_record_scores/"+hash(offeringId,evidence.columnId,personId));const source=(await tx.get(sourceRef)).data();
         if(!source||source.schoolId!==ctx.schoolId||source.offeringId!==offeringId||source.personId!==personId||source.columnId!==evidence.columnId||source.score!==evidence.score||source.revision!==evidence.sourceRevision)deny("failed-precondition","Source score changed.");
       }else if(plan.proposal.kind!=="encoding")deny("failed-precondition","Unsupported correction application.");
+      if(!sameCorrectionRoster(plan.grades,plan.snapshot.grades,personId)||
+         plan.snapshot.grades.find(g=>g.personId===personId)?.finalGrade!==row.proposedFinalGrade||
+         plan.grades.find(g=>g.personId===personId)?.finalGrade!==row.originalFinalGrade||
+         row.originalFinalGrade===row.proposedFinalGrade||
+         plan.snapshot.grades.some(g=>g.personId!==personId&&!plan.grades.some(old=>old.personId===g.personId&&gradeValueKey(old)===gradeValueKey(g))))
+        deny("data-loss","Approved replacement would alter unrelated grades or the official roster.");
       const now=FieldValue.serverTimestamp(),sourceDigest=plan.snapshot.sourceDigest;
       const correction={caseId,personId,previousOfficialRevision:officialRevision,appliedRevision:revision,policyRevision:policy.revision};
       const officialRecording={schoolId:ctx.schoolId,offeringId,submissionId,finalizationRevision:revision,sourceDigest,...(header.computationEvidence?{computationEvidenceDigest:header.computationEvidence.digest}:{}),policyRevision:policy.revision,recordedByPersonId:member.personId,recordedByUid:ctx.uid,recordedAt:now,origin:"approved_grade_correction",correctionCaseId:caseId};
@@ -323,4 +344,4 @@ async function correctionOperation({db,ctx,input,prefix,officialRecordingMatches
     return {schoolId:ctx.schoolId,case:publicCase({...row,...next,lastDecisionReason:reason||null},stages)};
   });
 }
-module.exports={correctionOperation,normalizeProposal,correctionStage,nextCorrectionDecision,caseScopeMatches,sameEvidence,officialGradeEvidence,planManualCorrection,planEncodingCorrection,applicationStage,applicationEnabled,applicationHistoryMatches};
+module.exports={correctionOperation,normalizeProposal,correctionStage,nextCorrectionDecision,caseScopeMatches,sameEvidence,officialGradeEvidence,planManualCorrection,planEncodingCorrection,sameCorrectionRoster,applicationStage,applicationEnabled,applicationHistoryMatches};
