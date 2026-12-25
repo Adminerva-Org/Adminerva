@@ -1,5 +1,6 @@
 
 import UniformTypeIdentifiers
+import AVFoundation
 
 // The restricted iOS/iPadOS candidate owns redemption and the private WKWebView.
 // This owner is unreachable in engineering builds, and never clears recovery stores.
@@ -11,7 +12,7 @@ private final class SchoolNoRedirect: NSObject, URLSessionTaskDelegate {
 }
 
 @available(iOS 17.0, *)
-private final class SchoolSessionOwner: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandlerWithReply, UIDocumentPickerDelegate {
+private final class SchoolSessionOwner: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandlerWithReply, UIDocumentPickerDelegate, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
     private static let origin = URL(string: "https://adminerva-org.github.io")!
     private static let prefix = "/Adminerva/"
     private static let bootstrap = URL(string: "https://adminerva-org.github.io/Adminerva/mobile-session.html")!
@@ -28,6 +29,7 @@ private final class SchoolSessionOwner: NSObject, WKNavigationDelegate, WKUIDele
     private var fileReply: ((Any?, String?) -> Void)?
     private var fileExpiry: DispatchWorkItem?
     private var filePicker: UIDocumentPickerViewController?
+    private var admissionCamera: UIImagePickerController?
     private var stagedDirectory: URL?
     private var fileCleanupReady = false
     private let fileQueue = DispatchQueue(label: "io.adminerva.school-document-read", qos: .userInitiated)
@@ -76,6 +78,7 @@ private final class SchoolSessionOwner: NSObject, WKNavigationDelegate, WKUIDele
                 self.backgroundSince = ProcessInfo.processInfo.systemUptime
             }
             self.resumeContext?.invalidate(); self.resumeContext = nil; self.resumeVerified = false
+            if self.filePhase == "admission-camera" { self.finishFile("unavailable") }
         })
         observers.append(center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             self?.restoreForeground()
@@ -273,7 +276,8 @@ private final class SchoolSessionOwner: NSObject, WKNavigationDelegate, WKUIDele
         }
         config.userContentController.addScriptMessageHandler(bridge, contentWorld: .page, name: "AdminervaGrantTransport")
         let script = try MobileBridgeScript.make(["kind": "ios", "channel": "restricted-pilot", "version": SchoolPilotBuild.version,
-            "badge": "true", "iosFiles": "true", "admissionPicker": "true", "zipPicker": "true", "zipSave": "true", "documentSave": "true", "uid": uid, "origin": Self.origin.absoluteString, "prefix": Self.prefix, "bootstrap": Self.bootstrap.absoluteString])
+            "badge": "true", "iosFiles": "true", "admissionPicker": "true",
+            "admissionCamera": UIImagePickerController.isSourceTypeAvailable(.camera) ? "true" : "false", "zipPicker": "true", "zipSave": "true", "documentSave": "true", "uid": uid, "origin": Self.origin.absoluteString, "prefix": Self.prefix, "bootstrap": Self.bootstrap.absoluteString])
         config.userContentController.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         let web = WKWebView(frame: .zero, configuration: config)
         web.isInspectable = false
@@ -449,6 +453,10 @@ private final class SchoolSessionOwner: NSObject, WKNavigationDelegate, WKUIDele
             filePicker = nil; picker.delegate = nil
             if picker.presentingViewController != nil { picker.dismiss(animated: false) }
         }
+        if let camera = admissionCamera {
+            admissionCamera = nil; camera.delegate = nil
+            if camera.presentingViewController != nil { camera.dismiss(animated: false) }
+        }
         if let directory = stagedDirectory {
             stagedDirectory = nil
             do { try FileManager.default.removeItem(at: directory) }
@@ -466,6 +474,59 @@ private final class SchoolSessionOwner: NSObject, WKNavigationDelegate, WKUIDele
         picker.delegate = self; picker.allowsMultipleSelection = false
         filePicker = picker; host.present(picker, animated: true)
         return true
+    }
+    private func presentAdmissionCamera(_ attempt: UInt64, _ epoch: UInt64, _ id: String) {
+        guard fileContext(attempt, epoch, id), filePhase == "admission-camera", !sessionLocked,
+              UIApplication.shared.applicationState == .active, let host,
+              host.viewIfLoaded?.window != nil, host.presentedViewController == nil,
+              UIImagePickerController.isSourceTypeAvailable(.camera) else { finishFile("unavailable"); return }
+        let picker = UIImagePickerController()
+        picker.sourceType = .camera; picker.mediaTypes = [UTType.image.identifier]
+        picker.cameraCaptureMode = .photo; picker.allowsEditing = false
+        picker.modalPresentationStyle = .fullScreen; picker.delegate = self
+        admissionCamera = picker; host.present(picker, animated: true)
+    }
+    private func beginAdmissionCamera(_ id: String, reply: @escaping (Any?, String?) -> Void) {
+        beginFile(id, phase: "admission-camera", reply: reply)
+        let attempt = generation, epoch = documentEpoch
+        switch AVCaptureDevice.authorizationStatus(for: .video) {
+        case .authorized: presentAdmissionCamera(attempt, epoch, id)
+        case .notDetermined:
+            AVCaptureDevice.requestAccess(for: .video) { [weak self] allowed in
+                DispatchQueue.main.async {
+                    guard let self, self.fileContext(attempt, epoch, id), self.filePhase == "admission-camera" else { return }
+                    if allowed { self.presentAdmissionCamera(attempt, epoch, id) }
+                    else { self.finishFile("denied") }
+                }
+            }
+        default: finishFile("denied")
+        }
+    }
+    func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
+        guard picker === admissionCamera else { return }
+        finishFile("canceled")
+    }
+    func imagePickerController(_ picker: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
+        guard picker === admissionCamera, let id = fileId, filePhase == "admission-camera",
+              fileContext(generation, documentEpoch, id), !sessionLocked else { return }
+        guard let image = info[.originalImage] as? UIImage,
+              image.size.width.isFinite, image.size.height.isFinite,
+              image.size.width > 0, image.size.height > 0 else { finishFile("invalid"); return }
+        // Re-encode a bounded, orientation-normalized image. No photo library
+        // access, location metadata, persistent path, or automatic upload.
+        let factor = min(1, 1800 / max(image.size.width, image.size.height))
+        let size = CGSize(width: max(1, floor(image.size.width * factor)), height: max(1, floor(image.size.height * factor)))
+        let format = UIGraphicsImageRendererFormat(); format.scale = 1; format.opaque = true
+        let normalized = UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            image.draw(in: CGRect(origin: .zero, size: size))
+        }
+        for quality: CGFloat in [0.85, 0.65, 0.45] {
+            if let data = normalized.jpegData(compressionQuality: quality),
+               !data.isEmpty, data.count <= 2 * 1024 * 1024, Self.validFile(data, format: "jpg") {
+                finishFile("selected", data: data.base64EncodedString()); return
+            }
+        }
+        finishFile("invalid")
     }
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage,
                                replyHandler: @escaping (Any?, String?) -> Void) {
@@ -500,6 +561,12 @@ private final class SchoolSessionOwner: NSObject, WKNavigationDelegate, WKUIDele
             let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.pdf, .jpeg, .png], asCopy: false)
             if !presentFilePicker(picker) { finishFile("unavailable") }
             return
+        }
+        if action == "capture-admission" {
+            guard parts.count == 2, route == "school-enrollment.html", fileId == nil,
+                  UIApplication.shared.applicationState == .active,
+                  UIImagePickerController.isSourceTypeAvailable(.camera) else { reply("unavailable"); return }
+            beginAdmissionCamera(id, reply: replyHandler); return
         }
         if action == "save" {
             guard parts.count == 3, fileId == nil, fileCleanupReady,
