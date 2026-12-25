@@ -563,3 +563,12 @@ test("compliance and operations reviews retain platform governance authority",()
  }
  assert.equal(nav("platform-governance.html","?view=support&workspace=platform-support","",{isPlatformOwner:true}).activeWorkspaceId,"platform-support");
 });
+
+
+test("integration workspace opens implemented governance review by default",()=>{
+ const model=nav("platform-governance.html","?view=integrations&workspace=platform-integrations","",{isPlatformOwner:true});
+ const workspace=model.workspaces.find(w=>w.id==="platform-integrations");
+ assert.equal(workspace.route,"platform-governance.html?view=integrations&workspace=platform-integrations");
+ assert.equal(model.activeWorkspaceId,"platform-integrations");
+ assert.ok(!nav("platform-governance.html","?view=integrations&workspace=platform-integrations","",{isSchoolAdmin:true}).workspaces.some(w=>w.id==="platform-integrations"));
+});
