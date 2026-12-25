@@ -814,7 +814,9 @@ function createPlatformSchoolService({db,auth=getAuth()}) {
           if(previous?.status==="open"&&previous.expiresAt>now)
             fail("failed-precondition","Pause the current verification window before opening another.");
           const binding=await readStagedDemoBinding({db,read,schoolId,school,uid:targetUid,email:account.email});
-          gate={...binding,status:"open",revision,schoolRevision:school.revision,expiresAt:now+900000};
+          if(input.allowOwnClasses===true&&!["teacher","student"].includes(binding.role))
+            fail("failed-precondition","Class preview requires a staged teacher or student.");
+          gate={...binding,status:"open",revision,schoolRevision:school.revision,expiresAt:now+900000,allowOwnClasses:input.allowOwnClasses===true};
         }else{
           if(previous?.status!=="open")fail("failed-precondition","No open verification window to pause.");
           gate={...previous,status:"paused",revision,expiresAt:0};
@@ -822,8 +824,8 @@ function createPlatformSchoolService({db,auth=getAuth()}) {
         const at=FieldValue.serverTimestamp();
         tx.update(schoolRef,{demoAdmissionCheck:{...gate,changedAt:at,changedByUid:uid}});
         tx.create(auditRef,{schoolId,actorUid:uid,targetUid:gate.uid,action:opening?"demo_admission_check_opened":"demo_admission_check_paused",
-          reason,revision,createdAt:at});
-        return {schoolId,schoolRevision:school.revision,checkRevision:revision,status:gate.status,expiresAt:gate.expiresAt,accessEnabled:false};
+          reason,revision,allowOwnClasses:gate.allowOwnClasses===true,createdAt:at});
+        return {schoolId,schoolRevision:school.revision,checkRevision:revision,status:gate.status,expiresAt:gate.expiresAt,allowOwnClasses:gate.allowOwnClasses===true,accessEnabled:false};
       });
     }
     if(action==="get_demo_onboarding_review"){
@@ -839,7 +841,7 @@ function createPlatformSchoolService({db,auth=getAuth()}) {
       const gate=current.data().demoAdmissionCheck;
       return {...result,schoolRevision:data.revision,setupChecks:setup?.checks||null,
         admissionCheck:{status:gate?.status==="open"&&gate.expiresAt>Date.now()?"open":gate?.status==="open"?"expired":"paused",
-          revision:gate?.revision??0,expiresAt:gate?.expiresAt??0}};
+          revision:gate?.revision??0,expiresAt:gate?.expiresAt??0,allowOwnClasses:gate?.allowOwnClasses===true}};
     }
     if(action==="get_setup_status"){
       const school=await schoolRef.get();

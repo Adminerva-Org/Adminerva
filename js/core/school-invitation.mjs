@@ -1,4 +1,5 @@
 import {app,auth} from "./firebase-core.js?v=1.3.0";
+import {onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 const functions=getFunctions(app,"asia-southeast1");
 const invitationAction=httpsCallable(functions,"acceptSchoolInvitation");
@@ -12,6 +13,17 @@ const params=new URLSearchParams(location.search);
 const school=params.get("schoolId"),invitation=params.get("invitationId");
 const rosterMode=params.get("mode")==="roster"&&school==="manila-cathedral-school";
 const demoMode=params.get("mode")==="demo-check";
+const previewHost=document.getElementById("join-demo-classes");
+let previewEpoch=0,expiryTimer=null;
+function clearPreview(){
+  ++previewEpoch;if(expiryTimer!==null)clearTimeout(expiryTimer);expiryTimer=null;
+  if(previewHost){previewHost.replaceChildren();previewHost.hidden=true;}
+}
+if(demoMode){
+  onAuthStateChanged(auth,()=>{clearPreview();status.textContent="";});
+  form.elements.schoolId.addEventListener("input",()=>{clearPreview();status.textContent="";});
+  document.addEventListener("visibilitychange",()=>{if(document.hidden)clearPreview();});
+}
 
 if(/^[a-z][a-z0-9-]{1,63}$/.test(school||""))
   form.elements.schoolId.value=school;
@@ -34,7 +46,7 @@ if(rosterMode){
 if(demoMode){
   title.textContent="Verify demo school sign-in";
   intro.textContent="Use the exact verified synthetic login prepared by your System Administrator. This checks the current identity binding only.";
-  help.textContent="The administrator must open a current 15-minute verification window for your account. A successful check does not grant access to classes or other school records.";
+  help.textContent="Your administrator must open a current 15-minute verification window. If explicitly enabled, you can view your own assigned classes or enrollments. Normal school access, rosters and grades remain unavailable.";
   document.getElementById("join-invite-field").hidden=true;form.elements.invitationId.required=false;
   submit.textContent="Verify my demo sign-in";
 }
@@ -75,12 +87,43 @@ form.addEventListener("submit",async event=>{
     :"Validating invitation and activating school access…";
   try{
     if(demoMode){
+      clearPreview();const turn=previewEpoch;
+      const current=()=>actor&&auth.currentUser?.uid===actor&&form.elements.schoolId.value.trim()===schoolId&&turn===previewEpoch;
       status.textContent="Checking the current demo verification window…";
       const data=(await demoAction({demoAdmissionCheck:true,schoolId})).data;
-      if(!actor||auth.currentUser?.uid!==actor||data?.schoolId!==schoolId||data.status!=="verified"||data.accessEnabled!==false||
+      if(!current()||data?.schoolId!==schoolId||data.status!=="verified"||data.accessEnabled!==false||
          !["teacher","registrar","student"].includes(data.role)||!Number.isSafeInteger(data.validUntil)||data.validUntil<=Date.now())
         throw Error("Verification result could not be confirmed. Reload and try again.");
-      status.textContent="Verified demo "+data.role+" identity for "+schoolId+". Verification expires at "+new Date(data.validUntil).toLocaleTimeString()+". School workspace access remains disabled.";
+      status.textContent="Verified demo "+data.role+" identity for "+schoolId+". Verification expires at "+new Date(data.validUntil).toLocaleTimeString()+". Normal school access remains disabled.";
+      if(data.classPreviewAllowed===true&&previewHost){
+        const check=document.createElement("button");check.type="button";check.className="join-button";check.textContent="View my classes";
+        previewHost.hidden=false;previewHost.append(check);
+        expiryTimer=setTimeout(()=>{clearPreview();status.textContent="Verification window expired. Ask your administrator to reopen it.";},Math.max(0,data.validUntil-Date.now()));
+        check.addEventListener("click",async()=>{
+          if(!current()||check.disabled)return;
+          check.disabled=true;
+          const old=previewHost.querySelector("div");old?.remove();
+          try{
+            const result=(await demoAction({demoAdmissionCheck:true,schoolId,includeOwnClasses:true})).data;
+            if(!current())return;
+            if(result.schoolId!==schoolId||result.status!=="verified"||result.accessEnabled!==false||result.role!==data.role||
+               result.checkRevision!==data.checkRevision||result.validUntil!==data.validUntil||result.validUntil<=Date.now()||
+               result.classPreview?.readOnly!==true||!Array.isArray(result.classPreview.classes)||result.classPreview.classes.length>50)
+              throw Error("Class preview could not be confirmed.");
+            const body=document.createElement("div"),heading=document.createElement("h2");
+            heading.textContent="My classes — read-only";heading.style.fontSize="1.05rem";body.append(heading);
+            const list=document.createElement("ul");list.style.cssText="padding-left:1.2rem;overflow-wrap:anywhere;display:grid;gap:.5rem";
+            for(const item of result.classPreview.classes){
+              if(!["subject","section","period","year","division"].every(key=>typeof item[key]==="string"))throw Error("Class preview requires review.");
+              const row=document.createElement("li");row.textContent=item.subject+" · "+item.section+" · "+item.period+" · "+item.year+" · "+item.division;list.append(row);
+            }
+            if(result.classPreview.classes.length)body.append(list);
+            else{const empty=document.createElement("p");empty.textContent="No active classes assigned or enrolled yet.";body.append(empty);}
+            previewHost.append(body);check.textContent="Refresh my classes";
+          }catch(error){if(current()){clearPreview();status.textContent=(error?.message||"Class preview unavailable.")+" Verify your account again.";}}
+          finally{if(current())check.disabled=false;}
+        });
+      }
       return;
     }
     const data=rosterMode

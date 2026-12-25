@@ -107,6 +107,68 @@ async function readStagedDemoBinding({db,read,schoolId,school,uid,email}){
   if(revisions.some(n=>!Number.isSafeInteger(n)||n<1))deny();
   return {uid,personId,role,reservationRevision:revisions[0],membershipRevision:revisions[1],indexRevision:revisions[2],personRevision:revisions[3]};
 }
+// Narrow read-only projection from existing canonical class relationships.
+// No ordinary school context, roster, score, external URL or write permission.
+async function readDemoOwnClasses({db,read,schoolId,binding}){
+  const {uid,personId,role}=binding,prefix="schools/"+schoolId+"/";
+  if(!["teacher","student"].includes(role))throw new TenantAccessError("permission-denied","Class preview is only available to staged teachers and students.");
+  const invalid=()=>{throw new TenantAccessError("failed-precondition","Class relationships require administrative review.");};
+  const validId=value=>typeof value==="string"&&value.length>=1&&value.length<=330&&!value.includes("/")&&value!=="."&&value!=="..";
+  const fields=["yearId","termId","programId","sectionId","subjectId"];
+  const matches=(left,right,keys)=>keys.every(key=>validId(left[key])&&left[key]===right[key]);
+  const teacher=role==="teacher",relationField=teacher?"teacherUid":"personId",relationValue=teacher?uid:personId;
+  const relations=await read(db.collection(prefix+(teacher?"staff_assignments":"enrollments")).where(relationField,"==",relationValue).where("status","==","active").limit(51));
+  if(relations.size>50)throw new TenantAccessError("resource-exhausted","The class preview exceeds its current 50-class review limit.");
+  if(relations.docs.some(doc=>{const row=doc.data();return row.schoolId!==schoolId||row[relationField]!==relationValue||row.status!=="active"||!validId(row.offeringId);}))invalid();
+  const registrations=new Map();
+  if(!teacher){
+    const snap=await read(db.collection(prefix+"student_registrations").where("personId","==",personId).where("status","==","active").limit(51));
+    if(snap.size>50)invalid();
+    for(const doc of snap.docs){
+      const row=doc.data();
+      if(row.schoolId!==schoolId||row.personId!==personId||row.status!=="active"||row.accountLinked!==true||row.accountResponsibility!=="student"||row.studentEmailRequired!==true)invalid();
+      registrations.set(doc.id,row);
+    }
+  }
+  const offeringIds=[...new Set(relations.docs.map(doc=>doc.data().offeringId))];
+  const courses=await Promise.all(offeringIds.map(id=>read(db.doc(prefix+"course_offerings/"+id))));
+  const byId=new Map(offeringIds.map((id,i)=>[id,courses[i]])),selected=new Map();
+  for(const doc of relations.docs){
+    const row=doc.data(),snap=byId.get(row.offeringId),course=snap.data();
+    if(!snap.exists||course.schoolId!==schoolId)invalid();
+    if(course.status!=="active")continue;
+    if(fields.some(key=>!validId(course[key])))invalid();
+    if(teacher){
+      // Existing grants may omit optional duplicated catalog keys. Conflicts
+      // with the authoritative offering are never exposed.
+      if(fields.some(key=>row[key]!=null&&row[key]!==""&&row[key]!==course[key]))invalid();
+    }else{
+      const registration=registrations.get(row.registrationId);
+      if(!registration||!matches(row,course,fields)||
+         !matches(registration,course,["yearId","termId","programId","sectionId"]))invalid();
+    }
+    selected.set(row.offeringId,course);
+  }
+  const catalog=[["academic_years","yearId","year"],["terms","termId","period"],["academic_programs","programId","division"],["sections","sectionId","section"],["subjects","subjectId","subject"]];
+  const refs=new Map();
+  for(const row of selected.values())for(const [collection,field] of catalog){
+    const path=collection+"/"+row[field];
+    if(!refs.has(path))refs.set(path,db.doc(prefix+path));
+  }
+  const keys=[...refs.keys()],docs=await Promise.all(keys.map(key=>read(refs.get(key)))),byPath=new Map(keys.map((key,i)=>[key,docs[i]]));
+  const classes=[];
+  for(const [offeringId,course] of selected){
+    const item={offeringId};
+    for(const [collection,field,label] of catalog){
+      const snap=byPath.get(collection+"/"+course[field]),row=snap.data();
+      if(!snap.exists||row.schoolId!==schoolId||row.status!=="active"||typeof row.name!=="string"||!row.name.trim())invalid();
+      if(collection==="terms"&&(row.yearId!==course.yearId||row.programId!==course.programId)||collection==="sections"&&row.programId!==course.programId)invalid();
+      item[label]=row.name.trim().slice(0,140);
+    }
+    classes.push(item);
+  }
+  return classes.sort((a,b)=>(a.year+" "+a.period+" "+a.section+" "+a.subject).localeCompare(b.year+" "+b.period+" "+b.section+" "+b.subject)||a.offeringId.localeCompare(b.offeringId));
+}
 async function demoAdmissionReceipt({db,auth,request,now=Date.now()}){
   const uid=verifiedUid(request),schoolId=checkedSchoolId(request.data?.schoolId);
   const email=verifiedAuthEmail(request);
@@ -128,8 +190,14 @@ async function demoAdmissionReceipt({db,auth,request,now=Date.now()}){
       throw new TenantAccessError("permission-denied","The staged demo account requires review.");
     const binding=await readStagedDemoBinding({db,read,schoolId,school,uid,email});
     if(Object.entries(binding).some(([key,value])=>gate[key]!==value))denied();
+    const preview=request.data?.includeOwnClasses===true;
+    if(preview&&gate.allowOwnClasses!==true)
+      throw new TenantAccessError("permission-denied","The administrator did not enable class preview for this verification window.");
+    const classes=preview?await readDemoOwnClasses({db,read,schoolId,binding}):null;
     if(gate.expiresAt<=Math.max(now,Date.now()))denied();
-    return {schoolId,role:binding.role,status:"verified",checkRevision:gate.revision,validUntil:gate.expiresAt,accessEnabled:false};
+    return {schoolId,role:binding.role,status:"verified",checkRevision:gate.revision,validUntil:gate.expiresAt,accessEnabled:false,
+      ...(gate.allowOwnClasses===true&&["teacher","student"].includes(binding.role)?{classPreviewAllowed:true}:{}),
+      ...(preview?{classPreview:{readOnly:true,classes}}:{})};
   },{readOnly:true});
 }
 async function getSchoolContext({db,request,schoolId,roles=[],allowDraftAdmin=false}) {

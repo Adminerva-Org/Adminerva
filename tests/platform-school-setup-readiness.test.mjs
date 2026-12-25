@@ -305,6 +305,30 @@ test("student staging validates official registrations and retains a suspended c
  assert.equal(gate.status,"open");
  const probe={auth:{uid:targetUid,token:{email_verified:true,email}},data:{schoolId,demoAdmissionCheck:true}};
  const receipt=await demoAdmissionReceipt({db,auth,request:probe});assert.equal(receipt.role,"student");assert.equal(receipt.accessEnabled,false);
+ const preview={...probe,data:{...probe.data,includeOwnClasses:true}};
+ await assert.rejects(demoAdmissionReceipt({db,auth,request:preview}),/did not enable/);
+ await service({...request,data:{action:"set_demo_admission_check",schoolId,mode:"pause",expectedSchoolRevision:2,expectedCheckRevision:1,reason:"Pause initial verification window."}});
+ await service({...request,data:{action:"set_demo_admission_check",schoolId,mode:"open",targetUid,expectedSchoolRevision:2,
+  expectedCheckRevision:2,confirmSyntheticOnly:true,allowOwnClasses:true,reason:"Review own student classes only."}});
+ const placement={yearId:"year",termId:"term",programId:"program",sectionId:"section"},course={schoolId,status:"active",...placement,subjectId:"subject"};
+ const registrationPath=prefix+"student_registrations/reg1";
+ rows.set(registrationPath,{...rows.get(registrationPath),...placement});
+ rows.set(prefix+"course_offerings/course",course);
+ rows.set(prefix+"course_offerings/other-course",{...course,subjectId:"other-subject"});
+ rows.set(prefix+"enrollments/own",{...course,personId,registrationId:"reg1",offeringId:"course"});
+ rows.set(prefix+"enrollments/other",{...course,personId:"different-person",registrationId:"other-reg",offeringId:"other-course"});
+ for(const [path,row] of [["academic_years/year",{name:"School year"}],["terms/term",{name:"Term 1",yearId:"year",programId:"program"}],
+  ["academic_programs/program",{name:"Division"}],["sections/section",{name:"Section A",programId:"program"}],["subjects/subject",{name:"Mathematics"}]])
+  rows.set(prefix+path,{schoolId,status:"active",...row});
+ const own=await demoAdmissionReceipt({db,auth,request:preview});
+ assert.deepEqual(own.classPreview,{readOnly:true,classes:[{offeringId:"course",year:"School year",period:"Term 1",division:"Division",section:"Section A",subject:"Mathematics"}]});
+ const enrollmentPath=prefix+"enrollments/own",ownEnrollment=rows.get(enrollmentPath);
+ rows.set(enrollmentPath,{...ownEnrollment,registrationId:"other-reg"});
+ await assert.rejects(demoAdmissionReceipt({db,auth,request:preview}),/Class relationships/);
+ rows.set(enrollmentPath,ownEnrollment);
+ rows.set(prefix+"subjects/subject",{schoolId:"other-school",status:"active",name:"Private"});
+ await assert.rejects(demoAdmissionReceipt({db,auth,request:preview}),/Class relationships/);
+ rows.set(prefix+"subjects/subject",{schoolId,status:"active",name:"Mathematics"});
  await assert.rejects(getSchoolContext({db,request:probe,schoolId,roles:["student"]}),/reserved/);
  const regPath=prefix+"student_registrations/reg1",current=rows.get(regPath);
  for(const change of [{...current,status:"ended"},{...current,accountLinked:false},{...current,accountResponsibility:"guardian"},
@@ -499,11 +523,28 @@ test("staff staging consumes only an exact current reservation and keeps members
  assert.equal(rows.get("platform_users/"+uid+"/memberships/"+schoolId).status,"suspended");
  await assert.rejects(getSchoolContext({db,request:request({},uid,email),schoolId,allowDraftAdmin:true}),/reserved/);
  const {demoAdmissionReceipt}=require("../functions/tenant-access.js");
- const check={action:"set_demo_admission_check",schoolId,mode:"open",targetUid:uid,expectedSchoolRevision:2,expectedCheckRevision:0,confirmSyntheticOnly:true,reason:"Verify exact staged demo login."};
+ const check={action:"set_demo_admission_check",schoolId,mode:"open",targetUid:uid,expectedSchoolRevision:2,expectedCheckRevision:0,confirmSyntheticOnly:true,allowOwnClasses:true,reason:"Verify exact staged demo login."};
  const probe=request({schoolId,demoAdmissionCheck:true},uid,email);
  await assert.rejects(demoAdmissionReceipt({db,auth,request:probe}),/No current/);
  const opened=await service(request(check));assert.equal(opened.status,"open");assert.equal(opened.accessEnabled,false);
  const receipt=await demoAdmissionReceipt({db,auth,request:probe});assert.equal(receipt.role,"teacher");assert.equal(receipt.accessEnabled,false);
+ const ownPreview=request({schoolId,demoAdmissionCheck:true,includeOwnClasses:true},uid,email);
+ const course={schoolId,status:"active",yearId:"year",termId:"term",programId:"program",sectionId:"section",subjectId:"subject"};
+ rows.set(prefix+"course_offerings/course",course);
+ rows.set(prefix+"course_offerings/other-course",{...course,subjectId:"other-subject"});
+ rows.set(prefix+"staff_assignments/own",{...course,teacherUid:uid,offeringId:"course"});
+ rows.set(prefix+"staff_assignments/other",{...course,teacherUid:"another-teacher",offeringId:"other-course"});
+ for(const [path,row] of [["academic_years/year",{name:"School year"}],["terms/term",{name:"Term 1",yearId:"year",programId:"program"}],
+  ["academic_programs/program",{name:"Division"}],["sections/section",{name:"Section A",programId:"program"}],["subjects/subject",{name:"Science"}]])
+  rows.set(prefix+path,{schoolId,status:"active",...row});
+ const preview=await demoAdmissionReceipt({db,auth,request:ownPreview});
+ assert.deepEqual(preview.classPreview,{readOnly:true,classes:[{offeringId:"course",year:"School year",period:"Term 1",division:"Division",section:"Section A",subject:"Science"}]});
+ const grantPath=prefix+"staff_assignments/own",grant=rows.get(grantPath);
+ rows.set(grantPath,{...grant,status:"ended"});
+ assert.deepEqual((await demoAdmissionReceipt({db,auth,request:ownPreview})).classPreview.classes,[]);
+ rows.set(grantPath,{...grant,schoolId:"other-school"});
+ await assert.rejects(demoAdmissionReceipt({db,auth,request:ownPreview}),/Class relationships/);
+ rows.set(grantPath,grant);
  // The signed token is unchanged throughout these live account changes.
  const liveLookup=auth.getUser;
  for(const replacement of [{...account,disabled:true},{...account,emailVerified:false},{...account,email:"changed@example.test"},{...account,uid:"other"},null]){
@@ -518,6 +559,7 @@ test("staff staging consumes only an exact current reservation and keeps members
  await assert.rejects(demoAdmissionReceipt({db,auth,request:request({schoolId},"other",email)}),/No current/);
  await assert.rejects(service(request(check)),/changed/);
  const paused=await service(request({...check,mode:"pause",expectedCheckRevision:1}));assert.equal(paused.status,"paused");
+ await assert.rejects(demoAdmissionReceipt({db,auth,request:ownPreview}),/No current/);
  await assert.rejects(demoAdmissionReceipt({db,auth,request:probe}),/No current/);
  await service(request({...check,expectedCheckRevision:2}));
  const users=createPlatformUserService({db,auth}),retire={action:"retire_demo_reservation",uid,schoolId,expectedRevision:2,confirmKeepRestricted:true,confirmPreserveSchoolRecords:true,reason:"Quarantine incorrect staged synthetic identity."};
