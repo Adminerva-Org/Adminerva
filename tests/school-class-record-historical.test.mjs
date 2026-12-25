@@ -1051,6 +1051,10 @@ test("recorded grade release replays the complete independent approval chain, re
  const recordingEvent={...scope,...recording,action:"academic_final_grades_officially_recorded",revision:5,actorAuthority:"registrar",actorUid:"registrar-uid",actorPersonId:"registrar",studentCount:1};
  const args={head,submission,decisions,recordingEvent,schoolId:"school",offeringId:"class"};
  assert.equal(recordedApprovalReleaseMatches(args),true);
+ const {programId:omittedProgram,...legacyHead}=head;
+ assert.equal(recordedApprovalReleaseMatches({...args,head:legacyHead,offering:{programId:"program"}}),true);
+ assert.equal(recordedApprovalReleaseMatches({...args,head:legacyHead,offering:{programId:"other"}}),false);
+ assert.equal(recordedApprovalReleaseMatches({...args,head,offering:{programId:"other"}}),false);
  for(const change of [{decisions:decisions.slice(1)},{decisions:[{...decisions[0],actorPersonId:"other"},...decisions.slice(1)]},{recordingEvent:{...recordingEvent,programId:"other"}},{recordingEvent:{...recordingEvent,actorUid:"other"}},{recordingEvent:{...recordingEvent,studentCount:2}},{submission:{...submission,studentCount:2}},{submission:{...submission,officialRecording:{...recording,recordedByUid:"other"}}},{head:{...head,submissionFreeze:{...lock,state:"returned"}}},{head:{...head,submissionFreeze:null}},{submission:{...submission,submissionFreeze:{...lock,schemeRevision:2}}},{schoolId:"other"}])assert.equal(recordedApprovalReleaseMatches({...args,...change}),false);
  const {submissionFreeze:unused,...unlockedHead}=head,{submissionFreeze:unused2,...unlockedSubmission}=submission;
  assert.equal(recordedApprovalReleaseMatches({...args,head:unlockedHead,submission:{...unlockedSubmission,approval:{...approval,submissionFreezeEnabled:false}}}),true);
@@ -1070,4 +1074,28 @@ test("formal correction preserves unique roster identities before and after reco
  assert.throws(()=>planManualCorrection({...args,computePeriodSnapshot:()=>({...valid.snapshot,grades:[valid.snapshot.grades[0],valid.snapshot.grades[0]]})}),/requested final grade/);
  assert.throws(()=>planManualCorrection({...args,computePeriodSnapshot:()=>({...valid.snapshot,grades:valid.snapshot.grades.map(g=>g.personId==="b"?{...g,finalGrade:71}:g)})}),/another student's grade/);
  assert.equal(planEncodingCorrection({snapshot:args.snapshot,header:{sourceDigest:args.snapshot.sourceDigest,revision:1},grades:[before[0],before[0]],personId:"a",proposedFinalGrade:80}),null);
+});
+
+
+test("applied correction reconciliation binds both immutable revisions and refuses unrelated grade changes",()=>{
+ const {appliedCorrectionMatches}=require("../functions/school-grade-corrections.js");
+ const hash=(...v)=>require("node:crypto").createHash("sha256").update(JSON.stringify(v)).digest("hex");
+ const scope={schoolId:"s",offeringId:"o",yearId:"y",termId:"t",programId:"p",sectionId:"sec",subjectId:"sub"};
+ const stages=["sac","principal","registrar"],caseId=hash("o","a",1),proposal={reasonCategory:"calculation_encoding_error",reason:"Verified correction",evidenceNote:"Original calculation verified"};
+ const row={...scope,...proposal,caseId,personId:"a",officialRevision:1,officialSourceDigest:"old",policyRevision:1,requiresShsCoordinator:false,requesterPersonId:"teacher",originalFinalGrade:80,proposedFinalGrade:81,
+  evidence:{kind:"official_grade",sourceRevision:1,finalGrade:80},applicationProposal:{kind:"encoding",sourceDigest:"old",sourceRevision:1,verifiedFinalGrade:81},proposalRevision:1,revision:5,state:"applied",stageIndex:3,reviewers:stages,appliedRevision:2,appliedSourceDigest:"old",appliedByPersonId:"registrar"};
+ const eventScope={...scope,caseId,personId:"a",officialRevision:1,officialSourceDigest:"old",policyRevision:1};
+ const events=[{...eventScope,action:"academic_grade_correction_requested",revision:1,state:"submitted_for_review",actorPersonId:"teacher",originalFinalGrade:80,proposedFinalGrade:81,proposal,evidence:row.evidence,applicationProposal:row.applicationProposal},...stages.map((stage,i)=>({...eventScope,action:"academic_grade_correction_decided",revision:i+2,stage,actorAuthority:stage,actorPersonId:stage,decision:"approve",sourceStale:false,applicationSourceDigest:"old",previousState:"submitted_for_review",state:i===2?"approved_pending_application":"submitted_for_review"}))];
+ const correction={caseId,personId:"a",previousOfficialRevision:1,appliedRevision:2,policyRevision:1};
+ const priorHeader={...scope,revision:1,sheetRevision:3,sourceDigest:"old",studentCount:2,personIds:["a","b"]};
+ const header={...priorHeader,revision:2,correction};
+ const officialRecording={schoolId:"s",offeringId:"o",submissionId:hash("o",2),finalizationRevision:2,sourceDigest:"old",policyRevision:1,recordedByPersonId:"registrar",recordedByUid:"uid",origin:"approved_grade_correction",correctionCaseId:caseId};
+ const head={...header,officialRecording,releasedRevision:1,academicRecordReview:{state:"pending_review",caseId,personId:"a",revision:2}};
+ const receipt={...scope,state:"officially_recorded",revision:1,origin:officialRecording.origin,correctionCaseId:caseId,previousSubmissionId:hash("o",1),finalizationRevision:2,sourceDigest:"old",sheetRevision:3,studentCount:2,teacherPersonId:"teacher",approval:{policyRevision:1,requiresShsCoordinator:false,officialRecordingEnabled:true,stageIndex:3,reviewers:stages},officialRecording};
+ const appliedEvent={...eventScope,action:"academic_grade_correction_applied",state:"applied",revision:5,actorAuthority:"registrar",actorPersonId:"registrar",actorUid:"uid",appliedRevision:2,appliedSourceDigest:"old",originalFinalGrade:80,correctedFinalGrade:81,academicRecordReviewRequired:true,previousReleasedRevision:1,applicationKind:"encoding",rawScoresChanged:false};
+ const previousGrades=[{...scope,personId:"a",finalGrade:80,sourceDigest:"old",finalizationRevision:1},{...scope,personId:"b",finalGrade:90,sourceDigest:"old",finalizationRevision:1}];
+ const grades=previousGrades.map(g=>({...g,finalizationRevision:2,finalGrade:g.personId==="a"?81:g.finalGrade}));
+ const args={row,head,header,priorHeader,receipt,appliedEvent,previousGrades,grades,events,stages};
+ assert.equal(appliedCorrectionMatches(args),true);
+ for(const change of [{grades:[grades[0],{...grades[1],finalGrade:91}]},{grades:[grades[0],grades[0]]},{head:{...head,releasedRevision:2}},{appliedEvent:{...appliedEvent,actorUid:"other"}},{receipt:{...receipt,previousSubmissionId:"other"}},{events:events.slice(1)},{header:{...header,programId:"other"}}])assert.equal(appliedCorrectionMatches({...args,...change}),false);
 });
