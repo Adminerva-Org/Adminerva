@@ -195,6 +195,9 @@ const {createNativeClientHandoffService}=require("./native-client-handoff.js");
 const {createNativeHandoffLimiter}=require("./native-handoff-rate-limit.js");
 const {nativePilotConfiguration}=require("./native-pilot-configuration.js");
 const nativePilot=nativePilotConfiguration(process.env,{db});
+const nativeHandoffLimiter=createNativeHandoffLimiter({
+ db,Timestamp,secret:nativePilot.rateSecret
+});
 const nativeHandoffHandler=createNativeClientHandoffService({
   db,auth:getAuth(),Timestamp,
   enabled:nativePilot.enabled,
@@ -202,14 +205,13 @@ const nativeHandoffHandler=createNativeClientHandoffService({
   nativeAccountAllowed:nativePilot.nativeAccountAllowed,
   passwordEnabled:nativePilot.passwordEnabled,
   passwordAccountAllowed:nativePilot.passwordAccountAllowed,
-  limiter:createNativeHandoffLimiter({
-   db,Timestamp,secret:nativePilot.rateSecret
-  })
+  limiter:nativeHandoffLimiter
 });
 const {createNativePushRegistration}=require("./native-push-registration.js");
 const nativePushRegistration=createNativePushRegistration({
  db,Timestamp,validateSession:nativeHandoffHandler,
- // Explicitly inactive until native token custody, platform credentials,
+ limitRevocation:(request,clock)=>nativeHandoffLimiter(request,request.auth.token.adminerva_native_password===1?"password_validate":"validate",clock),
+ // Registration explicitly inactive until native token custody, platform credentials,
  // revocation on departure and delivery acceptance are reviewed.
  enabled:()=>false
 });
