@@ -1,23 +1,29 @@
+import {platformWorkspaceAdmitted,platformScopedRequest} from "./platform-operations-attention.mjs?v=20261225-resilience1";
 import {app,auth} from "./firebase-core.js?v=1.3.0";
 import {normalizeDemoStudentBatch,prepareDemoStudentBatch} from "./demo-student-batch.mjs?v=20261225-batch1";
-import {sendPasswordResetEmail} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
+import {sendPasswordResetEmail,onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 const functions=getFunctions(app,"asia-southeast1");
-const api=httpsCallable(functions,"platformSchools");
-const usersApi=httpsCallable(functions,"platformUsers");
-const readinessApi=httpsCallable(functions,"schoolCutoverReadiness");
+const schoolsCallable=httpsCallable(functions,"platformSchools");
+const usersCallable=httpsCallable(functions,"platformUsers");
+const readinessCallable=httpsCallable(functions,"schoolCutoverReadiness");
 const byId=id=>document.getElementById(id);
 const status=byId("owner-status"),workspace=byId("owner-content"),
   schoolList=byId("owner-schools"),actions=byId("owner-actions");
 let selected=null,schools=[],governanceRoles=[],schoolGovernanceAssignments=[],governanceRoleEdit=null,
   governanceLifecycleChange=null,schoolAdmins=[],busy=false,latestReadiness=null,latestCutoverPackage=null,
   onboardingSchoolId="",selectionEpoch=0;
+let workspaceOwner="",workspaceEpoch=0,registryReady=false,registryLoading=false;
+const admitted=()=>Boolean(auth.currentUser?.emailVerified&&auth.currentUser.uid===workspaceOwner&&platformWorkspaceAdmitted(byId("adminerva-nav")?.dataset,workspaceOwner));
+const currentWorkspace=turn=>turn===workspaceEpoch&&admitted();
+const scopedCall=(call,fields)=>platformScopedRequest(call,fields,{capture:()=>workspaceEpoch,isCurrent:currentWorkspace,onDenied:()=>{workspaceOwner="";clearRegistry();say("Backend access denied. School registry data cleared; verify Platform Administrator access before continuing.");}});
+const api=fields=>scopedCall(schoolsCallable,fields),usersApi=fields=>scopedCall(usersCallable,fields),readinessApi=fields=>scopedCall(readinessCallable,fields);
 const say=text=>status.textContent=text;
 function scopedForms(){return [...actions.querySelectorAll("form")].filter(form=>form.id!=="owner-governance-create");}
 function setFormReady(form,ready){
   if(!form)return;
   form.dataset.scopeReady=String(ready);
-  for(const field of form.elements)field.disabled=busy||!ready;
+  for(const field of form.elements)field.disabled=busy||!ready||!registryReady||!admitted();
 }
 function resetSchoolForms(){
   for(const form of scopedForms()){
@@ -32,10 +38,13 @@ async function execute(action,details={}){
   return (await api({action,...details})).data;
 }
 async function resolveAccountUid(value,{allowDisabled=false}={}){
+  const turn=workspaceEpoch,schoolTurn=selectionEpoch;
+  if(!currentWorkspace(turn)||!registryReady)throw Error("Reload the verified school registry first.");
   const identity=String(value||"").trim();
   if(!identity)throw new Error("Enter the administrator email or account UID.");
   if(!identity.includes("@"))return identity;
   const result=(await usersApi({action:"lookup",query:identity})).data;
+  if(!currentWorkspace(turn)||schoolTurn!==selectionEpoch)throw Error("School selection or workspace changed. Review the account again.");
   const account=result?.account;
   if(!account?.uid)throw new Error("The account could not be resolved.");
   if(account.disabled&&!allowDisabled)
@@ -52,10 +61,10 @@ function updateCutoverAvailability(){
   if(!button||!selected)return;
   const packageReady=selected.schoolId!=="mcs-manila"||
     (latestCutoverPackage?.recorded===true&&latestCutoverPackage?.ready===true&&latestCutoverPackage?.fresh===true);
-  button.disabled=busy||!(latestReadiness?.ready===true&&packageReady);
+  button.disabled=busy||!admitted()||!registryReady||!(latestReadiness?.ready===true&&packageReady);
 }
 function choose(id,afterWrite=false){
-  if(busy&&!afterWrite)return;
+  if(!admitted()||!registryReady||busy&&!afterWrite)return;
   ++selectionEpoch;
   selected=schools.find(s=>s.schoolId===id)||null;
   resetSchoolForms();
@@ -273,6 +282,7 @@ async function loadRecoveryStatus(schoolId=selected?.schoolId){
   try{
     const result=await execute("get_recovery_status",{schoolId});
     if(turn!==selectionEpoch||selected?.schoolId!==schoolId)return null;
+    if(result?.schoolId!==schoolId||result.state!==selected.state||result.revision!==selected.revision||typeof result.canResume!=="boolean"||!Array.isArray(result.blockers))throw Error("Recovery evidence does not match the selected school and revision.");
     host.replaceChildren();
     const summary=document.createElement("p");summary.style.fontWeight="800";
     summary.textContent=result.canResume
@@ -304,7 +314,7 @@ async function loadRecoveryStatus(schoolId=selected?.schoolId){
 async function loadDemoOnboardingReview(){
   if(busy||selected?.tenantPurpose!=="demo"||selected.state!=="draft")return;
   const turn=selectionEpoch,schoolId=selected.schoolId,host=byId("owner-demo-review-result"),button=byId("owner-demo-review");
-  const current=()=>turn===selectionEpoch&&selected?.schoolId===schoolId;
+  const current=()=>admitted()&&registryReady&&turn===selectionEpoch&&selected?.schoolId===schoolId;
   button.disabled=true;host.textContent="Checking existing directory, invitations and login preparation…";
   try{
     const result=await execute("get_demo_onboarding_review",{schoolId});
@@ -332,7 +342,7 @@ async function loadDemoOnboardingReview(){
     }else{const unavailable=document.createElement("p");unavailable.textContent="Academic setup evidence unavailable.";host.append(unavailable);}
     jump("Open academic configuration",()=>enterSchoolAssist("school-academic-configuration.html"));
     heading("Demo sign-in verification window");
-    const gate=result.admissionCheck,actor=auth.currentUser?.uid;
+    const gate=result.admissionCheck,actor=auth.currentUser?.uid,gateWorkspace=workspaceEpoch;
     const gateStatus=document.createElement("p");gateStatus.textContent=gate?.status==="open"?"A verification window is open until "+new Date(gate.expiresAt).toLocaleTimeString()+".":"No current verification window. Ordinary school access remains blocked.";host.append(gateStatus);
     if(gate&&Number.isSafeInteger(gate.revision)&&["open","paused","expired"].includes(gate.status)){
       const form=document.createElement("form");form.style.cssText="display:grid;gap:.5rem;max-width:34rem";
@@ -342,18 +352,18 @@ async function loadDemoOnboardingReview(){
       const link=document.createElement("a");link.href="join-school.html?mode=demo-check&schoolId="+encodeURIComponent(schoolId);link.textContent="Open demo sign-in verification page";
       form.append(target,reason,submit);host.append(form,link);
       form.addEventListener("submit",async event=>{
-        event.preventDefault();if(!current()||busy||submit.disabled||!actor||auth.currentUser?.uid!==actor)return;
+        event.preventDefault();if(!current()||!currentWorkspace(gateWorkspace)||busy||submit.disabled||!actor||auth.currentUser?.uid!==actor)return;
         const opening=gate.status!=="open";
         if(!confirm(opening?"Confirm this exact UID belongs to the dedicated synthetic demo account. Open verification only, not school access?":"Pause the verification window immediately?"))return;
         for(const field of form.elements)field.disabled=true;
         try{
           const receipt=await execute("set_demo_admission_check",{schoolId,mode:opening?"open":"pause",targetUid:target.value.trim(),
             expectedSchoolRevision:result.schoolRevision,expectedCheckRevision:gate.revision,confirmSyntheticOnly:opening,reason:reason.value});
-          if(!current()||auth.currentUser?.uid!==actor)return;
+          if(!current()||!currentWorkspace(gateWorkspace)||auth.currentUser?.uid!==actor)return;
           if(receipt.schoolId!==schoolId||receipt.schoolRevision!==result.schoolRevision||receipt.checkRevision!==gate.revision+1||
              receipt.status!==(opening?"open":"paused")||receipt.accessEnabled!==false)throw Error("Window change could not be verified.");
           gateStatus.textContent="Verification window "+receipt.status+". Reload prepared accounts before another change.";
-        }catch(error){if(current()&&auth.currentUser?.uid===actor)gateStatus.textContent=(error?.message||"Outcome unconfirmed.")+" Reload prepared accounts before retrying.";}
+        }catch(error){if(current()&&currentWorkspace(gateWorkspace)&&auth.currentUser?.uid===actor)gateStatus.textContent=(error?.message||"Outcome unconfirmed.")+" Reload prepared accounts before retrying.";}
       });
     }
     heading("People and school memberships");append(result.counts,labels);
@@ -376,7 +386,7 @@ byId("owner-demo-review")?.addEventListener("click",()=>void loadDemoOnboardingR
 async function loadDemoStaffCandidates(){
   if(busy||selected?.tenantPurpose!=="demo"||selected.state!=="draft")return;
   const schoolId=selected.schoolId,turn=selectionEpoch,actor=auth.currentUser?.uid,host=byId("owner-demo-candidate-result"),button=byId("owner-demo-candidates");
-  const current=()=>turn===selectionEpoch&&selected?.schoolId===schoolId&&Boolean(actor)&&auth.currentUser?.uid===actor;
+  const current=()=>admitted()&&registryReady&&turn===selectionEpoch&&selected?.schoolId===schoolId&&Boolean(actor)&&auth.currentUser?.uid===actor;
   button.disabled=true;host.textContent="Loading pending staff invitations…";
   try{
     const result=await execute("list_demo_staff_candidates",{schoolId});
@@ -421,7 +431,7 @@ byId("owner-demo-candidates")?.addEventListener("click",()=>void loadDemoStaffCa
 async function loadDemoStudentPreparation(){
   if(busy||selected?.tenantPurpose!=="demo"||selected.state!=="draft")return;
   const schoolId=selected.schoolId,turn=selectionEpoch,actor=auth.currentUser?.uid,host=byId("owner-demo-student-result"),button=byId("owner-demo-students");
-  const current=()=>turn===selectionEpoch&&selected?.schoolId===schoolId&&Boolean(actor)&&auth.currentUser?.uid===actor;
+  const current=()=>admitted()&&registryReady&&turn===selectionEpoch&&selected?.schoolId===schoolId&&Boolean(actor)&&auth.currentUser?.uid===actor;
   const assertCurrent=()=>{if(!current())throw Error("School or account changed.");};
   button.disabled=true;host.textContent="Checking official student registrations…";
   try{
@@ -522,7 +532,7 @@ async function loadDemoStudentPreparation(){
             missing.map(row=>row.displayName+" · "+row.email).join("\n")+"\nNo school access will be granted."),
           createLogin:async row=>(await usersApi({action:"create",email:row.email,displayName:row.displayName,
             reason:"Prepare synthetic student login for school "+schoolId+" after official registration review."})).data?.account,
-          sendSetup:row=>sendPasswordResetEmail(auth,row.email),
+          sendSetup:row=>{assertCurrent();return sendPasswordResetEmail(auth,row.email);},
           onChange:results=>{if(!current())return;for(const item of results){
             const entry=batchRows.find(row=>row.item.personId===item.row.personId);
             if(entry)entry.state.textContent=descriptions[item.state]||"Review required";
@@ -824,14 +834,23 @@ function renderSchoolList(){
 }
 for(const id of ["owner-school-search","owner-school-state"])byId(id).addEventListener(id.endsWith("search")?"input":"change",renderSchoolList);
 async function refresh(prefer=selected?.schoolId){
-  const records=await execute("list");
-  if(!Array.isArray(records.schools))throw Error("Institution directory unavailable.");
-  schools=records.schools;
-  const preferred=schools.some(school=>school.schoolId===prefer)?prefer:schools[0]?.schoolId;
-  choose(preferred,true);renderSchoolList();workspace.hidden=false;
+  const turn=workspaceEpoch;
+  if(!currentWorkspace(turn)||registryLoading)throw Error("Verified platform workspace required.");
+  registryLoading=true;byId("owner-registry-reload").disabled=true;
+  try{
+    const records=await execute("list");
+    if(!currentWorkspace(turn))throw Error("Workspace changed.");
+    if(!Array.isArray(records.schools))throw Error("Institution directory unavailable.");
+    schools=records.schools;registryReady=true;
+    const preferred=prefer?(schools.some(school=>school.schoolId===prefer)?prefer:null):schools[0]?.schoolId;
+    choose(preferred,true);renderSchoolList();workspace.hidden=false;
+    if(prefer&&!preferred)say("Requested school is not in the returned registry. Choose an institution explicitly.");
+    return true;
+  }finally{if(currentWorkspace(turn)){registryLoading=false;byId("owner-registry-reload").disabled=busy;}}
 }
 async function submit(form,action,fields){
-  if(busy)return null;
+  if(!admitted()||!registryReady||registryLoading||busy)return null;
+  const turn=workspaceEpoch;
   if(scopedForms().includes(form)&&(!selected||form.dataset.schoolId!==fields.schoolId||
      form.dataset.selectionEpoch!==String(selectionEpoch)||form.dataset.scopeReady!=="true")){
     say("Wait for the selected school's form to load before recording a change.");return null;
@@ -843,15 +862,21 @@ async function submit(form,action,fields){
   say("Checking owner privileges and recording the action…");
   try {
     const response=await execute(action,fields);
+    if(!currentWorkspace(turn))return null;
     const message="School operation recorded: "+action.replaceAll("_"," ")+".";
     form.reset();
-    try{await refresh(response.schoolId||fields.schoolId);say(message);}catch{say(message+" School list could not refresh. Reload before the next change.");}
+    try{await refresh(response.schoolId||fields.schoolId);if(!currentWorkspace(turn))return null;say(message);}catch{
+      if(currentWorkspace(turn)){clearRegistry();say(message+" Registry refresh failed. Reload and review before another change.");}
+      return null;
+    }
     return response;
-  }catch(error){say(error?.message||"The change was not recorded. No local permission was granted.");return null;}
-  finally{
-    busy=false;buttons.forEach(button=>button.disabled=false);
-    for(const scoped of scopedForms())setFormReady(scoped,scoped.dataset.scopeReady==="true");
-    updateCutoverAvailability();
+  }catch(error){
+    if(currentWorkspace(turn)){clearRegistry();say("School operation not confirmed. Reload the registry and review the recorded state before retrying.");}
+    return null;
+  }finally{
+    if(currentWorkspace(turn)){busy=false;buttons.forEach(button=>button.disabled=false);
+      for(const scoped of scopedForms())setFormReady(scoped,scoped.dataset.scopeReady==="true");
+      byId("owner-registry-reload").disabled=false;updateCutoverAvailability();}
   }
 }
 function schoolSlug(value){
@@ -871,7 +896,7 @@ function showOnboardingStep(step){
 }
 function closeOnboarding(){const host=byId("owner-onboarding");if(host)host.hidden=true;}
 function enterSchoolAssist(target="school-admin.html"){
-  const schoolId=selected?.schoolId;if(!schoolId)return;
+  const schoolId=selected?.schoolId;if(!schoolId||!admitted()||!registryReady||busy)return;
   try{
     sessionStorage.setItem("Adminerva_platform_view_school",schoolId);
     sessionStorage.setItem("Adminerva_platform_view_role","schooladmin");
@@ -882,7 +907,7 @@ function enterSchoolAssist(target="school-admin.html"){
   location.href=url.href;
 }
 function enterSchoolPreview(role="schooladmin"){
-  const schoolId=onboardingSchoolId||selected?.schoolId;if(!schoolId)return;
+  const schoolId=onboardingSchoolId||selected?.schoolId;if(!schoolId||!admitted()||!registryReady||busy)return;
   try{
     sessionStorage.setItem("Adminerva_platform_view_school",schoolId);
     sessionStorage.setItem("Adminerva_platform_view_role",role);
@@ -906,6 +931,7 @@ byId("owner-pilot-jump")?.addEventListener("click",()=>{
   setTimeout(()=>focusable?.focus?.(),250);
 });
 byId("owner-onboarding-start")?.addEventListener("click",()=>{
+  if(!admitted()||!registryReady||busy)return;
   onboardingSchoolId="";const form=byId("owner-create");form?.reset();
   if(form?.elements.schoolId)form.elements.schoolId.dataset.manual="false";
   showOnboardingStep(1);form?.elements.displayName?.focus();
@@ -1195,22 +1221,37 @@ byId("owner-resume").addEventListener("submit",event=>{
   void submit(f,"resume",{schoolId:selected.schoolId,expectedRevision:selected.revision,
     reason:String(d.get("reason")||"").trim()});
 });
-try {
-  await auth.authStateReady();
-  if(!auth.currentUser?.emailVerified){
-    say("Sign in with a verified Platform Administrator account.");
-    const link=document.createElement("a");link.href="login.html";link.textContent="Sign in";
-    status.append(" ",link);
-  }else{
-    const requestedSchoolId=new URL(location.href).searchParams.get("schoolId")||"";
-    await refresh(requestedSchoolId);
-    say("Owner school registry loaded. School-specific private academic records are never displayed here.");
-  }
-}catch(error){
-  workspace.hidden=false;
-  actions.hidden=true;
-  const message=error?.message||"The School Registry backend could not verify platform authority.";
-  say(message+" You can still open the school-registration workflow; saving requires the platform backend to be available.");
-  const onboardingStart=byId("owner-onboarding-start");
-  if(onboardingStart)onboardingStart.disabled=false;
+function clearRegistry(){
+  ++workspaceEpoch;++selectionEpoch;registryReady=false;registryLoading=false;busy=false;selected=null;schools=[];schoolAdmins=[];governanceRoles=[];schoolGovernanceAssignments=[];governanceRoleEdit=null;governanceLifecycleChange=null;latestReadiness=null;latestCutoverPackage=null;onboardingSchoolId="";
+  workspace.hidden=true;actions.hidden=true;closeOnboarding();
+  for(const id of ["owner-schools","owner-admin-list","owner-audit-list","owner-governance-catalog-list","owner-governance-assignment-list","owner-governance-role-select","owner-demo-review-result","owner-demo-candidate-result","owner-demo-student-result","owner-resume-readiness","owner-setup-readiness","owner-readiness"])byId(id)?.replaceChildren();
+  for(const id of ["owner-current","owner-current-status","owner-pilot-summary","owner-admin-summary","owner-setup-summary","owner-state-summary","owner-audit-status","owner-admin-list-status","owner-governance-status","owner-cutover-package-status","owner-cutover-decisions-status","owner-onboarding-summary"])if(byId(id))byId(id).textContent="";
+  resetSchoolForms();cancelGovernanceRoleEdit({quiet:true});
+  for(const id of ["owner-create","owner-onboarding-admin","owner-governance-lifecycle-form"])byId(id)?.reset();
+  const lifecycle=byId("owner-governance-lifecycle-dialog");if(lifecycle?.open)lifecycle.close();
+  byId("owner-school-search").value="";byId("owner-school-count").textContent="Directory not loaded.";
+  byId("owner-registry-reload").disabled=!admitted();
 }
+// Workspace lifecycle starts here.
+let initialRoutePending=true;
+async function reloadRegistry(prefer){
+ if(!admitted()||busy||registryLoading)return;
+ const turn=workspaceEpoch;
+ try{
+  await refresh(prefer);
+  if(currentWorkspace(turn)&&(!prefer||selected))say("School Registry loaded. School-specific private academic records are never displayed here.");
+ }catch{
+  if(currentWorkspace(turn)){clearRegistry();say("School Registry unavailable. Verify access and reload before making any changes.");}
+ }
+}
+function reconcileWorkspace(){
+ const user=auth.currentUser,uid=user?.emailVerified&&platformWorkspaceAdmitted(byId("adminerva-nav")?.dataset,user.uid)?user.uid:"";
+ if(uid&&uid===workspaceOwner)return;
+ workspaceOwner=uid;clearRegistry();
+ if(!uid){say(user?"Waiting for verified platform workspace access…":"Sign in with a verified Platform Administrator account.");return;}
+ const prefer=initialRoutePending?new URL(location.href).searchParams.get("schoolId")||undefined:undefined;
+ initialRoutePending=false;void reloadRegistry(prefer);
+}
+byId("owner-registry-reload").addEventListener("click",()=>void reloadRegistry(selected?.schoolId));
+document.addEventListener("adminerva:role-ready",reconcileWorkspace);
+onAuthStateChanged(auth,()=>{workspaceOwner="";reconcileWorkspace();});
