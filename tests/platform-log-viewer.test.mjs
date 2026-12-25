@@ -493,3 +493,14 @@ test("maintenance planning is embedded in deployment review and explicitly non-e
  assert.match(source,/Date\.parse\(start\.value\+"Z"\)/);
  assert.match(source,/Approve plan only/);
 });
+
+
+test("maintenance observations use the current plan revision and never advertise actual delivery or execution",()=>{
+ const source=read("js/core/platform-governance.mjs");
+ assert.match(source,/Record communication evidence/);
+ assert.match(source,/noticeSchoolId:school.value.trim\(\)/);
+ assert.match(source,/Neither delivery nor institutional acknowledgement is independently verified/);
+ assert.match(source,/No status confirms active work is safe to interrupt/);
+ assert.match(source,/Record post-window review/);
+ assert.match(source,/Recovery is not independently verified/);
+});
