@@ -166,6 +166,86 @@ function createPlatformOperationsService({db,auth,diagnostics,FieldValue,fetcher
     });
     return {preference,channel:"in_app_only",automaticDelivery:false};
   }
+  const reminderPolicyRef=()=>db.doc("platform_operations/escalation_policy");
+  function reminderPolicy(doc){
+    if(!doc.exists)return {state:"default",revision:0,manualEnabled:true,cooldownMinutes:30};
+    const d=doc.data();
+    if(d?.schema!=="platform_reminder_policy_v1"||typeof d.manualEnabled!=="boolean"||!Number.isSafeInteger(d.revision)||d.revision<1||!Number.isSafeInteger(d.cooldownMinutes)||d.cooldownMinutes<30||d.cooldownMinutes>1440)
+      return {state:"invalid",revision:null,manualEnabled:false,cooldownMinutes:null};
+    return {state:"recorded",revision:d.revision,manualEnabled:d.manualEnabled,cooldownMinutes:d.cooldownMinutes};
+  }
+  async function readReminderPolicy(uid,input){
+    noEscalationScope(input);
+    const [grant,demo,doc]=await Promise.all([db.doc("platform_admins/"+uid).get(),db.doc("platform_test_accounts/"+uid).get(),reminderPolicyRef().get()]);
+    if(!explicitGrant(grant)||!nonDemo(demo))fail("permission-denied","An active explicit Platform Administrator grant is required.");
+    return {policy:reminderPolicy(doc),channel:"in_app_only",automaticDelivery:false};
+  }
+  async function updateReminderPolicy(uid,input){
+    noEscalationScope(input);
+    if(input.confirm!==true||typeof input.manualEnabled!=="boolean"||!Number.isSafeInteger(input.cooldownMinutes)||input.cooldownMinutes<30||input.cooldownMinutes>1440)
+      fail("invalid-argument","Confirm manual-only policy with a cooldown from 30 to 1440 minutes.");
+    const reason=required(input.reason,"Policy change reason",12,300),ref=reminderPolicyRef();
+    let policy;
+    await db.runTransaction(async tx=>{
+      const [grant,demo,doc]=await Promise.all([tx.get(db.doc("platform_admins/"+uid)),tx.get(db.doc("platform_test_accounts/"+uid)),tx.get(ref)]);
+      if(!explicitGrant(grant)||!nonDemo(demo))fail("permission-denied","An active explicit Platform Administrator grant is required.");
+      const old=reminderPolicy(doc);
+      if(old.revision===null||old.revision>=Number.MAX_SAFE_INTEGER||input.revision!==old.revision)fail("failed-precondition","Reminder policy changed or requires review. Reload before saving.");
+      policy={state:"recorded",revision:old.revision+1,manualEnabled:input.manualEnabled,cooldownMinutes:input.cooldownMinutes};
+      tx.set(ref,{schema:"platform_reminder_policy_v1",manualEnabled:policy.manualEnabled,cooldownMinutes:policy.cooldownMinutes,revision:policy.revision,updatedAt:now()});
+      tx.create(db.collection("platform_operations_audit").doc(),audit({action:"incident_reminder_policy_changed",uid,reason}));
+    });
+    return {policy,channel:"in_app_only",automaticDelivery:false};
+  }
+  function reminderRefs(id,revision,recipient){
+    const eventId="platform_reminder_"+escalationKey(id,revision,recipient);
+    return {eventId,history:db.doc(INCIDENTS+"/"+id+"/history/reminder_"+revision),ack:db.doc(INCIDENTS+"/"+id+"/history/reminder_ack_"+revision),notification:db.doc("notifications/"+recipient+"/items/"+eventId)};
+  }
+  function reminderEvidence(refs,receipt,inbox,ack,recipient,at){
+    const empty={state:"not_queued",queuedAt:null,readMarkerAt:null,acknowledgedAt:null};
+    if(!receipt.exists&&!inbox.exists&&!ack.exists)return empty;
+    const r=receipt.data(),n=inbox.data(),a=ack.data(),queuedAt=timestamp(r?.at);
+    if(!receipt.exists||!inbox.exists||r?.transition!=="reminder_queued"||r.notificationKey!==refs.eventId||!queuedAt||queuedAt>at||
+       n?.type!=="platform_incident"||n.title!=="Platform operations reminder"||n.body!=="Review your assigned work in Operations Center."||n.target!=="platform-operations.html")
+      return {...empty,state:"unverified"};
+    const readMarkerAt=timestamp(n.readAt),ackAt=timestamp(a?.at);
+    if((n.readAt!=null&&(!readMarkerAt||readMarkerAt<queuedAt||readMarkerAt>at))||
+       (ack.exists&&(a?.transition!=="reminder_acknowledged"||a.notificationKey!==refs.eventId||a.actorUid!==recipient||!ackAt||ackAt<queuedAt||ackAt>at)))
+      return {...empty,state:"unverified"};
+    return {state:ack.exists?"acknowledged":readMarkerAt?"read_marker_recorded":"queued",queuedAt,readMarkerAt:readMarkerAt||null,acknowledgedAt:ack.exists?ackAt:null};
+  }
+  async function currentReminderEvidence(id,row,uid){
+    const owner=incidentOwner(row?.assignedUid);
+    if(owner.state!=="assigned"||!Number.isSafeInteger(row.revision)||row.revision<1||!["open","acknowledged","investigating"].includes(row.status))return {state:"not_applicable",canAcknowledge:false};
+    const refs=reminderRefs(id,row.revision,owner.uid);
+    try{
+      const [receipt,inbox,ack]=await Promise.all([refs.history.get(),refs.notification.get(),refs.ack.get()]);
+      const evidence=reminderEvidence(refs,receipt,inbox,ack,owner.uid,now());
+      return {...evidence,canAcknowledge:uid===owner.uid&&["queued","read_marker_recorded"].includes(evidence.state)};
+    }catch{return {state:"unavailable",canAcknowledge:false};}
+  }
+  async function acknowledgeIncidentReminder(uid,input){
+    noEscalationScope(input);
+    if(input.confirm!==true)fail("invalid-argument","Explicitly acknowledge the reminder after reviewing the incident.");
+    const id=docId(input.incidentId),revision=input.revision;
+    if(!Number.isSafeInteger(revision)||revision<1)fail("invalid-argument","Review the current incident revision.");
+    const ref=db.doc(INCIDENTS+"/"+id),refs=reminderRefs(id,revision,uid),at=now();
+    let result;
+    await db.runTransaction(async tx=>{
+      const [grant,demo,record,receipt,inbox,ack]=await Promise.all([tx.get(db.doc("platform_admins/"+uid)),tx.get(db.doc("platform_test_accounts/"+uid)),tx.get(ref),tx.get(refs.history),tx.get(refs.notification),tx.get(refs.ack)]);
+      if(!explicitGrant(grant)||!nonDemo(demo))fail("permission-denied","An active explicit Platform Administrator grant is required.");
+      if(!record.exists)fail("not-found","The incident no longer exists.");
+      const row=record.data();assertRevision(revision,row.revision);
+      if(row.assignedUid!==uid||!["open","acknowledged","investigating"].includes(row.status))fail("permission-denied","Only the current assigned owner may acknowledge this reminder.");
+      const evidence=reminderEvidence(refs,receipt,inbox,ack,uid,at);
+      if(evidence.state==="acknowledged"){result={state:"already_acknowledged",incidentRevision:revision,acknowledgedAt:evidence.acknowledgedAt};return;}
+      if(!["queued","read_marker_recorded"].includes(evidence.state))fail("failed-precondition","No verified reminder receipt for this incident revision.");
+      tx.create(refs.ack,{transition:"reminder_acknowledged",from:row.status,to:row.status,note:"Assigned owner explicitly acknowledged reminder; incident lifecycle unchanged.",at,actorUid:uid,notificationKey:refs.eventId});
+      tx.create(db.collection("platform_operations_audit").doc(),audit({action:"incident_reminder_acknowledged",uid,schoolId:row.schoolId||"",resourceId:id,reason:"Assigned owner acknowledged incident reminder"}));
+      result={state:"acknowledged",incidentRevision:revision,acknowledgedAt:at};
+    });
+    return result;
+  }
   async function queueIncidentReminder(uid,input){
     noEscalationScope(input);
     if(input.confirm!==true)fail("invalid-argument","Confirm the generic in-app reminder.");
@@ -179,15 +259,13 @@ function createPlatformOperationsService({db,auth,diagnostics,FieldValue,fetcher
     // Auth identity is checked immediately before the transaction; the explicit
     // grants, demo restrictions, recipient preference and case revision are re-read inside it.
     await verifyEscalationIdentity(recipient.uid);
-    const at=now(),eventId="platform_reminder_"+escalationKey(id,input.revision,recipient.uid);
-    const history=db.doc(INCIDENTS+"/"+id+"/history/reminder_"+input.revision);
-    const notification=db.doc("notifications/"+recipient.uid+"/items/"+eventId);
+    const at=now(),refs=reminderRefs(id,input.revision,recipient.uid),{eventId,history,notification}=refs;
     let result;
     await db.runTransaction(async tx=>{
-      const [senderGrant,senderDemo,recipientGrant,recipientDemo,pref,record,receipt,inbox]=await Promise.all([
+      const [senderGrant,senderDemo,recipientGrant,recipientDemo,pref,record,receipt,inbox,policyDoc,ack]=await Promise.all([
         tx.get(db.doc("platform_admins/"+uid)),tx.get(db.doc("platform_test_accounts/"+uid)),
         tx.get(db.doc("platform_admins/"+recipient.uid)),tx.get(db.doc("platform_test_accounts/"+recipient.uid)),
-        tx.get(preferenceRef(recipient.uid)),tx.get(ref),tx.get(history),tx.get(notification)
+        tx.get(preferenceRef(recipient.uid)),tx.get(ref),tx.get(history),tx.get(notification),tx.get(reminderPolicyRef()),tx.get(refs.ack)
       ]);
       if(!explicitGrant(senderGrant)||!nonDemo(senderDemo))fail("permission-denied","An active explicit Platform Administrator grant is required.");
       if(!explicitGrant(recipientGrant)||!nonDemo(recipientDemo))fail("failed-precondition","The assigned owner is not eligible for reminders.");
@@ -195,14 +273,16 @@ function createPlatformOperationsService({db,auth,diagnostics,FieldValue,fetcher
       const row=record.data();
       assertRevision(input.revision,row.revision);
       if(row.assignedUid!==recipient.uid||!["high","critical"].includes(row.severity)||!["open","acknowledged","investigating"].includes(row.status))fail("failed-precondition","Incident ownership or lifecycle changed. Refresh before retrying.");
-      if(receipt.exists||inbox.exists){
-        if(receipt.exists&&inbox.exists&&receipt.data()?.transition==="reminder_queued"&&receipt.data()?.notificationKey===eventId&&inbox.data()?.type==="platform_incident") {result={state:"already_queued",channel:"in_app_only",incidentRevision:row.revision};return;}
+      if(receipt.exists||inbox.exists||ack.exists){
+        if(["queued","read_marker_recorded","acknowledged"].includes(reminderEvidence(refs,receipt,inbox,ack,recipient.uid,at).state)) {result={state:"already_queued",channel:"in_app_only",incidentRevision:row.revision};return;}
         fail("failed-precondition","Reminder evidence requires review. No duplicate was created.");
       }
+      const policy=reminderPolicy(policyDoc);
+      if(!policy.manualEnabled)fail("failed-precondition","Manual reminders are paused or the policy requires review.");
       if(!escalationPreference(pref,recipient.uid).enabled)fail("failed-precondition","The assigned owner has not opted in to incident reminders.");
       if(row.lastReminderAt!==undefined&&row.lastReminderAt!==null){
         if(!Number.isSafeInteger(row.lastReminderAt)||row.lastReminderAt<=0||row.lastReminderAt>at)fail("failed-precondition","Reminder history requires review.");
-        if(at-row.lastReminderAt<30*60000)fail("resource-exhausted","Wait 30 minutes between reminders for the same incident.");
+        if(at-row.lastReminderAt<policy.cooldownMinutes*60000)fail("resource-exhausted","Wait "+policy.cooldownMinutes+" minutes between reminders for the same incident.");
       }
       tx.create(notification,{type:"platform_incident",title:"Platform operations reminder",body:"Review your assigned work in Operations Center.",target:"platform-operations.html",createdAt:FieldValue.serverTimestamp(),readAt:null});
       tx.create(history,{transition:"reminder_queued",from:row.status,to:row.status,note:"Generic in-app reminder queued. Receipt does not verify viewing or push delivery.",at,actorUid:uid,notificationKey:eventId});
@@ -224,7 +304,7 @@ function createPlatformOperationsService({db,auth,diagnostics,FieldValue,fetcher
     const snapshot=await db.collection(INCIDENTS+"/"+id+"/history").orderBy("at","desc").limit(31).get();
     const summary=incidentSummary(incident);
     if(!INCIDENT_STATES.has(incident.data()?.status))summary.status="unknown";
-    return {incidentId:id,incident:summary,historyTruncated:snapshot.docs.length>30,history:snapshot.docs.slice(0,30).map(event=>{
+    return {incidentId:id,incident:summary,reminder:await currentReminderEvidence(id,incident.data(),uid),historyTruncated:snapshot.docs.length>30,history:snapshot.docs.slice(0,30).map(event=>{
       const row=event.data()||{};
       return {id:event.id,transition:clean(row.transition,32),from:clean(row.from,24),
         to:clean(row.to,24),note:clean(row.note,500),at:timestamp(row.at),
@@ -364,9 +444,12 @@ function createPlatformOperationsService({db,auth,diagnostics,FieldValue,fetcher
      case "change_incident_ownership":return changeIncidentOwnership(uid,input);
      case "escalation_preference":
      case "update_escalation_preference":
-     case "queue_incident_reminder":{
+     case "queue_incident_reminder":
+     case "escalation_policy":
+     case "update_escalation_policy":
+     case "acknowledge_incident_reminder":{
        if(authority.authoritySource!=="platform_admin_grant")fail("permission-denied","An active explicit Platform Administrator grant is required.");
-       return input.action==="escalation_preference"?readEscalationPreference(uid,input):input.action==="update_escalation_preference"?updateEscalationPreference(uid,input):queueIncidentReminder(uid,input);
+       return input.action==="escalation_preference"?readEscalationPreference(uid,input):input.action==="update_escalation_preference"?updateEscalationPreference(uid,input):input.action==="escalation_policy"?readReminderPolicy(uid,input):input.action==="update_escalation_policy"?updateReminderPolicy(uid,input):input.action==="acknowledge_incident_reminder"?acknowledgeIncidentReminder(uid,input):queueIncidentReminder(uid,input);
      }
      case "incident_history":return incidentHistory(uid,input);
      case "run_probes":return runProbes(uid,input);
