@@ -168,3 +168,18 @@ test("school-configured award rules, exact decimal average and fail-closed eligi
  const policy=require("../functions/school-academic-award-policy.js");
  assert.equal(awardPolicyChecks(policy),27);
 });
+
+
+test("correction-driven reopening requires the exact previously closed grade binding",()=>{
+ const {correctionReopenBinding}=deps;
+ const hash=(...v)=>require("node:crypto").createHash("sha256").update(JSON.stringify(v)).digest("hex");
+ const scope={schoolId:"s",yearId:"y",programId:"p",termId:"t",sectionId:"sec"};
+ const offeringId="o",personId="student",caseId=hash(offeringId,personId,1),sessionId=hash("y","p","t","sec");
+ const session={...scope,sessionId,state:"closed",closedRevision:5,evidenceDigest:"old-evidence"};
+ const closure={...scope,sessionId,revision:5,evidenceDigest:"old-evidence",studentBindings:[{personId,registrationId:"reg",reviewRevision:4,contextDigest:"context",gradeBindings:[{offeringId,subjectId:"math",revision:1,sourceDigest:"old"}]}]};
+ const caseRow={...scope,offeringId,personId,caseId,subjectId:"math",state:"applied",officialRevision:1,officialSourceDigest:"old",appliedRevision:2,appliedSourceDigest:"new"};
+ const head={...scope,offeringId,revision:2,sourceDigest:"new",academicRecordReview:{state:"pending_review",caseId,personId,revision:2},officialRecording:{schoolId:"s",offeringId,origin:"approved_grade_correction",correctionCaseId:caseId,finalizationRevision:2,sourceDigest:"new"}};
+ const args={scope,session,closure,head,caseRow,offeringId};
+ assert.deepEqual(correctionReopenBinding(args),{offeringId,caseId,personId,previousRevision:1,replacementRevision:2});
+ for(const change of [{session:{...session,state:"open"}},{closure:{...closure,evidenceDigest:"other"}},{caseRow:{...caseRow,schoolId:"other"}},{caseRow:{...caseRow,officialSourceDigest:"other"}},{caseRow:{...caseRow,state:"approved_pending_application"}},{head:{...head,academicRecordReview:null}},{head:{...head,revision:3}},{closure:{...closure,studentBindings:[]}}])assert.equal(correctionReopenBinding({...args,...change}),null);
+});
