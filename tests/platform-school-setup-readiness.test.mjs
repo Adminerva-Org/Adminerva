@@ -175,3 +175,61 @@ test("demo review counts revision-bound staff preparation only when the current 
  uid="other";assert.equal((await review()).staffCandidateReview.reviewedWithCurrentVerifiedLogin,0);
  uid="u1";person.revision++;assert.equal((await review()).staffCandidateReview.reviewedWithCurrentVerifiedLogin,0);
 });
+
+
+test("demo identity conflict review covers every tenant, pending invitations and unlinked roster hashes",async()=>{
+ const {demoIdentityHasConflicts}=require("../functions/platform-schools.js"),{rosterEmailHash}=require("../functions/school-roster-identity.js");
+ const email="demo+teacher@example.test",hash=rosterEmailHash(email),schoolId="demo-one",personId="p1",invitationId="invite-one",uid="login-one";
+ const rows=new Map([
+  ["platform_schools/demo-one",{state:"draft",tenantPurpose:"demo"}],
+  ["platform_schools/real-school",{state:"active"}],
+  ["platform_schools/old-school",{state:"archived"}],
+  ["schools/demo-one/invitations/invite-one",{schoolId,personId,email,status:"pending"}]
+ ]);
+ const snapshotFor=path=>({id:path.split("/").at(-1),exists:rows.has(path),data:()=>rows.get(path)});
+ const collection=(path,filters=[],cap=Infinity)=>({
+  where:(key,op,value)=>{assert.equal(op,"==");return collection(path,[...filters,[key,value]],cap);},
+  limit:n=>collection(path,filters,n),
+  get:async()=>snapshot([...rows.keys()].filter(key=>key.startsWith(path+"/")&&key.split("/").length===path.split("/").length+1&&filters.every(([field,value])=>rows.get(key)[field]===value)).slice(0,cap).map(snapshotFor))
+ });
+ const db={doc:path=>({get:async()=>snapshotFor(path)}),collection};
+ const staff=()=>demoIdentityHasConflicts({db,schoolId,personId,invitationId,email,uid});
+ assert.equal(await staff(),false);
+ for(const [path,data] of [
+  ["schools/real-school/invitations/other",{email,status:"pending"}],
+  ["schools/old-school/invitations/other",{email,status:"revoked"}],
+  ["schools/real-school/people/unlinked",{activationEmailHash:hash}],
+  ["schools/demo-one/people/unlinked",{activationEmailHash:hash}],
+  ["schools/old-school/people/linked",{authUid:uid}],
+  ["schools/real-school/memberships/"+uid,{status:"suspended"}],
+  ["platform_users/"+uid+"/memberships/real-school",{status:"active"}],
+  ["platform_admins/"+uid,{status:"retired"}],
+  ["platform_test_accounts/"+uid,{status:"active"}],
+  ["students/legacy",{email}],
+  ["staff_access/"+email,{status:"active"}],
+  ["student_access/"+uid,{studentIds:["legacy"]}],
+  ["account_requests/"+uid,{status:"approved"}]
+ ]){
+  rows.set(path,data);
+  assert.equal(await staff(),true,path);
+  rows.delete(path);
+ }
+ rows.set("schools/real-school/invitations/different",{email:"demo@example.test"});
+ assert.equal(await staff(),false,"plus alias must match exactly");
+ rows.delete("schools/demo-one/invitations/invite-one");
+ rows.set("schools/demo-one/people/p1",{schoolId,activationEmailHash:hash});
+ const student=(candidateUid=null)=>demoIdentityHasConflicts({db,schoolId,personId,email,uid:candidateUid});
+ assert.equal(await student(),false);
+ assert.equal(await student(uid),false);
+ rows.set("schools/real-school/people/student",{activationEmailHash:hash});
+ assert.equal(await student(),true,"collision before login exists");
+ rows.delete("schools/real-school/people/student");
+ rows.set("schools/demo-one/invitations/other",{email,status:"pending"});
+ assert.equal(await student(),true);
+ rows.delete("schools/demo-one/invitations/other");
+ rows.delete("platform_schools/demo-one");
+ await assert.rejects(student(),/bounded school registry/);
+ rows.set("platform_schools/demo-one",{state:"draft"});
+ for(let i=0;i<100;i++)rows.set("platform_schools/extra-"+i,{state:"active"});
+ await assert.rejects(student(),/bounded school registry/);
+});
