@@ -105,7 +105,7 @@ async function requireLegacyMcsCompatibility(request){
 }
 // 4.0 tenant API: requires server-verified active school membership for every call.
 // Legacy 3.0 APIs remain untouched until a separately approved pilot cutover.
-const {listVerifiedSchools,selectVerifiedSchool,platformAuthority,getSchoolContext,assertOrdinarySchoolIdentity,isDemoIdentityReservation,demoAdmissionReceipt}=require("./tenant-access.js");
+const {listVerifiedSchools,selectVerifiedSchool,platformAuthority,getSchoolContext,assertOrdinarySchoolIdentity,isDemoIdentityReservation,demoAdmissionReceipt,demoNavigationHint}=require("./tenant-access.js");
 const {createTeacherBlueprintService}=require("./teacher-blueprints.js");
 const teacherBlueprints=createTeacherBlueprintService({db});
 exports.tenantSchools=onCall(callOptions,safeCallable(async request=>{
@@ -138,7 +138,8 @@ exports.tenantSchools=onCall(callOptions,safeCallable(async request=>{
     }
   }
   return {schools,selection:selectVerifiedSchool(schools,request.data?.preferredSchoolId),
-    platformAdmin:authority.platformAdmin,legacyCompatibilityAllowed,practicePilot};
+    platformAdmin:authority.platformAdmin,legacyCompatibilityAllowed,practicePilot,
+    ...(authority.demoReserved?{demoReserved:true,demoEntry:await demoNavigationHint({db,request})}:{})};
 }));
 exports.teacherBlueprints=onCall(callOptions,safeCallable(teacherBlueprints));
 const {createPeopleDirectoryService,createInvitationAcceptanceService}=require("./people-directory.js");

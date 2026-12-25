@@ -613,3 +613,64 @@ test("staff staging consumes only an exact current reservation and keeps members
  await assert.rejects(users(request(retire)),/changed/);
  await assert.rejects(getSchoolContext({db,request:request({},uid,email),schoolId,allowDraftAdmin:true}),/reserved/);
 });
+
+test("demo home routing remains a navigation hint, never an ordinary role grant",async()=>{
+ const {demoHomeDestination,sessionDestination}=await import("../js/core/session-destination-v4-pilot.mjs");
+ const access={demoReserved:true,demoEntry:{schoolId:"demo-one",role:"teacher"}};
+ assert.equal(demoHomeDestination(access),"teacher-home.html?mode=demo&schoolId=demo-one");
+ assert.equal(sessionDestination("platform-operations.html",access),"teacher-home.html?mode=demo&schoolId=demo-one");
+ assert.equal(demoHomeDestination({...access,demoEntry:{schoolId:"demo-one",role:"student"}}),"student-home.html?mode=demo&schoolId=demo-one");
+ assert.equal(demoHomeDestination({...access,demoEntry:{schoolId:"demo-one",role:null}}),"join-school.html?mode=demo-check&schoolId=demo-one");
+ assert.equal(demoHomeDestination({...access,demoEntry:{schoolId:"../other",role:"teacher"}}),"join-school.html?mode=demo-check");
+ assert.equal(demoHomeDestination({demoReserved:false,demoEntry:access.demoEntry}),"");
+ const {readFileSync}=require("node:fs");
+ for(const page of ["teacher-home.html","student-home.html"]){
+  const html=readFileSync(new URL("../"+page,import.meta.url),"utf8");
+  const template=html.match(/<template id="role-home-standard-scripts">([\s\S]*?)<\/template>/)?.[1];
+  assert.ok(template?.includes("auth-guard-v4-pilot.js"));
+  assert.ok(template?.includes("home-workspace.mjs"));
+  assert.ok(!html.replace(template,"").includes('src="js/core/auth-guard-v4-pilot.js'));
+  assert.match(html,/role-home-entry\.mjs/);
+ }
+ const {demoNavigationHint}=require("../functions/tenant-access.js");
+ const rows=new Map([["u",{uid:"u",kind:"demo",status:"reserved",staged:true,schoolId:"demo-one",role:"student"}]]);
+ const db={doc:path=>({get:async()=>({exists:rows.has(path.split("/").pop()),data:()=>rows.get(path.split("/").pop())})})};
+ const request={auth:{uid:"u",token:{email_verified:true,email:"test@example.test"}}};
+ assert.deepEqual(await demoNavigationHint({db,request}),{schoolId:"demo-one",role:"student"});
+ rows.get("u").status="retired";
+ assert.deepEqual(await demoNavigationHint({db,request}),{schoolId:"demo-one",role:null});
+ rows.get("u").uid="different";
+ assert.deepEqual(await demoNavigationHint({db,request}),{schoolId:null,role:null});
+ rows.clear();assert.equal(await demoNavigationHint({db,request}),null);
+});
+
+test("shared report, help and accessibility initialization works before and after DOM readiness",()=>{
+ const {readFileSync}=require("node:fs"),{runInNewContext}=require("node:vm");
+ const source=readFileSync(new URL("../js/core/adminerva-loader.js",import.meta.url),"utf8");
+ const start=source.indexOf("function mountAdminervaReportAndHelp(){"),end=source.indexOf("// GLOBAL LOADER FUNCTIONS",start);
+ assert.ok(start>=0&&end>start);
+ const block=source.slice(start,end);
+ // Replace only the dynamic import in this isolated DOM fixture; track that
+ // the actual initializer requests help and binds the actual report dialog.
+ const executable=block.replace(/import\("\.\.\/help\/page-help\.mjs\?v=[^"]+"\)/,"loadHelp()");
+ assert.notEqual(executable,block);
+ for(const readyState of ["loading","interactive","complete"]){
+  const nodes=new Map(),listeners=new Map(),calls={reports:0,help:0};
+  const main={id:"",setAttribute(){}};
+  const document={
+   readyState,getElementById:id=>nodes.get(id)||null,
+   createElement:()=>({}),querySelector:()=>main,
+   head:{append:node=>nodes.set(node.id,node)},
+   body:{insertAdjacentHTML:(_position,html)=>{assert.match(html,/id="bug-modal"/);nodes.set("bug-modal",{});},
+    prepend:node=>nodes.set(node.id,node)},
+   addEventListener:(event,fn,options)=>{assert.equal(event,"DOMContentLoaded");assert.equal(options.once,true);listeners.set(event,fn);}
+  };
+  const context={document,updateLoadingStatus(){},bindBugReporterLogic(){calls.reports++;},loadHelp(){calls.help++;return {then(){return {catch(){}};}};}};
+  runInNewContext(executable,context);
+  if(readyState==="loading"){assert.equal(calls.reports,0);listeners.get("DOMContentLoaded")();}
+  assert.equal(calls.reports,1);assert.equal(calls.help,1);
+  assert.ok(nodes.has("bug-modal"));assert.equal(nodes.get("av-skip-link").href,"#av-main-content");
+  runInNewContext("mountAdminervaReportAndHelp()",context);
+  assert.equal(calls.reports,1);assert.equal(calls.help,1);
+ }
+});

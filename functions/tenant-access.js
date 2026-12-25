@@ -262,6 +262,14 @@ async function platformAuthority({db,request}) {
   return Object.freeze({uid,platformAdmin:Boolean(explicit||legacy),
     authoritySource:explicit?"platform_admin_grant":legacy?"verified_legacy_owner":null});
 }
+// Navigation only. A designation never authorizes the normal school context.
+async function demoNavigationHint({db,request}){
+  const uid=verifiedUid(request),snap=await db.doc("platform_test_accounts/"+uid).get(),row=snap.data();
+  if(!snap.exists||!isDemoIdentityReservation(row))return null;
+  if(row.uid!==uid||typeof row.schoolId!=="string"||!/^[a-z][a-z0-9-]{1,63}$/.test(row.schoolId))
+    return {schoolId:null,role:null};
+  return {schoolId:row.schoolId,role:row.status==="reserved"&&row.staged===true&&["teacher","student","registrar"].includes(row.role)?row.role:null};
+}
 async function listVerifiedSchools({db,request}) {
   const uid=verifiedUid(request);
   const [platform,designation]=await Promise.all([db.doc("platform_admins/"+uid).get(),db.doc("platform_test_accounts/"+uid).get()]);
@@ -308,4 +316,4 @@ function selectVerifiedSchool(options,preferredId) {
   const preferred=options.find(option=>option.schoolId===preferredId);
   return {state:preferred?"ready":"choose_school",schoolId:preferred?.schoolId||null,showSwitcher:true};
 }
-module.exports={DEMO_WINDOW_MAX_ACCOUNTS,DEMO_WINDOW_MINUTES,demoWindowBindings,demoWindowDuration,readStagedDemoBinding,demoAdmissionReceipt,isDraftDemoSchool,isStagedDemoTeacher,TenantAccessError,checkedSchoolId,verifiedUid,activeRoles,schoolEnrollmentMode,getSchoolContext,listVerifiedSchools,selectVerifiedSchool,platformAuthority,isDemoIdentityReservation,assertOrdinarySchoolIdentity};
+module.exports={demoNavigationHint,DEMO_WINDOW_MAX_ACCOUNTS,DEMO_WINDOW_MINUTES,demoWindowBindings,demoWindowDuration,readStagedDemoBinding,demoAdmissionReceipt,isDraftDemoSchool,isStagedDemoTeacher,TenantAccessError,checkedSchoolId,verifiedUid,activeRoles,schoolEnrollmentMode,getSchoolContext,listVerifiedSchools,selectVerifiedSchool,platformAuthority,isDemoIdentityReservation,assertOrdinarySchoolIdentity};
