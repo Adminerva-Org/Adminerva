@@ -22,7 +22,7 @@ function render(){
  page=Math.min(page,pages-1);const host=$("pg-rows");host.replaceChildren();
  for(const row of filtered.slice(page*25,(page+1)*25)){
   const n=el("article");n.className="pg-row";
-  if(view==="access")n.append(el("strong",row.uid||"Unrecognized grant ID"),el("p",human(row.role)+" · "+human(row.status)+" · identity: "+human(row.identity)),el("p","Revision: "+(row.revision??"unknown")));
+  if(view==="access"){n.append(el("strong",row.uid||"Unrecognized grant ID"),el("p",human(row.role)+" · "+human(row.status)+" · identity: "+human(row.identity)),el("p","Revision: "+(row.revision??"unknown")+" · Demo reservation: "+human(row.demoState)));if(row.uid&&["enabled_verified","enabled_unverified","disabled"].includes(row.identity)&&row.demoState!=="reserved"){const link=el("a","Review exact account in Platform Users");link.href="system-users.html?workspace=platform-governance#account="+encodeURIComponent(row.uid);n.append(link);}}
   else n.append(el("strong",human(row.action)),el("p",time(row.at)+" · "+row.source+(row.category?" · "+human(row.category):"")),el("p","Actor: "+(row.actorUid||"not recorded")+" · Target: "+(row.targetUid||"not recorded")),el("p","School: "+(row.schoolId||"not recorded")+" · Resource: "+(row.resourceId||"not recorded")));
   host.append(n);
  }
@@ -97,6 +97,10 @@ function renderResources(result){
  if(view==="integrations"||view==="dependencies"){
   if(result?.coverage!=="registered_integration_evidence"||!Array.isArray(result.services)||!result.configuration)throw Error("Integration evidence unavailable");
   row("Recorded service checks",[human(result.sourceState)+" · "+human(result.freshness)+" · "+time(result.probeAt),"Historical observations only. Public status is not service-specific connectivity."]).append(link("Open existing Operations Center checks","platform-operations.html?view=details#opc-health"));
+  if(view==="integrations"){
+   const guide=row("Provider setup prerequisites",["Configuration is opt-in. Do not paste credentials or grant broad roles. Confirm the runtime identity and project, then use the existing data-access checks.","Cloud Monitoring: ADMINERVA_CLOUD_METRICS_ENABLED=true; runtime requires monitoring.timeSeries.list on the configured project.","Billing: ADMINERVA_BILLING_METRICS_ENABLED=true; ADMINERVA_BILLING_VIEW and ADMINERVA_BILLING_LOCATION must identify the approved daily view and its dataset location. Runtime needs query-job permission and access to that view, not unrestricted billing export access.","The billing reader caps bytes billed and filters the configured project. No configuration values, tokens or credentials are displayed. Online presence remains not implemented."]);
+   guide.append(link("Open authenticated readiness checklist","platform-operations.html#opc-acceptance-guide"));
+  }
   if(view==="integrations")for(const [key,label,target] of [["infrastructure","Cloud Monitoring","platform-operations.html?view=details#opc-cloud-metrics"],["billing","Billing view","platform-operations.html?view=details#opc-billing-metrics"],["presence","Live presence",null]]){const card=row(label,[human(result.configuration[key]),"Configuration alone does not verify access or availability."]);if(target)card.append(link("Review existing access evidence",target));}
   for(const service of result.services)row(service.label+" · "+human(service.state),[service.context,human(service.category)+(service.latencyMs===null?"":" · "+number(service.latencyMs)+" ms recorded")]);
   $("pg-coverage").textContent="Fixed service catalog; live topology, credentials and provider access are not verified.";
@@ -233,6 +237,10 @@ function renderReadiness(result){
   row("Recorded workflow sample",[human(result.sourceState)+" · "+time(result.observedAt),result.stale===true?"Historical evidence is stale.":"Workflow success is not installed runtime verification."]);
   for(const run of result.runs){const n=row(human(run.kind)+" · "+human(run.evidence),[time(run.completedAt),"Source SHA "+run.sha,"Runtime not verified"]);const a=el("a","Open GitHub workflow run");a.href="https://github.com/Adminerva-Org/Adminerva/actions/runs/"+run.runId;a.target="_blank";a.rel="noopener noreferrer";n.append(a);}
   if(!result.runs.length)row("Deployment evidence",["No usable workflow runs in the recorded monitoring receipt."]);
+  const comparison=result.sourceComparison;
+  const source=row("Frontend / backend source comparison",[human(comparison?.state||"unverified"),"This compares recorded deployment-step source commits only. Different commits can be expected after frontend-only or backend-only changes. Same commits do not prove compatibility or installed runtime."]);
+  if(comparison?.frontendSha&&comparison?.backendSha)source.append(el("p","Frontend: "+comparison.frontendSha),el("p","Backend: "+comparison.backendSha));
+  const acceptance=el("a","Open authenticated Operations Center acceptance");acceptance.href="platform-operations.html#opc-acceptance-guide";source.append(acceptance);
   const recovery=result.releaseRecovery;
   row("Release impact and rollback evidence",["Coverage: "+human(recovery?.state),"Historical source candidates only; artifact availability, database compatibility and restore tests remain unverified."]);
   const workflowLink=(n,run,label)=>{if(!run||!Number.isSafeInteger(run.runId)||run.runId<1)return;const a=el("a",label);a.href="https://github.com/Adminerva-Org/Adminerva/actions/runs/"+run.runId;a.target="_blank";a.rel="noopener noreferrer";n.append(a);};
@@ -372,6 +380,10 @@ $("pg-form").addEventListener("submit",async e=>{
   else if(view==="access"){
    if(!Array.isArray(result?.grants))throw Error("Unavailable");
    rows=result.grants;
+   const c=result.continuity;if(c&&["incomplete","no_candidate_observed","single_candidate_observed","multiple_candidates_observed"].includes(c.state)&&Number.isSafeInteger(c.eligible)&&Number.isSafeInteger(c.reserved)&&Number.isSafeInteger(c.uncertain)){
+    const n=el("article");n.className="pg-row";n.append(el("strong","Administrator access continuity"),el("p",human(c.state)+" · "+c.eligible+" eligible recorded candidates · "+c.reserved+" demo-reserved candidates excluded · "+c.uncertain+" uncertain records"),el("p","Explicit grants only. Legacy owner access, actual sign-in, recovery factors and effective permissions are not verified. Do not revoke your own or another grant based on this summary."));
+    const link=el("a","Open existing account recovery review");link.href="platform-governance.html?view=recovery";n.append(link);$("pg-exact").append(n);
+   }else $("pg-exact").append(el("p","Continuity evidence not returned by backend. No recovery readiness inferred."));
    $("pg-coverage").textContent="Explicit grants: "+rows.length+(result.capped?" (capped at 100)":"")+" · identity source: "+human(result.identityState)+". Missing or unavailable identity evidence is not proof of access.";
   }else{
    if(!Array.isArray(result?.rows)||!Array.isArray(result?.sources))throw Error("Unavailable");
