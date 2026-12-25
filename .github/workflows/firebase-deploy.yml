@@ -243,7 +243,11 @@ jobs:
           body="$(mktemp)"
           trap 'rm -f "$body"' EXIT
           code="$(curl --silent --show-error --max-time 20 --output "$body" --write-out '%{http_code}' -H 'Content-Type: application/json' --data '{"data":{"action":"status","targetUid":"vault-readiness-probe"}}' https://asia-southeast1-reporeview-e7ca4.cloudfunctions.net/platformDemoCredentials)"
-          [[ "$code" == 401 ]] && jq -e '.error.status == "UNAUTHENTICATED"' "$body" >/dev/null
+          if [[ "$code" != 401 ]]; then
+            echo "::error::Vault anonymous probe expected HTTP 401, received $code."
+            exit 1
+          fi
+          jq -e '.error.status == "UNAUTHENTICATED"' "$body" >/dev/null
           echo "Vault runtime, secret binding metadata and unauthenticated denial verified. Authenticated account acceptance remains required."
       - name: Deploy native sign-in callable only
         if: steps.deploy_scope.outputs.scope == 'native_handoff'
