@@ -935,3 +935,43 @@ test("preventive follow-up has independent revision and survives incident reopen
  await assert.rejects(api(request("change_preventive_action",complete)),/Preventive action changed/);
  const final=await api(request("incident_history",{incidentId:id}));assert.equal(final.prevention.completionNote,complete.note);assert.equal(final.history.filter(x=>x.transition==="prevention_planned").length,1);assert.equal(final.history.filter(x=>x.transition==="prevention_completed").length,1);
 });
+
+
+test("maintenance planning requires independent platform review and never authorizes execution",async()=>{
+ const {api,docs,advance}=fixture(),path="platform_operations/maintenance_plan";
+ const draft={planAction:"draft",revision:0,confirm:true,component:"backend",startAt:1000000+3600000,endAt:1000000+7200000,summary:"Review backend maintenance and proposed recovery safeguards."};
+ const checks=Object.fromEntries(["assessment","studio","grades","finance","scope","recovery"].map(k=>[k,"Operator review recorded; limitations require independent review."]));
+ docs.set("platform_admins/second",{role:"platform_admin",status:"active"});
+ assert.equal((await api(request("maintenance_plan"))).plan.state,"not_recorded");
+ await assert.rejects(api(request("maintenance_plan",{},"teacher")),/System Administrator/);
+ await assert.rejects(api(request("change_maintenance_plan",{...draft,schoolId:"school-a"})),/platform-wide/);
+ await assert.rejects(api(request("change_maintenance_plan",{...draft,startAt:1000001})),/future window/);
+ await assert.rejects(api(request("change_maintenance_plan",{...draft,endAt:draft.startAt+9*3600000})),/eight hours/);
+ let r=await api(request("change_maintenance_plan",draft));assert.equal(r.plan.state,"draft");assert.equal(r.plan.maintenanceExecutable,false);
+ await assert.rejects(api(request("change_maintenance_plan",draft)),/changed/);
+ await assert.rejects(api(request("change_maintenance_plan",{...draft,revision:1})),/current plan/);
+ const submit={planAction:"submit",revision:1,confirm:true,checks};
+ await assert.rejects(api(request("change_maintenance_plan",submit,"second")),/draft author/);
+ await assert.rejects(api(request("change_maintenance_plan",{...submit,checks:{assessment:"Recorded observation."}})),/six continuity/);
+ r=await api(request("change_maintenance_plan",submit));assert.equal(r.plan.state,"submitted");
+ const approve={planAction:"approve",revision:2,confirm:true};
+ await assert.rejects(api(request("change_maintenance_plan",approve)),/different explicit/);
+ docs.set("platform_operations_incidents/urgent",{status:"open",severity:"high"});
+ await assert.rejects(api(request("change_maintenance_plan",approve,"second")),/Urgent or unverified/);
+ docs.set("platform_operations_incidents/urgent",{status:"resolved",severity:"high"});
+ for(let i=0;i<51;i++)docs.set("platform_operations_incidents/cap-"+i,{status:"investigating",severity:"low"});
+ await assert.rejects(api(request("change_maintenance_plan",approve,"second")),/coverage is incomplete/);
+ for(let i=0;i<51;i++)docs.delete("platform_operations_incidents/cap-"+i);
+ docs.set("platform_operations_incidents/ordinary",{status:"acknowledged",severity:"medium"});
+ r=await api(request("change_maintenance_plan",approve,"second"));
+ assert.equal(r.plan.state,"planning_approved");assert.equal(r.plan.reviewerUid,"second");assert.equal(r.plan.activeObserved,1);
+ assert.equal(r.plan.maintenanceExecutable,false);assert.equal(r.plan.activeWorkVerified,false);
+ await assert.rejects(api(request("change_maintenance_plan",{planAction:"activate",revision:3,confirm:true})),/planning-only/);
+ assert.equal(docs.get(path).revision,3);
+ advance(7200000);r=await api(request("maintenance_plan"));assert.equal(r.plan.expired,true);
+ const newer={...draft,revision:3,startAt:1000000+10800000,endAt:1000000+14400000};
+ r=await api(request("change_maintenance_plan",newer));assert.equal(r.plan.revision,4);
+ assert.ok([...docs.values()].some(v=>v.action==="maintenance_plan_approve"&&v.planSnapshot.state==="planning_approved"));
+ assert.equal(r.plan.maintenanceExecutable,false);
+ r=await api(request("change_maintenance_plan",{planAction:"cancel",revision:4,confirm:true}));assert.equal(r.plan.state,"cancelled");
+});
