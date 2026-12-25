@@ -48,7 +48,7 @@ final class NativePushSession {
     private static volatile ArrayBlockingQueue<String> proof;
     private static long lastAlert=0;
     private static SharedPreferences prefs(Context context){return context.getSharedPreferences(PREFS,Context.MODE_PRIVATE);}
-    static boolean supported(Context context){return SchoolPilotBuild.ENABLED&&"io.adminerva.mobile.schoolpilot".equals(context.getPackageName());}
+    static boolean supported(Context context){return SchoolPilotBuild.ENABLED&&android.os.Build.VERSION.SDK_INT>=26&&"io.adminerva.mobile.schoolpilot".equals(context.getPackageName());}
     static boolean busy(){return BUSY.get();}
     static boolean probeAllowed(Context context){return !busy()&&!prefs(context).getBoolean("cleanup",false)&&!prefs(context).getBoolean("active",false);}
     private static boolean validId(String value){return value!=null&&value.matches("[a-f0-9]{40}");}
@@ -57,6 +57,8 @@ final class NativePushSession {
     static synchronized String status(Context context,String uid){
         SharedPreferences p=prefs(context);
         if(!uid.equals(p.getString("uid","")))return p.getBoolean("cleanup",false)?"cleanup-pending":"off";
+        NotificationManager manager=context.getSystemService(NotificationManager.class);
+        if(manager==null||!manager.areNotificationsEnabled())return "permission-required";
         if(p.getBoolean("active",false)&&validId(p.getString("id",""))&&p.getLong("expiry",0)>System.currentTimeMillis())return "active";
         return p.getBoolean("cleanup",false)?"cleanup-pending":"off";
     }
