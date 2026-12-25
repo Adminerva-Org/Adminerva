@@ -1322,6 +1322,10 @@ test("native push records are server-owned and cannot be converted to browser de
   await assertSucceeds(setDoc(doc(owner,"push_devices",browserId),browser));
   await assertSucceeds(getDoc(doc(owner,"push_devices",browserId)));
   await assertSucceeds(updateDoc(doc(owner,"push_devices",browserId),{enabled:false,updatedAt:serverTimestamp()}));
+  for(const database of [other,admin]){
+    await assertFails(getDoc(doc(database,"push_devices",browserId)));
+    await assertFails(deleteDoc(doc(database,"push_devices",browserId)));
+  }
   for(const database of [owner,other,admin]){
     const record=doc(database,"push_devices",nativeId);
     await assertFails(getDoc(record));
