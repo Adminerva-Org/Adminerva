@@ -161,7 +161,8 @@ function render(){
       void markRead(n);
       if(!n.liveAnnouncement)await Promise.race([remember(n,Boolean(n.pinned)),new Promise(resolve=>setTimeout(resolve,1300))]);
       if(n.liveAnnouncement&&!liveAnnouncementItems().some(item=>item.key===n.key))return;
-      if(request===openRequest&&notificationRouteCurrent(receipt,routeContext())&&(n.type!=="platform_incident"||platformReminderVisible()))window.location.assign(receipt.target);
+      if(n.type==="platform_incident"&&!platformReminderVisible())return;
+      if(request===openRequest&&notificationRouteCurrent(receipt,routeContext()))window.location.assign(receipt.target);
     });
     const meta=make("div","flex items-center gap-2 mt-1.5 min-w-0");
     meta.append(make("span","av-notification-type",typeLabels[n.type]||"Notice"));
