@@ -487,3 +487,89 @@ test("native pilot and password admission refuse reserved and retired demo ident
   assert.equal(await cfg.passwordAccountAllowed(uid,request),false);
  }
 });
+
+
+test("persistent Android device key resumes only with a current single-use signature and live account authorization",async()=>{
+ const {generateKeyPairSync,sign,randomBytes}=require("node:crypto");
+ const {createNativeDeviceResume,challengeText,LIFE,CHALLENGE_LIFE}=require("../functions/native-device-resume.js");
+ const rows=new Map(),issued=[],quotas=[];
+ const db={
+  doc:path=>({path,get:async()=>({exists:rows.has(path),data:()=>structuredClone(rows.get(path))})}),
+  runTransaction:async fn=>{
+   const pending=[];
+   const result=await fn({get:ref=>ref.get(),set:(ref,row)=>pending.push(["set",ref.path,structuredClone(row)]),delete:ref=>pending.push(["delete",ref.path])});
+   for(const [op,path,value] of pending){if(op==="set")rows.set(path,value);else rows.delete(path);}
+   return result;
+  }
+ };
+ let clock=1700000000000,enabled=false,allowed=true,live=true;
+ const epoch=clock/1000,id=randomBytes(32).toString("base64url"),path="native_device_credentials/"+id;
+ const pair=generateKeyPairSync("ec",{namedCurve:"prime256v1"});
+ const publicKey=pair.publicKey.export({format:"der",type:"spki"}).toString("base64url");
+ const auth={uid:"alice",token:{firebase:{sign_in_provider:"password"},email_verified:true,email:"alice@example.edu",auth_time:epoch}};
+ const service=createNativeDeviceResume({db,Timestamp:{fromMillis:ms=>ms},auth:{createCustomToken:async(uid,claims)=>{issued.push({uid,claims});return "synthetic-grant";}},
+  enabled:()=>enabled,accountAllowed:uid=>allowed&&uid==="alice",now:()=>clock,
+  validatePassword:async()=>live?"valid":"revoked",validateStored:async row=>live&&row.uid==="alice"?"valid":"revoked",limit:async(request,action)=>quotas.push(action)});
+ const call=(action,fields={},identity)=>service.handle({data:{action,clientKind:"android",credentialId:id,...fields},...(identity?{auth:identity}:{})});
+ const enroll=()=>call("enroll_native_resume",{publicKey,expectedUid:"alice"},auth);
+ assert.deepEqual(await service.handle({data:{action:"native_resume_status",clientKind:"android"}}),{available:false});
+ await assert.rejects(enroll(),{code:"failed-precondition"});
+ assert.equal(rows.size,0);
+ enabled=true;allowed=false;
+ await assert.rejects(enroll(),{code:"permission-denied"});
+ allowed=true;
+ await assert.rejects(call("enroll_native_resume",{publicKey,expectedUid:"bob"},auth),{code:"unauthenticated"});
+ await assert.rejects(call("enroll_native_resume",{publicKey,expectedUid:"alice"},{...auth,token:{...auth.token,auth_time:epoch-301}}),{code:"unauthenticated"});
+ assert.deepEqual(await enroll(),{state:"enrolled",credentialId:id,expiresAtMs:clock+LIFE});
+ assert.equal(rows.get(path).publicKey,publicKey);
+ assert.equal(Object.hasOwn(rows.get(path),"privateKey"),false);
+ await assert.rejects(enroll(),{code:"already-exists"});
+ const challenge=await call("begin_native_resume");
+ assert.equal(challenge.state,"challenge");
+ assert.equal(JSON.stringify(rows.get(path)).includes(challenge.nonce),false);
+ assert.deepEqual(await call("begin_native_resume"),{state:"unavailable"});
+ const signature=sign("sha256",Buffer.from(challengeText(id,challenge.nonce)),pair.privateKey).toString("base64url");
+ const wrong=generateKeyPairSync("ec",{namedCurve:"prime256v1"});
+ const bad=sign("sha256",Buffer.from(challengeText(id,challenge.nonce)),wrong.privateKey).toString("base64url");
+ assert.deepEqual(await call("redeem_native_resume",{nonce:challenge.nonce,signature:bad}),{state:"unavailable"});
+ assert.equal(issued.length,0);
+ const admitted=await call("redeem_native_resume",{nonce:challenge.nonce,signature});
+ assert.equal(admitted.state,"authorized");assert.equal(admitted.uid,"alice");assert.equal(issued.length,1);
+ assert.equal(issued[0].claims.adminerva_native_password_at,epoch);
+ assert.equal(issued[0].claims.adminerva_native_resume_id,id);
+ assert.deepEqual(await call("redeem_native_resume",{nonce:challenge.nonce,signature}),{state:"unavailable"});
+ const claim={auth:{uid:"alice",token:{...issued[0].claims,firebase:{sign_in_provider:"custom"}}}};
+ assert.deepEqual(await service.validateClaim(claim),{state:"valid"});
+ assert.deepEqual(await service.validateClaim({...claim,auth:{...claim.auth,uid:"bob"}}),{state:"revoked"});
+ const next=await call("begin_native_resume");
+ const nextSignature=sign("sha256",Buffer.from(challengeText(id,next.nonce)),pair.privateKey).toString("base64url");
+ clock+=CHALLENGE_LIFE;
+ assert.deepEqual(await call("redeem_native_resume",{nonce:next.nonce,signature:nextSignature}),{state:"unavailable"});
+ const last=await call("begin_native_resume");
+ live=false;
+ const lastSignature=sign("sha256",Buffer.from(challengeText(id,last.nonce)),pair.privateKey).toString("base64url");
+ assert.deepEqual(await call("redeem_native_resume",{nonce:last.nonce,signature:lastSignature}),{state:"unavailable"});
+ assert.equal(issued.length,1);
+ enabled=false;
+ assert.deepEqual(await service.validateClaim(claim),{state:"revoked"});
+ await assert.rejects(call("revoke_native_resume",{expectedUid:"bob"},{auth:undefined,uid:"bob",token:claim.auth.token}),{code:"permission-denied"});
+ assert.deepEqual(await call("revoke_native_resume",{expectedUid:"alice"},claim.auth),{state:"revoked"});
+ assert.equal(rows.size,0);assert.ok(quotas.includes("resume_begin")&&quotas.includes("resume_redeem"));
+});
+
+test("mobile device pilots are independently disabled without verified edge controls and exact accounts",()=>{
+ const {nativePilotConfiguration}=require("../functions/native-pilot-configuration.js");
+ const defaults=nativePilotConfiguration({});
+ assert.equal(defaults.nativePushEnabled(),false);assert.equal(defaults.nativePushDeliveryEnabled(),false);assert.equal(defaults.persistentResumeEnabled(),false);
+ const env={ADMINERVA_NATIVE_HANDOFF_RATE_SECRET:"s".repeat(40),ADMINERVA_NATIVE_ANDROID_PILOT_ENABLED:"true",ADMINERVA_NATIVE_PILOT_UIDS:"alice",ADMINERVA_NATIVE_ANDROID_PASSWORD_ENABLED:"true",ADMINERVA_NATIVE_PUSH_UIDS:"alice",ADMINERVA_NATIVE_RESUME_UIDS:"alice",ADMINERVA_NATIVE_PUSH_REGISTRATION_ENABLED:"true",ADMINERVA_NATIVE_PUSH_DELIVERY_ENABLED:"true",ADMINERVA_NATIVE_DEVICE_RESUME_ENABLED:"true"};
+ const closed=nativePilotConfiguration(env);
+ assert.equal(closed.nativePushEnabled(),false);assert.equal(closed.persistentResumeEnabled(),false);
+ const open=nativePilotConfiguration({...env,ADMINERVA_NATIVE_EDGE_CONTROLS_VERIFIED:"true"});
+ assert.equal(open.nativePushEnabled(),true);assert.equal(open.nativePushDeliveryEnabled(),true);assert.equal(open.persistentResumeEnabled(),true);
+ assert.equal(open.nativePushAccountAllowed("alice","android"),true);
+ assert.equal(open.nativePushAccountAllowed("alice","ios"),false);
+ assert.equal(open.nativePushAccountAllowed("bob","android"),false);
+ assert.equal(open.persistentResumeAccountAllowed("bob"),false);
+ const registrationOnly=nativePilotConfiguration({...env,ADMINERVA_NATIVE_EDGE_CONTROLS_VERIFIED:"true",ADMINERVA_NATIVE_PUSH_DELIVERY_ENABLED:"false"});
+ assert.equal(registrationOnly.nativePushEnabled(),true);assert.equal(registrationOnly.nativePushDeliveryEnabled(),false);
+});
