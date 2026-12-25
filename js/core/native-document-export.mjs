@@ -100,10 +100,21 @@ export async function readAdmissionUpload(file,receipt){
  if(!receipt.stillCurrent())return null;
  return admissionUploadPayload(base64(bytes),file.type);
 }
+/** Display-only readiness; the native owner and server remain authoritative. */
+export function admissionPickerAvailable(uid,client=globalThis.window?.adminervaClient){
+ return Boolean(typeof uid==="string"&&uid&&["android","ios"].includes(client?.kind)&&
+   client.protocol===1&&client.accountUid===uid&&typeof client.pickAdmissionDocument==="function");
+}
+/** Local image review only; never render PDFs, HTML or unvalidated bytes. */
+export function admissionImagePreview(payload){
+ if(!["image/jpeg","image/png"].includes(payload?.contentType))return null;
+ const checked=admissionUploadPayload(payload.base64,payload.contentType);
+ if(checked.size!==payload.size)throw Error("Selected image size changed.");
+ return new Blob([Uint8Array.from(atob(checked.base64),c=>c.charCodeAt(0))],{type:checked.contentType});
+}
 export async function chooseAdmissionUpload(receipt,{client=globalThis.window?.adminervaClient}={}){
  if(!receipt?.stillCurrent?.())return null;
- if(!["android","ios"].includes(client?.kind)||client.protocol!==1||client.accountUid!==receipt.uid||
-    typeof client.pickAdmissionDocument!=="function")throw Error("Native admission file selection is unavailable in this app build. Use Adminerva in your browser.");
+ if(!admissionPickerAvailable(receipt.uid,client))throw Error("Native admission file selection is unavailable in this app build. Use Adminerva in your browser.");
  let result;
  try{result=await client.pickAdmissionDocument();}
  catch(error){if(!receipt.stillCurrent())return null;throw error;}
