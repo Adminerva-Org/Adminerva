@@ -331,7 +331,7 @@
       <form id="en-documents-form" class="mt-3 space-y-2" hidden>
         <label class="block text-sm font-bold">Requirement<select id="en-documents-requirement" class="en-input mt-1" required></select></label>
         <label id="en-documents-browser-file" class="block text-sm font-bold">File (PDF, JPEG, PNG; max 2 MB)<input id="en-documents-file" class="en-input mt-1" type="file" accept="application/pdf,image/jpeg,image/png" required></label>
-        <div id="en-documents-native-field" class="space-y-2" hidden><p class="text-sm font-bold">File (PDF, JPEG, PNG; max 2 MB)</p><p id="en-documents-native-unavailable" class="en-muted" hidden>File selection is unavailable in this app build. Use Adminerva in your browser or install a compatible update.</p><div class="flex flex-wrap gap-2"><button id="en-documents-native-select" class="en-btn secondary" type="button">Choose file</button><button id="en-documents-native-remove" class="en-btn secondary" type="button" hidden>Remove selection</button></div><p id="en-documents-native-summary" class="en-muted" aria-live="polite">No file selected.</p><img id="en-documents-preview" alt="Selected document image for review before upload" class="rounded-lg border" style="max-width:100%;max-height: min(40vh, 280px);object-fit:contain" hidden></div>
+        <div id="en-documents-native-field" class="space-y-2" hidden><p class="text-sm font-bold">File (PDF, JPEG, PNG; max 2 MB)</p><p id="en-documents-native-unavailable" class="en-muted" hidden>File selection is unavailable in this app build. Use Adminerva in your browser or install a compatible update.</p><div class="flex flex-wrap gap-2"><button id="en-documents-native-select" class="en-btn secondary" type="button">Choose file</button><button id="en-documents-native-camera" class="en-btn secondary" type="button" hidden>Take photo</button><button id="en-documents-native-remove" class="en-btn secondary" type="button" hidden>Remove selection</button></div><p id="en-documents-native-summary" class="en-muted" aria-live="polite">No file selected.</p><img id="en-documents-preview" alt="Selected document image for review before upload" class="rounded-lg border" style="max-width:100%;max-height: min(40vh, 280px);object-fit:contain" hidden></div>
         <button id="en-documents-upload" class="en-btn" type="submit">Upload</button>
       </form>
       <p id="en-documents-status" class="en-muted mt-2" role="status" aria-live="polite"></p>
@@ -525,7 +525,7 @@
 <script src="js/core/adminerva-loader.js"></script>
 <script defer src="js/core/adminerva-nav.js"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js"></script>
-<script type="module" src="js/school-admin/enrollment.mjs?v=20261225-mobile-file-review1"></script>
+<script type="module" src="js/school-admin/enrollment.mjs?v=20261225-mobile-camera1"></script>
 <script type="module" src="js/school-admin/workflow-shell.mjs?v=42df1f790572"></script>
 <section id="en-register-print-report" aria-hidden="true"></section>
 </body>
