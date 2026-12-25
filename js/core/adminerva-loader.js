@@ -131,6 +131,11 @@ const startLegacyLoaderBridge=()=>{
 };
 if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",startLegacyLoaderBridge,{once:true});else startLegacyLoaderBridge();
 
+// Optional signature branding is scoped to entry pages, never assessments or other modules.
+if (typeof location !== "undefined" && ["", "index.html", "login.html", "teacher-home.html", "student-home.html", "guest-home.html", "school-admin.html", "platform-operations.html"].includes(location.pathname.split("/").pop()) && !["android", "ios"].includes(window.adminervaClient?.kind)) {
+  void import("./startup-brand.mjs?v=20261225-signature1").catch(()=>{});
+}
+
 // Authenticated workspaces already have the structural first-paint skeleton.
 // Do not show a second opening toast while their decorative assets finish.
 // Page opening is not a tracked operation. Access checks and actual tasks register their own jobs.
