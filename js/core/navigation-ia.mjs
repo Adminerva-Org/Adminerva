@@ -392,6 +392,12 @@ export function buildNavigationIA(ctx){
         live("institution-quota-review","Institutional Quotas & Warnings","platform-governance.html?view=quotas","Review existing application caps and advisory warnings."),
         live("resource-trend-review","Resource Trends & Demand","platform-governance.html?view=trends","Compare complete weekly project metric windows."),
         live("deployment-readiness-review","Deployment & Maintenance Readiness","platform-governance.html?view=deployments","Review recorded workflow evidence and maintenance prerequisites.")
+      ]),
+      group("Institutional Oversight",[
+        live("institution-readiness-scorecard","Institutional Readiness Scorecard","platform-governance.html?view=scorecard","Review existing required setup checks."),
+        live("institution-health-review","School Health Overview","platform-governance.html?view=health","Review school-tagged incidents and bounded setup evidence."),
+        live("institution-module-review","Module Configuration Review","platform-governance.html?view=modules","Review recorded module flags and file policies."),
+        live("institution-comparison","Institutional Comparison","platform-governance.html?view=comparison","Compare like-for-like institutional setup indicators without ranking.")
       ])
     ]),
     ws("platform-integrations","Integrations","future-workspace.html?workspace=platform-integrations","Platform services, connectors and external systems",[
