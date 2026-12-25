@@ -46,6 +46,11 @@ public class MainActivity extends BridgeActivity {
  private final ActivityResultLauncher<Uri> admissionCameraLauncher = registerForActivityResult(new ActivityResultContracts.TakePicture(), success -> {
   java.util.function.Consumer<java.io.File> callback = cameraResult; cameraResult = null;
   java.io.File file = cameraFile; cameraFile = null;
+  if(file != null) {
+   try { revokeUriPermission(androidx.core.content.FileProvider.getUriForFile(this, getPackageName()+".admissioncamera", file),
+      android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION | android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION); }
+   catch(Exception ignored) {}
+  }
   if(callback != null && Boolean.TRUE.equals(success) && file != null) callback.accept(file);
   else {
    if(file != null) file.delete();
