@@ -2,10 +2,14 @@
 // A document draft is not a statutory form. Preserve the canonical grade
 // revision and source references; never calculate or overwrite grades here.
 const {createHash}=require("node:crypto");
+const {releasedComputationEvidenceMatches}=require("./school-grade-computation-evidence.js");
 const {FieldValue}=require("firebase-admin/firestore");
 const {TenantAccessError}=require("./tenant-access.js");
 const {externalView}=require("./school-external-academic-records.js");
-const ACTIONS=new Set(["academic_record_years","academic_record_packet","get_certificate_template","save_certificate_template","prepare_enrollment_certificate","get_enrollment_certificate","issue_enrollment_certificate","revoke_enrollment_certificate","verify_enrollment_certificate","record_good_moral_attestation","withdraw_good_moral_attestation"]);
+const {periodCoverage,formReadiness}=require("./school-academic-form-readiness.js");
+const {readMapping,saveAcademicFormMapping}=require("./school-academic-form-mapping.js");
+const {readAcademicResults,saveAcademicResultPolicy}=require("./school-academic-results.js");
+const ACTIONS=new Set(["academic_record_years","academic_record_packet","save_academic_form_mapping","save_academic_result_policy","get_certificate_template","save_certificate_template","prepare_enrollment_certificate","get_enrollment_certificate","issue_enrollment_certificate","revoke_enrollment_certificate","verify_enrollment_certificate","record_good_moral_attestation","withdraw_good_moral_attestation"]);
 function canonicalValue(value){
   if(Array.isArray(value))return value.map(canonicalValue);
   if(value&&typeof value==="object")return Object.fromEntries(Object.keys(value).sort().map(key=>[key,canonicalValue(value[key])]));
@@ -36,6 +40,30 @@ function eligibleRegistration(type,row){
   if(type==="good_moral_certificate")return row.status==="active"||(row.status==="ended"&&["transfer_out","progression","withdrawal"].includes(row.endReasonType));
   return false;
 }
+function certificateReference(schoolId,requestId,type){
+ return CREDENTIAL_TYPES[credentialType(type)].prefix+"-"+hash(schoolId,requestId).slice(0,32).toUpperCase();
+}
+function certificateSnapshotMatches(row,snapshot,digest){
+ return Boolean(snapshot&&typeof snapshot==="object"&&typeof digest==="string"&&certificateDigest(snapshot)===digest&&
+  typeof snapshot.registrationId==="string"&&snapshot.registrationId&&
+  (!row.requestedRegistrationId||row.requestedRegistrationId===snapshot.registrationId)&&
+  (row.type==="certificate_of_enrollment"?(!snapshot.type||snapshot.type===row.type):snapshot.type===row.type));
+}
+function issuedCertificateMatches(row,schoolId,requestId){
+ return Boolean(row.schoolId===schoolId&&row.generationMode==="institutional"&&row.status==="released"&&
+  Object.hasOwn(CREDENTIAL_TYPES,row.type)&&["issued","revoked"].includes(row.credentialState||"issued")&&
+  row.releaseReference===certificateReference(schoolId,requestId,row.type)&&
+  certificateSnapshotMatches(row,row.issuedCertificate,row.issuedDigest));
+}
+function graduationAuditMatches({schoolId,personId,registrationId,registration,audits}){
+ if(registration.schoolId!==schoolId||registration.personId!==personId||
+    !eligibleRegistration("graduation_certificate",registration)||registration.graduated!==true||registration.progressedToRegistrationId||
+    !Array.isArray(audits)||audits.length!==1)return false;
+ const row=audits[0];
+ return row.schoolId===schoolId&&row.personId===personId&&row.registrationId===registrationId&&
+  row.action==="student_registration_progressed"&&row.progressionType==="graduation"&&!row.targetRegistrationId&&
+  row.fromYearId===registration.yearId&&row.fromProgramId===registration.programId&&row.fromTermId===registration.termId&&row.fromSectionId===registration.sectionId;
+}
 function certificateTemplate(input){
   return {signatoryName:str(input.signatoryName,"signatory name"),signatoryTitle:str(input.signatoryTitle,"signatory title",100),
     schoolAddress:str(input.schoolAddress,"school address",220,false),schoolIdentifier:str(input.schoolIdentifier,"school identifier",80,false)};
@@ -43,6 +71,60 @@ function certificateTemplate(input){
 function releasedGrade(row,schoolId,personId,offeringId,releasedRevision){
   return Boolean(row&&row.schoolId===schoolId&&row.personId===personId&&row.offeringId===offeringId&&row.status==="finalized"&&
     Number(row.finalizationRevision)===releasedRevision&&typeof row.finalGrade==="number"&&Number.isFinite(row.finalGrade));
+}
+// Evidence must refer to the exact official school placement. Never infer
+// ownership from a matching subject, section label or student's name.
+function academicPlacementMatches({schoolId,personId,offeringId,placement,enrollment,registration}){
+ const dimensions=["yearId","termId","sectionId","programId"];
+ return Boolean(placement&&enrollment&&registration&&enrollment.schoolId===schoolId&&registration.schoolId===schoolId&&
+  enrollment.personId===personId&&registration.personId===personId&&enrollment.offeringId===offeringId&&
+  ["active","ended"].includes(registration.status)&&["active","ended"].includes(enrollment.status)&&
+  dimensions.every(key=>typeof placement[key]==="string"&&placement[key]&&enrollment[key]===placement[key]&&registration[key]===placement[key])&&
+  typeof placement.subjectId==="string"&&placement.subjectId&&enrollment.subjectId===placement.subjectId);
+}
+function releasedAcademicEvidence({schoolId,personId,offeringId,placement,revision,grade,header}){
+ const dimensions=["yearId","termId","subjectId","sectionId"];
+ return Boolean(Number.isSafeInteger(revision)&&revision>0&&releasedGrade(grade,schoolId,personId,offeringId,revision)&&
+  header?.schoolId===schoolId&&header.offeringId===offeringId&&header.status==="finalized"&&header.revision===revision&&
+  Array.isArray(header.personIds)&&header.personIds.filter(id=>id===personId).length===1&&
+  dimensions.every(key=>grade[key]===placement[key]&&header[key]===placement[key])&&
+  typeof header.sourceDigest==="string"&&header.sourceDigest.length>0&&grade.sourceDigest===header.sourceDigest&&
+  Number.isSafeInteger(header.sheetRevision)&&grade.sheetRevision===header.sheetRevision);
+}
+function currentLrnClaim(profile,claim,schoolId,personId){
+ return Boolean(profile?.schoolId===schoolId&&profile.personId===personId&&profile.lrnState==="verified"&&/^\d{12}$/.test(profile.lrn||"")&&
+  claim?.schoolId===schoolId&&claim.personId===personId&&claim.status==="active");
+}
+function duplicateReleasedSubjects(rows){
+ const groups=new Map();
+ for(const row of rows){
+  if(row.state!=="released")continue;
+  const key=JSON.stringify([row.yearId,row.termId,row.subjectId]);
+  if(!groups.has(key))groups.set(key,[]);
+  groups.get(key).push(row);
+ }
+ return [...groups.values()].filter(group=>group.length>1);
+}
+// Count distinct verified class offerings, never raw enrollment documents.
+// courseCount is a minimum canonical roster count; selective/historical classes can add evidence.
+function registrationEvidenceCoverage(registrationId,registration,enrollments,rows){
+ const expected=registration.courseCount;
+ const owned=enrollments.filter(row=>row.registrationId===registrationId);
+ const ids=new Set(),issues=[];
+ if(!Number.isSafeInteger(expected)||expected<1)issues.push("Recorded class count requires review.");
+ for(const row of owned){
+  if(typeof row.offeringId!=="string"||!row.offeringId||ids.has(row.offeringId)||
+     !["active","ended"].includes(row.status)||
+     ["schoolId","personId","yearId","termId","sectionId","programId"].some(key=>row[key]!==registration[key])){
+   issues.push("Class ownership is missing, duplicated or inconsistent.");continue;
+  }
+  ids.add(row.offeringId);
+ }
+ const verified=rows.filter(row=>row.registrationId===registrationId&&ids.has(row.offeringId)&&row.state==="released");
+ const releasedCount=new Set(verified.map(row=>row.offeringId)).size;
+ if(ids.size<expected||!ids.size)issues.push("Incomplete canonical class coverage.");
+ if(releasedCount!==ids.size)issues.push("Not all linked classes have verified released results.");
+ return {expectedCount:Number.isSafeInteger(expected)&&expected>0?expected:null,linkedCount:ids.size,releasedCount,issues:[...new Set(issues)]};
 }
 async function registrarCredentialAction({db,ctx,input,requireMembership,student}){
   const root="schools/"+ctx.schoolId+"/",schoolRef=db.doc("platform_schools/"+ctx.schoolId),
@@ -64,46 +146,64 @@ async function registrarCredentialAction({db,ctx,input,requireMembership,student
     const doc=await read(db.doc(root+collection+"/"+id(recordId,330)));
     return own(doc,ctx.schoolId)?String(doc.data().name||recordId).slice(0,160):"";
   }
+  if(input.action==="save_academic_result_policy")return saveAcademicResultPolicy({db,ctx,input,requireMembership});
+  if(input.action==="save_academic_form_mapping")return saveAcademicFormMapping({db,ctx,input,requireMembership});
   if(input.action==="academic_record_years"){
     const personId=id(input.personId);await student(personId);
-    const registrations=await bounded(db.collection(root+"student_registrations").where("personId","==",personId),100,"Registration history");
-    const years=[...new Set(registrations.map(doc=>doc.data().yearId).filter(Boolean))];
-    return {items:await Promise.all(years.map(async yearId=>({yearId,label:await label(ref=>ref.get(),"academic_years",yearId)||yearId})))};
+    return db.runTransaction(async tx=>{
+      const read=ref=>tx.get(ref);await requireMembership(read);await student(personId,read);
+      const snap=await read(db.collection(root+"student_registrations").where("personId","==",personId).limit(101));
+      if(snap.size>100)deny("resource-exhausted","Registration history exceeds the safe academic-year review limit.");
+      if(snap.docs.some(doc=>!own(doc,ctx.schoolId)||doc.data().personId!==personId))
+        deny("data-loss","Registration history ownership requires reconciliation.");
+      const years=[...new Set(snap.docs.map(doc=>doc.data().yearId).filter(Boolean))];
+      return {items:await Promise.all(years.map(async yearId=>({yearId,label:await label(read,"academic_years",yearId)||yearId})))};
+    },{readOnly:true});
   }
-  if(input.action==="academic_record_packet"){
+  if(input.action==="academic_record_packet")return db.runTransaction(async tx=>{
+    const read=ref=>tx.get(ref);
+    await requireMembership(read);
     const personId=id(input.personId),yearId=input.yearId?id(input.yearId):null,mode=input.mode;
     if(!["sf9","sf10"].includes(mode)||(mode==="sf9"&&!yearId))deny("invalid-argument","Choose an academic record type and academic year for SF9 preparation.");
-    const a=await student(personId),profile=await db.doc(root+"student_registrar_profiles/"+personId).get();
+    const a=await student(personId,read),profile=await read(db.doc(root+"student_registrar_profiles/"+personId));
     if(profile.exists&&(!own(profile,ctx.schoolId)||profile.data().personId!==personId))deny("data-loss","Student profile ownership mismatch.");
     const q=collection=>{let query=db.collection(root+collection).where("personId","==",personId);if(yearId)query=query.where("yearId","==",yearId);return query;};
+    // Do not silently discard corrupt or foreign ownership from the evidence packet.
+    const packetRows=async(query,max,label)=>{const snap=await read(query.limit(max+1));if(snap.size>max)deny("resource-exhausted",label+" exceeds the safe preparation limit. Select a narrower academic year.");if(snap.docs.some(doc=>!own(doc,ctx.schoolId)||doc.data().personId!==personId))deny("data-loss",label+" ownership requires reconciliation.");return snap.docs;};
     const [registrations,enrollments,gradeDocs]=await Promise.all([
-      bounded(q("student_registrations"),100,"Registration history"),
-      bounded(q("enrollments"),250,"Class enrollment history"),
-      bounded(q("class_record_period_grades"),250,"Grade history")
+      packetRows(q("student_registrations"),100,"Registration history"),
+      packetRows(q("enrollments"),250,"Class enrollment history"),
+      packetRows(q("class_record_period_grades"),250,"Grade history")
     ]);
     const blockers=[],gradeMap=new Map(),ambiguousGradeIds=new Set(),enrollmentMap=new Map(),ambiguousEnrollmentIds=new Set(),registrationMap=new Map(registrations.map(doc=>[doc.id,doc.data()]));
     for(const doc of enrollments){
-      const row=doc.data();if(row.personId!==personId)continue;
-      if(row.offeringId){if(enrollmentMap.has(row.offeringId))ambiguousEnrollmentIds.add(row.offeringId);else enrollmentMap.set(row.offeringId,row);}
+      const row=doc.data();
+      if(typeof row.offeringId!=="string"||!row.offeringId){blockers.push("A class enrollment has no canonical offering reference.");continue;}
+      if(enrollmentMap.has(row.offeringId))ambiguousEnrollmentIds.add(row.offeringId);else enrollmentMap.set(row.offeringId,row);
     }
     for(const doc of gradeDocs){
-      const row=doc.data();if(row.personId!==personId)continue;
-      if(row.offeringId){if(gradeMap.has(row.offeringId)||doc.id!==hash(row.offeringId,personId))ambiguousGradeIds.add(row.offeringId);if(!gradeMap.has(row.offeringId)||doc.id===hash(row.offeringId,personId))gradeMap.set(row.offeringId,doc);}
+      const row=doc.data();
+      if(typeof row.offeringId!=="string"||!row.offeringId){blockers.push("A grade record has no canonical offering reference.");continue;}
+      if(gradeMap.has(row.offeringId)||doc.id!==hash(row.offeringId,personId))ambiguousGradeIds.add(row.offeringId);if(!gradeMap.has(row.offeringId)||doc.id===hash(row.offeringId,personId))gradeMap.set(row.offeringId,doc);
     }
     if(!registrations.length)blockers.push("No official registration history in the selected scope.");
-    if(!own(profile,ctx.schoolId)||profile.data().lrnState!=="verified"||!/^\d{12}$/.test(profile.data().lrn||""))blockers.push("Verified learner reference number is missing.");
+    const profileData=profile.exists?profile.data():null;
+    const claim=profileData&&/^\d{12}$/.test(profileData.lrn||"")?await read(db.doc(root+"student_lrn_claims/"+hash("lrn",profileData.lrn))):null;
+    const lrnVerified=currentLrnClaim(profileData,claim?.exists?claim.data():null,ctx.schoolId,personId);
+    if(!lrnVerified)blockers.push("Verified learner reference number or its active identity claim is missing or inconsistent.");
     // Include historical grade records even after section movement or ended enrollment.
     // Do not treat an ended class without a grade as completed.
     const offeringIds=[...new Set([...enrollmentMap.keys(),...gradeMap.keys()])];
     if(offeringIds.length>250)deny("resource-exhausted","Academic evidence scope exceeds 250 class offerings. Select a single academic year.");
     const rows=await Promise.all(offeringIds.map(async offeringId=>{
       id(offeringId,330);
-      const [offering,finalization]=await Promise.all([db.doc(root+"course_offerings/"+offeringId).get(),db.doc(root+"class_record_finalizations/"+offeringId).get()]);
+      const finalizationRef=db.doc(root+"class_record_finalizations/"+offeringId);
+      const [offering,finalization]=await Promise.all([read(db.doc(root+"course_offerings/"+offeringId)),read(finalizationRef)]);
       const enrollment=enrollmentMap.get(offeringId),gradeDoc=gradeMap.get(offeringId),revision=own(finalization,ctx.schoolId)?Number(finalization.data().releasedRevision)||0:0;
       const placement=own(offering,ctx.schoolId)?offering.data():gradeDoc?.data()||enrollment||{};
       const [yearName,termName,subjectName,sectionName]=await Promise.all([
-        label(ref=>ref.get(),"academic_years",placement.yearId),label(ref=>ref.get(),"terms",placement.termId),
-        label(ref=>ref.get(),"subjects",placement.subjectId),label(ref=>ref.get(),"sections",placement.sectionId)]);
+        label(read,"academic_years",placement.yearId),label(read,"terms",placement.termId),
+        label(read,"subjects",placement.subjectId),label(read,"sections",placement.sectionId)]);
       const base={offeringId,yearId:placement.yearId||"",termId:placement.termId||"",subjectId:placement.subjectId||"",sectionId:placement.sectionId||"",
         yearName,termName,subjectName,sectionName,registrationId:enrollment?.registrationId||null,enrollmentStatus:enrollment?.status||"not_found"};
       if(ambiguousGradeIds.has(offeringId)||ambiguousEnrollmentIds.has(offeringId))return {...base,state:"ambiguous_evidence",releasedRevision:null,finalGrade:null};
@@ -112,20 +212,28 @@ async function registrarCredentialAction({db,ctx,input,requireMembership,student
       if(!enrollment||!enrollment.registrationId||!registrationMap.has(enrollment.registrationId))
         return {...base,state:"unresolved_registration",releasedRevision:null,finalGrade:null};
       const reg=registrationMap.get(enrollment.registrationId);
-      if(reg.yearId!==placement.yearId||reg.termId!==placement.termId||enrollment.yearId!==placement.yearId||enrollment.termId!==placement.termId)
+      if(!academicPlacementMatches({schoolId:ctx.schoolId,personId,offeringId,placement,enrollment,registration:reg}))
         return {...base,state:"unresolved_registration",releasedRevision:null,finalGrade:null};
       if(!Number.isSafeInteger(revision)||revision<1||!gradeDoc)return {...base,state:"missing_released_grade",releasedRevision:null,finalGrade:null};
-      const current=gradeDoc.data(),evidence=Number(current.finalizationRevision)===revision?gradeDoc:await gradeDoc.ref.collection("revisions").doc(String(revision)).get();
-      const grade=evidence.exists?evidence.data():null;
-      if(!releasedGrade(grade,ctx.schoolId,personId,offeringId,revision)||grade.yearId!==placement.yearId||grade.termId!==placement.termId||grade.subjectId!==placement.subjectId||grade.sectionId!==placement.sectionId)
+      // Read immutable released versions even when the mutable head happens to
+      // have the same revision. A newer unreleased head is never a report result.
+      const [evidence,headerDoc]=await Promise.all([read(gradeDoc.ref.collection("revisions").doc(String(revision))),read(finalizationRef.collection("revisions").doc(String(revision)))]);
+      const grade=evidence.exists?evidence.data():null,header=headerDoc.exists?headerDoc.data():null;
+      if(finalization.data().academicRecordReview)return {...base,state:"academic_record_reconciliation_required",releasedRevision:revision,finalGrade:null};
+      if(finalization.data().offeringId!==offeringId||!releasedAcademicEvidence({schoolId:ctx.schoolId,personId,offeringId,placement,revision,grade,header})||!releasedComputationEvidenceMatches(header,grade,finalization.data()))
         return {...base,state:"unresolved_released_revision",releasedRevision:revision,finalGrade:null};
-      return {...base,state:"released",releasedRevision:revision,gradeRecordId:gradeDoc.id,finalGrade:grade.finalGrade,
+      return {...base,state:"released",releasedRevision:revision,gradeRecordId:gradeDoc.id,sourceDigest:header.sourceDigest,sheetRevision:header.sheetRevision,finalGrade:grade.finalGrade,
+        ...(header.computationEvidence?{computationEvidenceDigest:header.computationEvidence.digest,computationAssignmentRevision:header.computationEvidence.assignmentRevision}:{}),
         initialGrade:Number.isFinite(grade.initialGrade)?grade.initialGrade:null,periodGrade:Number.isFinite(grade.periodGrade)?grade.periodGrade:null};
     }));
-    for(const doc of registrations){
-      const reg=doc.data(),owned=enrollments.filter(e=>e.data().registrationId===doc.id&&e.data().yearId===reg.yearId&&e.data().termId===reg.termId&&e.data().sectionId===reg.sectionId);
-      if(!owned.length||owned.length<Number(reg.courseCount||0))blockers.push("Registration "+doc.id+" has incomplete or legacy class-ownership evidence.");
-    }
+    const enrollmentRows=enrollments.map(doc=>doc.data());
+    const registrationCoverage=registrations.map(doc=>{
+      const reg=doc.data(),coverage=registrationEvidenceCoverage(doc.id,reg,enrollmentRows,rows);
+      for(const issue of coverage.issues)blockers.push("Registration "+doc.id+": "+issue);
+      return {registrationId:doc.id,yearId:reg.yearId||null,termId:reg.termId||null,...coverage};
+    });
+    const conflicts=duplicateReleasedSubjects(rows);
+    for(const group of conflicts)blockers.push("Multiple released class results for "+(group[0].subjectName||group[0].subjectId)+" in "+group[0].yearName+" / "+group[0].termName+". Review section changes or duplicate subject evidence; no result has been automatically selected.");
     const unresolved=rows.filter(row=>row.state!=="released").length;
     if(unresolved)blockers.push(unresolved+" class result(s) have unresolved placement or released-grade evidence.");
     if(!rows.length)blockers.push("No local class result evidence found.");
@@ -133,18 +241,39 @@ async function registrarCredentialAction({db,ctx,input,requireMembership,student
     // Only an all-year SF10 working packet includes verified previous-school records.
     let externalRecords=[];
     if(mode==="sf10"&&!yearId){
-      const external=await bounded(db.collection(root+"student_external_academic_records").where("personId","==",personId),100,"Previous-school evidence");
+      const external=await packetRows(db.collection(root+"student_external_academic_records").where("personId","==",personId),100,"Previous-school evidence");
       const retained=external.filter(doc=>doc.data().state!=="archived");
       externalRecords=retained.filter(doc=>doc.data().state==="verified").map(externalView);
       if(retained.some(doc=>doc.data().state!=="verified"))blockers.push("Some previous-school academic evidence remains unverified and is excluded from the working results.");
       if(own(profile,ctx.schoolId)&&profile.data().previousSchool&&!externalRecords.length)blockers.push("Previous school is recorded; no verified previous-school academic evidence is available.");
     }
     const years=[...new Set(registrations.map(doc=>doc.data().yearId).filter(Boolean))];
-    return {mode,personId,yearId,studentName:a.data.displayName||"",studentNumber:a.data.studentNumber||"",
-      lrnVerified:own(profile,ctx.schoolId)&&profile.data().lrnState==="verified",academicYears:years,
+    // Reuse canonical term catalog; no calendar inferred from quarter/semester labels.
+    const scopes=new Map();
+    for(const doc of registrations){
+      const row=doc.data();
+      if(row.yearId&&row.programId)scopes.set(JSON.stringify([row.yearId,row.programId]),[id(row.yearId),id(row.programId)]);
+    }
+    if(scopes.size>40)deny("resource-exhausted","Academic period coverage exceeds the safe scope. Select a single academic year.");
+    const terms=(await Promise.all([...scopes.values()].map(async ([year,program])=>{
+      const snap=await read(db.collection(root+"terms").where("yearId","==",year).where("programId","==",program).limit(51));
+      if(snap.size>50)deny("resource-exhausted","Academic period configuration requires reconciliation.");
+      if(snap.docs.some(doc=>!own(doc,ctx.schoolId)||doc.data().yearId!==year||doc.data().programId!==program))deny("data-loss","Academic period ownership requires reconciliation.");
+      return snap.docs.map(doc=>({...doc.data(),termId:doc.id}));
+    }))).flat();
+    const registrationRows=registrations.map(doc=>({...doc.data(),registrationId:doc.id}));
+    const periods=periodCoverage({schoolId:ctx.schoolId,registrations:registrationRows,terms,rows});
+    const mappings=(await Promise.all(periods.groups.map(group=>readMapping({db,read,schoolId:ctx.schoolId,mode,group,rows,registrations:registrationRows,terms})))).filter(Boolean);
+    const academicResults=(await Promise.all(periods.groups.map(group=>readAcademicResults({db,read,schoolId:ctx.schoolId,group,rows,registrations:registrationRows,terms,sourceComplete:blockers.length===0})))).filter(Boolean);
+    const readiness=formReadiness({mode,yearId,periods,sourceComplete:blockers.length===0,lrnVerified,profile:profileData,person:a.data,externalRecords});
+    readiness.aggregationPreviewComplete=academicResults.length>0&&academicResults.length===periods.groups.length&&academicResults.every(group=>group.averages.length>0&&group.averages.every(row=>row.grade!==null));
+    readiness.mappingReviewComplete=mappings.length>0&&mappings.length===periods.groups.length&&mappings.every(mapping=>mapping.reviewedForCurrentPacket);
+    readiness.mappingIssues=mappings.flatMap(mapping=>mapping.issues);
+    return {schoolId:ctx.schoolId,mode,personId,yearId,studentName:a.data.displayName||"",studentNumber:a.data.studentNumber||"",
+      lrnVerified,academicYears:years,
       rows:rows.sort((a,b)=>a.yearName.localeCompare(b.yearName)||a.termName.localeCompare(b.termName)||a.subjectName.localeCompare(b.subjectName)),
-      externalRecords,blockers,completeWithinScope:blockers.length===0,officialForm:false,generatedAt:Date.now()};
-  }
+      externalRecords,blockers:[...new Set(blockers)],registrationCoverage,periods,mappings,academicResults,readiness,completeWithinScope:blockers.length===0,officialForm:false,generatedAt:Date.now()};
+  },{readOnly:true});
   if(input.action==="get_certificate_template"){const type=credentialType(input.type);return {type,...template(await templateRef(type).get())};}
   if(input.action==="save_certificate_template"){
     const type=credentialType(input.type),ref=templateRef(type),details=certificateTemplate(input),expected=revision(input.expectedRevision,0),reason=str(input.reason,"change reason",500);
@@ -166,7 +295,7 @@ async function registrarCredentialAction({db,ctx,input,requireMembership,student
     const snap=await db.collection(root+"student_document_requests").where("releaseReference","==",reference).limit(2).get();
     if(snap.size!==1||!own(snap.docs[0],ctx.schoolId)||snap.docs[0].data().generationMode!=="institutional")return {state:"not_found"};
     const row=snap.docs[0].data();if(row.status!=="released"||!row.issuedCertificate)return {state:"not_found"};
-    if(row.issuedDigest!==certificateDigest(row.issuedCertificate))deny("data-loss","Certificate snapshot integrity check failed.");
+    if(!issuedCertificateMatches(row,ctx.schoolId,snap.docs[0].id))deny("data-loss","Certificate snapshot or reference integrity check failed.");
     await db.collection(root+"student_records_audit").add(audit(row.personId,"enrollment_certificate_reference_checked",{requestId:snap.docs[0].id}));
     return {state:row.credentialState==="revoked"?"revoked":"recorded",reference,issuedAt:row.issuedAt?.toMillis?.()||null,
       studentName:row.issuedCertificate.studentName,yearName:row.issuedCertificate.yearName,termName:row.issuedCertificate.termName,
@@ -180,7 +309,7 @@ async function registrarCredentialAction({db,ctx,input,requireMembership,student
   }
   async function snapshot(row,registrationId,read){
     const type=credentialType(row.type);
-    if(row.requestedRegistrationId&&row.requestedRegistrationId!==registrationId)deny("failed-precondition","Use the original transfer-out registration linked to this request.");
+    if(row.requestedRegistrationId&&row.requestedRegistrationId!==registrationId)deny("failed-precondition","Use the original official registration linked to this request.");
     const personId=id(row.personId),[person,school,config,reg]=await Promise.all([
       read(db.doc(root+"people/"+personId)),read(schoolRef),read(templateRef(type)),read(db.doc(root+"student_registrations/"+id(registrationId)))
     ]);
@@ -188,6 +317,11 @@ async function registrarCredentialAction({db,ctx,input,requireMembership,student
        !own(reg,ctx.schoolId)||reg.data().personId!==personId||!eligibleRegistration(type,reg.data())||
        (type==="certificate_of_enrollment"&&person.data().status!=="active"))
       deny("failed-precondition","The selected official registration is not eligible for this certificate.");
+    if(type==="graduation_certificate"){
+      const auditSnap=await read(db.collection(root+"directory_audit").where("registrationId","==",registrationId).where("action","==","student_registration_progressed").limit(2));
+      if(!graduationAuditMatches({schoolId:ctx.schoolId,personId,registrationId,registration:reg.data(),audits:auditSnap.docs.map(doc=>doc.data())}))
+        deny("failed-precondition","Graduation decision evidence requires Registrar reconciliation before preparing or issuing the certificate.");
+    }
     if(type==="good_moral_certificate"){
       const attestation=row.moralAttestation;
       if(!attestation||attestation.status!=="approved"||attestation.registrationId!==registrationId||attestation.registrationRevision!==(Number(reg.data().revision)||1)||attestation.personRevision!==(Number(person.data().revision)||1))
@@ -208,11 +342,17 @@ async function registrarCredentialAction({db,ctx,input,requireMembership,student
     const row=checkRequest(await requestRef.get());
     await student(id(row.personId));
     if(row.status==="released"&&row.issuedCertificate){
-      if(row.issuedDigest!==certificateDigest(row.issuedCertificate))deny("data-loss","Certificate snapshot integrity check failed.");
-      return {type:row.type,state:row.credentialState||"issued",reference:row.releaseReference,issuedAt:row.issuedAt?.toMillis?.()||null,certificate:row.issuedCertificate,revision:Number(row.revision)||1};
+      if(!issuedCertificateMatches(row,ctx.schoolId,requestId))deny("data-loss","Certificate snapshot or reference integrity check failed.");
+      return {schoolId:ctx.schoolId,personId:row.personId,requestId,type:row.type,state:row.credentialState||"issued",reference:row.releaseReference,issuedAt:row.issuedAt?.toMillis?.()||null,certificate:row.issuedCertificate,revision:Number(row.revision)||1};
     }
-    const placements=(await bounded(db.collection(root+"student_registrations").where("personId","==",row.personId),100,"Official placements")).filter(doc=>eligibleRegistration(row.type,doc.data())&&(!row.requestedRegistrationId||doc.id===row.requestedRegistrationId));
-    return {type:row.type,state:row.status,revision:Number(row.revision)||1,certificate:row.certificateDraft||null,attestation:row.moralAttestation?{status:row.moralAttestation.status,registrationId:row.moralAttestation.registrationId,reference:row.moralAttestation.reference,office:row.moralAttestation.office}:null,
+    if(row.certificateDraft&&!certificateSnapshotMatches(row,row.certificateDraft,row.certificateDraftDigest))
+      deny("data-loss","Certificate draft integrity check failed. Reconcile the request before release.");
+    const placementSnap=await db.collection(root+"student_registrations").where("personId","==",row.personId).limit(101).get();
+    if(placementSnap.size>100)deny("resource-exhausted","Official placements exceed the safe preparation limit.");
+    if(placementSnap.docs.some(doc=>!own(doc,ctx.schoolId)||doc.data().personId!==row.personId))
+      deny("data-loss","Official placement ownership requires reconciliation.");
+    const placements=placementSnap.docs.filter(doc=>eligibleRegistration(row.type,doc.data())&&(!row.requestedRegistrationId||doc.id===row.requestedRegistrationId));
+    return {schoolId:ctx.schoolId,personId:row.personId,requestId,type:row.type,state:row.status,revision:Number(row.revision)||1,certificate:row.certificateDraft||null,attestation:row.moralAttestation?{status:row.moralAttestation.status,registrationId:row.moralAttestation.registrationId,reference:row.moralAttestation.reference,office:row.moralAttestation.office}:null,
       placements:await Promise.all(placements.map(async doc=>({registrationId:doc.id,label:[await label(ref=>ref.get(),"academic_years",doc.data().yearId),await label(ref=>ref.get(),"terms",doc.data().termId),await label(ref=>ref.get(),"sections",doc.data().sectionId)].join(" · ")})))};
   }
   const expected=revision(input.expectedRevision);
@@ -273,8 +413,10 @@ async function registrarCredentialAction({db,ctx,input,requireMembership,student
       await requireMembership(ref=>tx.get(ref));
       const row=checkRequest(await tx.get(requestRef));
       if(Number(row.revision)!==expected||row.status!=="ready"||!row.certificateDraft)deny("failed-precondition","Prepare and approve the certificate before release.");
+      if(!certificateSnapshotMatches(row,row.certificateDraft,row.certificateDraftDigest))
+        deny("data-loss","Certificate draft integrity check failed. Prepare and approve a new draft.");
       issued=await snapshot(row,row.certificateDraft.registrationId,ref=>tx.get(ref));
-      reference=CREDENTIAL_TYPES[row.type].prefix+"-"+hash(ctx.schoolId,requestId).slice(0,32).toUpperCase();
+      reference=certificateReference(ctx.schoolId,requestId,row.type);
       if(certificateDigest(issued)!==row.certificateDraftDigest)deny("failed-precondition","Source registration, student or template changed. Prepare and approve a new draft.");
       const now=FieldValue.serverTimestamp();
       tx.update(requestRef,{status:"released",credentialState:"issued",issuedCertificate:issued,issuedDigest:certificateDigest(issued),releaseReference:reference,
@@ -298,4 +440,4 @@ async function registrarCredentialAction({db,ctx,input,requireMembership,student
   }
   deny("invalid-argument","Unknown institutional record action.");
 }
-module.exports={ACTIONS,registrarCredentialAction,releasedGrade,certificateTemplate,certificateDigest,CREDENTIAL_TYPES,eligibleRegistration};
+module.exports={ACTIONS,registrarCredentialAction,releasedGrade,certificateTemplate,certificateDigest,CREDENTIAL_TYPES,eligibleRegistration,academicPlacementMatches,releasedAcademicEvidence,currentLrnClaim,duplicateReleasedSubjects,registrationEvidenceCoverage,certificateReference,certificateSnapshotMatches,issuedCertificateMatches,graduationAuditMatches};
