@@ -229,6 +229,14 @@ function renderOperationsReview(result,school){
  }
 }
 if(mode){$("pg-title").textContent=mode[0];$("pg-description").textContent=mode[1];$("pg-current-tool").textContent="· "+mode[0];$("pg-"+view+"-tab").setAttribute("aria-current","page");}else{$("pg-tool-picker").open=true;}
+$("pg-tool-search").addEventListener("input",()=>{
+ const query=$("pg-tool-search").value.trim().toLowerCase();let count=0;
+ for(const group of $("pg-tool-picker").querySelectorAll("nav")){
+  let visible=0;for(const link of group.querySelectorAll("a")){const match=!query||(link.textContent+" "+group.getAttribute("aria-label")).toLowerCase().includes(query);link.hidden=!match;if(match){visible++;count++;}}
+  group.hidden=visible===0;
+ }
+ $("pg-tool-count").textContent=count+" matching tool links";
+});
 $("pg-target-wrap").hidden=!exact;$("pg-target").required=exact;$("pg-school-wrap").hidden=!needsSchool;$("pg-school").required=needsSchool;$("pg-comparison-wrap").hidden=view!=="comparison";$("pg-comparison").required=view==="comparison";$("pg-list-controls").hidden=structured;
 $("pg-reason-wrap").hidden=view==="access";$("pg-reason").required=Boolean(mode&&view!=="access");
 $("pg-form").addEventListener("submit",async e=>{

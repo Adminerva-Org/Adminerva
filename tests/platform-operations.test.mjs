@@ -657,7 +657,7 @@ test("incident ownership is explicit, revision-fenced and audited without changi
  const args={incidentId:id,revision:1,ownershipAction:"claim"};
  await assert.rejects(api(request("change_incident_ownership",args,"teacher")),/System Administrator/);
  await assert.rejects(api(request("change_incident_ownership",{...args,assignedUid:"second"})),/self-claim or release/);
- await assert.rejects(api(request("change_incident_ownership",{...args,platformViewSchool:"school-a"})),/platform incident workspace/);
+ await assert.rejects(api(request("change_incident_ownership",{...args,platformViewSchool:"school-a"})),/Exit the school workspace/);
  let result=await api(request("change_incident_ownership",args));assert.deepEqual(result.incident.ownership,{state:"assigned",uid:"owner"});assert.equal(result.incident.revision,2);assert.equal(result.incident.status,"open");
  await assert.rejects(api(request("change_incident_ownership",args,"second")),/Incident changed/);
  await assert.rejects(api(request("change_incident_ownership",{...args,revision:2},"second")),/already has an owner/);
@@ -667,4 +667,14 @@ test("incident ownership is explicit, revision-fenced and audited without changi
  const history=await api(request("incident_history",{incidentId:id}));assert.ok(history.history.some(h=>h.transition==="ownership_release"&&h.assignmentFrom==="owner"&&h.assignmentTo===null));assert.ok(history.history.some(h=>h.transition==="resolve"&&h.assignmentFrom==="second"));
  await assert.rejects(api(request("change_incident_ownership",{...args,revision:5})),/lifecycle requires review/);
  assert.ok([...docs.values()].some(x=>x.action==="incident_ownership_claim"&&x.schoolId==="school-a"&&x.resourceId===id));
+});
+
+
+test("authenticated acceptance check verifies authority and audit without exposing records",async()=>{
+ const {api,docs,reads,documentReads}=fixture();
+ await assert.rejects(api(request("acceptance_check",{},"teacher")),/System Administrator/);
+ await assert.rejects(api(request("acceptance_check",{platformAssistMode:true})),/Exit the school workspace/);
+ await assert.rejects(api(request("acceptance_check",{reviewSchoolId:"school-a"})),/platform-wide/);
+ const receipt=await api(request("acceptance_check"));assert.deepEqual(receipt,{contract:"platform-operations-acceptance-v1",authoritySource:"platform_admin_grant",observedAt:1000000,auditRecorded:true});assert.equal(reads.length,0);assert.ok(documentReads.every(p=>p.startsWith("platform_admins/")));assert.ok([...docs.values()].some(v=>v.action==="platform_acceptance_checked"&&v.actorUid==="owner"));
+ await assert.rejects(api(request("overview",{platformViewSchool:"school-a"})),/Exit the school workspace/);
 });
