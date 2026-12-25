@@ -1,0 +1,228 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {createRequire} from "node:module";
+import {readFileSync} from "node:fs";
+const require=createRequire(import.meta.url);
+const {academicPlacementMatches,releasedAcademicEvidence,currentLrnClaim,duplicateReleasedSubjects}=require("../functions/school-record-credentials.js");
+const placement={yearId:"y",termId:"t",sectionId:"s",programId:"p",subjectId:"sub"};
+const enrollment={...placement,schoolId:"school",personId:"learner",offeringId:"class",status:"ended"};
+const registration={...placement,schoolId:"school",personId:"learner",status:"ended"};
+const context={schoolId:"school",personId:"learner",offeringId:"class",placement,enrollment,registration};
+test("academic packet rejects placement, person and school mismatches even for historical grades",()=>{
+ assert.equal(academicPlacementMatches(context),true);
+ for(const key of ["yearId","termId","sectionId","programId","subjectId","personId","schoolId","offeringId","status"]){
+  assert.equal(academicPlacementMatches({...context,enrollment:{...enrollment,[key]:"wrong"}}),false,key);
+ }
+ for(const key of ["yearId","termId","sectionId","programId","personId","schoolId","status"]){
+  assert.equal(academicPlacementMatches({...context,registration:{...registration,[key]:"wrong"}}),false,key);
+ }
+});
+test("released academic result requires immutable matching finalization and grade provenance",()=>{
+ const grade={...placement,schoolId:"school",personId:"learner",offeringId:"class",status:"finalized",finalizationRevision:2,finalGrade:91,sourceDigest:"digest",sheetRevision:4};
+ const header={...placement,schoolId:"school",offeringId:"class",status:"finalized",revision:2,personIds:["learner"],sourceDigest:"digest",sheetRevision:4};
+ const args={schoolId:"school",personId:"learner",offeringId:"class",placement,revision:2,grade,header};
+ assert.equal(releasedAcademicEvidence(args),true);
+ for(const change of [{header:null},{grade:null},{revision:3},{header:{...header,personIds:["other"]}},{header:{...header,personIds:["learner","learner"]}},{header:{...header,schoolId:"other"}},{header:{...header,sectionId:"other"}},{grade:{...grade,sourceDigest:"different"}},{grade:{...grade,sheetRevision:5}},{grade:{...grade,finalGrade:null}}])assert.equal(releasedAcademicEvidence({...args,...change}),false);
+});
+test("LRN verification requires an active claim belonging to the exact school person",()=>{
+ const profile={schoolId:"school",personId:"learner",lrn:"001234567890",lrnState:"verified"};
+ const claim={schoolId:"school",personId:"learner",status:"active"};
+ assert.equal(currentLrnClaim(profile,claim,"school","learner"),true);
+ for(const change of [null,{...claim,status:"superseded"},{...claim,schoolId:"other"},{...claim,personId:"other"}])assert.equal(currentLrnClaim(profile,change,"school","learner"),false);
+});
+test("multiple released offerings for the same period and subject remain unresolved instead of being silently deduplicated",()=>{
+ const row={yearId:"y",termId:"t",subjectId:"sub",state:"released",offeringId:"class1"};
+ assert.equal(duplicateReleasedSubjects([row,{...row,offeringId:"class2"}]).length,1);
+ assert.equal(duplicateReleasedSubjects([row,{...row,termId:"t2"},{...row,state:"missing_released_grade"}]).length,0);
+});
+
+
+test("academic packet reads the released immutable revision instead of a newer mutable head",async()=>{
+ const {createHash}=require("node:crypto");
+ const {registrarCredentialAction}=require("../functions/school-record-credentials.js");
+ const hash=(...parts)=>createHash("sha256").update(JSON.stringify(parts)).digest("hex");
+ const root="schools/school/",regId="reg",gradeId=hash("class","learner");
+ const headPath=root+"class_record_period_grades/"+gradeId,finalPath=root+"class_record_finalizations/class";
+ const grade={...placement,schoolId:"school",personId:"learner",offeringId:"class",status:"finalized",finalizationRevision:2,finalGrade:91,sourceDigest:"digest",sheetRevision:4};
+ const header={...placement,schoolId:"school",offeringId:"class",status:"finalized",revision:2,personIds:["learner"],sourceDigest:"digest",sheetRevision:4};
+ const store=new Map([
+  [root+"people/learner",{schoolId:"school",kind:"student",displayName:"Learner"}],
+  [root+"student_registrar_profiles/learner",{schoolId:"school",personId:"learner",lrn:"001234567890",lrnState:"verified"}],
+  [root+"student_lrn_claims/"+hash("lrn","001234567890"),{schoolId:"school",personId:"learner",status:"active"}],
+  [root+"student_registrations/"+regId,{...registration,courseCount:1}],
+  [root+"enrollments/enr",{...enrollment,registrationId:regId}],
+  [root+"course_offerings/class",{...placement,schoolId:"school"}],
+  [root+"academic_years/y",{schoolId:"school",name:"2026–2027"}],
+  [root+"terms/t",{schoolId:"school",name:"Period 1"}],
+  [root+"sections/s",{schoolId:"school",name:"Section"}],
+  [root+"subjects/sub",{schoolId:"school",name:"Subject"}],
+  [headPath,{...grade,finalizationRevision:3,finalGrade:99}],
+  [headPath+"/revisions/2",grade],
+  [finalPath,{...header,revision:3,releasedRevision:2}],
+  [finalPath+"/revisions/2",header]
+ ]);
+ function doc(path){return {path,id:path.split("/").at(-1),collection:name=>({doc:key=>doc(path+"/"+name+"/"+key)})};}
+ function snapshot(path){return {id:path.split("/").at(-1),exists:store.has(path),data:()=>store.get(path),ref:doc(path)};}
+ function query(path,filters=[],max=1000){return {path,filters,max,where:(field,operator,value)=>{assert.equal(operator,"==");return query(path,[...filters,[field,value]],max);},limit:n=>query(path,filters,n)};}
+ let memberChecks=0;
+ const db={doc,collection:query,async runTransaction(fn,options){
+  assert.equal(options.readOnly,true);
+  return fn({get:async ref=>{
+   if(!ref.filters)return snapshot(ref.path);
+   const docs=[...store.keys()].filter(path=>path.startsWith(ref.path+"/")&&path.slice(ref.path.length+1).split("/").length===1&&ref.filters.every(([field,value])=>store.get(path)[field]===value)).slice(0,ref.max).map(snapshot);
+   return {docs,size:docs.length};
+  }});
+ }};
+ const requireMembership=async()=>{memberChecks++;};
+ const student=async(personId,read)=>{const snap=await read(doc(root+"people/"+personId));return {data:snap.data()};};
+ const packet=()=>registrarCredentialAction({db,ctx:{schoolId:"school",uid:"registrar"},input:{action:"academic_record_packet",personId:"learner",mode:"sf9",yearId:"y"},requireMembership,student});
+ const good=await packet();assert.equal(good.rows[0].finalGrade,91);assert.equal(good.rows[0].releasedRevision,2);assert.equal(good.completeWithinScope,true);assert.equal(good.officialForm,false);
+ assert.equal(memberChecks,2);
+ const {pinnedComputationEvidence}=require("../functions/school-grade-computation-evidence.js");
+ const settings={gradeComputation:"raw_weighted",categoryWeights:[{category:"Written",weight:100}],appliedSchemeId:"scheme",appliedSchemeRevision:1};
+ const receipt=pinnedComputationEvidence({schoolId:"school",offering:placement,settings,policy:{subjectId:"sub",termId:"t",schemeId:"scheme",revision:1,subjectAssignmentRevision:1}});
+ const markedHeader={...header,...settings,computationEvidence:receipt};
+ const markedGrade={...grade,computationEvidenceDigest:receipt.digest};
+ store.set(finalPath+"/revisions/2",markedHeader);store.set(headPath+"/revisions/2",markedGrade);
+ const marked=await packet();assert.equal(marked.rows[0].finalGrade,91);assert.equal(marked.rows[0].computationEvidenceDigest,receipt.digest);
+ store.set(headPath+"/revisions/2",{...markedGrade,computationEvidenceDigest:"tampered"});
+ const tampered=await packet();assert.equal(tampered.rows[0].state,"unresolved_released_revision");assert.equal(tampered.rows[0].finalGrade,null);assert.equal(tampered.completeWithinScope,false);
+ store.set(headPath+"/revisions/2",markedGrade);
+ store.set(finalPath,{...header,revision:3,releasedRevision:2,academicRecordReview:{state:"pending_review"}});
+ const pending=await packet();assert.equal(pending.rows[0].state,"academic_record_reconciliation_required");assert.equal(pending.rows[0].finalGrade,null);assert.equal(pending.completeWithinScope,false);
+ store.set(finalPath,{...header,revision:3,releasedRevision:2});store.set(finalPath+"/revisions/2",header);
+ store.delete(headPath+"/revisions/2");
+ const missing=await packet();assert.equal(missing.rows[0].state,"unresolved_released_revision");assert.equal(missing.rows[0].finalGrade,null);assert.equal(missing.completeWithinScope,false);
+ store.set(headPath+"/revisions/2",grade);
+ store.set(root+"student_registrations/"+regId,{...registration,courseCount:1,sectionId:"other"});
+ const misplaced=await packet();assert.equal(misplaced.rows[0].state,"unresolved_registration");assert.equal(misplaced.completeWithinScope,false);
+ store.set(root+"student_registrations/"+regId,{...registration,courseCount:1});
+ store.set(root+"student_lrn_claims/"+hash("lrn","001234567890"),{schoolId:"school",personId:"other",status:"active"});
+ const lrn=await packet();assert.equal(lrn.lrnVerified,false);assert.equal(lrn.completeWithinScope,false);
+ store.set(root+"enrollments/enr",{...enrollment,schoolId:"other",registrationId:regId});
+ await assert.rejects(packet(),/ownership requires reconciliation/);
+});
+
+
+test("period coverage groups by official year, program and level; future and missing periods are not invented",()=>{
+ const {periodCoverage,formReadiness,levelFamily}=require("../functions/school-academic-form-readiness.js");
+ const registration={schoolId:"school",yearId:"y",programId:"p",gradeLevel:"11",termId:"t1",registrationId:"r1",status:"active"};
+ const term={schoolId:"school",yearId:"y",programId:"p",termId:"t1",name:"Semester 1",periodType:"semester",sequence:1,status:"active"};
+ const args={schoolId:"school",registrations:[registration],terms:[term,{...term,termId:"t2",name:"Semester 2",sequence:2}],rows:[{registrationId:"r1",yearId:"y",termId:"t1",state:"released"}]};
+ const data=periodCoverage(args);
+ assert.equal(data.groups[0].formFamily,"senior_high");
+ assert.equal(data.groups[0].periods[0].state,"released_evidence");
+ assert.equal(data.groups[0].periods[1].state,"no_registration");
+ assert.equal(data.officialPeriodMappingVerified,false);
+ assert.equal(levelFamily("6"),"elementary");assert.equal(levelFamily("10"),"junior_high");assert.equal(levelFamily("kinder_1"),"review_required");
+ const duplicate=periodCoverage({...args,terms:[term,{...term,termId:"t2"}]});assert.ok(duplicate.issues.some(s=>s.includes("share sequence")));
+ const gap=periodCoverage({...args,terms:[{...term,sequence:3}]});assert.ok(gap.issues.some(s=>s.includes("gaps")));
+ const missing=periodCoverage({...args,terms:[]});assert.ok(missing.issues.some(s=>s.includes("missing")));
+ const mixed=periodCoverage({...args,terms:[term,{...term,termId:"t2",periodType:"quarter",sequence:2}]});assert.ok(mixed.issues.some(s=>s.includes("explicit form-period")));
+ const readiness=formReadiness({mode:"sf10",yearId:"y",periods:data,sourceComplete:true,lrnVerified:true,profile:{sex:"female"},person:{birthDate:"2010-01-01"},externalRecords:[]});
+ assert.equal(readiness.officialFormReady,false);assert.equal(readiness.sourceAndCoverageReady,false);assert.ok(readiness.blockers.some(s=>s.includes("partial")));
+});
+
+
+test("school-reviewed form mappings are exact-scope and stale after catalog changes",()=>{
+ const {mappingScope,scopeId,termBasis,subjectBasis,normalizeEntries,mappingProjection}=require("../functions/school-academic-form-mapping.js");
+ const scope=mappingScope({mode:"sf9",yearId:"y",programId:"p",gradeLevel:"11"});
+ const term={schoolId:"school",yearId:"y",programId:"p",termId:"t",name:"Semester 1",periodType:"semester",sequence:1,status:"active",revision:1};
+ const subject={schoolId:"school",subjectId:"sub",name:"Math",status:"active",revision:1};
+ const policy={revision:1,templateReference:"Reviewed template v1",periodEntries:[{termId:"t",basis:termBasis(term),slot:"Reviewed slot"}],subjectEntries:[{subjectId:"sub",basis:subjectBasis(subject),classification:"Reviewed category",reportLabel:"Math"}]};
+ const args={scope,policy,terms:[term],subjects:[subject],requiredTermIds:["t"],requiredSubjectIds:["sub"]};
+ assert.equal(mappingProjection(args).reviewedForCurrentPacket,true);
+ assert.equal(mappingProjection(args).officialFormMappingVerified,false);
+ assert.equal(mappingProjection({...args,terms:[{...term,revision:2}]}).periodEntries[0].state,"stale");
+ assert.equal(mappingProjection({...args,subjects:[]}).subjectEntries[0].state,"unavailable");
+ assert.equal(mappingProjection({...args,requiredSubjectIds:["sub","other"]}).reviewedForCurrentPacket,false);
+ assert.notEqual(scopeId(scope),scopeId({...scope,mode:"sf10"}));
+ assert.notEqual(scopeId(scope),scopeId({...scope,gradeLevel:"12"}));
+ assert.throws(()=>normalizeEntries([...policy.periodEntries,{...policy.periodEntries[0],termId:"t2"}],"period"),/unique/);
+ assert.throws(()=>normalizeEntries([{...policy.subjectEntries[0],classification:""}],"subject"));
+});
+
+
+test("shared academic result preview uses exact reviewed periods, not latest or missing grades",()=>{
+ const {scopeKey,normalizePolicy,roundedMean,resultProjection}=require("../functions/school-academic-results.js");
+ const {termBasis,subjectBasis}=require("../functions/school-academic-form-mapping.js");
+ const scope={yearId:"y",programId:"p",gradeLevel:"11"};
+ const terms=["t1","t2"].map((termId,i)=>({schoolId:"school",...scope,termId,name:termId,periodType:"semester",sequence:i+1,status:"active",revision:1}));
+ const subjects=["a","b"].map(subjectId=>({schoolId:"school",subjectId,name:subjectId,status:"active",revision:1}));
+ const policy={revision:1,...normalizePolicy({reference:"Reviewed policy",summaryMode:"annual",subjectRounding:"whole",averageRounding:"two_decimals",rules:subjects.map(subject=>({subjectId:subject.subjectId,subjectBasis:subjectBasis(subject),applicability:"required",includeInAverage:true,terms:terms.map(term=>({termId:term.termId,basis:termBasis(term)}))}))})};
+ const group={periods:terms.map(term=>({termId:term.termId,state:"released_evidence"}))};
+ const rows=subjects.flatMap((subject,i)=>terms.map((term,j)=>({subjectId:subject.subjectId,termId:term.termId,state:"released",finalGrade:80+i*10+j,releasedRevision:2,sourceDigest:"digest",gradeRecordId:subject.subjectId+term.termId,offeringId:subject.subjectId+term.termId})));
+ const args={scope,policy,terms,subjects,group,rows,sourceComplete:true};
+ const good=resultProjection(args);
+ assert.deepEqual(good.results.map(row=>row.grade),[81,91]);assert.equal(good.averages[0].grade,86);assert.equal(good.officialResult,false);
+ assert.equal(good.results[0].sources[0].releasedRevision,2);
+ assert.equal(resultProjection({...args,rows:rows.slice(0,3)}).averages[0].grade,null);
+ assert.equal(resultProjection({...args,rows:[...rows,rows[0]]}).averages[0].grade,null);
+ assert.equal(resultProjection({...args,rows:rows.map((row,i)=>i===0?{...row,state:"missing_released_grade",finalGrade:0}:row)}).averages[0].grade,null);
+ assert.equal(resultProjection({...args,subjects:[{...subjects[0],revision:2},subjects[1]]}).averages[0].grade,null);
+ assert.equal(resultProjection({...args,sourceComplete:false}).averages[0].grade,null);
+ const per=resultProjection({...args,policy:{...policy,summaryMode:"by_period"}});
+ assert.deepEqual(per.averages.map(row=>row.grade),[85,86]);
+ assert.equal(roundedMean([80,81],"whole"),81);
+ assert.equal(roundedMean([80.01,80.02],"two_decimals"),80.02);
+ assert.equal(scopeKey({...scope,mode:"sf9"}),scopeKey({...scope,mode:"sf10"}));
+ assert.throws(()=>normalizePolicy({...policy,rules:[...policy.rules,policy.rules[0]]}));
+});
+
+
+test("registration coverage counts distinct verified offerings, not duplicate or malformed enrollment rows",()=>{
+ const {registrationEvidenceCoverage}=require("../functions/school-record-credentials.js");
+ const reg={...registration,courseCount:2};
+ const one={...enrollment,registrationId:"reg"};
+ const evidence={registrationId:"reg",offeringId:"class",state:"released"};
+ const incomplete=registrationEvidenceCoverage("reg",reg,[one,one],[evidence]);
+ assert.equal(incomplete.linkedCount,1);assert.equal(incomplete.releasedCount,1);assert.ok(incomplete.issues.length);
+ const two={...one,offeringId:"class2"};
+ const complete=registrationEvidenceCoverage("reg",reg,[one,two],[evidence,{...evidence,offeringId:"class2"}]);
+ assert.deepEqual(complete.issues,[]);
+ assert.ok(registrationEvidenceCoverage("reg",{...reg,courseCount:"2"},[one,two],[evidence]).issues.length);
+ assert.ok(registrationEvidenceCoverage("reg",reg,[one,{...two,programId:"wrong"}],[evidence]).issues.length);
+ assert.ok(registrationEvidenceCoverage("reg",reg,[one,two],[evidence]).issues.some(x=>x.includes("released")));
+});
+
+test("invalid calendar birth date cannot satisfy academic form identity readiness",()=>{
+ const {formReadiness}=require("../functions/school-academic-form-readiness.js");
+ const args={mode:"sf9",yearId:"y",periods:{groups:[{}],issues:[]},sourceComplete:true,lrnVerified:true,profile:{sex:"female"},externalRecords:[]};
+ for(const birthDate of ["2020-02-30","unknown","",null])assert.ok(formReadiness({...args,person:{birthDate}}).blockers.some(x=>x.includes("Birth date")));
+ assert.equal(formReadiness({...args,person:{birthDate:"2020-02-29"}}).sourceAndCoverageReady,true);
+});
+
+
+test("working draft printing and CSV preserve school-bound document context",()=>{
+ const ui=readFileSync(new URL("../js/school-admin/student-records.mjs",import.meta.url),"utf8");
+ const html=readFileSync(new URL("../school-student-records.html",import.meta.url),"utf8");
+ assert.match(ui,/data\?\.schoolId!==picker\.scope\.current\?\.schoolId/);
+ assert.match(ui,/data\.officialForm!==false/);
+ assert.match(ui,/NOT AN OFFICIAL SCHOOL FORM · NOT VALID FOR RELEASE/);
+ assert.match(ui,/receipt\.stillCurrent\(\)/);
+ assert.match(ui,/saveSchoolDocument\(blob,/);
+ assert.match(ui,/mountRosterReview/);
+ assert.match(ui,/afterprint",clearAcademicPrint/);
+ assert.match(html,/body\[data-academic-print\] > :not\(#sr-academic-print-sheet\)/);
+});
+
+
+test("certificate verification binds recorded digest, request reference, type and linked registration",()=>{
+ const {certificateDigest,certificateReference,certificateSnapshotMatches,issuedCertificateMatches}=require("../functions/school-record-credentials.js");
+ const snapshot={registrationId:"reg",type:"transfer_certificate",studentName:"Student"};
+ const row={schoolId:"s",type:"transfer_certificate",generationMode:"institutional",status:"released",credentialState:"issued",requestedRegistrationId:"reg",issuedCertificate:snapshot,issuedDigest:certificateDigest(snapshot),releaseReference:certificateReference("s","request","transfer_certificate")};
+ assert.equal(issuedCertificateMatches(row,"s","request"),true);
+ assert.equal(issuedCertificateMatches({...row,credentialState:"revoked"},"s","request"),true);
+ for(const changed of [{schoolId:"other"},{requestedRegistrationId:"other"},{credentialState:"unknown"},{issuedDigest:"wrong"},{releaseReference:"TRF-WRONG"},{type:"graduation_certificate"},{issuedCertificate:{...snapshot,studentName:"Other"}}])assert.equal(issuedCertificateMatches({...row,...changed},"s","request"),false);
+ assert.equal(issuedCertificateMatches(row,"s","other-request"),false);
+ assert.equal(certificateSnapshotMatches(row,{...snapshot,registrationId:"other"},certificateDigest({...snapshot,registrationId:"other"})),false);
+});
+
+test("graduation certificate requires one exact official graduation decision",()=>{
+ const {graduationAuditMatches}=require("../functions/school-record-credentials.js");
+ const registration={schoolId:"s",personId:"p",status:"ended",endReasonType:"progression",progressionType:"graduation",graduated:true,yearId:"y",programId:"pr",termId:"t",sectionId:"sec"};
+ const audit={schoolId:"s",personId:"p",registrationId:"r",action:"student_registration_progressed",progressionType:"graduation",targetRegistrationId:null,fromYearId:"y",fromProgramId:"pr",fromTermId:"t",fromSectionId:"sec"};
+ const args={schoolId:"s",personId:"p",registrationId:"r",registration,audits:[audit]};
+ assert.equal(graduationAuditMatches(args),true);
+ for(const change of [{audits:[]},{audits:[audit,audit]},{audits:[{...audit,personId:"other"}]},{audits:[{...audit,fromTermId:"other"}]},{registration:{...registration,graduated:false}},{registration:{...registration,progressedToRegistrationId:"other"}}])assert.equal(graduationAuditMatches({...args,...change}),false);
+});
