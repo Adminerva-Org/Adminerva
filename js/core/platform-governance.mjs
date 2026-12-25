@@ -222,13 +222,13 @@ function renderOperationsReview(result,school){
  }else{
   if(result?.coverage!=="platform_incident_escalation_sample"||!result.counts||!Array.isArray(result.cases))throw Error("Incident evidence unavailable");
   row("Incident sample",["Scanned "+result.scanned+(result.truncated?" (capped at 50)":""),"Unverified rows: "+result.unverified,Object.entries(result.counts).map(([k,v])=>human(k)+": "+v).join(" · ")]);
-  for(const c of result.cases)row("Incident "+c.id,[human(c.severity)+" · "+human(c.status),c.schoolId||"Platform-wide",human(c.source)+" · updated "+time(c.updatedAt)]);
+  for(const c of result.cases){const n=row("Incident "+c.id,[human(c.severity)+" · "+human(c.status),c.schoolId||"Platform-wide",human(c.source)+" · updated "+time(c.updatedAt)]);if(/^[A-Za-z0-9_-]{1,120}$/.test(c.id))link(n,"Review exact incident","platform-operations.html?"+new URLSearchParams({view:"details",incident:c.id})+"#opc-incidents");}
   if(!result.cases.length)row("Escalation candidates",["No verified unresolved cases in this sample."]);
   link(row("Existing incident workflow",["Use Operations Center for authorized incident transitions. Private school tickets remain outside this review."]),"Open Operations Center incidents","platform-operations.html?view=details#opc-incidents");
   $("pg-coverage").textContent="Bounded platform incident sample, ordered by recorded severity. No private ticket data, assignment, escalation notification or SLA enforcement.";
  }
 }
-if(mode){$("pg-title").textContent=mode[0];$("pg-description").textContent=mode[1];$("pg-"+view+"-tab").setAttribute("aria-current","page");}
+if(mode){$("pg-title").textContent=mode[0];$("pg-description").textContent=mode[1];$("pg-current-tool").textContent="· "+mode[0];$("pg-"+view+"-tab").setAttribute("aria-current","page");}else{$("pg-tool-picker").open=true;}
 $("pg-target-wrap").hidden=!exact;$("pg-target").required=exact;$("pg-school-wrap").hidden=!needsSchool;$("pg-school").required=needsSchool;$("pg-comparison-wrap").hidden=view!=="comparison";$("pg-comparison").required=view==="comparison";$("pg-list-controls").hidden=structured;
 $("pg-reason-wrap").hidden=view==="access";$("pg-reason").required=Boolean(mode&&view!=="access");
 $("pg-form").addEventListener("submit",async e=>{
