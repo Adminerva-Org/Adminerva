@@ -6,7 +6,7 @@ const schoolId=new URLSearchParams(location.search).get("schoolId")||"";
 const role=location.pathname.toLowerCase().endsWith("/teacher-home.html")?"teacher":"student";
 const el=(tag,text,cls)=>{const node=document.createElement(tag);if(text)node.textContent=text;if(cls)node.className=cls;return node;};
 const main=el("main","","av-home"),hero=el("header","","av-panel"),title=el("h1",role==="teacher"?"Demo teaching home":"Demo student home","text-2xl font-bold");
-hero.append(el("p","DEMO · RESTRICTED ACCESS","av-eyebrow"),title,el("p","Own classes only. Normal school tools, rosters, grades and writes remain unavailable."));
+hero.append(el("p","DEMO · RESTRICTED ACCESS","av-eyebrow"),title,el("p","Your own classes and official weekly timetable. Normal school tools, rosters, grades and writes remain unavailable."));
 const status=el("p","Checking your current demo session…");status.setAttribute("role","status");status.setAttribute("aria-live","polite");
 const controls=el("div","","av-button-row"),refresh=el("button","Refresh my classes","av-primary-button"),exit=el("button","Sign out","av-secondary-link"),verify=el("a","Verify demo account","av-secondary-link");
 refresh.type=exit.type="button";verify.href="join-school.html?mode=demo-check&schoolId="+encodeURIComponent(schoolId);
@@ -30,7 +30,7 @@ async function load(){
   if(document.hidden)return;
   refresh.disabled=true;status.textContent="Checking your current account and class access…";
   try{
-    const receipt=(await api({demoAdmissionCheck:true,schoolId,includeOwnClasses:true})).data;
+    const receipt=(await api({demoAdmissionCheck:true,schoolId,includeOwnClasses:true,includeOwnSchedule:true})).data;
     if(!current())return;
     if(receipt?.schoolId!==schoolId||receipt.role!==role||receipt.status!=="verified"||receipt.accessEnabled!==false||
        !Number.isSafeInteger(receipt.validUntil)||receipt.validUntil<=Date.now()||receipt.classPreview?.readOnly!==true||
@@ -38,7 +38,27 @@ async function load(){
       throw Error("Class access could not be confirmed.");
     const list=el("ul","","space-y-3");for(const row of receipt.classPreview.classes){
       if(!["subject","section","period","year","division"].every(key=>typeof row[key]==="string"))throw Error("Class data requires review.");
-      const item=el("li","","av-panel");item.style.overflowWrap="anywhere";item.append(el("strong",row.subject),el("p",row.section+" · "+row.period+" · "+row.year+" · "+row.division));list.append(item);
+      const item=el("li","","av-panel");item.style.overflowWrap="anywhere";
+      item.append(el("strong",row.subject),el("p",row.section+" · "+row.period+" · "+row.year+" · "+row.division));
+      const timetable=row.schedule;
+      if(!timetable){
+        item.append(el("p","Official timetable unavailable. Backend update may be pending."));
+      }else if(timetable.state==="review_required"){
+        item.append(el("p","Official timetable requires administrator review."));
+      }else if(timetable.state==="unscheduled"){
+        item.append(el("p","No official weekly meeting times configured."));
+      }else if(timetable.state==="scheduled"&&Array.isArray(timetable.meetings)&&timetable.meetings.length>0&&timetable.meetings.length<=18){
+        const days={mon:"Monday",tue:"Tuesday",wed:"Wednesday",thu:"Thursday",fri:"Friday",sat:"Saturday"};
+        const slots=el("ul","","space-y-1");slots.style.cssText="padding-left:1.2rem;overflow-wrap:anywhere";
+        const clock=value=>typeof value==="string"&&/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/.test(value);
+        for(const slot of timetable.meetings){
+          if(!Object.hasOwn(days,slot.day)||!clock(slot.startTime)||!clock(slot.endTime)||slot.startTime>=slot.endTime||typeof slot.room!=="string"||slot.room.length>120)
+            throw Error("Official meeting times require review.");
+          slots.append(el("li",days[slot.day]+" · "+slot.startTime+"–"+slot.endTime+(slot.room?" · "+slot.room:"")));
+        }
+        item.append(el("p","Official weekly meetings"),slots);
+      }else throw Error("Official timetable requires review.");
+      list.append(item);
     }
     panel.append(el("h2","My classes","text-lg font-bold"),receipt.classPreview.classes.length?list:el("p","No active classes assigned or enrolled yet."));
     panel.hidden=false;status.textContent="Read-only session confirmed until "+new Date(receipt.validUntil).toLocaleString()+".";

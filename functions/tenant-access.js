@@ -109,7 +109,7 @@ async function readStagedDemoBinding({db,read,schoolId,school,uid,email}){
 }
 // Narrow read-only projection from existing canonical class relationships.
 // No ordinary school context, roster, score, external URL or write permission.
-async function readDemoOwnClasses({db,read,schoolId,binding}){
+async function readDemoOwnClasses({db,read,schoolId,binding,includeSchedule=false}){
   const {uid,personId,role}=binding,prefix="schools/"+schoolId+"/";
   if(!["teacher","student"].includes(role))throw new TenantAccessError("permission-denied","Class preview is only available to staged teachers and students.");
   const invalid=()=>{throw new TenantAccessError("failed-precondition","Class relationships require administrative review.");};
@@ -156,6 +156,13 @@ async function readDemoOwnClasses({db,read,schoolId,binding}){
     if(!refs.has(path))refs.set(path,db.doc(prefix+path));
   }
   const keys=[...refs.keys()],docs=await Promise.all(keys.map(key=>read(refs.get(key)))),byPath=new Map(keys.map((key,i)=>[key,docs[i]]));
+  // Read official timetables only for already authorized active offerings.
+  // Never scan all school schedules or trust a client-supplied offering ID.
+  const scheduleIds=includeSchedule?[...selected.keys()]:[];
+  const scheduleDocs=await Promise.all(scheduleIds.map(id=>read(db.doc(prefix+"class_schedules/"+id))));
+  const scheduleById=new Map(scheduleIds.map((id,i)=>[id,scheduleDocs[i]]));
+  const dayOrder=["mon","tue","wed","thu","fri","sat"];
+  const validClock=value=>typeof value==="string"&&/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/.test(value);
   const classes=[];
   for(const [offeringId,course] of selected){
     const item={offeringId};
@@ -164,6 +171,30 @@ async function readDemoOwnClasses({db,read,schoolId,binding}){
       if(!snap.exists||row.schoolId!==schoolId||row.status!=="active"||typeof row.name!=="string"||!row.name.trim())invalid();
       if(collection==="terms"&&(row.yearId!==course.yearId||row.programId!==course.programId)||collection==="sections"&&row.programId!==course.programId)invalid();
       item[label]=row.name.trim().slice(0,140);
+    }
+    if(includeSchedule){
+      const snap=scheduleById.get(offeringId),schedule=snap?.exists?snap.data():null;
+      item.schedule={state:"unscheduled",meetings:[]};
+      if(snap?.exists){
+        // Inconsistent schedule rows never expose raw stored content. Preserve
+        // the authorized class list so the operator can diagnose just this class.
+        if(!schedule||schedule.schoolId!==schoolId||schedule.offeringId!==offeringId||
+           fields.some(key=>schedule[key]!==course[key])){
+          item.schedule.state="review_required";
+        }else if(schedule.status==="archived"){
+          // Historical schedule is not a current timetable.
+        }else if(schedule.status!=="active"||!Array.isArray(schedule.meetings)||schedule.meetings.length>18||
+          schedule.meetings.some(slot=>!slot||!dayOrder.includes(slot.day)||!validClock(slot.startTime)||
+            !validClock(slot.endTime)||slot.startTime>=slot.endTime||typeof slot.room!=="string"||slot.room.length>120)){
+          item.schedule.state="review_required";
+        }else{
+          const meetings=schedule.meetings.map(({day,startTime,endTime,room})=>({day,startTime,endTime,room}))
+            .sort((a,b)=>dayOrder.indexOf(a.day)-dayOrder.indexOf(b.day)||a.startTime.localeCompare(b.startTime));
+          const overlaps=meetings.some((slot,i)=>i>0&&slot.day===meetings[i-1].day&&slot.startTime<meetings[i-1].endTime);
+          if(overlaps)item.schedule.state="review_required";
+          else if(meetings.length)item.schedule={state:"scheduled",meetings};
+        }
+      }
     }
     classes.push(item);
   }
@@ -215,7 +246,10 @@ async function demoAdmissionReceipt({db,auth,request,now=Date.now()}){
     const preview=request.data?.includeOwnClasses===true;
     if(preview&&gate.allowOwnClasses!==true)
       throw new TenantAccessError("permission-denied","The administrator did not enable class preview for this verification window.");
-    const classes=preview?await readDemoOwnClasses({db,read,schoolId,binding}):null;
+    const includeSchedule=request.data?.includeOwnSchedule===true;
+    if(includeSchedule&&!preview)
+      throw new TenantAccessError("invalid-argument","Request the authorized own-class preview with the timetable.");
+    const classes=preview?await readDemoOwnClasses({db,read,schoolId,binding,includeSchedule}):null;
     if(gate.expiresAt<=Math.max(now,Date.now()))denied();
     return {schoolId,role:binding.role,status:"verified",checkRevision:gate.revision,validUntil:gate.expiresAt,accessEnabled:false,
       ...(gate.allowOwnClasses===true&&["teacher","student"].includes(binding.role)?{classPreviewAllowed:true}:{}),
