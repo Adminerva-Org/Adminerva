@@ -131,3 +131,16 @@ test("operational mobile styles and shared loading feedback preserve authoritati
  assert.match(loader,/Device reports offline; confirmation may be delayed/);
  assert.match(loader,/window\.addEventListener\(event,updateLoadingStatus\)/);
 });
+
+
+test("admitted mobile workspaces reuse canonical sheets without extending the Home dock",()=>{
+ const nav=read("js/core/adminerva-nav.js");
+ assert.match(nav,/admittedPhoneNavigation=Boolean\(root\.dataset\.verifiedRole&&root\.dataset\.verifiedAccountUid\)/);
+ assert.match(nav,/mountSharedPhoneSheet\("\.av-module-switcher","\.av-workspace-menu","Close workspace selector",admittedPhoneNavigation&&!phoneHome\)/);
+ assert.match(nav,/mountSharedPhoneSheet\("\.av-account-menu","\.av-account-panel","Close account menu",admittedPhoneNavigation\)/);
+ assert.match(nav,/if\(!enabled\)\{existing\?\.remove\(\);return;\}/);
+ assert.match(nav,/if\(existing\)return;/);
+ assert.match(nav,/details\.querySelector\("summary"\)\?\.focus\(\{preventScroll:true\}\);\s*details\.open=false/);
+ assert.match(nav,/\.av-account-menu\[open\] \.av-shared-phone-close\) \.av-phone-dock\{visibility:hidden;pointer-events:none\}/);
+ assert.match(nav,/if\(phoneHome&&root\.dataset\.verifiedRole&&root\.dataset\.verifiedAccountUid\)/);
+});
