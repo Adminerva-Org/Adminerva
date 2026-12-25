@@ -720,6 +720,34 @@ function officialApprovalHistoryMatches(row,decisions,schoolId,submissionId){
     d.revision===i+2&&d.stage===stages[i]&&d.decision==="approve"&&d.actorAuthority===stages[i]&&d.actorPersonId===reviewers[i]&&
     d.previousState==="submitted_for_review"&&d.state===(i===stages.length-1?"approval_chain_complete":"submitted_for_review"));
 }
+// Revalidate the immutable approval chain and recording event before a
+// recorded grade is released. This does not confer any new release authority.
+function recordedApprovalReleaseMatches({head,submission,decisions,recordingEvent,schoolId,offeringId}){
+ try{
+  if(!officialRecordingMatches(head,schoolId,offeringId)||submission?.state!=="officially_recorded"||
+     submission.approval?.officialRecordingEnabled!==true||!approvalId(submission.teacherPersonId)||
+     !Number.isSafeInteger(head.studentCount)||head.studentCount<1||head.studentCount>MAX_CLASS_SIZE)return false;
+  const o=head.officialRecording,r=submission.officialRecording,a=submission.approval,
+    stages=gradeApprovalStages(a.requiresShsCoordinator);
+  const coordinates=["schoolId","offeringId","yearId","termId","programId","sectionId","subjectId"];
+  const binding=["schoolId","offeringId","submissionId","finalizationRevision","sourceDigest","computationEvidenceDigest","computationEvidenceVersion","exactAssignmentDigest","exactGradeSetDigest","policyRevision","recordedByPersonId","recordedByUid"];
+  if(!r||!recordingEvent||!approvalId(o.recordedByUid)||o.recordedByPersonId===submission.teacherPersonId||
+     coordinates.some(k=>typeof head[k]!=="string"||!head[k]||submission[k]!==head[k]||recordingEvent[k]!==head[k])||
+     submission.finalizationRevision!==head.revision||submission.sheetRevision!==head.sheetRevision||submission.studentCount!==head.studentCount||
+     submission.sourceDigest!==head.sourceDigest||submission.computationEvidenceDigest!==head.computationEvidence?.digest||
+     !submissionBindingMatches(submission,head)||a.policyRevision!==o.policyRevision||submission.revision!==stages.length+2||
+     !officialApprovalHistoryMatches({...submission,state:"approval_chain_complete",revision:stages.length+1},decisions,schoolId,o.submissionId)||
+     binding.some(k=>r[k]!==o[k]||recordingEvent[k]!==o[k])||
+     recordingEvent.action!=="academic_final_grades_officially_recorded"||recordingEvent.revision!==submission.revision||
+     recordingEvent.actorAuthority!=="registrar"||recordingEvent.actorPersonId!==o.recordedByPersonId||recordingEvent.actorUid!==o.recordedByUid||
+     recordingEvent.studentCount!==head.studentCount)return false;
+  if(a.submissionFreezeEnabled===true){
+    if(!freezeMatches(head,schoolId,offeringId,o.submissionId,head.sourceDigest)||head.submissionFreeze.state!=="locked"||
+       !submission.submissionFreeze||["schoolId","offeringId","submissionId","finalizationRevision","sourceDigest","subjectAssignmentRevision","schemeId","schemeRevision","state","computationEvidenceDigest","computationEvidenceVersion","exactAssignmentDigest","exactGradeSetDigest"].some(k=>submission.submissionFreeze[k]!==head.submissionFreeze[k]))return false;
+  }else if(Object.hasOwn(head,"submissionFreeze")||Object.hasOwn(submission,"submissionFreeze")||head.gradeComputation==="exact_table_v1")return false;
+  return true;
+ }catch{return false;}
+}
 async function readCanonicalOfficialSources({db,tx,schoolId,prefix,offeringId,offering,sheet,header,exactAssignmentRow=null}){
   if(offering.status!=="active"||!Array.isArray(sheet.columns))deny("failed-precondition","Active class layout is required.");
   const columns=sheet.columns.map(c=>({...c,...(c.kind==="assessment"&&!c.assessmentSource?{assessmentSource:SCHOOL_SOURCE}:{}),archived:c.archived===true}));
@@ -2383,7 +2411,7 @@ function createSchoolClassRecordService({db,resolveUsers=null}){
           const stages=gradeApprovalStages(submission.approval.requiresShsCoordinator);
           const history=await Promise.all(stages.map((_,i)=>tx.get(submissionRef.collection("decisions").doc(String(i+2)))));
           const recordingEvent=(await tx.get(submissionRef.collection("decisions").doc(String(stages.length+2)))).data();
-          if(submission.revision!==stages.length+2||!officialApprovalHistoryMatches({...submission,state:"approval_chain_complete",revision:stages.length+1},history.map(d=>d.data()),ctx.schoolId,o.submissionId)||recordingEvent?.action!=="academic_final_grades_officially_recorded"||recordingEvent.revision!==submission.revision||recordingEvent.actorAuthority!=="registrar"||recordingEvent.actorPersonId!==o.recordedByPersonId||!["schoolId","offeringId","submissionId","finalizationRevision","sourceDigest","computationEvidenceDigest","computationEvidenceVersion","exactAssignmentDigest","exactGradeSetDigest","policyRevision","recordedByPersonId","recordedByUid"].every(k=>recordingEvent[k]===o[k]))deny("data-loss","Complete exact approval and recording history required.");
+          if(!recordedApprovalReleaseMatches({head,submission,decisions:history.map(d=>d.data()),recordingEvent,schoolId:ctx.schoolId,offeringId}))deny("data-loss","Complete exact approval and recording history required.");
           await verifyCanonicalOfficialSources({db,tx,schoolId:ctx.schoolId,prefix,offeringId,offering,sheet,header,grades});
           if(releaseDoc.exists){
             if(!exactReleasedRecordsMatch({header,grades,head,release:releaseDoc.data()}))deny("data-loss","Existing exact release requires reconciliation.");
@@ -2424,9 +2452,9 @@ function createSchoolClassRecordService({db,resolveUsers=null}){
           deny("failed-precondition","The finalized period changed. Reload before releasing Final Grade.");
         const head=current.data();
         if(head.gradeComputation==="exact_table_v1")deny("failed-precondition","Exact table official release is not enabled.");
-        if(Object.hasOwn(head,"computationEvidence")){
+        if(Object.hasOwn(head,"computationEvidence")||Object.hasOwn(head,"officialRecording")){
           const [headerDoc,liveSheet]=await Promise.all([tx.get(finalizationRef.collection("revisions").doc(String(head.revision))),tx.get(sheetRef)]),header=headerDoc.data();
-          if(!storedComputationEvidenceMatches(head)||!Array.isArray(header?.personIds)||header.personIds.length>MAX_CLASS_SIZE||header.personIds.some(id=>!approvalId(id)))deny("data-loss","Finalized computation evidence requires reconciliation.");
+          if((Object.hasOwn(head,"computationEvidence")&&!storedComputationEvidenceMatches(head))||!Array.isArray(header?.personIds)||!header.personIds.length||header.personIds.length>MAX_CLASS_SIZE||header.personIds.some(id=>!approvalId(id)))deny("data-loss","Finalized computation evidence requires reconciliation.");
           const grades=(await Promise.all(header.personIds.map(id=>tx.get(db.doc(prefix+"class_record_period_grades/"+hash(offeringId,id)+"/revisions/"+head.revision))))).map(d=>d.data());
           if(!gradeSubmissionEvidenceMatches({schoolId:ctx.schoolId,offeringId,offering:currentOffering.data(),revision:head.revision,sheetRevision:head.sheetRevision,sourceDigest:head.sourceDigest,head,header,grades})||liveSheet.data()?.schoolId!==ctx.schoolId||liveSheet.data()?.revision!==head.sheetRevision)deny("data-loss","Finalized computation evidence changed.");
           await verifyCanonicalOfficialSources({db,tx,schoolId:ctx.schoolId,prefix,offeringId,offering:currentOffering.data(),sheet:liveSheet.data(),header,grades});
@@ -2435,10 +2463,12 @@ function createSchoolClassRecordService({db,resolveUsers=null}){
         if(Object.prototype.hasOwnProperty.call(head,"academicRecordReview"))deny("failed-precondition","Corrected academic records require Registrar reconciliation before release.");
         if(Object.prototype.hasOwnProperty.call(head,"officialRecording")){
           if(ctx.platformOverride||!officialRecordingMatches(head,ctx.schoolId,offeringId))deny("permission-denied","Official recording authority or evidence is unavailable.");
-          const o=head.officialRecording,receipt=(await tx.get(db.doc(prefix+"academic_grade_submissions/"+o.submissionId))).data();
-          if(receipt?.schoolId!==ctx.schoolId||receipt.offeringId!==offeringId||receipt.state!=="officially_recorded"||
-            receipt.finalizationRevision!==head.revision||receipt.sourceDigest!==head.sourceDigest||receipt.computationEvidenceDigest!==head.computationEvidence?.digest||o.computationEvidenceDigest!==head.computationEvidence?.digest||receipt.officialRecording?.computationEvidenceDigest!==head.computationEvidence?.digest||receipt.approval?.policyRevision!==o.policyRevision||
-            receipt.officialRecording?.recordedByPersonId!==o.recordedByPersonId)deny("data-loss","Official grade recording requires reconciliation.");
+          const o=head.officialRecording,submissionRef=db.doc(prefix+"academic_grade_submissions/"+o.submissionId),receipt=(await tx.get(submissionRef)).data();
+          if(typeof receipt?.approval?.requiresShsCoordinator!=="boolean")deny("data-loss","Official approval history requires reconciliation.");
+          const stages=gradeApprovalStages(receipt.approval.requiresShsCoordinator),history=await Promise.all(stages.map((_,i)=>tx.get(submissionRef.collection("decisions").doc(String(i+2)))));
+          const recordingEvent=(await tx.get(submissionRef.collection("decisions").doc(String(stages.length+2)))).data();
+          if(!recordedApprovalReleaseMatches({head,submission:receipt,decisions:history.map(d=>d.data()),recordingEvent,schoolId:ctx.schoolId,offeringId}))deny("data-loss","Official grade recording and approval history require reconciliation.");
+          if(head.releasedRevision===expectedFinalizationRevision)return;
         }
         const now=FieldValue.serverTimestamp();
         tx.update(finalizationRef,{
@@ -2794,7 +2824,7 @@ function createSchoolClassRecordService({db,resolveUsers=null}){
   };
 }
 module.exports={
-  pinnedComputationEvidence,storedComputationEvidenceMatches,computationEvidenceSetMatches,compareExactGradePreview,createSchoolClassRecordService,gradeLifecycleAuditContext,gradeSubmissionEvidenceMatches,gradeApprovalStages,nextGradeApproval,validApprovalPolicy,gradeApprovalProjection,queueStage,officialApprovalHistoryMatches,verifyCanonicalOfficialSources,computePeriodSnapshot,computedGradeMatches,officialRecordingEnabled,assertGradeUnlocked,officialRecordingMatches,cleanColumns,cleanSettings,
+  pinnedComputationEvidence,storedComputationEvidenceMatches,computationEvidenceSetMatches,compareExactGradePreview,createSchoolClassRecordService,gradeLifecycleAuditContext,gradeSubmissionEvidenceMatches,gradeApprovalStages,nextGradeApproval,validApprovalPolicy,gradeApprovalProjection,queueStage,officialApprovalHistoryMatches,recordedApprovalReleaseMatches,verifyCanonicalOfficialSources,computePeriodSnapshot,computedGradeMatches,officialRecordingEnabled,assertGradeUnlocked,officialRecordingMatches,cleanColumns,cleanSettings,
   schemeMatchesOffering,schemeSpecificity,schemeScopesOverlap,
   matchesAssessmentTitle,canDiscloseAssessmentSource,exactAssessmentSearchId,exactCustodyCandidate,
   legacyRepositoryDeploymentSections,legacyRepositoryMetadataCandidate,
