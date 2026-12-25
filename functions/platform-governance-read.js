@@ -408,4 +408,65 @@ async function readPolicyGovernance(db,{reviewSchoolId,mode,now}){
  }catch{/* Keep unavailable distinct from absent. */}
  return {...result,job,cleanupCoverage:"global_scheduler_receipt_only",schoolDeletionVerified:false,legalHoldVerified:false};
 }
-module.exports={readPlatformAudit,readPrivilegedAccess,readSecurityEvents,inspectAccount,readContinuityReview,readMonitoringHistory,previewMonitoringRollback,readIntegrationReview,readCapacityReview,readBudgetReview,readInstitutionResources,readResourceTrends,readDeploymentReadiness,readInstitutionOversight,readDirectoryGovernance,readPolicyGovernance};
+// Existing policy evidence is an administrative prerequisite, not legal compliance certification.
+async function readComplianceReadiness(db,{reviewSchoolId,now}){
+ const policy=await readPolicyGovernance(db,{reviewSchoolId,mode:"privacy",now});
+ const registry=await institutionRegistry(db,policy.schoolId),d=policy.decisions,p=policy.filePolicy;
+ const rows=[
+  ...Object.entries(policy.attestations).map(([id,value])=>({id,state:value===true?"attested":value===false?"review_required":"not_recorded"})),
+  ...["authorityReference","privacyReference","retentionReference","backupReference","dataSteward","firstAdminAcknowledgement","configurationReview"].map(id=>({id,state:d[id]})),
+  {id:"attachmentPolicy",state:p.state},{id:"storageRegistryAgreement",state:p.registryAgreement},
+  ...["currentLegalApproval","consentCoverage","legalHold","restorationTest","statutoryReporting"].map(id=>({id,state:"not_verified"}))
+ ];
+ return {schoolId:policy.schoolId,coverage:"recorded_compliance_prerequisites",observedAt:now,registry,rows,decisionState:d.state,legalComplianceVerified:false,activationChanged:false};
+}
+const receiptStatuses=["returned","failed","skipped"];
+function jobEntry(row,now,allowRunning=false){
+ const start=time(row?.startedAt),end=time(row?.finishedAt),status=row?.status;
+ if(start===null||start>now)return null;
+ if(allowRunning&&status==="running")return row.finishedAt==null?{status,startedAt:start,finishedAt:null,durationMs:null}:null;
+ if(!receiptStatuses.includes(status)||end===null||end<start||end>now)return null;
+ return {status,startedAt:start,finishedAt:end,durationMs:end-start};
+}
+async function readJobExecutionReview(db,now){
+ const {JOBS}=require("./platform-operations-insights.js");
+ const jobs=await Promise.all(Object.entries(JOBS).map(async ([name,minutes])=>{
+  const base={name,expectedIntervalMinutes:minutes,state:"not_recorded",latest:null,history:[],historyState:"not_recorded",consecutiveFailures:null,stale:null,prolonged:null};
+  let snap;try{snap=await db.doc("platform_operations/job_"+name).get();}catch{return {...base,state:"unavailable"};}
+  if(!snap.exists)return base;
+  const d=snap.data(),latest=d?.name===name?jobEntry(d,now,true):null;
+  if(!latest)return {...base,state:"invalid"};
+  const history=[],seen=new Set();let invalid=!Array.isArray(d.history)||d.history.length>10;
+  if(Array.isArray(d.history))for(const raw of d.history.slice(0,10)){
+   const item=jobEntry(raw,now);
+   if(!item||item.startedAt>latest.startedAt||seen.has(item.startedAt)){invalid=true;continue;}
+   seen.add(item.startedAt);history.push(item);
+  }
+  if(latest.status!=="running"&&!history.some(x=>x.startedAt===latest.startedAt&&x.finishedAt===latest.finishedAt&&x.status===latest.status))invalid=true;
+  return {...base,state:"recorded",latest,history:history.sort((a,b)=>b.startedAt-a.startedAt),historyState:invalid?"partial":"recorded",consecutiveFailures:Number.isSafeInteger(d.consecutiveFailures)&&d.consecutiveFailures>=0?d.consecutiveFailures:null,stale:now-latest.startedAt>(minutes*2+15)*60000,prolonged:latest.status==="running"&&now-latest.startedAt>10*60000};
+ }));
+ return {coverage:"registered_job_receipts",observedAt:now,jobs,schedulerConfigurationVerified:false,executionTriggered:false};
+}
+async function readRolloutGovernance(db,{reviewSchoolId,now}){
+ const registry=await institutionRegistry(db,reviewSchoolId);
+ const snap=await db.doc("platform_operations/monitoring_policy").get(),monitoring=currentMonitoring(snap);
+ return {schoolId:registry.schoolId,coverage:"recorded_monitoring_and_school_rollout",observedAt:now,registry,monitoring,otherFeatureControls:"not_evaluated",runtimeAccessVerified:false,rolloutChanged:false};
+}
+async function readSupportEscalation(db,now){
+ const snap=await db.collection("platform_operations_incidents").orderBy("updatedAt","desc").limit(51).get();
+ if(!Array.isArray(snap.docs)||snap.docs.length>51)throw new TenantAccessError("unavailable","Incident sample unavailable.");
+ const sample=snap.docs.slice(0,50),counts={open:0,acknowledged:0,investigating:0,resolved:0,unknown:0},cases=[];
+ let unverified=0;
+ for(const doc of sample){
+  const d=doc.data()||{},id=identifier(doc.id),state=Object.hasOwn(counts,d.status)?d.status:"unknown",at=time(d.updatedAt);
+  counts[state]++;
+  if(!id||id==="."||id===".."||/^__.*__$/.test(id)||at===null||at>now||!(d.schoolId===""||typeof d.schoolId==="string"&&/^[a-z][a-z0-9-]{1,63}$/.test(d.schoolId))){unverified++;continue;}
+  if(state==="resolved")continue;
+  const severity=["critical","high","medium","low"].includes(d.severity)?d.severity:"unknown";
+  cases.push({id,schoolId:d.schoolId,status:state,severity,updatedAt:at,source:["manual","automated"].includes(d.source)?d.source:"unknown"});
+ }
+ const rank={critical:0,high:1,medium:2,low:3,unknown:4};
+ cases.sort((a,b)=>rank[a.severity]-rank[b.severity]||b.updatedAt-a.updatedAt);
+ return {coverage:"platform_incident_escalation_sample",observedAt:now,scanned:sample.length,truncated:snap.docs.length>50,unverified,counts,cases,privateSchoolReportsIncluded:false,assignmentAvailable:false,notificationSent:false};
+}
+module.exports={readPlatformAudit,readPrivilegedAccess,readSecurityEvents,inspectAccount,readContinuityReview,readMonitoringHistory,previewMonitoringRollback,readIntegrationReview,readCapacityReview,readBudgetReview,readInstitutionResources,readResourceTrends,readDeploymentReadiness,readInstitutionOversight,readDirectoryGovernance,readPolicyGovernance,readComplianceReadiness,readJobExecutionReview,readRolloutGovernance,readSupportEscalation};
