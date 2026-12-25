@@ -109,8 +109,48 @@ function incidentOwner(value){
  if(typeof value==="string"&&/^[A-Za-z0-9_.:-]{1,128}$/.test(value)&&![".",".."].includes(value)&&!/^__.*__$/.test(value))return {state:"assigned",uid:value};
  return {state:"invalid",uid:null};
 }
+const CAUSE_STATES=new Set(["unknown","suspected","identified"]);
+const VERIFICATION_METHODS=new Set(["not_verified","manual_check","diagnostic_review","configuration_review"]);
+function parseResolutionReview(value){
+ if(!value||typeof value!=="object"||Array.isArray(value)||Object.keys(value).some(k=>!["causeState","causeNote","verification","verificationNote"].includes(k)))fail("invalid-argument","Use structured resolution evidence.");
+ const causeState=enumValue(value.causeState,CAUSE_STATES,"cause state");
+ const causeNote=causeState==="unknown"?optional(value.causeNote,500):required(value.causeNote,"Cause observation",12,500);
+ const verification=enumValue(value.verification,VERIFICATION_METHODS,"verification method");
+ const verificationNote=required(value.verificationNote,"Verification observation or limitation",12,500);
+ return {causeState,causeNote,verification,verificationNote};
+}
+function recordedResolutionReview(row){
+ if(row.status!=="resolved")return {state:"not_applicable"};
+ if(row.resolutionReview==null)return {state:"legacy_unstructured"};
+ const {at,revision,causeState,causeNote,verification,verificationNote}=row.resolutionReview;
+ try{
+  const fields=parseResolutionReview({causeState,causeNote,verification,verificationNote});
+  if(!Number.isSafeInteger(at)||at<=0||at!==timestamp(row.resolvedAt)||!Number.isSafeInteger(revision)||revision<1||revision!==row.revision)return {state:"unverified"};
+  return {state:"recorded",at,revision,...fields};
+ }catch{return {state:"unverified"};}
+}
+function recordedHandover(row){
+ if(!["open","acknowledged","investigating"].includes(row.status))return {state:"not_applicable"};
+ if(row.handoverReview==null)return {state:"not_recorded"};
+ const {at,revision,nextAction}=row.handoverReview;
+ if(!Number.isSafeInteger(at)||at<=0||at>timestamp(row.updatedAt)||!Number.isSafeInteger(revision)||revision<1||!Number.isSafeInteger(row.revision)||revision>row.revision||typeof nextAction!=="string"||nextAction.trim().length<12||nextAction.length>500)return {state:"unverified"};
+ const cycle=timestamp(row.cycleOpenedAt);if(cycle&&at<cycle)return {state:"unverified"};
+ return {state:"recorded",at,revision,nextAction:nextAction.trim()};
+}
+// Preventive action is a single case-linked follow-up with its own revision.
+function recordedPrevention(row){
+ const p=row.preventiveAction;if(p==null)return {state:"not_recorded",revision:0};
+ const invalid={state:"unverified",revision:null};
+ if(typeof p!=="object"||Array.isArray(p)||!["pending","completed"].includes(p.state)||!Number.isSafeInteger(p.revision)||p.revision<1||
+ !Number.isSafeInteger(p.plannedAt)||p.plannedAt<=0||p.plannedAt>timestamp(row.updatedAt)||!Number.isSafeInteger(p.resolutionRevision)||p.resolutionRevision<1||p.resolutionRevision>row.revision||
+ typeof p.action!=="string"||p.action.trim().length<12||p.action.length>500)return invalid;
+ if(p.state==="completed"&&(!Number.isSafeInteger(p.completedAt)||p.completedAt<p.plannedAt||p.completedAt>timestamp(row.updatedAt)||typeof p.completionNote!=="string"||p.completionNote.trim().length<12||p.completionNote.length>500))return invalid;
+ if(p.state==="pending"&&(p.completedAt!=null||p.completionNote!=null))return invalid;
+ return {state:p.state,revision:p.revision,plannedAt:p.plannedAt,resolutionRevision:p.resolutionRevision,action:p.action,completedAt:p.completedAt??null,completionNote:p.completionNote??null};
+}
 function incidentSummary(doc){
   const row=doc.data()||{};
+  const resolution=recordedResolutionReview(row),handover=recordedHandover(row);
   return {id:doc.id,title:String(row.title||"Operational incident").slice(0,160),
     description:String(row.description||"").slice(0,750),
     serviceId:String(row.serviceId||"").slice(0,50),
@@ -120,6 +160,9 @@ function incidentSummary(doc){
     source:row.source==="automated"?"automated":"manual",
     revision:Number.isInteger(row.revision)?row.revision:1,
     ownership:incidentOwner(row.assignedUid),
+    serviceRegistered:SERVICE_CATALOG.some(s=>s.id===row.serviceId),
+    resolutionReviewState:resolution.state,resolutionVerification:resolution.state==="recorded"?resolution.verification:null,
+    handoverReviewState:handover.state,preventiveState:recordedPrevention(row).state,
     createdAt:timestamp(row.createdAt),cycleOpenedAt:timestamp(row.cycleOpenedAt),updatedAt:timestamp(row.updatedAt),
     acknowledgedAt:timestamp(row.acknowledgedAt),resolvedAt:timestamp(row.resolvedAt),
     diagnosticEvidence:row.diagnosticEvidence&&/^[a-f0-9]{20}$/.test(row.diagnosticEvidence.fingerprint||"")?Object.fromEntries(["fingerprint","module","action","errorCode","severity","observedAccounts","observedEvents","firstAt","lastAt","windowHours","truncated","eventsSampled","serverFailures","serverFailureAccounts","serverFirstAt","serverLastAt"].filter(key=>row.diagnosticEvidence[key]!==undefined).map(key=>[key,row.diagnosticEvidence[key]])):null};
@@ -157,4 +200,4 @@ function validMonth(value){
 }
 module.exports={FEATURE_CATALOG,SERVICE_CATALOG,DEFAULT_POLICY,INCIDENT_STATES,SEVERITIES,ACTIONS,
   fail,required,optional,docId,timestamp,enumValue,asPolicy,parsePolicy,configuredFeature,featureEnabled,
-  validateFeatureInput,incidentOwner,incidentSummary,alertSummary,sampleSummary,validMonth};
+  validateFeatureInput,incidentOwner,parseResolutionReview,recordedResolutionReview,recordedHandover,recordedPrevention,incidentSummary,alertSummary,sampleSummary,validMonth};

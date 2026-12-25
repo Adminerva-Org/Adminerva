@@ -3,7 +3,7 @@
  * No telemetry emitter, academic data or additional event store. */
 const {createHash}=require("node:crypto");
 const {platformAuthority,checkedSchoolId,TenantAccessError,isDemoIdentityReservation}=require("./tenant-access.js");
-const {SERVICE_CATALOG,SEVERITIES,INCIDENT_STATES,ACTIONS,fail,required,optional,docId,timestamp,enumValue,incidentOwner,incidentSummary}=require("./platform-operations-model.js");
+const {SERVICE_CATALOG,SEVERITIES,INCIDENT_STATES,ACTIONS,fail,required,optional,docId,timestamp,enumValue,incidentOwner,parseResolutionReview,recordedResolutionReview,recordedHandover,recordedPrevention,incidentSummary}=require("./platform-operations-model.js");
 const {deriveInsights,readJobs}=require("./platform-operations-insights.js");
 const {runCompiler}=require("./studio-compiler-relay.js");
 const {readMonitoring,updateMonitoring}=require("./platform-operations-monitor.js");
@@ -70,6 +70,8 @@ function createPlatformOperationsService({db,auth,diagnostics,FieldValue,fetcher
     const id=docId(input.incidentId),transition=String(input.transition||"");
     if(!Object.hasOwn(ACTIONS,transition))fail("invalid-argument","Unknown incident transition.");
     const ref=db.doc(INCIDENTS+"/"+id),at=now(),note=["acknowledge","investigate"].includes(transition)?(transition==="acknowledge"?"Incident acknowledged":"Investigation started"):required(input.note,"Resolution or reopening note",12,500);
+    if(input.resolutionReview!==undefined&&transition!=="resolve")fail("invalid-argument","Resolution evidence belongs to the resolution transition.");
+    const review=input.resolutionReview===undefined?null:parseResolutionReview(input.resolutionReview);
     let changed;
     await db.runTransaction(async tx=>{
       const record=await tx.get(ref);
@@ -82,13 +84,14 @@ function createPlatformOperationsService({db,auth,diagnostics,FieldValue,fetcher
         fail("failed-precondition","This transition is not valid for the current incident status.");
       const patch={status:to,revision:(before.revision||1)+1,updatedAt:at,
         ...(to==="acknowledged"?{acknowledgedAt:at}:{}),
-        ...(to==="resolved"?{resolvedAt:at,assignedUid:null}:{}),
-        ...(to==="open"?{resolvedAt:null,acknowledgedAt:null,assignedUid:null,cycleOpenedAt:at}:{}),
+        ...(to==="resolved"?{resolvedAt:at,assignedUid:null,handoverReview:null,resolutionReview:review?{...review,at,revision:(before.revision||1)+1}:null}:{}),
+        ...(to==="open"?{resolvedAt:null,acknowledgedAt:null,assignedUid:null,cycleOpenedAt:at,handoverReview:null,resolutionReview:null}:{}),
         lastNote:note};
       tx.update(ref,patch);
       tx.create(db.collection(INCIDENTS+"/"+id+"/history").doc(),{
         transition,from:before.status,to,note,at,actorUid:uid,
-        ...(["resolved","open"].includes(to)?{assignmentFrom:incidentOwner(before.assignedUid).uid,assignmentTo:null}:{})
+        ...(["resolved","open"].includes(to)?{assignmentFrom:incidentOwner(before.assignedUid).uid,assignmentTo:null}:{}),
+        ...(to==="resolved"&&review?{resolutionReview:patch.resolutionReview}:{})
       });
       tx.create(db.collection("platform_operations_audit").doc(),audit({
         action:"incident_"+transition,uid,schoolId:before.schoolId||"",resourceId:id,reason:note
@@ -102,6 +105,8 @@ function createPlatformOperationsService({db,auth,diagnostics,FieldValue,fetcher
     const id=docId(input.incidentId),action=input.ownershipAction;
     if(!["claim","release"].includes(action)||incidentOwner(uid).state!=="assigned")fail("invalid-argument","Choose a valid ownership action.");
     const note=required(input.reason,"Ownership reason",12,300),at=now(),ref=db.doc(INCIDENTS+"/"+id);
+    if(input.nextAction!==undefined&&action!=="release")fail("invalid-argument","Handover instructions belong to ownership release.");
+    const nextAction=input.nextAction===undefined?null:required(input.nextAction,"Handover next action",12,500);
     let changed;
     await db.runTransaction(async tx=>{
       const [grant,record]=await Promise.all([tx.get(db.doc("platform_admins/"+uid)),tx.get(ref)]);
@@ -116,9 +121,9 @@ function createPlatformOperationsService({db,auth,diagnostics,FieldValue,fetcher
       if(action==="release"&&ownership.state!=="assigned")fail("failed-precondition","Incident is not assigned.");
       // Another explicitly authorized platform administrator can release a stale
       // owner with a reason, but cannot silently transfer it to a third party.
-      const assignedUid=action==="claim"?uid:null,patch={assignedUid,revision:(before.revision||1)+1,updatedAt:at};
+      const assignedUid=action==="claim"?uid:null,patch={assignedUid,revision:(before.revision||1)+1,updatedAt:at,...(action==="release"?{handoverReview:nextAction?{nextAction,at,revision:(before.revision||1)+1}:null}:{})};
       tx.update(ref,patch);
-      tx.create(db.collection(INCIDENTS+"/"+id+"/history").doc(),{transition:"ownership_"+action,from:before.status,to:before.status,note,at,actorUid:uid,assignmentFrom:ownership.uid,assignmentTo:assignedUid});
+      tx.create(db.collection(INCIDENTS+"/"+id+"/history").doc(),{transition:"ownership_"+action,from:before.status,to:before.status,note,at,actorUid:uid,assignmentFrom:ownership.uid,assignmentTo:assignedUid,...(action==="release"&&nextAction?{handoverReview:patch.handoverReview}:{})});
       tx.create(db.collection("platform_operations_audit").doc(),audit({action:"incident_ownership_"+action,uid,schoolId:before.schoolId||"",resourceId:id,reason:note}));
       changed={id,...before,...patch};
     });
@@ -327,6 +332,31 @@ function createPlatformOperationsService({db,auth,diagnostics,FieldValue,fetcher
     });
     return result;
   }
+  async function changePreventiveAction(uid,input){
+    noEscalationScope(input);
+    if(input.confirm!==true||!["plan","complete"].includes(input.preventionAction))fail("invalid-argument","Confirm the preventive action change.");
+    const id=docId(input.incidentId),ref=db.doc(INCIDENTS+"/"+id),at=now(),note=required(input.note,"Preventive action or completion observation",12,500);
+    let result;
+    await db.runTransaction(async tx=>{
+      const [grant,demo,record]=await Promise.all([tx.get(db.doc("platform_admins/"+uid)),tx.get(db.doc("platform_test_accounts/"+uid)),tx.get(ref)]);
+      if(!explicitGrant(grant)||!nonDemo(demo))fail("permission-denied","An active explicit Platform Administrator grant is required.");
+      if(!record.exists)fail("not-found","The incident no longer exists.");
+      const row=record.data(),old=recordedPrevention(row);
+      if(!INCIDENT_STATES.has(row.status)||!Number.isSafeInteger(row.revision)||row.revision<1)fail("failed-precondition","Incident requires review.");
+      assertRevision(input.revision,row.revision);
+      if(old.revision===null||old.revision>=Number.MAX_SAFE_INTEGER||input.preventionRevision!==old.revision)fail("failed-precondition","Preventive action changed or requires review.");
+      const planning=input.preventionAction==="plan";
+      if(planning&&(row.status!=="resolved"||old.state==="pending"))fail("failed-precondition","Plan prevention after resolution and complete any outstanding action first.");
+      if(!planning&&old.state!=="pending")fail("failed-precondition","No pending preventive action.");
+      const next=planning?{state:"pending",revision:old.revision+1,plannedAt:at,resolutionRevision:row.revision,action:note,completedAt:null,completionNote:null}:{...old,state:"completed",revision:old.revision+1,completedAt:at,completionNote:note};
+      // Separate revision avoids resetting lifecycle age or invalidating reminder receipts.
+      tx.update(ref,{preventiveAction:next,updatedAt:at});
+      tx.create(db.collection(INCIDENTS+"/"+id+"/history").doc(),{transition:planning?"prevention_planned":"prevention_completed",from:row.status,to:row.status,note,at,actorUid:uid,preventionRevision:next.revision});
+      tx.create(db.collection("platform_operations_audit").doc(),audit({action:planning?"incident_prevention_planned":"incident_prevention_completed",uid,schoolId:row.schoolId||"",resourceId:id,reason:note}));
+      result={prevention:next,incidentRevision:row.revision};
+    });
+    return result;
+  }
   async function incidentHistory(uid,input){
     const purpose="Routine incident history review";
     const byPattern=input.fingerprint!==undefined;
@@ -339,11 +369,13 @@ function createPlatformOperationsService({db,auth,diagnostics,FieldValue,fetcher
     const snapshot=await db.collection(INCIDENTS+"/"+id+"/history").orderBy("at","desc").limit(31).get();
     const summary=incidentSummary(incident);
     if(!INCIDENT_STATES.has(incident.data()?.status))summary.status="unknown";
-    return {incidentId:id,incident:summary,reminder:await currentReminderEvidence(id,incident.data(),uid),historyTruncated:snapshot.docs.length>30,history:snapshot.docs.slice(0,30).map(event=>{
+    return {incidentId:id,incident:summary,prevention:recordedPrevention(incident.data()),resolutionReview:recordedResolutionReview(incident.data()),handoverReview:recordedHandover(incident.data()),reminder:await currentReminderEvidence(id,incident.data(),uid),historyTruncated:snapshot.docs.length>30,history:snapshot.docs.slice(0,30).map(event=>{
       const row=event.data()||{};
       return {id:event.id,transition:clean(row.transition,32),from:clean(row.from,24),
         to:clean(row.to,24),note:clean(row.note,500),at:timestamp(row.at),
-        ...(Object.hasOwn(row,"assignmentFrom")?{assignmentFrom:incidentOwner(row.assignmentFrom).uid,assignmentTo:incidentOwner(row.assignmentTo).uid}:{})};
+        ...(Object.hasOwn(row,"assignmentFrom")?{assignmentFrom:incidentOwner(row.assignmentFrom).uid,assignmentTo:incidentOwner(row.assignmentTo).uid}:{}),
+        ...(row.transition==="resolve"&&row.resolutionReview?{resolutionReview:recordedResolutionReview({status:"resolved",resolvedAt:row.at,revision:row.resolutionReview.revision,resolutionReview:row.resolutionReview})}:{}),
+        ...(row.transition==="ownership_release"&&row.handoverReview?{handoverReview:recordedHandover({status:"open",updatedAt:row.at,revision:row.handoverReview.revision,handoverReview:row.handoverReview})}:{})};
     })};
   }
 
@@ -477,6 +509,10 @@ function createPlatformOperationsService({db,auth,diagnostics,FieldValue,fetcher
      case "create_incident":return createIncident(uid,input,request);
      case "change_incident":return changeIncident(uid,input);
      case "change_incident_ownership":return changeIncidentOwnership(uid,input);
+     case "change_preventive_action":{
+       if(authority.authoritySource!=="platform_admin_grant")fail("permission-denied","An active explicit Platform Administrator grant is required.");
+       return changePreventiveAction(uid,input);
+     }
      case "escalation_preference":
      case "update_escalation_preference":
      case "queue_incident_reminder":
