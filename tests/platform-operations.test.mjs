@@ -675,6 +675,14 @@ test("authenticated acceptance check verifies authority and audit without exposi
  await assert.rejects(api(request("acceptance_check",{},"teacher")),/System Administrator/);
  await assert.rejects(api(request("acceptance_check",{platformAssistMode:true})),/Exit the school workspace/);
  await assert.rejects(api(request("acceptance_check",{reviewSchoolId:"school-a"})),/platform-wide/);
- const receipt=await api(request("acceptance_check"));assert.deepEqual(receipt,{contract:"platform-operations-acceptance-v1",authoritySource:"platform_admin_grant",observedAt:1000000,auditRecorded:true});assert.equal(reads.length,0);assert.ok(documentReads.every(p=>p.startsWith("platform_admins/")));assert.ok([...docs.values()].some(v=>v.action==="platform_acceptance_checked"&&v.actorUid==="owner"));
+ const receipt=await api(request("acceptance_check"));assert.deepEqual(receipt,{contract:"platform-operations-acceptance-v1",authoritySource:"platform_admin_grant",observedAt:1000000,auditRecorded:true});assert.equal(reads.length,0);assert.deepEqual(new Set(documentReads),new Set(["platform_admins/teacher","platform_test_accounts/teacher","platform_admins/owner","platform_test_accounts/owner"]));assert.ok([...docs.values()].some(v=>v.action==="platform_acceptance_checked"&&v.actorUid==="owner"));
  await assert.rejects(api(request("overview",{platformViewSchool:"school-a"})),/Exit the school workspace/);
+ const auditCount=[...docs.values()].filter(v=>v.action==="platform_acceptance_checked").length;
+ for(const status of ["reserved","retired"]){
+  docs.set("platform_test_accounts/owner",{uid:"owner",kind:"demo",status,schoolId:"demo-one"});
+  await assert.rejects(api(request("acceptance_check")),/System Administrator/);
+ }
+ assert.equal([...docs.values()].filter(v=>v.action==="platform_acceptance_checked").length,auditCount);
+ assert.equal(reads.length,0);
+ assert.deepEqual(new Set(documentReads),new Set(["platform_admins/teacher","platform_test_accounts/teacher","platform_admins/owner","platform_test_accounts/owner"]));
 });
