@@ -27,16 +27,17 @@ function createNativeDeviceResume({db,Timestamp,auth,validatePassword,validateSt
   const id=request?.auth?.token?.adminerva_native_resume_id,uid=request?.auth?.uid;
   if(!enabled()||typeof id!=="string"||!ID.test(id)||!uid)return {state:"revoked"};
   const snapshot=await db.doc(root+id).get(),row=snapshot.exists?snapshot.data():null;
-  if(row?.uid!==uid||row?.passwordAt!==request.auth.token.adminerva_native_password_at||!await live(row))return {state:"revoked"};
+  if(row?.uid!==uid||row?.passwordAt!==request.auth.token.adminerva_native_password_at||
+     row.state!=="active"||row.kind!=="android"||!Number.isSafeInteger(row.expiresAtMs)||row.expiresAtMs<=now())return {state:"revoked"};
   return {state:"valid"};
  }
  async function handle(request){
-  if(enabled()!==true)fail("failed-precondition","Persistent device sign-in is not enabled.");
   const data=request?.data,action=data?.action,clock=now();
+  if(action!=="revoke_native_resume"&&enabled()!==true)fail("failed-precondition","Persistent device sign-in is not enabled.");
   if(!Number.isSafeInteger(clock)||clock<0||!data||data.clientKind!=="android"||typeof data.credentialId!=="string"||!ID.test(data.credentialId))
    fail("invalid-argument","Invalid device sign-in reference.");
   const id=data.credentialId,ref=db.doc(root+id);
-  const fields={enroll_native_resume:["action","clientKind","credentialId","expectedUid","publicKey"],begin_native_resume:["action","clientKind","credentialId"],redeem_native_resume:["action","clientKind","credentialId","nonce","signature"]}[action];
+  const fields={enroll_native_resume:["action","clientKind","credentialId","expectedUid","publicKey"],begin_native_resume:["action","clientKind","credentialId"],redeem_native_resume:["action","clientKind","credentialId","nonce","signature"],revoke_native_resume:["action","clientKind","credentialId","expectedUid"]}[action];
   if(!fields||Object.keys(data).some(key=>!fields.includes(key)))fail("invalid-argument","Invalid device sign-in request.");
   if(action==="enroll_native_resume"){
    const uid=request.auth?.uid,token=request.auth?.token;
@@ -52,6 +53,20 @@ function createNativeDeviceResume({db,Timestamp,auth,validatePassword,validateSt
      state:"active",createdAtMs:clock,expiresAtMs,expiresAt:Timestamp.fromMillis(expiresAtMs)});
    });
    return {state:"enrolled",credentialId:id,expiresAtMs};
+  }
+  if(action==="revoke_native_resume"){
+   const uid=request.auth?.uid,claims=request.auth?.token;
+   if(typeof uid!=="string"||uid!==data.expectedUid||claims?.adminerva_native_handoff!==1||
+      claims.adminerva_native_kind!=="android"||claims.firebase?.sign_in_provider!=="custom")
+    fail("unauthenticated","Verified Android account required.");
+   await limit(request,"password_validate",clock);
+   await db.runTransaction(async tx=>{
+    const snapshot=await tx.get(ref);
+    if(!snapshot.exists)return;
+    if(snapshot.data().uid!==uid)fail("permission-denied","Device enrollment belongs to another account.");
+    tx.delete(ref);
+   });
+   return {state:"revoked"};
   }
   if(request.auth)fail("invalid-argument","Use the signed-out device sign-in flow.");
   await limit(request,action==="begin_native_resume"?"resume_begin":"resume_redeem",clock);
