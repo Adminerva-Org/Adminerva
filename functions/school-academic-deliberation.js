@@ -10,6 +10,7 @@ const {actions:conductPolicyActions,readPinnedPolicy,conductPolicyOperation,nume
 const {readFullPeriodPlacement,attendanceEvidence}=require("./school-conduct-attendance-evidence.js");
 const {actions:awardPolicyActions,awardPolicyRef,normalizeAwards,normalizePolicy,validPolicy,compatibleConduct,evaluateAward,approverAuthority,awardPolicyOperation}=require("./school-academic-award-policy.js");
 const {closedBinding,releaseMatches}=require("./school-deliberation-record-context.js");
+const {correctedReleaseMatches}=require("./school-corrected-release-evidence.js");
 const {conductScale,normalizeConsolidation,conductCurrent,conductDecision,correctionOutcome,nextFollowUp}=require("./school-deliberation-outcomes.js");
 const hash=(...v)=>createHash("sha256").update(JSON.stringify(v)).digest("hex");
 const deny=(code,message)=>{throw new TenantAccessError(code,message);};
@@ -269,6 +270,12 @@ async function deliberationOperation({db,ctx,prefix,input,officialRecordingMatch
         if(!Array.isArray(header?.personIds)||header.personIds.length>100||header.personIds.some(p=>!id(p)))deny("data-loss","Official revision roster requires reconciliation.");
         const receipt=await get("academic_grade_submissions/"+head.officialRecording.submissionId);
         if(receipt?.schoolId!==ctx.schoolId||receipt.offeringId!==offeringId||!same(receipt)||receipt.subjectId!==o.subjectId||receipt.state!=="officially_recorded"||receipt.finalizationRevision!==head.revision||receipt.sourceDigest!==head.sourceDigest||receipt.officialRecording?.recordedByPersonId!==head.officialRecording.recordedByPersonId)deny("data-loss","Official recording receipt requires reconciliation.");
+        if(head.officialRecording.origin==="approved_grade_correction"){
+          const release=await get("class_record_finalizations/"+offeringId+"/corrected_releases/"+head.revision);
+          grades=await Promise.all(header.personIds.map(p=>get("class_record_period_grades/"+hash(offeringId,p)+"/revisions/"+head.revision)));
+          if(!grades.length||grades.some(g=>!correctedReleaseMatches({head,header,grade:g,receipt:release,scope:{...scope,offeringId,subjectId:o.subjectId}}))||
+             !gradeSubmissionEvidenceMatches({schoolId:ctx.schoolId,offeringId,offering:o,revision:head.revision,sheetRevision:head.sheetRevision,sourceDigest:head.sourceDigest,head,header,grades}))deny("data-loss","Corrected grade release receipt requires reconciliation.");
+        }else{
         if(typeof receipt.approval?.requiresShsCoordinator!=="boolean"||typeof recordedApprovalReleaseMatches!=="function"||typeof gradeApprovalStages!=="function")
           deny("data-loss","Official approval history requires reconciliation.");
         const submissionPath="academic_grade_submissions/"+head.officialRecording.submissionId,
@@ -281,6 +288,7 @@ async function deliberationOperation({db,ctx,prefix,input,officialRecordingMatch
           deny("data-loss","Official grade approval and recording evidence requires reconciliation before deliberation.");
         grades=await Promise.all(header.personIds.map(p=>get("class_record_period_grades/"+hash(offeringId,p)+"/revisions/"+head.revision)));
         if(!gradeSubmissionEvidenceMatches({schoolId:ctx.schoolId,offeringId,offering:o,revision:head.revision,sheetRevision:head.sheetRevision,sourceDigest:head.sourceDigest,head,header,grades}))deny("data-loss","Official grade evidence requires reconciliation.");
+        }
         bindings.push({offeringId,revision:head.revision,sourceDigest:head.sourceDigest});
       }
       const byPerson=new Map(grades.map(g=>[g.personId,g]));
