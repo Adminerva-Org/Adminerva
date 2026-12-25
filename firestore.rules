@@ -1635,11 +1635,16 @@ service cloud.firestore {
           data.userAgent is string && data.userAgent.size() <= 3000 &&
           data.updatedAt == request.time;
       }
-      allow read: if signedIn() && resource.data.ownerUid == request.auth.uid;
+      function existingBrowserDevice() {
+        return !resource.data.keys().hasAny(["transport"]);
+      }
+      // Native records are server-owned and cannot be converted into legacy
+      // browser registrations (which carry detailed push message content).
+      allow read: if signedIn() && existingBrowserDevice() && resource.data.ownerUid == request.auth.uid;
       allow create: if signedIn() && validPushDevice();
-      allow update: if signedIn() && resource.data.ownerUid == request.auth.uid &&
+      allow update: if signedIn() && existingBrowserDevice() && resource.data.ownerUid == request.auth.uid &&
         request.resource.data.ownerUid == resource.data.ownerUid && validPushDevice();
-      allow delete: if signedIn() && resource.data.ownerUid == request.auth.uid;
+      allow delete: if signedIn() && existingBrowserDevice() && resource.data.ownerUid == request.auth.uid;
     }
 
     function practiceMissionIds(courseId) {
