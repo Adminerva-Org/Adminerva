@@ -377,3 +377,76 @@ test("opening an accepted application cancels a pending returning-student select
   assert.equal(await pending,false);
   assert.equal(h.form.elements.applicationId.value,"app-new");
 });
+
+
+test("returning student application review prevents duplicate year submission and opens the exact existing application",async()=>{
+  const h=harness(),loading=h.context.loadStudentCandidate("person-7",{scroll:false});
+  const existing={applicationId:"existing-app",reference:"EXISTING",yearId:"new-year",status:"submitted"};
+  h.requests[0].resolve({schoolId:"manila-cathedral-school",person:{personId:"person-7",displayName:"Returning"},activeRegistrations:[],openApplications:[existing]});
+  assert.equal(await loading,true);assert.equal(h.get("en-returning-applications").hidden,false);
+  h.form.elements.yearId.value="new-year";h.context.updateCoursePreview();
+  assert.equal(h.get("en-register-button").disabled,true);h.form.dispatch("submit");assert.equal(h.requests.length,1);
+  const opening=h.context.openReturningApplication("person-7",existing);
+  assert.equal(h.requests[1].payload.applicationId,"existing-app");
+  h.requests[1].resolve({items:[{...existing,personId:"person-7",displayName:"Returning",requirements:[],applicationType:"returning"}]});
+  await opening;assert.equal(h.form.elements.personId.value,"");assert.equal(h.get("en-application-search").value,"EXISTING");assert.equal(h.get("en-applications").hidden,false);
+});
+
+test("linked returning application response must match the reviewed student",async()=>{
+  const h=harness(),loading=h.context.loadStudentCandidate("person-7",{scroll:false});
+  const existing={applicationId:"existing-app",reference:"EXISTING",yearId:"new-year",status:"submitted"};
+  h.requests[0].resolve({schoolId:"manila-cathedral-school",person:{personId:"person-7",displayName:"Returning"},activeRegistrations:[],openApplications:[existing]});await loading;
+  const opening=h.context.openReturningApplication("person-7",existing);h.requests[1].resolve({items:[{...existing,personId:"other"}]});await opening;
+  assert.equal(h.form.elements.personId.value,"person-7");assert.match(h.get("en-status").textContent,/could not be verified/);
+});
+
+
+test("destination capacity is an advisory scoped snapshot, never a reserved place",()=>{
+ const h=harness(),schoolId="school",selection={yearId:"year",termId:"term",programId:"program",sectionId:"section"};
+ const row={sectionId:"section",population:119,verifiedPeople:119,reviewCount:0,plannedCapacity:120,capacityState:"below_target",remainingPlaces:1};
+ const response={schoolId,yearId:"year",termId:"term",programId:"program",mode:"canonical",invalidRows:0,sections:[row]};
+ const label=h.context.destinationCapacityText(response,selection,schoolId);
+ assert.match(label,/119 \/ 120/);assert.match(label,/120 \/ 120/);assert.match(label,/not a reserved place/);
+ assert.throws(()=>h.context.destinationCapacityText({...response,schoolId:"other"},selection,schoolId),/context/);
+ assert.throws(()=>h.context.destinationCapacityText({...response,sections:[{...row,plannedCapacity:121}]},selection,schoolId),/unavailable/);
+ assert.throws(()=>h.context.destinationCapacityText({...response,invalidRows:1},selection,schoolId),/verified/);
+ assert.match(h.context.destinationCapacityText({...response,sections:[{...row,capacityState:"review_required"}]},selection,schoolId),/no reliable comparison/);
+});
+
+
+test("bulk suggestions use comparable capacity only and leave excess applicants unassigned",()=>{
+ const h=harness(),rows=Array.from({length:5},(_,i)=>({applicationId:"app-"+i})),eligible=[{id:"a"},{id:"b"},{id:"c"},{id:"d"}];
+ const scope={yearId:"year",termId:"term",programId:"program"};
+ const result={schoolId:"school",...scope,mode:"canonical",invalidRows:0,sections:[
+  {sectionId:"a",population:38,verifiedPeople:38,reviewCount:0,plannedCapacity:40,remainingPlaces:2,capacityState:"below_target"},
+  {sectionId:"b",population:119,verifiedPeople:119,reviewCount:0,plannedCapacity:120,remainingPlaces:1,capacityState:"below_target"},
+  {sectionId:"c",population:14,verifiedPeople:14,reviewCount:1,plannedCapacity:40,remainingPlaces:26,capacityState:"below_target"},
+  {sectionId:"d",population:10,verifiedPeople:10,reviewCount:0,plannedCapacity:121,remainingPlaces:111,capacityState:"below_target"}]};
+ const capacity=h.context.verifiedBulkCapacity(result,scope,"school",eligible);
+ const assigned=h.context.suggestBulkDistribution(rows,eligible,capacity);
+ assert.equal(assigned.size,3);assert.equal([...assigned.values()].filter(id=>id==="a").length,2);
+ assert.equal([...assigned.values()].filter(id=>id==="b").length,1);
+ assert.equal(assigned.has("app-4"),false);
+ assert.throws(()=>h.context.verifiedBulkCapacity({...result,schoolId:"other"},scope,"school",eligible),/scope/);
+ assert.throws(()=>h.context.verifiedBulkCapacity({...result,sections:[result.sections[0],result.sections[0]]},scope,"school",eligible),/Duplicate/);
+ assert.equal(h.context.suggestBulkDistribution(rows,eligible,h.context.verifiedBulkCapacity({...result,invalidRows:1},scope,"school",eligible)).size,0);
+});
+test("bulk destination candidates require matching academic coordinates, grade and automatic classes",()=>{
+ const h=harness(),scope={yearId:"y",termId:"t",programId:"p"},sections=[{id:"a",programId:"p",gradeLevel:"9"},{id:"b",programId:"p",gradeLevel:"9"},{id:"c",programId:"p",gradeLevel:"10"},{id:"d",programId:"other",gradeLevel:"9"}];
+ const courses=sections.map(row=>({...scope,sectionId:row.id,rosterMode:row.id==="b"?"selective":"section"}));
+ assert.deepEqual(Array.from(h.context.bulkEligibleSections(scope,"9",sections,courses),row=>row.id),["a"]);
+ assert.equal(h.context.bulkEligibleSections({...scope,termId:"other"},"9",sections,courses).length,0);
+});
+
+
+test("bulk move projection counts net changes and withholds unverifiable populations",()=>{
+ const h=harness(),capacity=new Map([["a",{comparable:true,population:40,plannedCapacity:40}],["b",{comparable:true,population:30,plannedCapacity:40}],["c",{comparable:false,plannedCapacity:40}]]);
+ const rows=JSON.parse(JSON.stringify(h.context.movePopulationProjection(capacity,[{sourceSectionId:"a",sectionId:"b"},{sourceSectionId:"a",sectionId:"c"},{sourceSectionId:"b",sectionId:"a"}])));
+ assert.deepEqual(rows,[{sectionId:"a",delta:-1,population:40,plannedCapacity:40,projected:39},{sectionId:"b",delta:0,population:30,plannedCapacity:40,projected:30},{sectionId:"c",delta:1,population:null,plannedCapacity:40,projected:null}]);
+ const item={registrationId:"r",personId:"p",yearId:"y",termId:"t",programId:"pr",sectionId:"a"};
+ const response={schoolId:"s",...item,sourceSectionId:"a",sectionId:"b",canApply:true,blockers:[],targetRegistrationId:"target",courseCount:1,moveToken:"a".repeat(64)};
+ assert.equal(h.context.moveReviewMatches(response,item,"b",["class"],"s"),true);
+ assert.equal(h.context.moveReviewMatches({...response,personId:"other"},item,"b",["class"],"s"),false);
+ assert.equal(h.context.moveReviewMatches({...response,courseCount:2},item,"b",["class"],"s"),false);
+ assert.equal(h.context.moveSelectionCompatible({...item,gradeLevel:"9"},{...item,gradeLevel:"10"}),false);
+});
