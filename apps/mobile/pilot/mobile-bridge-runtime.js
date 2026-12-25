@@ -60,6 +60,7 @@
  const registrarDocuments=["school-student-records.html","school-enrollment.html"].includes(page);
  const schoolDocuments=(registrarDocuments||["teacher-advisory.html","class-record.html"].includes(page))&&config.documentSave==="true";
  const admissionPicker=page==="school-enrollment.html"&&config.admissionPicker==="true";
+ const admissionCamera=admissionPicker&&config.kind==="ios"&&config.admissionCamera==="true";
  if(!atBootstrap&&(studioFiles||schoolDocuments||admissionPicker)&&(config.kind==="android"||config.kind==="ios"&&config.iosFiles==="true")&&config.channel==="restricted-pilot"){
   const files=config.kind==="android"?window.AdminervaStudioFileTransport:window.webkit?.messageHandlers?.AdminervaStudioFileTransport;
   let fileSequence=0,picking=false;
@@ -105,6 +106,15 @@
     const id=String(++fileSequence);
     try{
      const result=await exchangeFile("pick-admission:"+id,id,["selected","canceled","invalid","unavailable"]);
+     if(result.state==="selected"&&result.base64.length>2796204)return {state:"invalid"};
+     return result;
+    }finally{picking=false;}
+   };
+   if(admissionCamera)api.captureAdmissionPhoto=async()=>{
+    if(closed||picking)return {state:"unavailable"};
+    picking=true;const id=String(++fileSequence);
+    try{
+     const result=await exchangeFile("capture-admission:"+id,id,["selected","canceled","invalid","unavailable","denied"]);
      if(result.state==="selected"&&result.base64.length>2796204)return {state:"invalid"};
      return result;
     }finally{picking=false;}
