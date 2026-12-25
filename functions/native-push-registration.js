@@ -78,7 +78,7 @@ function createNativePushRegistration({db,Timestamp,validateSession,limitRevocat
    return db.runTransaction(async tx=>{
     const snapshot=await tx.get(ref),row=snapshot.exists?snapshot.data():null;
     if(!nativeOwned(row,identity)||row.authEpoch!==identity.epoch||row.consent!==true||
-       !["verified-inactive","verified-active"].includes(row.state)||row.expiresAtMs<=now()||
+       !["verified-inactive","verified-active"].includes(row.state)||!Number.isSafeInteger(row.expiresAtMs)||row.expiresAtMs<=now()||
        typeof row.token!=="string"||tokenId(row.token)!==data.deviceId)
      refuse("permission-denied","Verified device registration required.");
     tx.set(ref,{...row,state:"verified-active",enabled:true});
