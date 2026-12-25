@@ -66,7 +66,7 @@ final class SchoolSessionOwner {
     // Local privacy lock for this admitted view only. Never a Firebase credential.
     private boolean protectSession, sessionLocked;
     private long backgroundSince = -1L;
-    private android.app.AlertDialog resumeLockDialog;
+    private android.app.AlertDialog resumeLockDialog, resumeCloseDialog;
     private android.os.CancellationSignal resumeBiometric;
     private static final long LOCK_AFTER_MS = 60000L;
     private Runnable deadline;
@@ -100,10 +100,15 @@ final class SchoolSessionOwner {
                 view.evaluateJavascript("window.dispatchEvent(new Event('adminerva-native-workspace-background'))", null);
             }
             view.setVisibility(View.INVISIBLE);
-        } else if (active && grant != null && grant.isConfirmed() && grant.allowsWorkspace(view.getUrl())) {
+            if (resumeBiometric != null) {
+                android.os.CancellationSignal old = resumeBiometric; resumeBiometric = null; old.cancel();
+                if (resumeLockDialog != null) resumeLockDialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setEnabled(true);
+            }
+        } else if (active) {
             if (protectSession && backgroundSince >= 0 &&
                 android.os.SystemClock.elapsedRealtime() - backgroundSince >= LOCK_AFTER_MS) sessionLocked = true;
             backgroundSince = -1L;
+            if (grant == null || !grant.isConfirmed() || !grant.allowsWorkspace(view.getUrl())) return;
             if (sessionLocked) { showResumeLock(); return; }
             view.setVisibility(View.VISIBLE);
             view.evaluateJavascript("window.dispatchEvent(new Event('adminerva-native-workspace-foreground'))", null);
@@ -128,13 +133,15 @@ final class SchoolSessionOwner {
         resumeLockDialog.show();
         resumeLockDialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener(button -> verifyResumeLock(attempt, owner));
         resumeLockDialog.getButton(android.app.AlertDialog.BUTTON_NEGATIVE).setOnClickListener(button -> {
-            if (!resumeLockCurrent(attempt, owner) || resumeBiometric != null) return;
-            new android.app.AlertDialog.Builder(activity).setTitle("Close open workspace?")
+            if (!resumeLockCurrent(attempt, owner) || resumeBiometric != null || resumeCloseDialog != null) return;
+            resumeCloseDialog = new android.app.AlertDialog.Builder(activity).setTitle("Close open workspace?")
                 .setMessage("Unsaved work may be lost. You will need to sign in again.")
                 .setNegativeButton("Keep locked", null)
                 .setPositiveButton("Close workspace", (d,w) -> {
                     if (resumeLockCurrent(attempt, owner)) close("unavailable", "recovery-required");
-                }).show();
+                }).create();
+            resumeCloseDialog.setOnDismissListener(d -> resumeCloseDialog = null);
+            resumeCloseDialog.show();
         });
     }
     private void verifyResumeLock(long attempt, WebView owner) {
@@ -685,7 +692,7 @@ final class SchoolSessionOwner {
                 if (!raw.matches("pick:[0-9]{1,12}")) return;
                 String id = raw.substring(5);
                 final long epoch = documentEpoch;
-                if (!foreground || !studioZipContext(owner, attempt, epoch) || zipPending
+                if (!foreground || sessionLocked || !studioZipContext(owner, attempt, epoch) || zipPending
                     || !(activity instanceof MainActivity)) {
                     replyZip(reply, id, "unavailable", null); return;
                 }
@@ -733,7 +740,7 @@ final class SchoolSessionOwner {
         }
         if ("save".equals(action)) {
             final String format = allowedSaveFormat(owner, attempt, epoch, parts[2]);
-            if (!foreground || zipPending || !(activity instanceof MainActivity) || format == null) {
+            if (!foreground || sessionLocked || zipPending || !(activity instanceof MainActivity) || format == null) {
                 replyZip(reply, id, "unavailable", null); return;
             }
             final long request = ++zipRequest;
@@ -820,7 +827,7 @@ final class SchoolSessionOwner {
     }
     private void pickAdmissionDocument(WebView owner, long attempt, String id, androidx.webkit.JavaScriptReplyProxy reply) {
         final long epoch = documentEpoch;
-        if (!foreground || !admissionPickContext(owner, attempt, epoch) || zipPending || !(activity instanceof MainActivity)) {
+        if (!foreground || sessionLocked || !admissionPickContext(owner, attempt, epoch) || zipPending || !(activity instanceof MainActivity)) {
             replyZip(reply, id, "unavailable", null); return;
         }
         final long request = ++zipRequest;
@@ -912,6 +919,7 @@ final class SchoolSessionOwner {
         ++generation;
         protectSession = false; sessionLocked = false; backgroundSince = -1L;
         if (resumeBiometric != null) { android.os.CancellationSignal old = resumeBiometric; resumeBiometric = null; old.cancel(); }
+        if (resumeCloseDialog != null) { android.app.AlertDialog old = resumeCloseDialog; resumeCloseDialog = null; old.dismiss(); }
         if (resumeLockDialog != null) { android.app.AlertDialog old = resumeLockDialog; resumeLockDialog = null; old.dismiss(); }
         passwordAttempt = false;
         finishPasswordProgress();
