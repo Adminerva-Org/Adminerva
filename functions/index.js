@@ -22,7 +22,7 @@ const db=getFirestore();
 const {createPlatformAccountDiagnostics,studioDiagnosticReason,clientCorrelation,isCorrelatedService}=require("./platform-account-diagnostics.js");
 const platformAccountDiagnostics=createPlatformAccountDiagnostics({db,FieldValue,Timestamp});
 const messaging=getMessaging();
-const {browserPushEligible}=require("./push-transport-policy.js");
+const {browserPushEligible,nativePushProofMessage}=require("./push-transport-policy.js");
 const practice=createPracticeService({db,Timestamp,resolveUser:uid=>getAuth().getUser(uid)});
 const {createSchoolPracticeSeasonService}=require("./school-practice-season-service.js");
 const schoolPractice=createSchoolPracticeSeasonService({
@@ -213,11 +213,16 @@ const nativePushRegistration=createNativePushRegistration({
  limitRevocation:(request,clock)=>nativeHandoffLimiter(request,request.auth.token.adminerva_native_password===1?"password_validate":"validate",clock),
  // Registration explicitly inactive until native token custody, platform credentials,
  // revocation on departure and delivery acceptance are reviewed.
- enabled:()=>false
+ enabled:()=>false,
+ sendProof:async({kind,token,nonce})=>{
+  const message=nativePushProofMessage(kind,nonce);
+  if(!message)throw Error("Device verification transport unavailable.");
+  await messaging.send({...message,token});
+ }
 });
 exports.nativeClientHandoff=onCall(
  {...callOptions,cors:[...callOptions.cors,"https://localhost","capacitor://localhost"],secrets:[defineSecret("ADMINERVA_NATIVE_HANDOFF_RATE_SECRET")],maxInstances:1,concurrency:5,timeoutSeconds:20},
- safeCallable(request=>["register_native_push","revoke_native_push"].includes(request?.data?.action)
+ safeCallable(request=>["register_native_push","revoke_native_push","request_native_push_proof","confirm_native_push"].includes(request?.data?.action)
   ?nativePushRegistration(request):nativeHandoffHandler(request))
 );
 
