@@ -715,3 +715,108 @@ test("new exact deployment step names are recognized without accepting arbitrary
  assert.equal(result.state,name.includes("unreviewed")?"no_recognized_steps":"deployment_step_succeeded");
  }
 });
+
+
+test("incident reminder preferences are opt-in, self-scoped and revision checked",async()=>{
+ const {api,docs}=fixture();
+ assert.deepEqual((await api(request("escalation_preference"))).preference,{state:"not_configured",enabled:false,revision:0});
+ await assert.rejects(api(request("escalation_preference",{},"teacher")),/System Administrator/);
+ await assert.rejects(api(request("update_escalation_preference",{enabled:true,revision:0,confirm:true,targetUid:"someone"})),/assigned owner only/);
+ await assert.rejects(api(request("update_escalation_preference",{enabled:true,revision:0})),/Explicitly confirm/);
+ let result=await api(request("update_escalation_preference",{enabled:true,revision:0,confirm:true}));
+ assert.deepEqual(result.preference,{state:"recorded",enabled:true,revision:1});assert.equal(result.automaticDelivery,false);
+ await assert.rejects(api(request("update_escalation_preference",{enabled:false,revision:0,confirm:true})),/Preference changed/);
+ result=await api(request("update_escalation_preference",{enabled:false,revision:1,confirm:true}));assert.equal(result.preference.enabled,false);
+ docs.set("platform_test_accounts/owner",{kind:"demo",status:"demo_reserved"});
+ await assert.rejects(api(request("escalation_preference")),/System Administrator/);
+});
+test("manual incident reminders require verified opted-in owner; deduplicate per revision and respect cooldown",async()=>{
+ const {api,docs,advance}=fixture(),id="incident-private",path="platform_operations_incidents/"+id;
+ docs.set("platform_admins/second",{role:"platform_admin",status:"active"});
+ docs.set(path,{title:"Private school incident",description:"Private academic evidence",schoolId:"school-a",status:"open",severity:"high",revision:1,assignedUid:"second",updatedAt:800000});
+ const args={incidentId:id,revision:1,confirm:true};
+ await assert.rejects(api(request("queue_incident_reminder",args,"teacher")),/System Administrator/);
+ await assert.rejects(api(request("queue_incident_reminder",{...args,recipientUid:"teacher"})),/assigned owner only/);
+ await assert.rejects(api(request("queue_incident_reminder",{...args,platformAssistMode:true})),/Exit the school workspace/);
+ await assert.rejects(api(request("queue_incident_reminder",args)),/not opted in/);
+ await api(request("update_escalation_preference",{enabled:true,revision:0,confirm:true},"second"));
+ docs.set("platform_test_accounts/second",{kind:"demo",status:"demo_reserved"});
+ await assert.rejects(api(request("queue_incident_reminder",args)),/not eligible/);
+ docs.delete("platform_test_accounts/second");docs.set("platform_admins/second",{role:"platform_admin",status:"retired"});
+ await assert.rejects(api(request("queue_incident_reminder",args)),/not eligible/);
+ docs.set("platform_admins/second",{role:"platform_admin",status:"active"});
+ const rows=()=>[...docs].filter(([key])=>key.startsWith("notifications/second/items/"));
+ assert.equal(rows().length,0);
+ let result=await api(request("queue_incident_reminder",args));assert.deepEqual(result,{state:"queued",channel:"in_app_only",incidentRevision:1});
+ assert.equal(rows().length,1);assert.deepEqual(Object.keys(rows()[0][1]).sort(),["body","createdAt","readAt","target","title","type"]);
+ assert.equal(rows()[0][1].target,"platform-operations.html");assert.doesNotMatch(JSON.stringify(rows()),/Private|school-a|incident-private|academic evidence/);
+ result=await api(request("queue_incident_reminder",args));assert.equal(result.state,"already_queued");assert.equal(rows().length,1);
+ assert.equal(docs.get(path).revision,1);assert.equal(docs.get(path).status,"open");
+ const history=await api(request("incident_history",{incidentId:id}));assert.equal(history.history.filter(x=>x.transition==="reminder_queued").length,1);assert.ok(!Object.hasOwn(history.history.find(x=>x.transition==="reminder_queued"),"notificationKey"));
+ docs.set(path,{...docs.get(path),revision:2});
+ await assert.rejects(api(request("queue_incident_reminder",args)),/Incident changed/);
+ await assert.rejects(api(request("queue_incident_reminder",{...args,revision:2})),/30 minutes/);
+ advance(30*60000);
+ await api(request("update_escalation_preference",{enabled:false,revision:1,confirm:true},"second"));
+ await assert.rejects(api(request("queue_incident_reminder",{...args,revision:2})),/not opted in/);
+ await api(request("update_escalation_preference",{enabled:true,revision:2,confirm:true},"second"));
+ docs.set(path,{...docs.get(path),status:"resolved"});await assert.rejects(api(request("queue_incident_reminder",{...args,revision:2})),/active high or critical/);
+ docs.set(path,{...docs.get(path),status:"open",severity:"low"});await assert.rejects(api(request("queue_incident_reminder",{...args,revision:2})),/active high or critical/);
+ assert.equal(rows().length,1);
+});
+test("recipient identity failure prevents inbox and receipt creation",async()=>{
+ for(const identityLookup of [async()=>({users:[],notFound:[{uid:"second"}]}),async()=>({users:[{uid:"second",disabled:true,emailVerified:true}],notFound:[]}),async()=>({users:[{uid:"wrong",disabled:false,emailVerified:true}],notFound:[]}),async()=>{throw Error("offline")} ]){
+  const {api,docs}=fixture({identityLookup});
+  docs.set("platform_admins/second",{role:"platform_admin",status:"active"});
+  docs.set("platform_operations_incidents/test",{status:"open",severity:"critical",revision:1,assignedUid:"second"});
+  await api(request("update_escalation_preference",{enabled:true,revision:0,confirm:true},"second"));
+  await assert.rejects(api(request("queue_incident_reminder",{incidentId:"test",revision:1,confirm:true})),/identity/);
+  assert.ok(![...docs.keys()].some(k=>k.startsWith("notifications/")||k.includes("/history/reminder_")));
+ }
+});
+
+
+test("manual reminder policy supports a global pause and bounded configurable cooldown",async()=>{
+ const {api,docs,advance}=fixture(),id="policy-test",path="platform_operations_incidents/"+id;
+ docs.set(path,{status:"open",severity:"critical",revision:1,assignedUid:"owner"});
+ const send={incidentId:id,revision:1,confirm:true};
+ const update={manualEnabled:false,cooldownMinutes:60,revision:0,confirm:true};
+ assert.deepEqual((await api(request("escalation_policy"))).policy,{state:"default",revision:0,manualEnabled:true,cooldownMinutes:30});
+ await assert.rejects(api(request("update_escalation_policy",update,"teacher")),/System Administrator/);
+ await assert.rejects(api(request("update_escalation_policy",{...update,cooldownMinutes:29})),/30 to 1440/);
+ await api(request("update_escalation_preference",{enabled:true,revision:0,confirm:true}));
+ await api(request("update_escalation_policy",update));
+ await assert.rejects(api(request("queue_incident_reminder",send)),/paused/);
+ await assert.rejects(api(request("update_escalation_policy",{...update,manualEnabled:true})),/policy changed/);
+ await api(request("update_escalation_policy",{...update,manualEnabled:true,revision:1}));
+ await api(request("queue_incident_reminder",send));
+ docs.set(path,{...docs.get(path),revision:2});
+ advance(30*60000);
+ await assert.rejects(api(request("queue_incident_reminder",{...send,revision:2})),/60 minutes/);
+ advance(30*60000);
+ assert.equal((await api(request("queue_incident_reminder",{...send,revision:2}))).state,"queued");
+ docs.set("platform_operations/escalation_policy",{schema:"invalid"});
+ docs.set(path,{...docs.get(path),revision:3});advance(60*60000);
+ await assert.rejects(api(request("queue_incident_reminder",{...send,revision:3})),/paused or the policy/);
+});
+test("exact reminder evidence separates read marker from owner acknowledgement and preserves incident state",async()=>{
+ const {api,docs,advance}=fixture(),id="ack-test",path="platform_operations_incidents/"+id;
+ docs.set("platform_admins/second",{role:"platform_admin",status:"active"});
+ docs.set(path,{status:"open",severity:"high",revision:1,assignedUid:"second"});
+ const args={incidentId:id,revision:1,confirm:true};
+ await api(request("update_escalation_preference",{enabled:true,revision:0,confirm:true},"second"));
+ await api(request("queue_incident_reminder",args));
+ let r=await api(request("incident_history",{incidentId:id},"second"));
+ assert.equal(r.reminder.state,"queued");assert.equal(r.reminder.canAcknowledge,true);
+ await assert.rejects(api(request("acknowledge_incident_reminder",args)),/Only the current assigned owner/);
+ const inbox=[...docs.keys()].find(k=>k.startsWith("notifications/second/items/"));
+ advance(1000);docs.set(inbox,{...docs.get(inbox),readAt:1001000});
+ r=await api(request("incident_history",{incidentId:id},"second"));assert.equal(r.reminder.state,"read_marker_recorded");assert.equal(r.reminder.acknowledgedAt,null);
+ const ack=await api(request("acknowledge_incident_reminder",args,"second"));assert.equal(ack.state,"acknowledged");
+ assert.equal((await api(request("acknowledge_incident_reminder",args,"second"))).state,"already_acknowledged");
+ r=await api(request("incident_history",{incidentId:id}));assert.equal(r.reminder.state,"acknowledged");assert.equal(r.reminder.canAcknowledge,false);
+ assert.equal(r.history.filter(x=>x.transition==="reminder_acknowledged").length,1);assert.equal(docs.get(path).status,"open");assert.equal(docs.get(path).revision,1);
+ docs.set(path,{...docs.get(path),revision:2});assert.equal((await api(request("incident_history",{incidentId:id},"second"))).reminder.state,"not_queued");
+ await assert.rejects(api(request("acknowledge_incident_reminder",args,"second")),/Incident changed/);
+ await assert.rejects(api(request("acknowledge_incident_reminder",{...args,revision:2},"second")),/No verified reminder/);
+});
