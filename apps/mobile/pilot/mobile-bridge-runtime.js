@@ -72,7 +72,7 @@
       if(done)return;done=true;clearTimeout(timer);push.onmessage=null;
       resolve({state:closed?"unavailable":state});
      };
-     const timer=setTimeout(()=>finish("cleanup-pending"),160000);
+     const timer=setTimeout(()=>finish("cleanup-pending"),action==="status"?5000:action==="disable"?15000:160000);
      push.onmessage=event=>{
       try{
        const result=JSON.parse(event.data);
