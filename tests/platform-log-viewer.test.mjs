@@ -348,3 +348,13 @@ test("action center follows authoritative incident states and exports only aggre
  const next=operationsWorklist({...base,incidents:[{id:"critical",status:"resolved",severity:"critical",updatedAt:at}]},24);assert.equal(next.followups.length,0);assert.equal(next.snapshot.resolved,1);
  const page=read("platform-operations.html");assert.match(page,/id="opc-action-filter"/);assert.match(page,/id="opc-executive-report" readonly/);assert.match(read("js/core/platform-operations.mjs"),/history\(\{id:item.id\}\)/);
 });
+
+
+test("governance selector retains direct review routes and exact incident handoffs",()=>{
+ const page=read("platform-governance.html"),client=read("js/core/platform-governance.mjs"),ops=read("js/core/platform-operations.mjs");
+ assert.match(page,/<details class="opc-panel pg-tool-picker" id="pg-tool-picker">/);
+ const ids=[...page.matchAll(/id="pg-([a-z]+)-tab"/g)].map(m=>m[1]);assert.equal(ids.length,30);assert.equal(new Set(ids).size,30);
+ assert.match(client,/new URLSearchParams\(\{view:"details",incident:c.id\}\)/);
+ assert.match(ops,/pendingIncident=null;void history\(\{id\}\)/);
+ assert.match(ops,/change_incident_ownership/);
+});

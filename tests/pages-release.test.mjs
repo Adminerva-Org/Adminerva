@@ -120,3 +120,11 @@ test("shared UI refresh regenerates from concurrent main rather than losing a re
     assert.equal(run(other,"log","-1","--format=%s","origin/main"),"chore(ui): refresh shared shell and access assets [skip ci]");
   }finally{rmSync(root,{recursive:true,force:true});}
 });
+
+
+test("release proof requires new administrator action and governance navigation markers",async()=>{
+ const app=fixture(path=>path==="platform-governance.html"?new Response(local(path).toString().replace('id="pg-tool-picker"','id="legacy-tool-picker"')):null);
+ await assert.rejects(checkPagesRelease(app.options),/missing expected release content: id="pg-tool-picker"/);
+ const action=fixture(path=>path==="platform-operations.html"?new Response(local(path).toString().replace('id="opc-action-filter"','id="legacy-action-filter"')):null);
+ await assert.rejects(checkPagesRelease(action.options),/missing expected release content: id="opc-action-filter"/);
+});

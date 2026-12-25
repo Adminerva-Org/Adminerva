@@ -2,7 +2,7 @@
 /** Recovered Operations Center incident lifecycle, using the canonical diagnostic reader.
  * No telemetry emitter, academic data or additional event store. */
 const {platformAuthority,checkedSchoolId,TenantAccessError}=require("./tenant-access.js");
-const {SERVICE_CATALOG,SEVERITIES,INCIDENT_STATES,ACTIONS,fail,required,optional,docId,timestamp,enumValue,incidentSummary}=require("./platform-operations-model.js");
+const {SERVICE_CATALOG,SEVERITIES,INCIDENT_STATES,ACTIONS,fail,required,optional,docId,timestamp,enumValue,incidentOwner,incidentSummary}=require("./platform-operations-model.js");
 const {deriveInsights,readJobs}=require("./platform-operations-insights.js");
 const {runCompiler}=require("./studio-compiler-relay.js");
 const {readMonitoring,updateMonitoring}=require("./platform-operations-monitor.js");
@@ -81,16 +81,44 @@ function createPlatformOperationsService({db,auth,diagnostics,FieldValue,fetcher
         fail("failed-precondition","This transition is not valid for the current incident status.");
       const patch={status:to,revision:(before.revision||1)+1,updatedAt:at,
         ...(to==="acknowledged"?{acknowledgedAt:at}:{}),
-        ...(to==="resolved"?{resolvedAt:at}:{}),
-        ...(to==="open"?{resolvedAt:null,acknowledgedAt:null}:{}),
+        ...(to==="resolved"?{resolvedAt:at,assignedUid:null}:{}),
+        ...(to==="open"?{resolvedAt:null,acknowledgedAt:null,assignedUid:null}:{}),
         lastNote:note};
       tx.update(ref,patch);
       tx.create(db.collection(INCIDENTS+"/"+id+"/history").doc(),{
-        transition,from:before.status,to,note,at,actorUid:uid
+        transition,from:before.status,to,note,at,actorUid:uid,
+        ...(["resolved","open"].includes(to)?{assignmentFrom:incidentOwner(before.assignedUid).uid,assignmentTo:null}:{})
       });
       tx.create(db.collection("platform_operations_audit").doc(),audit({
         action:"incident_"+transition,uid,schoolId:before.schoolId||"",resourceId:id,reason:note
       }));
+      changed={id,...before,...patch};
+    });
+    return {incident:incidentSummary({id,data:()=>changed})};
+  }
+  async function changeIncidentOwnership(uid,input){
+    if(input.schoolId||input.platformViewSchool||input.platformAssistMode||input.platformTestMode||input.assignedUid!==undefined)fail("invalid-argument","Use the platform incident workspace and self-claim or release only.");
+    const id=docId(input.incidentId),action=input.ownershipAction;
+    if(!["claim","release"].includes(action)||incidentOwner(uid).state!=="assigned")fail("invalid-argument","Choose a valid ownership action.");
+    const note=required(input.reason,"Ownership reason",12,300),at=now(),ref=db.doc(INCIDENTS+"/"+id);
+    let changed;
+    await db.runTransaction(async tx=>{
+      const [grant,record]=await Promise.all([tx.get(db.doc("platform_admins/"+uid)),tx.get(ref)]);
+      // Recheck the explicit grant inside the transaction. Legacy owner authority
+      // alone does not establish an accountable case assignee.
+      if(!grant.exists||grant.data()?.role!=="platform_admin"||grant.data()?.status!=="active")fail("permission-denied","An active explicit Platform Administrator grant is required for ownership.");
+      if(!record.exists)fail("not-found","The incident no longer exists.");
+      const before=record.data(),ownership=incidentOwner(before.assignedUid);
+      if(!["open","acknowledged","investigating"].includes(before.status)||ownership.state==="invalid")fail("failed-precondition","Incident ownership or lifecycle requires review.");
+      assertRevision(input.revision,before.revision||1);
+      if(action==="claim"&&ownership.state!=="unassigned")fail("failed-precondition","Incident already has an owner. Review before changing ownership.");
+      if(action==="release"&&ownership.state!=="assigned")fail("failed-precondition","Incident is not assigned.");
+      // Another explicitly authorized platform administrator can release a stale
+      // owner with a reason, but cannot silently transfer it to a third party.
+      const assignedUid=action==="claim"?uid:null,patch={assignedUid,revision:(before.revision||1)+1,updatedAt:at};
+      tx.update(ref,patch);
+      tx.create(db.collection(INCIDENTS+"/"+id+"/history").doc(),{transition:"ownership_"+action,from:before.status,to:before.status,note,at,actorUid:uid,assignmentFrom:ownership.uid,assignmentTo:assignedUid});
+      tx.create(db.collection("platform_operations_audit").doc(),audit({action:"incident_ownership_"+action,uid,schoolId:before.schoolId||"",resourceId:id,reason:note}));
       changed={id,...before,...patch};
     });
     return {incident:incidentSummary({id,data:()=>changed})};
@@ -110,7 +138,8 @@ function createPlatformOperationsService({db,auth,diagnostics,FieldValue,fetcher
     return {incidentId:id,incident:summary,historyTruncated:snapshot.docs.length>30,history:snapshot.docs.slice(0,30).map(event=>{
       const row=event.data()||{};
       return {id:event.id,transition:clean(row.transition,32),from:clean(row.from,24),
-        to:clean(row.to,24),note:clean(row.note,500),at:timestamp(row.at)};
+        to:clean(row.to,24),note:clean(row.note,500),at:timestamp(row.at),
+        ...(Object.hasOwn(row,"assignmentFrom")?{assignmentFrom:incidentOwner(row.assignmentFrom).uid,assignmentTo:incidentOwner(row.assignmentTo).uid}:{})};
     })};
   }
 
@@ -237,6 +266,7 @@ function createPlatformOperationsService({db,auth,diagnostics,FieldValue,fetcher
      }
      case "create_incident":return createIncident(uid,input,request);
      case "change_incident":return changeIncident(uid,input);
+     case "change_incident_ownership":return changeIncidentOwnership(uid,input);
      case "incident_history":return incidentHistory(uid,input);
      case "run_probes":return runProbes(uid,input);
      case "update_monitoring":return updateMonitoring({db,FieldValue,uid,input,purpose:required(input.reason,"Investigation reason",12,300)});

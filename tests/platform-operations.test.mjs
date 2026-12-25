@@ -648,3 +648,23 @@ test("support escalation prioritizes recorded incident metadata without reading 
  docs.set(root+"future",{schoolId:"",status:"open",severity:"high",updatedAt:999999999});
  const result=await api(request("governance_support"));assert.deepEqual(result.cases.map(x=>x.id),["critical","low"]);assert.equal(result.unverified,1);assert.equal(result.counts.resolved,1);assert.equal(result.privateSchoolReportsIncluded,false);assert.equal(result.assignmentAvailable,false);assert.doesNotMatch(JSON.stringify(result),/private title|private description/);assert.ok(!documentReads.some(x=>x.includes("support_reports")));
 });
+
+
+test("incident ownership is explicit, revision-fenced and audited without changing access",async()=>{
+ const {api,docs}=fixture(),id="incident-one",path="platform_operations_incidents/"+id;
+ docs.set(path,{title:"Operational issue",description:"Review operational evidence.",status:"open",severity:"high",revision:1,schoolId:"school-a",updatedAt:800000});
+ docs.set("platform_admins/second",{role:"platform_admin",status:"active"});
+ const args={incidentId:id,revision:1,ownershipAction:"claim"};
+ await assert.rejects(api(request("change_incident_ownership",args,"teacher")),/System Administrator/);
+ await assert.rejects(api(request("change_incident_ownership",{...args,assignedUid:"second"})),/self-claim or release/);
+ await assert.rejects(api(request("change_incident_ownership",{...args,platformViewSchool:"school-a"})),/platform incident workspace/);
+ let result=await api(request("change_incident_ownership",args));assert.deepEqual(result.incident.ownership,{state:"assigned",uid:"owner"});assert.equal(result.incident.revision,2);assert.equal(result.incident.status,"open");
+ await assert.rejects(api(request("change_incident_ownership",args,"second")),/Incident changed/);
+ await assert.rejects(api(request("change_incident_ownership",{...args,revision:2},"second")),/already has an owner/);
+ result=await api(request("change_incident_ownership",{incidentId:id,revision:2,ownershipAction:"release"},"second"));assert.equal(result.incident.ownership.state,"unassigned");assert.equal(result.incident.revision,3);
+ result=await api(request("change_incident_ownership",{...args,revision:3},"second"));assert.equal(result.incident.ownership.uid,"second");
+ result=await api(request("change_incident",{incidentId:id,revision:4,transition:"resolve",note:"Verified operational resolution"}));assert.equal(result.incident.ownership.state,"unassigned");
+ const history=await api(request("incident_history",{incidentId:id}));assert.ok(history.history.some(h=>h.transition==="ownership_release"&&h.assignmentFrom==="owner"&&h.assignmentTo===null));assert.ok(history.history.some(h=>h.transition==="resolve"&&h.assignmentFrom==="second"));
+ await assert.rejects(api(request("change_incident_ownership",{...args,revision:5})),/lifecycle requires review/);
+ assert.ok([...docs.values()].some(x=>x.action==="incident_ownership_claim"&&x.schoolId==="school-a"&&x.resourceId===id));
+});
