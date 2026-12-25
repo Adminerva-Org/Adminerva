@@ -295,3 +295,27 @@ test("student staging validates official registrations and retains a suspended c
  assert.equal(rows.get("platform_schools/"+schoolId).state,"draft");
  await assert.rejects(service(request),/unlinked student/);
 });
+
+test("bulk student login preparation reviews every registration before writes, preserves plus aliases and stops after uncertainty",async()=>{
+ const {normalizeDemoStudentBatch,prepareDemoStudentBatch}=await import("../js/core/demo-student-batch.mjs");
+ const people=[{personId:"p1",personRevision:2,displayName:"Student A",state:"review_email"},{personId:"p2",personRevision:1,displayName:"Student B",state:"review_email"},{personId:"p3",personRevision:1,displayName:"Student C",state:"review_email"}];
+ const inputs=people.map((row,i)=>({personId:row.personId,email:"Demo+"+i+"@example.test",confirmSyntheticOnly:true}));
+ const rows=normalizeDemoStudentBatch(inputs,people);
+ assert.equal(rows[0].email,"demo+0@example.test");
+ assert.throws(()=>normalizeDemoStudentBatch([inputs[0],{...inputs[1],email:inputs[0].email}],people),/unique/);
+ assert.throws(()=>normalizeDemoStudentBatch([{...inputs[0],confirmSyntheticOnly:false}],people),/synthetic/);
+ const events=[];
+ const options={checkScope:()=>{},review:async row=>{events.push("review:"+row.personId);return row.personId==="p3"?"verified_login":"missing_login";},
+  confirmCreate:async missing=>{assert.equal(missing.length,2);events.push("confirm");return true;},
+  createLogin:async row=>{events.push("create:"+row.personId);return {uid:row.personId,email:row.email,disabled:false};},
+  sendSetup:async row=>{events.push("email:"+row.personId);if(row.personId==="p1")throw Error("Delivery request failed");}};
+ const failed=await prepareDemoStudentBatch(rows,options);
+ assert.equal(failed.stopped,true);
+ assert.deepEqual(events,["review:p1","review:p2","review:p3","confirm","review:p1","create:p1","email:p1"]);
+ assert.equal(failed.results[0].state,"email_unconfirmed");assert.equal(failed.results[0].loginConfirmed,true);
+ assert.equal(failed.results[1].state,"missing_login");assert.equal(failed.results[2].state,"verified_login");
+ const blocked=await prepareDemoStudentBatch(rows,{...options,review:async row=>row.personId==="p2"?"identity_review":"missing_login",confirmCreate:()=>{throw Error("Unexpected creation");}});
+ assert.equal(blocked.stopped,true);
+ const cancelled=await prepareDemoStudentBatch(rows,{...options,confirmCreate:()=>false});
+ assert.equal(cancelled.cancelled,true);
+});
