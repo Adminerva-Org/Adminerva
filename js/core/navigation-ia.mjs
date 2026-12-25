@@ -375,7 +375,7 @@ export function buildNavigationIA(ctx){
       ]),
       group("Governance",[
         live("privacy-governance","Privacy & Data Governance","platform-governance.html?view=privacy","Review recorded institutional policy evidence without revealing private references."),live("retention-governance","Retention Policies","platform-governance.html?view=retention","Review recorded retention policy and scheduler receipt."),
-        live("compliance","Compliance Readiness","platform-governance.html?view=compliance","Review institutional compliance prerequisites."),live("incident-response","Incident Management","platform-operations.html?view=details#opc-incidents","Use the existing incident lifecycle.")
+        live("compliance","Compliance Readiness","platform-governance.html?view=compliance","Review institutional compliance prerequisites."),live("incident-response","Incident Management","platform-operations.html?view=details#opc-incidents","Use the existing incident lifecycle."),live("incident-escalation-review","Administrative Support & Escalation","platform-governance.html?view=support","Review platform incident metadata and follow up in the existing incident lifecycle.")
       ]),
       group("Continuity & Configuration",[
         live("backup-evidence","Backup Evidence","platform-governance.html?view=backup","Review recorded school continuity receipt metadata, not stored backup artifacts."),
