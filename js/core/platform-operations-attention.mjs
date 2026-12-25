@@ -40,3 +40,62 @@ export function operationsAttention(data={}){
  if(gaps.length)push("unknown","Coverage needs review",gaps.join(" · ")+".","opc-coverage");
  return {rows,headline:rows.some(row=>row.kind==="failure")?"Recorded issues need attention":rows.some(row=>row.kind==="attention")?"Review operational signals":gaps.length?"Status incomplete":"No flagged issues in loaded evidence",gaps};
 }
+
+// One transient worklist derived from the loaded overview. Incidents remain the
+// only durable follow-up records; no acknowledgement or snooze shadows them.
+const count=v=>Number.isSafeInteger(v)&&v>=0?v:null;
+const validAt=(v,now)=>Number.isFinite(v)&&v>0&&Number.isFinite(now)&&v<=now;
+const safeId=v=>typeof v==="string"&&/^[A-Za-z0-9_.:-]{1,128}$/.test(v)&&![".",".."].includes(v)&&!/^__.*__$/.test(v);
+const activeStates=["open","acknowledged","investigating"];
+const rank={critical:0,high:1,medium:2,low:3,unknown:4};
+export function operationsWorklist(data={},windowHours=24){
+ const attention=operationsAttention(data),available=name=>data.sources?.[name]==="available",at=validAt(data.generatedAt,data.generatedAt)?data.generatedAt:null;
+ const raw=available("incidents")&&Array.isArray(data.incidents)?data.incidents:null,records=raw?.slice(0,50)||[],seen=new Set(),followups=[];
+ let invalid=0,resolved=0;
+ for(const item of records){
+  if(!safeId(item?.id)||seen.has(item.id)||!validAt(item.updatedAt,at)||![...activeStates,"resolved"].includes(item.status)||!Object.hasOwn(rank,item.severity)){invalid++;continue;}
+  seen.add(item.id);
+  if(item.status==="resolved"){resolved++;continue;}
+  const next={open:"Review and acknowledge",acknowledged:"Begin investigation",investigating:"Review evidence and resolution"}[item.status];
+  followups.push({id:item.id,status:item.status,severity:item.severity,updatedAt:item.updatedAt,next,kind:item.severity==="critical"||item.severity==="high"?"failure":"attention"});
+ }
+ followups.sort((a,b)=>rank[a.severity]-rank[b.severity]||activeStates.indexOf(a.status)-activeStates.indexOf(b.status)||b.updatedAt-a.updatedAt);
+ const gaps=[...attention.gaps];
+ if(invalid)gaps.push(invalid+" incident record(s) require metadata review");
+ if(raw&&raw.length>50&&!data.incidentsTruncated)gaps.push("incident list exceeds display bound");
+ const alerts=attention.rows.filter(x=>x.target!=="opc-incidents"&&x.target!=="opc-coverage");
+ const impact=available("impact")?data.impact:null,events=count(impact?.eventsSampled),failures=count(impact?.severityCounts?.failure),warnings=count(impact?.severityCounts?.warning);
+ if(!at)gaps.push("overview observation time unverified");
+ if(impact&&[events,failures,warnings].some(v=>v===null))gaps.push("diagnostic counts incomplete");
+ const health=available("health")&&Array.isArray(data.health?.services)?data.health.services:null;
+ const jobs=available("jobs")&&Array.isArray(data.jobs)?data.jobs:null;
+ const snapshot={
+  observedAt:at,windowHours:[24,168,720].includes(windowHours)?windowHours:null,
+  incidentCoverage:raw===null?"unavailable":invalid||data.incidentsTruncated||raw.length>50?"partial":"loaded",
+  incidentCount:raw===null?null:records.length,active:raw===null?null:followups.length,resolved:raw===null?null:resolved,
+  urgent:raw===null?null:followups.filter(x=>x.kind==="failure").length,invalidIncidents:raw===null?null:invalid,
+  events,failures,warnings,diagnosticsCapped:impact?impact.truncated===true:null,
+  probeFreshness:probeFreshness(data.health,at),serviceChecks:health?.length??null,
+  jobsObserved:jobs?jobs.filter(j=>["running","returned","failed","skipped"].includes(j.status)&&validAt(j.startedAt,at)).length:null,
+  jobsRegistered:jobs?.length??null,jobsAttention:jobs?jobs.filter(j=>j.status==="failed"||j.stale===true||j.prolonged===true).length:null,
+  monitoringRevision:available("monitoring")&&Number.isSafeInteger(data.monitoring?.policy?.revision)&&data.monitoring.policy.revision>=0?data.monitoring.policy.revision:null,
+  gaps:[...new Set(gaps)]
+ };
+ const kinds=[...alerts,...followups].map(x=>x.kind);
+ return {headline:kinds.includes("failure")?"Recorded issues need attention":kinds.includes("attention")?"Review operational signals":snapshot.gaps.length?"Status incomplete":"No flagged issues in loaded evidence",alerts,followups,gaps:snapshot.gaps,snapshot};
+}
+export function executiveOperationsReport(snapshot){
+ if(!snapshot||!Number.isFinite(snapshot.observedAt)||!snapshot.windowHours)return null;
+ const n=v=>v===null||v===undefined?"Unavailable":String(v);
+ // Fixed metric labels and counts only, not incident IDs, titles or private payloads.
+ return ["Adminerva — Operational evidence snapshot",
+  "Observed UTC: "+new Date(snapshot.observedAt).toISOString()+" | Diagnostic window: "+snapshot.windowHours+" hours",
+  "Incident sample ("+snapshot.incidentCoverage+"): "+n(snapshot.incidentCount)+" records; "+n(snapshot.active)+" validated active; "+n(snapshot.urgent)+" high/critical; "+n(snapshot.resolved)+" resolved; "+n(snapshot.invalidIncidents)+" unverified.",
+  "Diagnostic sample: "+n(snapshot.events)+" events; "+n(snapshot.failures)+" failures; "+n(snapshot.warnings)+" warnings"+(snapshot.diagnosticsCapped?" (capped sample)":"")+".",
+  "Service probe: "+snapshot.probeFreshness+"; "+n(snapshot.serviceChecks)+" recorded service checks.",
+  "Scheduled jobs: "+n(snapshot.jobsObserved)+"/"+n(snapshot.jobsRegistered)+" observed; "+n(snapshot.jobsAttention)+" flagged receipts.",
+  "Monitoring policy revision: "+n(snapshot.monitoringRevision)+".",
+  "Coverage: "+(snapshot.gaps.length?snapshot.gaps.join("; "):"No gaps flagged in loaded evidence."),
+  "Bounded observations only. Not an uptime, SLA, live presence, deployment or compliance certification."
+ ].join("\n");
+}
