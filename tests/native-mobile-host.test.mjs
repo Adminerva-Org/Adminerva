@@ -902,3 +902,24 @@ test("persistent Android biometric sign-in uses a per-use Keystore signature and
  assert.match(wire,/"NativeDeviceKey.java"/);
  assert.match(bridge,/api.resumeCredentialId=config.resumeCredential/);
 });
+
+
+test("Android debug push uses the native SDK and verified lease, not browser token storage or remote message content",()=>{
+ const read=name=>readFileSync(new URL("../apps/mobile/pilot/"+name,import.meta.url),"utf8");
+ const push=read("NativePushSession.debug.java"),receiver=read("NativePushReceiver.debug.java"),owner=read("SchoolSessionOwner.java"),wire=read("wire-native-pilot.mjs"),bridge=read("mobile-bridge-runtime.js");
+ for(const action of ["native_push_status","register_native_push","request_native_push_proof","confirm_native_push","activate_native_push","revoke_native_push"])assert.ok(push.includes(action),action);
+ assert.match(push,/Tasks.await\(sdk.getToken\(\)\)/);
+ assert.match(push,/Tasks.await\(messaging\(context\).deleteToken\(\)\)/);
+ assert.match(push,/proof=inbox/);assert.match(push,/inbox.poll\(75,TimeUnit.SECONDS\)/);
+ assert.match(push,/committed=prefs\(context\).edit\(\).putBoolean\("active",true\)/);
+ assert.match(push,/if\(!current\(epoch,owner\)\)return/);
+ assert.match(push,/setContentText\("Open Adminerva to check your inbox."\)/);
+ assert.match(push,/p.getLong\("expiry",0\)<=System.currentTimeMillis\(\)/);
+ assert.doesNotMatch(push,/putString\("token"|putString\("bearer"|data.get\("title"\)|data.get\("body"\)|subscribeToTopic/);
+ assert.match(receiver,/message.getNotification\(\)==null/);
+ assert.match(wire,/service android:name=".NativePushReceiver" android:exported="false"/);
+ assert.match(owner,/attachNativePush\(view,attempt,uid\)/);
+ assert.match(owner,/!uid.equals\(request.optString\("uid"\)\)/);
+ assert.match(owner,/NativePushSession.retire\(activity.getApplicationContext\(\)\)/);
+ assert.match(bridge,/api.enableNativePush=\(uid,bearer\)=>exchangePush\("enable",uid,bearer\)/);
+});
