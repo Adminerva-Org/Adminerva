@@ -12,6 +12,7 @@ const el=(tag,value="")=>{const n=document.createElement(tag);n.textContent=Stri
 const human=v=>String(v??"unknown").replaceAll("_"," ");
 const time=v=>Number.isFinite(v)&&v>0?new Date(v).toLocaleString("en-PH",{timeZone:"Asia/Manila"})+" PHT":"Not recorded";
 const status=v=>$("pg-status").textContent=v;
+const reviewDenied=e=>/^(?:functions\/)?(?:permission-denied|unauthenticated)$/.test(String(e?.code||""));
 const admitted=()=>Boolean(mode&&owner&&auth.currentUser?.uid===owner&&platformWorkspaceAdmitted($("adminerva-nav").dataset,owner));
 function sync(){ $("pg-load").disabled=busy||!admitted();for(const id of ["pg-target","pg-school","pg-comparison","pg-reason"])$(id).disabled=busy||!admitted(); }
 function clear(){rows=[];page=0;$("pg-results").hidden=true;$("pg-rows").replaceChildren();$("pg-filter").value="";$("pg-coverage").textContent="";$("pg-page").textContent="";$("pg-exact").replaceChildren();$("pg-preview").replaceChildren();}
@@ -86,7 +87,7 @@ async function previewRollback(item,revision,reason){
   if(result.enablesMonitoring)panel.append(el("p","Warning: the historical settings would enable one or more automated monitoring functions."));
   panel.append(el("p","No settings applied. Use the existing revisioned Operations Center policy controls only after independent review."));
   host.replaceChildren(panel);status("Preview loaded; no changes applied.");host.scrollIntoView({block:"nearest"});
- }catch(e){if(turn===epoch&&uid===owner){host.replaceChildren(el("p","Preview unavailable. Reload history and review the current revision."));status("Rollback preview not confirmed.");}}
+ }catch(e){if(turn===epoch&&uid===owner){if(reviewDenied(e)||!admitted()){clear();status("Verified Platform Administrator access required. Review cleared.");}else{host.replaceChildren(el("p","Preview unavailable. Reload history and review the current revision."));status("Rollback preview not confirmed.");}}}
  finally{if(turn===epoch){busy=false;sync();}}
 }
 function renderResources(result){
@@ -378,7 +379,7 @@ $("pg-form").addEventListener("submit",async e=>{
    $("pg-coverage").textContent=result.sources.map(s=>s.source+": "+human(s.state)+(s.capped?" (newest 100 only)":"")).join(" · ")+(view==="security"?" · "+result.scannedRows+" audit rows reviewed; absence is not proof of security.":"");
   }
   $("pg-results").hidden=false;render();status(view==="deployments"?"Review loaded. Planning records can be changed only through confirmed planning actions; execution remains disabled.":"Review loaded; records are read-only.");
- }catch(e){if(turn===epoch&&uid===owner){clear();status(e?.code==="functions/permission-denied"?"Platform Administrator access required.":"Review unavailable. Retry.");}}
+ }catch(e){if(turn===epoch&&uid===owner){clear();status(reviewDenied(e)||!admitted()?"Verified Platform Administrator access required. Review cleared.":"Review unavailable. Retry.");}}
  finally{if(turn===epoch){busy=false;sync();}}
 });
 $("pg-filter").addEventListener("input",()=>{page=0;render();});$("pg-prev").addEventListener("click",()=>{page--;render();});$("pg-next").addEventListener("click",()=>{page++;render();});
