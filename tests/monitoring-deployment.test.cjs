@@ -86,11 +86,11 @@ test("Class TV workflow keeps manual rollback and changed-path releases scoped",
     // Simulate only the checked change list. Never invoke the deploy steps.
     fs.writeFileSync(path.join(dir,"git"), '#!/bin/sh\ncase "$1" in cat-file) exit 0;; diff) printf "%s\\n" "$FIXTURE_CHANGED";; show) case "$2" in before:*) printf "%s\\n" "$FIXTURE_BEFORE_ENV";; after:*) printf "%s\\n" "$FIXTURE_AFTER_ENV";; *) exit 99;; esac;; *) exit 99;; esac\n', {mode:0o755});
     const output = path.join(dir,"outputs");
-    const select = ({event,ref="refs/heads/main",manual="",native="",paths=[],beforeEnv="",afterEnv=""}) => {
+    const select = ({event,ref="refs/heads/main",manual="",native="",vault="",paths=[],beforeEnv="",afterEnv=""}) => {
       fs.writeFileSync(output,"");
       const r = spawnSync("bash",["-c",script],{encoding:"utf8",env:{...process.env,
         PATH:dir+path.delimiter+process.env.PATH, GITHUB_OUTPUT:output,GITHUB_EVENT_NAME:event,
-        GITHUB_REF:ref,GITHUB_SHA:"after",BEFORE:"before",CLASS_TV_ONLY:manual,NATIVE_HANDOFF_ONLY:native,FIXTURE_CHANGED:paths.join("\n"),FIXTURE_BEFORE_ENV:beforeEnv,FIXTURE_AFTER_ENV:afterEnv}});
+        GITHUB_REF:ref,GITHUB_SHA:"after",BEFORE:"before",CLASS_TV_ONLY:manual,NATIVE_HANDOFF_ONLY:native,DEMO_VAULT_ONLY:vault,FIXTURE_CHANGED:paths.join("\n"),FIXTURE_BEFORE_ENV:beforeEnv,FIXTURE_AFTER_ENV:afterEnv}});
       return {status:r.status,stdout:r.stdout, output:fs.readFileSync(output,"utf8")};
     };
     const narrow = "scope=school_class_tv\nclass_tv_indexes=false\nclass_tv_profile=false\n";
@@ -100,7 +100,18 @@ test("Class TV workflow keeps manual rollback and changed-path releases scoped",
     assert.equal(select({event:"push",paths:["functions/platform-billing-metrics.js","functions/platform-operations.js"]}).output,ops);
     assert.equal(select({event:"push",paths:["functions/platform-directory-metrics.js","functions/index.js"]}).output,broad);
     assert.equal(select({event:"push",paths:["functions/platform-cloud-metrics.js","firestore.rules"]}).output,broad);
-    assert.equal(select({event:"push",paths:[]}).output,broad);
+    assert.equal(select({event:"push",paths:[]}).output,"scope=configuration_only\nclass_tv_indexes=false\nclass_tv_profile=false\n");
+    const vaultOnly = "scope=demo_vault\nclass_tv_indexes=false\nclass_tv_profile=false\n";
+    assert.deepEqual(select({event:"workflow_dispatch",vault:"true"}),{status:0,stdout:"",output:vaultOnly});
+    for(const input of [{vault:"true",native:"true"},{vault:"true",manual:"true"},{vault:"true",ref:"refs/heads/feature"}]){
+      const refused=select({event:"workflow_dispatch",...input});assert.equal(refused.status,1);assert.equal(refused.output,"");
+    }
+    assert.equal(select({event:"push",paths:["functions/demo-credential-vault.js"]}).output,vaultOnly);
+    assert.equal(select({event:"push",vault:"true",paths:["functions/demo-credential-vault.js","functions/index.js"]}).output,broad);
+    assert.equal(select({event:"push",paths:["functions/demo-credential-vault.js","firestore.rules"]}).output,broad);
+    assert.match(workflow,/Deploy demo credential vault only\n[^\n]+scope == 'demo_vault'\n[^\n]+--only functions:platformDemoCredentials --non-interactive/);
+    assert.match(workflow,/Verify vault runtime binding and anonymous denial/);
+    assert.match(workflow,/\$code" == 401/);
     assert.equal(select({event:"workflow_dispatch",manual:"true"}).output,narrow);
     const wrongBranch = select({event:"workflow_dispatch",manual:"true",ref:"refs/heads/feat/adminerva-tv"});
     assert.equal(wrongBranch.status,1);
