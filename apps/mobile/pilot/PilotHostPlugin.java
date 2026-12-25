@@ -157,6 +157,7 @@ public class PilotHostPlugin extends Plugin {
             result.put("nativePushConnectionTest", NativePushProbe.supported(getActivity()));
             result.put("biometricTestReady", biometricReady());
             result.put("biometricResumeSupported", SchoolPilotBuild.ENABLED && SchoolSessionOwner.biometricAvailable(getActivity()));
+            result.put("persistentResumeSupported",NativeDeviceKey.supported(getActivity())&&SchoolSessionOwner.supported());
             if(schoolSession==null)MobileUnreadBadge.clear(getActivity());
             call.resolve(result);
         });
@@ -382,6 +383,24 @@ public class PilotHostPlugin extends Plugin {
         });
     }
 
+    @PluginMethod public void persistentResumeStatus(PluginCall call){
+        getActivity().runOnUiThread(()->{
+            if(updateBlocked()||probeBusy||NativePushProbe.busy()||biometricTest!=null){call.resolve(new JSObject().put("available",false));return;}
+            schoolSession().persistentResumeStatus(call);
+        });
+    }
+    @PluginMethod public void resumePersistentSession(PluginCall call){
+        getActivity().runOnUiThread(()->{
+            if(updateBlocked()||probeBusy||NativePushProbe.busy()||biometricTest!=null){call.resolve(new JSObject().put("state","unavailable"));return;}
+            schoolSession().resumePersistentSession(call);
+        });
+    }
+    @PluginMethod public void forgetPersistentResume(PluginCall call){
+        getActivity().runOnUiThread(()->{
+            if(updateBlocked()||probeBusy||NativePushProbe.busy()||biometricTest!=null){call.resolve(new JSObject().put("forgotten",false));return;}
+            schoolSession().forgetPersistentResume(call);
+        });
+    }
     @PluginMethod
     public void signInWithPassword(PluginCall call) {
         if (!SchoolPilotBuild.ENABLED) { call.reject("Private session host is not enabled"); return; }
