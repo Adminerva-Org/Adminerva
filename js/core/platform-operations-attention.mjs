@@ -115,3 +115,19 @@ export function platformWorkspaceAdmitted(dataset,uid){
 export function acceptanceReceiptValid(receipt){
  return receipt?.contract==="platform-operations-acceptance-v1"&&["platform_admin_grant","verified_legacy_owner"].includes(receipt.authoritySource)&&Number.isSafeInteger(receipt.observedAt)&&receipt.observedAt>0&&receipt.auditRecorded===true;
 }
+
+
+// Client-side response fencing only. Every callable still verifies server authority.
+export async function platformScopedRequest(invoke,fields,{capture,isCurrent,onDenied=()=>{}}){
+ const scope=capture();
+ if(!isCurrent(scope))throw Error("Verified platform workspace required.");
+ try{
+  const result=await invoke(fields);
+  if(!isCurrent(scope))throw Error("Workspace changed.");
+  return result;
+ }catch(error){
+  if(!isCurrent(scope))throw Error("Workspace changed.");
+  if(/^(?:functions\/)?(?:permission-denied|unauthenticated)$/.test(String(error?.code||"")))onDenied();
+  throw error;
+ }
+}
