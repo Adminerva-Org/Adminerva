@@ -892,7 +892,7 @@ test("persistent Android biometric sign-in uses a per-use Keystore signature and
  assert.match(key,/setUserAuthenticationParameters\(0,KeyProperties.AUTH_BIOMETRIC_STRONG\)/);
  assert.match(key,/setInvalidatedByBiometricEnrollment\(true\)/);
  assert.doesNotMatch(key,/getPrivate\(\).getEncoded|putString\("password"|putString\("token"|refreshToken/);
- assert.match(owner,/deviceResumeRequest\("enroll_native_resume",candidate.id,fields,idToken\)/);
+ assert.match(owner,/deviceResumeRequest\("enroll_native_resume",candidate.id,enrollmentFields,idToken\)/);
  assert.match(owner,/new android.hardware.biometrics.BiometricPrompt.CryptoObject\(signer\)/);
  assert.match(owner,/if\(authenticated!=signer\)/);
  assert.match(owner,/NativeDeviceKey.sign\(authenticated,saved,nonce\)/);
