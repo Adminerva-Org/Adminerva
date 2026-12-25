@@ -89,7 +89,7 @@ const initializeNavigation = () => {
   const v4OnlyTeacher = root.dataset.v4OnlyTeacher === "true";
   const v4OnlyStudent = root.dataset.v4OnlyStudent === "true";
   const platformTestMode = root.dataset.platformTestMode === "true";
-  const {buildNavigationIA,contextualGroupLimit}=await import("./navigation-ia.mjs?v=042d47b2086e");
+  const {buildNavigationIA,contextualGroupLimit}=await import("./navigation-ia.mjs?v=c3bb509c32b8");
   if(turn!==navigationEpoch)return;
   const ia=buildNavigationIA({
     isStudent,isSuperAdmin,isSchoolAdmin,isRegistrar,isPlatformOwner,
@@ -589,7 +589,7 @@ const initializeNavigation = () => {
   root.addEventListener("toggle",event=>{if(event.target.tagName==="DETAILS"&&event.target.open)document.dispatchEvent(new CustomEvent("adminerva-menu-open",{detail:"navigation"}));},true);
   document.addEventListener("adminerva-menu-open",event=>{if(event.detail!=="navigation")root.querySelectorAll("details[open]").forEach(details=>details.open=false);});
   const reportButton = root.querySelector('button[title="Report Issue"]');
-  if (reportButton) import("./information-menu.mjs?v=042d47b2086e")
+  if (reportButton) import("./information-menu.mjs?v=c3bb509c32b8")
     .then(module => {
       module.mountInformationMenu(reportButton, root);
       // The shared support page has data-module="global" for both roles.
@@ -607,10 +607,10 @@ const initializeNavigation = () => {
     const mountPoint = document.createElement("div");
     mountPoint.id = "adminerva-notifications";
     reportButton.parentNode.insertBefore(mountPoint, reportButton);
-    import("./notifications.mjs?v=042d47b2086e").then(module => module.mountNotificationCenter())
+    import("./notifications.mjs?v=c3bb509c32b8").then(module => module.mountNotificationCenter())
       .catch(error => console.warn("Notification center unavailable:", error));
   }
-  import("./account-context-switcher.mjs?v=042d47b2086e")
+  import("./account-context-switcher.mjs?v=c3bb509c32b8")
     .then(module=>module.mountAccountContextSwitcher(root))
     .catch(error=>console.warn("Account context switcher unavailable:",error));
   };
