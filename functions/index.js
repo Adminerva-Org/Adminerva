@@ -93,13 +93,14 @@ async function legacyMcsCompatibilityAllowed(){
   const school=await db.doc("platform_schools/mcs-manila").get();
   return !school.exists||school.data().compatibilityMode!=="v4_only";
 }
-async function requireLegacyMcsCompatibility(){
+async function requireLegacyMcsCompatibility(request){
+  if(request?.auth?.uid)await assertOrdinarySchoolIdentity({db,uid:request.auth.uid});
   if(!(await legacyMcsCompatibilityAllowed()))
     throw new HttpsError("failed-precondition","Legacy MCS compatibility is disabled after the Adminerva 4.0 cutover.");
 }
 // 4.0 tenant API: requires server-verified active school membership for every call.
 // Legacy 3.0 APIs remain untouched until a separately approved pilot cutover.
-const {listVerifiedSchools,selectVerifiedSchool,platformAuthority,getSchoolContext}=require("./tenant-access.js");
+const {listVerifiedSchools,selectVerifiedSchool,platformAuthority,getSchoolContext,assertOrdinarySchoolIdentity,isDemoIdentityReservation}=require("./tenant-access.js");
 const {createTeacherBlueprintService}=require("./teacher-blueprints.js");
 const teacherBlueprints=createTeacherBlueprintService({db});
 exports.tenantSchools=onCall(callOptions,safeCallable(async request=>{
@@ -353,11 +354,13 @@ exports.schoolReferences=onCall(callOptions,safeCallable(createSchoolReferenceSe
 const {createSchoolSharedReferenceService}=require("./school-shared-references.js");
 exports.schoolSharedReferences=onCall(callOptions,safeCallable(createSchoolSharedReferenceService({db})));
 exports.schoolAI=onCall(callOptions,safeCallable(schoolAI));
-exports.legacyLessonRecovery=onCall(callOptions,safeCallable(async request=>{await requireLegacyMcsCompatibility();return legacyRecovery(request);}));
-exports.legacySchoolSetup=onCall(callOptions,safeCallable(async request=>{await requireLegacyMcsCompatibility();return legacySetup(request);}));
+exports.legacyLessonRecovery=onCall(callOptions,safeCallable(async request=>{await requireLegacyMcsCompatibility(request);return legacyRecovery(request);}));
+exports.legacySchoolSetup=onCall(callOptions,safeCallable(async request=>{await requireLegacyMcsCompatibility(request);return legacySetup(request);}));
 exports.pushTestPing=onCall(callOptions,async request=>{
   const uid=request.auth?.uid;
   if(!uid)throw new HttpsError("unauthenticated","Sign in before sending a test notification.");
+  if(isDemoIdentityReservation((await db.doc("platform_test_accounts/"+uid).get()).data()))
+    throw new HttpsError("permission-denied","Demo account notifications are disabled.");
   const devices=await db.collection("push_devices").where("ownerUid","==",uid).limit(12).get();
   const active=devices.docs.filter(device=>device.data()?.enabled===true&&typeof device.data()?.token==="string"&&device.data().token);
   if(!active.length)throw new HttpsError("failed-precondition","No enabled Adminerva push devices are registered for this account.");
@@ -415,7 +418,7 @@ async function rebuildStudentAccess(email,expectedUid=null){
   return {sections,studentIds,profiles,identitySource:resolved.source};
 }
 exports.refreshStudentAccess=onCall(callOptions,async request=>{
-  await requireLegacyMcsCompatibility();
+  await requireLegacyMcsCompatibility(request);
   const uid=request.auth?.uid,email=String(request.auth?.token?.email||"").toLowerCase().trim();
   if(!uid||request.auth?.token?.email_verified!==true||!email)
     throw new HttpsError("unauthenticated","Use a verified school account before loading assignments.");
@@ -430,7 +433,7 @@ exports.refreshStudentAccess=onCall(callOptions,async request=>{
   return result;
 });
 exports.prepareRecoveredGithubLink=onCall(callOptions,async request=>{
-  await requireLegacyMcsCompatibility();
+  await requireLegacyMcsCompatibility(request);
   const uid=request.auth?.uid,email=String(request.auth?.token?.email||"").toLowerCase().trim(),
     githubProviderUid=String(request.data?.githubProviderUid||"").trim();
   if(!uid||request.auth?.token?.email_verified!==true||!email)
@@ -489,7 +492,7 @@ const practiceOptions={region:"asia-southeast1",maxInstances:3,concurrency:20,ti
   cors:["https://adminerva-org.github.io","https://reporeview-e7ca4.web.app","https://reporeview-e7ca4.firebaseapp.com"]};
 for(const [name,action] of Object.entries({practiceSession:"acquire",practiceStart:"start",practicePredict:"predict",practiceComplete:"complete",practiceHub:"hub",practiceSeasonSession:"acquireSeason",practiceMissionStart:"startSeason",practiceMissionSubmit:"submitSeason",practicePreferences:"preferences"}))
   exports[name]=onCall(practiceOptions,async request=>{
-    try{await requireLegacyMcsCompatibility();return await practice[action](request);}
+    try{await requireLegacyMcsCompatibility(request);return await practice[action](request);}
     catch(error){
       if(error instanceof PracticeError)throw new HttpsError(error.code,error.message,error.details);
       console.error("Practice request failed",{action,code:error.code||"internal"});
@@ -506,6 +509,7 @@ for(const [name,action] of Object.entries({
   exports[name]=onCall(practiceOptions,async request=>{
     try{
       if(request.data?.practicePilot===true){
+        if(request.auth?.uid)await assertOrdinarySchoolIdentity({db,uid:request.auth.uid});
         // Compatibility is scoped to the verified MCS roster, never a grant of school-wide access.
         return await practice.pilotSeason[action](request);
       }
@@ -562,6 +566,7 @@ async function isAdministratorRequest(request){
   const email=String(request.auth?.token?.email||"").toLowerCase();
   if(!request.auth?.uid||request.auth?.token?.email_verified!==true||!email)return false;
   const authority=await platformAuthority({db,request});
+  if(authority.demoReserved)return false;
   if(authority.platformAdmin===true)return true;
   if(!(await legacyMcsCompatibilityAllowed()))return false;
   if(email===BOOTSTRAP_ADMIN_EMAIL)return true;
@@ -600,6 +605,7 @@ async function pushAllowed(uid,type){
 }
 async function pushToUser(uid,item){
   if(!uid||item.push!==true||!await pushAllowed(uid,item.type))return false;
+  if(isDemoIdentityReservation((await db.doc("platform_test_accounts/"+uid).get()).data()))return false;
   const devices=await db.collection("push_devices").where("ownerUid","==",uid).limit(12).get();
   if(devices.empty)return false;
   let sent=0;
@@ -633,6 +639,7 @@ async function pushToUser(uid,item){
 }
 async function notify(uid,id,item){
   if(!uid)return;
+  if(isDemoIdentityReservation((await db.doc("platform_test_accounts/"+uid).get()).data()))return;
   const ref=db.doc("notifications/"+uid+"/items/"+cleanId(id));
   let created=false;
   try{
