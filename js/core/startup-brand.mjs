@@ -4,9 +4,9 @@ export const ENTRY_PAGES = new Set(["", "index.html", "login.html", "teacher-hom
   "student-home.html", "guest-home.html", "school-admin.html", "platform-operations.html"]);
 export function shouldPlayStartup({page="",mobileShell=false,clientKind="",seen=false,
   navigationType="",reducedMotion=false,saveData=false,slowConnection=false,offline=false,
-  hidden=false,embedded=false,interacted=false,late=false}={}) {
+  hidden=false,embedded=false,interacted=false,late=false,desktopSuppressed=false}={}) {
   return !seen && navigationType!=="reload" && navigationType!=="back_forward" &&
-    !reducedMotion && !hidden && !embedded && !interacted && !late &&
+    !reducedMotion && !hidden && !embedded && !interacted && !late && !desktopSuppressed &&
     (mobileShell || (ENTRY_PAGES.has(page) && !["android","ios"].includes(clientKind) &&
       !saveData && !slowConnection && !offline));
 }
@@ -15,6 +15,7 @@ export function mountStartupBrand(win=window,doc=document) {
   const mobileShell=doc.body.classList.contains("mobile-school-shell");
   const page=win.location.pathname.split("/").pop();
   const clientKind=win.adminervaClient?.kind || "";
+  const desktopSuppressed=clientKind==="desktop"&&win.adminervaClient?.startupBranding===false;
   if(!mobileShell && (!ENTRY_PAGES.has(page) || ["android","ios"].includes(clientKind))) return;
   const motion=win.matchMedia("(prefers-reduced-motion: reduce)");
   let storage,seen;
@@ -29,7 +30,7 @@ export function mountStartupBrand(win=window,doc=document) {
   if(!shouldPlayStartup({page,mobileShell,clientKind,seen,navigationType:nav,
     reducedMotion:motion.matches,saveData:connection?.saveData===true,
     slowConnection:["slow-2g","2g"].includes(connection?.effectiveType),
-    offline:win.navigator.onLine===false,hidden:doc.hidden,embedded:win.top!==win.self,interacted,late})) {
+    offline:win.navigator.onLine===false,hidden:doc.hidden,embedded:win.top!==win.self,interacted,late,desktopSuppressed})) {
     mark(); return; // The existing static brand stays visible.
   }
   // Keep the ordinary page and every readiness/auth check running underneath.

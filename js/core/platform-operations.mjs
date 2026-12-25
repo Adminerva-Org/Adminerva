@@ -1,5 +1,5 @@
-import {visualMetrics,scheduledJobMetrics} from "./platform-operations-visuals.mjs?v=20261213-resources6";
-import {operationsWorklist,executiveOperationsReport,probeFreshness,normalizeOperationsPreferences,filterIncidentFollowups,platformWorkspaceAdmitted,acceptanceReceiptValid,platformScopedRequest,readinessObservation,readinessReportRows,readinessReport} from "./platform-operations-attention.mjs?v=20261225-acceptance2";
+import {visualMetrics,scheduledJobMetrics} from "./platform-operations-visuals.mjs?v=20261225-receipts2";
+import {operationsWorklist,executiveOperationsReport,probeFreshness,normalizeOperationsPreferences,filterIncidentFollowups,platformWorkspaceAdmitted,acceptanceReceiptValid,platformScopedRequest,readinessObservation,readinessReportRows,readinessReport} from "./platform-operations-attention.mjs?v=20261225-receipts2";
 import {app,auth} from "./firebase-core.js?v=1.3.0";
 import {onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
@@ -78,10 +78,13 @@ function renderJobs(data){
  const jobs=$("opc-jobs");jobs.replaceChildren();
  if(!available("jobs")){empty(jobs,"Scheduled job receipts unavailable. No execution verdict can be inferred.");return;}
  for(const row of data.jobs||[]){const el=node("article","","opc-item");
- if(row.status==="unavailable"||row.status==="not_observed"){
-   el.append(node("strong",row.name+" · "+(row.status==="unavailable"?"receipt unavailable":"not observed")),node("p","No execution verdict. Expected interval "+row.expectedIntervalMinutes+" min."));jobs.append(el);continue;
+ if(["unavailable","not_observed","unverified"].includes(row.status)){
+   el.append(node("strong",row.name+" · "+(row.status==="unavailable"?"receipt unavailable":row.status==="unverified"?"receipt unverified":"not observed")),node("p","No execution verdict. Expected interval "+row.expectedIntervalMinutes+" min."));jobs.append(el);continue;
  }
- el.append(node("strong",row.name+" · "+row.status),node("p","Started "+when(row.startedAt)+" · finished "+when(row.finishedAt)+" · "+(row.durationMs==null?"—":row.durationMs+" ms")+(row.stale?" · stale receipt":"")+(row.prolonged?" · prolonged run":"")+" · "+(row.consecutiveFailures||0)+" consecutive observed failures"));if(row.history?.length){const details=node("details");details.append(node("summary","Recent runs"));for(const run of row.history)details.append(node("p",when(run.finishedAt)+" · "+run.status+" · "+run.durationMs+" ms"));el.append(details);}jobs.append(el);}
+ el.append(node("strong",row.name+" · "+row.status),node("p","Started "+when(row.startedAt)+" · finished "+when(row.finishedAt)+" · "+(row.durationMs==null?"—":row.durationMs+" ms")+(row.stale?" · stale receipt":"")+(row.prolonged?" · prolonged run":"")+" · "+(row.consecutiveFailures??"Unknown")+" consecutive observed failures"));if(row.historyState==="partial")el.append(node("p","History incomplete or inconsistent; no recovery verdict.","opc-muted"));
+ if(row.recoveryState==="return_after_failure_observed")el.append(node("p","A later returned receipt was observed at "+when(row.returnedAfterFailureAt)+". Not proof of downstream recovery.","opc-muted"));
+ if(row.recoveryState==="no_later_return_observed")el.append(node("p","No later returned receipt in this bounded history.","opc-muted"));
+ if(row.history?.length){const details=node("details");details.append(node("summary","Recent runs"));for(const run of row.history)details.append(node("p",when(run.finishedAt)+" · "+run.status+" · "+run.durationMs+" ms"));el.append(details);}jobs.append(el);}
  if(!jobs.childElementCount)empty(jobs,"No job monitoring response.");
 }
 function renderMonitoring(m){
@@ -216,7 +219,7 @@ function renderJobVisuals(host,data,detail=false){
   distributionDonut(host,model.states);
   host.append(node("p",model.stale+" stale · "+model.prolonged+" prolonged (may overlap). Latest recorded state, not scheduler availability.","opc-visual-caption"));
   barRows(host,model.outcomes);
-  host.append(node("p","Up to ten completed receipts per job; returned is not proof of all downstream writes.","opc-visual-caption"));
+  host.append(node("p","Up to ten completed receipts per job; incomplete histories excluded from totals. Returned is not proof of all downstream writes.","opc-visual-caption"));
   return;
  }
  for(const job of model.jobs){
@@ -224,7 +227,7 @@ function renderJobVisuals(host,data,detail=false){
   if(job.history.length){
    const line=node("div","","opc-job-timeline");
    for(const run of job.history){const marker=node("span","", "opc-job-marker");marker.dataset.state=run.status;marker.title=when(run.finishedAt)+" · "+run.status+" · "+(run.durationMs==null?"Duration unknown":run.durationMs+" ms");marker.setAttribute("role","img");marker.setAttribute("aria-label",marker.title);line.append(marker);}
-   card.append(line,node("p",when(job.history[0].finishedAt)+" → "+when(job.history.at(-1).finishedAt),"opc-visual-caption"));
+   card.append(line,node("p",when(job.history[0].finishedAt)+" → "+when(job.history.at(-1).finishedAt)+(job.historyState==="partial"?" · incomplete history":""),"opc-visual-caption"));
   }else card.append(node("p","No completed receipt history.","opc-muted"));
   host.append(card);
  }

@@ -5,20 +5,31 @@ const {asPolicy,fail}=require("./platform-operations-model.js");
 const POLICY="platform_operations/monitoring_policy",LEASE="platform_operations/monitoring_lease",LATEST="platform_operations/latest_monitoring",DIGEST="platform_operations/latest_digest";
 const ACTOR="system:operations_monitor",HOUR=3600000,LEASE_MS=55*60000;
 const leaseCurrent=(doc,startedAt,at)=>{const lease=doc.data();return lease?.startedAt===startedAt&&lease.nextAt===startedAt+LEASE_MS&&Number.isSafeInteger(at)&&at>=startedAt&&at<lease.nextAt;};
+// Missing policy is the disabled default. A malformed stored policy is not a
+// new revision-zero policy and must not authorize scheduled writes.
+function checkedPolicy(raw){
+ if(raw==null)return asPolicy(raw);
+ if(typeof raw!=="object"||Array.isArray(raw)||!Number.isSafeInteger(raw.revision)||raw.revision<0||raw.revision>=Number.MAX_SAFE_INTEGER||!["automatedChecks","automaticIncidents","dailyDigest"].every(k=>typeof raw[k]==="boolean")||(!raw.automatedChecks&&(raw.automaticIncidents||raw.dailyDigest)))return null;
+ const policy=asPolicy(raw);
+ for(const key of ["failureThreshold","staleAfterMinutes","cooldownMinutes","criticalSupportThreshold","monthlyBudgetPHP"])if(Object.hasOwn(raw,key)&&raw[key]!==policy[key])return null;
+ return policy;
+}
 async function readMonitoring(db){
  const names=["policy","latest","digest"];
  const reads=await Promise.allSettled([POLICY,LATEST,DIGEST].map(async path=>(await db.doc(path).get()).data()));
  const sources=Object.fromEntries(reads.map((read,i)=>[names[i],read.status==="fulfilled"?"available":"unavailable"]));
  const [policy,latest,digest]=reads.map(read=>read.status==="fulfilled"?read.value:null);
- return {sources,policy:sources.policy==="available"?asPolicy(policy):null,latest:latest||null,digest:digest||null};
+ const checked=sources.policy==="available"?checkedPolicy(policy):null;
+ if(!checked)sources.policy="unavailable";
+ return {sources,policy:checked,latest:latest||null,digest:digest||null};
 }
 async function updateMonitoring({db,FieldValue,uid,input,purpose}){
  if(typeof input.automatedChecks!=="boolean"||typeof input.automaticIncidents!=="boolean"||typeof input.dailyDigest!=="boolean"||
     (!input.automatedChecks&&(input.automaticIncidents||input.dailyDigest)))fail("invalid-argument","Enable scheduled checks before enabling incidents or digests.");
  const ref=db.doc(POLICY);let result;
  await db.runTransaction(async tx=>{
-   const before=asPolicy((await tx.get(ref)).data());
-   if(input.revision!==before.revision)fail("failed-precondition","Monitoring policy changed; refresh first.");
+   const before=checkedPolicy((await tx.get(ref)).data());
+   if(!before||input.revision!==before.revision||before.revision>=Number.MAX_SAFE_INTEGER-1)fail("failed-precondition","Monitoring policy changed; refresh first.");
    result={...before,automatedChecks:input.automatedChecks,automaticIncidents:input.automaticIncidents,dailyDigest:input.dailyDigest,revision:before.revision+1};
    tx.set(ref,result);
    tx.create(db.collection("platform_operations_audit").doc(),{action:"monitoring_policy_changed",actorUid:uid,reason:purpose,revision:result.revision,automatedChecks:result.automatedChecks,automaticIncidents:result.automaticIncidents,dailyDigest:result.dailyDigest,createdAt:FieldValue.serverTimestamp()});
@@ -33,9 +44,9 @@ async function recordCandidate({db,FieldValue,cluster:c,impact,policy,at,started
  if(!eligible(c,policy,at))return false;
  const ref=db.doc("platform_operations_incidents/pattern_"+c.key);
  return db.runTransaction(async tx=>{
-   const active=asPolicy((await tx.get(db.doc(POLICY))).data()),lease=await tx.get(db.doc(LEASE)),existing=await tx.get(ref);
+   const active=checkedPolicy((await tx.get(db.doc(POLICY))).data()),lease=await tx.get(db.doc(LEASE)),existing=await tx.get(ref);
    const checkedAt=now();
-   if(!active.automatedChecks||!active.automaticIncidents||active.revision!==policy.revision||!leaseCurrent(lease,startedAt,checkedAt)||!eligible(c,active,checkedAt))return false;
+   if(!active?.automatedChecks||!active.automaticIncidents||active.revision!==policy.revision||!leaseCurrent(lease,startedAt,checkedAt)||!eligible(c,active,checkedAt))return false;
    const old=existing.data()||{};
    const reopen=existing.exists&&old.source==="automated"&&old.status==="resolved"&&Number.isFinite(old.resolvedAt)&&c.serverFirstAt>old.resolvedAt+active.cooldownMinutes*60000;
    if(existing.exists&&!reopen)return false;
@@ -51,8 +62,8 @@ async function recordCandidate({db,FieldValue,cluster:c,impact,policy,at,started
 async function runMonitoring({db,FieldValue,diagnostics,now=Date.now,fetcher=fetch}){
  const startedAt=now(),leaseRef=db.doc(LEASE);
  const policy=await db.runTransaction(async tx=>{
-   const policy=asPolicy((await tx.get(db.doc(POLICY))).data()),lease=(await tx.get(leaseRef)).data()||{};
-   if(!policy.automatedChecks||Number(lease.nextAt||0)>startedAt)return null;
+   const policy=checkedPolicy((await tx.get(db.doc(POLICY))).data()),lease=(await tx.get(leaseRef)).data()||{};
+   if(!policy?.automatedChecks||Number(lease.nextAt||0)>startedAt)return null;
    tx.set(leaseRef,{startedAt,nextAt:startedAt+LEASE_MS});
    tx.create(db.collection("platform_operations_audit").doc(),{action:"scheduled_monitoring_started",actorUid:ACTOR,policyRevision:policy.revision,createdAt:FieldValue.serverTimestamp()});
    return policy;
@@ -74,8 +85,8 @@ async function runMonitoring({db,FieldValue,diagnostics,now=Date.now,fetcher=fet
      jobs:jobs.map(({name,status,stale,prolonged,consecutiveFailures})=>({name,status,stale,prolonged,consecutiveFailures})),
      coverage:{impactEvents:impact.eventsSampled,trendsEvents:trends.eventsSampled,impactTruncated:impact.truncated,trendsTruncated:trends.truncated}};
    const published=await db.runTransaction(async tx=>{
-     const active=asPolicy((await tx.get(db.doc(POLICY))).data()),lease=await tx.get(leaseRef),last=await tx.get(db.doc(LATEST)),digest=await tx.get(db.doc(DIGEST));
-     if(active.revision!==policy.revision||!active.automatedChecks||!leaseCurrent(lease,startedAt,now())||Number(last.data()?.startedAt||0)>startedAt)return false;
+     const active=checkedPolicy((await tx.get(db.doc(POLICY))).data()),lease=await tx.get(leaseRef),last=await tx.get(db.doc(LATEST)),digest=await tx.get(db.doc(DIGEST));
+     if(!active||active.revision!==policy.revision||!active.automatedChecks||!leaseCurrent(lease,startedAt,now())||Number(last.data()?.startedAt||0)>startedAt)return false;
      tx.set(db.doc(LATEST),report);
      if(active.dailyDigest&&digest.data()?.day!==day)tx.set(db.doc(DIGEST),{day,...report});
      return true;
@@ -83,8 +94,8 @@ async function runMonitoring({db,FieldValue,diagnostics,now=Date.now,fetcher=fet
    return published?{created}:{skipped:true,created};
  }catch(error){
    await db.runTransaction(async tx=>{
-     const active=asPolicy((await tx.get(db.doc(POLICY))).data()),lease=await tx.get(leaseRef),last=await tx.get(db.doc(LATEST)),at=now();
-     if(active.automatedChecks&&active.revision===policy.revision&&leaseCurrent(lease,startedAt,at)&&Number(last.data()?.startedAt||0)<=startedAt)tx.set(db.doc(LATEST),{startedAt,finishedAt:at,status:"failed",policyRevision:policy.revision});
+     const active=checkedPolicy((await tx.get(db.doc(POLICY))).data()),lease=await tx.get(leaseRef),last=await tx.get(db.doc(LATEST)),at=now();
+     if(active?.automatedChecks&&active.revision===policy.revision&&leaseCurrent(lease,startedAt,at)&&Number(last.data()?.startedAt||0)<=startedAt)tx.set(db.doc(LATEST),{startedAt,finishedAt:at,status:"failed",policyRevision:policy.revision});
    }).catch(()=>{});
    throw error;
  }

@@ -9,7 +9,7 @@ test("signature is limited to first entry and never interrupts exam or native ad
   for(const page of ENTRY_PAGES)assert.equal(shouldPlayStartup({page}),true);
   for(const page of ["student-assessments.html","assessment-studio.html","studio.html","mobile-session.html","desktop-session.html","school-student-assessments.html","native-connect.html"])
     assert.equal(shouldPlayStartup({page}),false,page);
-  for(const input of [{seen:true},{navigationType:"reload"},{navigationType:"back_forward"},{reducedMotion:true},{saveData:true},{slowConnection:true},{offline:true},{hidden:true},{embedded:true},{clientKind:"android"},{clientKind:"ios"},{interacted:true},{late:true}])
+  for(const input of [{seen:true},{navigationType:"reload"},{navigationType:"back_forward"},{reducedMotion:true},{saveData:true},{slowConnection:true},{offline:true},{hidden:true},{embedded:true},{clientKind:"android"},{clientKind:"ios"},{interacted:true},{late:true},{desktopSuppressed:true}])
     assert.equal(shouldPlayStartup({page:"index.html",...input}),false);
   assert.equal(shouldPlayStartup({mobileShell:true,page:"index.html",clientKind:"android",offline:true}),true);
   assert.equal(shouldPlayStartup({mobileShell:true,reducedMotion:true}),false);
@@ -85,7 +85,8 @@ test("never cover an already-interactive or restored page",()=>{
   for(const setup of [
     f=>{f.win.navigator.userActivation={hasBeenActive:true};},
     f=>{f.doc.activeElement=f.doc.createElement("input");},
-    f=>{f.win.performance={now:()=>1501};}
+    f=>{f.win.performance={now:()=>1501};},
+    f=>{f.win.adminervaClient={kind:"desktop",startupBranding:false};}
   ]){
     const f=fixture();setup(f);mountStartupBrand(f.win,f.doc);assert.equal(f.overlay(),undefined);assert.equal(f.memory.get(STARTUP_KEY),"1");
   }

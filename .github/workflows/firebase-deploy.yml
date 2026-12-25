@@ -142,7 +142,7 @@ jobs:
               scope=legacy_studio_resubmit
             elif [[ "$changes" == "functions/platform-operations-monitor.js" || "$changes" == "functions/platform-operations-deployments.js" || "$changes" == "$(printf '%s\n' functions/platform-governance-read.js functions/platform-operations-deployments.js)" ]]; then
               scope=operations_deployment_evidence
-            elif [[ "$changes" == "functions/platform-operations-insights.js" || "$changes" == "$(printf '%s\n' functions/platform-operations-insights.js functions/platform-operations-monitor.js)" ]]; then
+            elif [[ "$changes" == "$(printf '%s\n' functions/platform-governance-read.js functions/platform-operations-deployments.js functions/platform-operations-insights.js functions/platform-operations-monitor.js)" || "$changes" == "functions/platform-operations-insights.js" || "$changes" == "$(printf '%s\n' functions/platform-operations-insights.js functions/platform-operations-monitor.js)" ]]; then
               scope=operations_receipt_integrity
             elif [[ "$changes" == "$(printf '%s\n' functions/index.js functions/platform-operations-insights.js functions/platform-operations-monitor.js)" ]]; then
               scope=operations_scheduler_receipts

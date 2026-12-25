@@ -138,7 +138,7 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
   const mark=()=>{try{sessionStorage.setItem(key,"1");}catch{}};
   const entry=["","index.html","login.html","teacher-home.html","student-home.html","guest-home.html","school-admin.html","platform-operations.html"].includes(location.pathname.split("/").pop());
   // Deep links start a session without an intro; returning Home must not replay it.
-  if(!entry){mark();return;}
+  if(!entry||(window.adminervaClient?.kind==="desktop"&&window.adminervaClient?.startupBranding===false)){mark();return;}
   try{if(sessionStorage.getItem(key)==="1")return;}catch{return;}
   let retired=false;
   const events=["pointerdown","keydown","focusin"];
@@ -147,7 +147,7 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
   const leave=event=>{retired=true;if(event.persisted)mark();cleanup();};
   for(const event of events)document.addEventListener(event,retire,true);
   window.addEventListener("pagehide",leave,{once:true});
-  void import("./startup-brand.mjs?v=20261225-signature4").then(({mountStartupBrand})=>{
+  void import("./startup-brand.mjs?v=20261225-signature5").then(({mountStartupBrand})=>{
     cleanup();if(!retired)mountStartupBrand();
   }).catch(()=>{cleanup();mark();});
 })();

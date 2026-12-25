@@ -147,6 +147,7 @@ test("sign-out revokes private desktop navigation and clears the prior learner's
  const guest=h.windows.at(-1);
  assert.notEqual(guest,h.win);
  assert.equal(guest.webContents.url,"https://adminerva-org.github.io/Adminerva/guest-home.html");
+ assert.ok(guest.options.webPreferences.additionalArguments.includes("--adminerva-suppress-startup-brand"));
  assert.equal(guest.options.webPreferences.partition,"persist:adminerva-public-preview");
  assert.equal(h.win.isDestroyed(),true);
  assert.equal(h.win._hidden,true);
@@ -214,6 +215,7 @@ test("verified native pairing switches to the correct UID partition, then secure
  assert.equal(h.win._hidden,true);
  const authed=h.windows[1];
  assert.equal(authed.webContents.url,BOOT);
+ assert.ok(authed.options.webPreferences.additionalArguments.includes("--adminerva-suppress-startup-brand"));
  const schoolPartition=authed.options.webPreferences.partition;
  assert.match(schoolPartition,/^persist:adminerva-school-[0-9a-f]{48}$/);
  assert.notEqual(schoolPartition,h.win.options.webPreferences.partition);
@@ -419,6 +421,12 @@ test("bundled Companion reports the actual installed desktop pilot version witho
  for(const invalid of [[],["--adminerva-shell-version=invalid"],[...args,...args]])assert.equal(load(invalid).shellVersion,null);
  const publicPreview=await bootDesktop({packaged:true});
  assert.equal(publicPreview.win.options.webPreferences.additionalArguments.length,0);
+ assert.equal(api.startupBranding,true);
+ assert.equal(load([...args,"--adminerva-suppress-startup-brand"]).startupBranding,false);
+ const publicSource=readFileSync(new URL("../apps/desktop/preload.cjs",import.meta.url),"utf8");
+ const loadPublic=argv=>{let descriptor;vm.runInNewContext(publicSource,{process:{argv},require:()=>({contextBridge:{exposeInMainWorld:(_name,value)=>{descriptor=value;}}})});return descriptor;};
+ assert.equal(loadPublic([]).startupBranding,true);
+ assert.equal(loadPublic(["--adminerva-suppress-startup-brand"]).startupBranding,false);
 });
 
 
