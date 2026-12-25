@@ -358,3 +358,15 @@ test("governance selector retains direct review routes and exact incident handof
  assert.match(ops,/pendingIncident=null;void history\(\{id\}\)/);
  assert.match(ops,/change_incident_ownership/);
 });
+
+
+test("platform dashboard preferences are allowlisted, workspace-bound and never substitute for acceptance",async()=>{
+ const {normalizeOperationsPreferences,filterIncidentFollowups,platformWorkspaceAdmitted,acceptanceReceiptValid}=await import("../js/core/platform-operations-attention.mjs");
+ assert.deepEqual(normalizeOperationsPreferences({windowHours:999,filter:"private-data",ownership:"user",incidentId:"secret"}),{windowHours:24,filter:"all",ownership:"all"});
+ assert.deepEqual(normalizeOperationsPreferences({windowHours:168,filter:"followups",ownership:"mine"}),{windowHours:168,filter:"followups",ownership:"mine"});
+ const rows=[{ownership:{state:"assigned",uid:"a"}},{ownership:{state:"assigned",uid:"b"}},{ownership:{state:"unassigned"}},{ownership:{state:"unknown"}}];
+ assert.deepEqual(filterIncidentFollowups(rows,"mine","a"),[rows[0]]);assert.deepEqual(filterIncidentFollowups(rows,"unassigned","a"),[rows[2]]);
+ const d={verifiedAccountUid:"a",platformAdmin:"true"};assert.equal(platformWorkspaceAdmitted(d,"a"),true);assert.equal(platformWorkspaceAdmitted(d,"b"),false);assert.equal(platformWorkspaceAdmitted({...d,platformViewSchool:"school-a"},"a"),false);assert.equal(platformWorkspaceAdmitted({...d,platformTestMode:"true"},"a"),false);assert.equal(platformWorkspaceAdmitted({...d,platformAssistMode:"true"},"a"),false);
+ const receipt={contract:"platform-operations-acceptance-v1",authoritySource:"platform_admin_grant",observedAt:100,auditRecorded:true};assert.equal(acceptanceReceiptValid(receipt),true);assert.equal(acceptanceReceiptValid({...receipt,auditRecorded:false}),false);assert.equal(acceptanceReceiptValid({...receipt,contract:"older"}),false);
+ const ops=read("js/core/platform-operations.mjs");assert.match(ops,/adminerva:role-ready/);assert.match(ops,/if\(!valid\(\)\|\|busy\)return/);assert.match(read("platform-operations.html"),/id="opc-owner-filter"/);assert.match(read("platform-governance.html"),/id="pg-tool-search"/);
+});
