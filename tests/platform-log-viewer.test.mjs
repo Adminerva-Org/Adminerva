@@ -533,3 +533,15 @@ test("governance handoffs reach exact resource and readiness sections",()=>{
  assert.match(ops,/platform-governance.html\?view=deployments/);assert.match(ops,/platform-governance.html\?view=trends/);
  assert.match(source,/execution remains disabled/);
 });
+
+
+test("budget comparison does not imply remaining funds or invent missing cost",async()=>{
+ const {budgetConsumption}=await import("../js/core/platform-operations-visuals.mjs");
+ const base={coverage:"project_month_to_date_reported_cost",state:"reported",budgetPHP:1000,expectedDays:20,totals:[{currency:"PHP",days:20,net:750}],comparison:"reported_below_budget",reportedBudgetPercent:75};
+ assert.deepEqual(budgetConsumption(base),{state:"below",percent:75,width:75,difference:250});
+ assert.deepEqual(budgetConsumption({...base,totals:[{currency:"PHP",days:20,net:1200}],comparison:"reported_at_or_above_budget",reportedBudgetPercent:120}),{state:"at_or_above",percent:120,width:100,difference:-200});
+ assert.deepEqual(budgetConsumption({...base,totals:[{currency:"PHP",days:20,net:-100}],reportedBudgetPercent:-10}),{state:"net_credit",percent:-10,width:0,difference:1100});
+ for(const change of [{state:"partial"},{budgetPHP:null},{totals:[{currency:"PHP",days:19,net:750}]},{totals:[{currency:"USD",days:20,net:750}]},{totals:[...base.totals,...base.totals]},{reportedBudgetPercent:60},{comparison:"not_comparable"}])assert.equal(budgetConsumption({...base,...change}).state,"not_comparable");
+ const ops=read("platform-operations.html"),gov=read("js/core/platform-governance.mjs");
+ assert.match(ops,/<details id="opc-specialized-tools">[\s\S]*?href="admin-analytics.html#operations"/);assert.match(gov,/Not remaining funds, forecast or a spending limit/);assert.match(gov,/if\(reviewDenied\(e\)\|\|!admitted\(\)\)\{clear\(\)/);
+});
