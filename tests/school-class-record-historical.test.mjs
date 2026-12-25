@@ -1099,3 +1099,32 @@ test("applied correction reconciliation binds both immutable revisions and refus
  assert.equal(appliedCorrectionMatches(args),true);
  for(const change of [{grades:[grades[0],{...grades[1],finalGrade:91}]},{grades:[grades[0],grades[0]]},{head:{...head,releasedRevision:2}},{appliedEvent:{...appliedEvent,actorUid:"other"}},{receipt:{...receipt,previousSubmissionId:"other"}},{events:events.slice(1)},{header:{...header,programId:"other"}}])assert.equal(appliedCorrectionMatches({...args,...change}),false);
 });
+
+
+test("corrected release receipts bind grade values and renewed academic closure",async()=>{
+ const {buildCorrectedReleaseReceipt,correctedReleaseMatches,correctedClosureMatches,readCorrectedAcademicRelease}=require("../functions/school-corrected-release-evidence.js");
+ const hash=(...v)=>require("node:crypto").createHash("sha256").update(JSON.stringify(v)).digest("hex");
+ const scope={schoolId:"s",offeringId:"o",yearId:"y",termId:"t",programId:"p",sectionId:"sec",subjectId:"math"},caseId=hash("o","a",1),sessionId=hash("y","p","t","sec");
+ const row={...scope,caseId,personId:"a",revision:5,officialRevision:1,appliedRevision:2,officialSourceDigest:"old",appliedSourceDigest:"new",policyRevision:1};
+ const correction={caseId,personId:"a",previousOfficialRevision:1,appliedRevision:2,policyRevision:1};
+ const header={...scope,status:"finalized",revision:2,sheetRevision:3,sourceDigest:"new",studentCount:2,personIds:["a","b"],correction};
+ const grades=["a","b"].map((personId,i)=>({...scope,personId,status:"finalized",finalizationRevision:2,sheetRevision:3,sourceDigest:"new",finalGrade:85+i}));
+ const receipt=buildCorrectedReleaseReceipt({row,head:{releasedRevision:1},header,grades,actorPersonId:"registrar",actorUid:"uid",deliberation:{sessionId,revision:6,state:"open",previousClosedRevision:5}});
+ const head={...header,releasedRevision:2,correctedReleaseDigest:receipt.digest,officialRecording:{schoolId:"s",offeringId:"o",origin:"approved_grade_correction",correctionCaseId:caseId,submissionId:hash("o",2),finalizationRevision:2,sourceDigest:"new",policyRevision:1}};
+ const args={head,header,grade:grades[0],receipt,scope};
+ assert.equal(correctedReleaseMatches(args),true);
+ assert.equal(correctedReleaseMatches({...args,grade:grades[1]}),true);
+ for(const change of [{head:{...head,academicRecordReview:null}},{head:{...head,releasedRevision:1}},{receipt:{...receipt,caseRevision:6}},{grade:{...grades[0],finalGrade:99}},{header:{...header,personIds:["a","a"]}},{scope:{...scope,schoolId:"other"}}])assert.equal(correctedReleaseMatches({...args,...change}),false);
+ const ss={schoolId:"s",yearId:"y",termId:"t",programId:"p",sectionId:"sec",sessionId};
+ const session={...ss,state:"closed",revision:8,closedRevision:8,evidenceDigest:"new-evidence"},closure={...ss,revision:8,evidenceDigest:"new-evidence",studentBindings:[{personId:"a",registrationId:"reg",reviewRevision:7,contextDigest:"ctx",gradeBindings:[{offeringId:"o",subjectId:"math",revision:2,sourceDigest:"new"}]}]};
+ const closureArgs={receipt,scope,session,closure,personId:"a",registrationId:"reg"};
+ assert.equal(correctedClosureMatches(closureArgs),true);
+ assert.equal(correctedClosureMatches({...closureArgs,session:{...session,state:"open"}}),false);
+ assert.equal(correctedClosureMatches({...closureArgs,session:{...session,closedRevision:5},closure:{...closure,revision:5}}),false);
+ assert.equal(correctedClosureMatches({...closureArgs,registrationId:"other"}),false);
+ const map=new Map([["class_record_finalizations/o/corrected_releases/2",receipt],["academic_deliberations/"+sessionId,session],["academic_deliberations/"+sessionId+"/closures/8",closure],["academic_deliberations/"+sessionId+"/student_reviews/a/revisions/7",{...ss,personId:"a",revision:7,contextDigest:"ctx",evidenceDigest:"new-evidence"}]]);
+ const readArgs={...args,get:async path=>map.get(path),personId:"a",registrationId:"reg"};
+ assert.deepEqual(await readCorrectedAcademicRelease(readArgs),{releaseDigest:receipt.digest,closureRevision:8});
+ map.delete("academic_deliberations/"+sessionId+"/student_reviews/a/revisions/7");
+ assert.equal(await readCorrectedAcademicRelease(readArgs),null);
+});
