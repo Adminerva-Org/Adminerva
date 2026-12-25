@@ -112,7 +112,7 @@ test("test-student actions validate audit reason in their own section",()=>{
   assert.match(client,/function testStudentReason\(\)/);
   assert.match(client,/el\("pu-test-status"\)\.textContent="Enter a reason of at least 12 characters in Test student mobility/);
   assert.match(client,/const reason=testStudentReason\(\);if\(!reason\)return;\s*if\(!confirm\("Suspend this test student/);
-  assert.match(client,/const reason=testStudentReason\(\);if\(!reason\)return;\s*const action=currentTestAccount\.active/);
+  assert.match(client,/const reason=testStudentReason\(\);if\(!reason\)return;\s*if\(String\(currentTestAccount\?\.status\|\|""\)\.startsWith\("demo_"\)\)\{[\s\S]*?action:"retire_demo_reservation"[\s\S]*?confirmKeepRestricted:true,reason[\s\S]*?return;\s*\}\s*const action=currentTestAccount\.active/);
   assert.match(client,/const target=selectedTestSchool\(\);[\s\S]{0,230}const reason=testStudentReason\(\);if\(!reason\)return;/);
   assert.match(client,/el\("pu-test-reason"\)\.value="";/);
   assert.match(backend,/const uid=checkedUid\(input\.uid\),auditReason=reason\(input\.reason\)/);

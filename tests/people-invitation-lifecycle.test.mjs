@@ -97,7 +97,7 @@ test("demo admission fence covers expedited staff, test-student and restore oper
  assert.throws(()=>assertDemoAdmissionBlocked({tenantPurpose:"demo",state:"active"}),/Demonstration account admission/);
  assert.doesNotThrow(()=>assertDemoAdmissionBlocked({state:"active"}));
  const source=readFileSync(new URL("../functions/people-directory.js",import.meta.url),"utf8");
- assert.match(source,/DEMO_ADMISSION_ACTIONS=new Set\(\["activate_test_student_access","activate_linked_staff","restore_access"\]\)/);
+ assert.match(source,/DEMO_ADMISSION_ACTIONS=new Set\(\["activate_test_student_access","activate_linked_staff","restore_access","recover_student_account"\]\)/);
  assert.match(source,/const admission=DEMO_ADMISSION_ACTIONS.has\(input.action\);[\s\S]*?assertDemoAdmissionBlocked\(school.data\(\)\)/);
 });
 test("staff readiness distinguishes invitation, directory link, membership and unknown login evidence",()=>{

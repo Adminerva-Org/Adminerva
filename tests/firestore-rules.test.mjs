@@ -744,6 +744,16 @@ test('twenty selected commits can be submitted, audited and approved within rule
   await assertSucceeds(auditedEvidence(alice,{submittedAt:serverTimestamp()}));
   await assertFails(auditedEvidence(alice,{selectedCommits:[...selectedCommits,'b'.repeat(40)],submittedAt:serverTimestamp()}));
   await assertSucceeds(auditedEvidence(staff,approval(),{actor:'staff'}));
+  // A reservation must still block these high-budget paths, even with the
+  // same otherwise valid teacher/student identity and exact email.
+  await env.withSecurityRulesDisabled(async ctx=>{
+    const db=ctx.firestore();
+    await setDoc(doc(db,"platform_test_accounts","alice"),{kind:"demo",status:"reserved"});
+    await setDoc(doc(db,"platform_test_accounts","staff"),{kind:"demo",status:"retired"});
+  });
+  await assertFails(getDoc(doc(alice,"assessment_evidence","alice_v2")));
+  await assertFails(getDoc(doc(staff,"assessment_evidence","alice_v2")));
+  await assertFails(auditedEvidence(staff,approval(),{actor:"staff"}));
 });
 
 test('discovered evidence requires verified staff access to both the student and assessment',async()=>{
