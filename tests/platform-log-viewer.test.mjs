@@ -558,15 +558,27 @@ test("session readiness evidence distinguishes callable, provider data and unver
  assert.equal(readinessObservation("overview",{sources,generatedAt:at}).state,"sources_returned");
  assert.equal(readinessObservation("overview",{sources:{...sources,jobs:"unavailable"},generatedAt:at}).observed,5);
  assert.equal(readinessObservation("overview",{sources:{impact:"available"},generatedAt:at}).state,"unverified");
- const cloud={scope:"configured_project_only",state:"available",generatedAt:at,metrics:["reads","writes","deletes","requests","received","sent","cpu","memory","storage"].map(id=>({id,state:"available",points:[{value:0}]}))};
+ const end=Math.floor((at-300000)/3600000)*3600000,start=end-24*3600000;
+ const cloud={scope:"configured_project_only",state:"available",generatedAt:at,windowStartAt:start,windowEndAt:end,bucketSeconds:3600,metrics:["reads","writes","deletes","requests","received","sent","cpu","memory","storage"].map(id=>({id,state:"available",points:Array.from({length:24},(_,i)=>({at:start+(i+1)*3600000,value:0}))}))};
  assert.equal(readinessObservation("infrastructure",cloud).state,"reported");
+ assert.equal(readinessObservation("infrastructure",{...cloud,bucketSeconds:21600}).state,"unverified");
+ assert.equal(readinessObservation("infrastructure",{...cloud,metrics:cloud.metrics.map((m,i)=>i?m:{...m,points:m.points.slice(1)})}).state,"unverified");
+ assert.equal(readinessObservation("infrastructure",{...cloud,metrics:cloud.metrics.map((m,i)=>i?m:{...m,points:m.points.map((p,j)=>j?p:{...p,at:p.at+1})})}).state,"unverified");
+ const missing={...cloud,state:"partial",metrics:cloud.metrics.map((m,i)=>i?m:{...m,state:"partial",points:m.points.map((p,j)=>j?p:{...p,value:null})})};
+ assert.equal(readinessObservation("infrastructure",missing).state,"partial");
+ assert.equal(readinessObservation("infrastructure", {...missing,state:"available"}).state,"unverified");
  assert.equal(readinessObservation("infrastructure",{...cloud,metrics:cloud.metrics.slice(1)}).state,"unverified");
  const partial={...cloud,state:"partial",metrics:cloud.metrics.map((m,i)=>i?m:{...m,state:"permission_denied",points:[]})};
  assert.deepEqual(readinessObservation("infrastructure",partial),{state:"partial",at,observed:8,expected:9});
  assert.equal(readinessObservation("infrastructure",{...cloud,state:"partial",metrics:cloud.metrics.map(m=>({...m,state:"permission_denied",points:[]}))}).state,"permission_denied");
- const billing={scope:"configured_project_usage_cost",state:"reported",generatedAt:at,start:"2026-12-20",endExclusive:"2026-12-25",totals:[{currency:"PHP",days:5,net:0}]};
+ const billing={scope:"configured_project_usage_cost",state:"reported",generatedAt:at,start:"2026-12-18",endExclusive:"2026-12-25",series:Array.from({length:7},(_,i)=>({day:"2026-12-"+(18+i),currency:"PHP",gross:0,credits:0,net:0})),totals:[{currency:"PHP",days:7,gross:0,credits:0,net:0}]};
  assert.equal(readinessObservation("billing",billing).state,"reported");
- assert.equal(readinessObservation("billing",{...billing,totals:[{currency:"PHP",days:3,net:-10}]}).state,"partial");
+ assert.equal(readinessObservation("billing",{...billing,series:billing.series.slice(1)}).state,"unverified");
+ assert.equal(readinessObservation("billing",{...billing,series:[...billing.series,billing.series[0]]}).state,"unverified");
+ assert.equal(readinessObservation("billing",{...billing,totals:[{...billing.totals[0],net:1}]}).state,"unverified");
+ const credit={...billing,series:billing.series.map((r,i)=>i?r:{...r,credits:-5,net:-5}),totals:[{currency:"PHP",days:7,gross:0,credits:-5,net:-5}]};
+ assert.equal(readinessObservation("billing",credit).state,"reported");
+ assert.equal(readinessObservation("billing",{...billing,series:billing.series.slice(0,3),totals:[{currency:"PHP",days:3,gross:0,credits:0,net:0}]}).state,"partial");
  assert.equal(readinessObservation("billing",{...billing,totals:[...billing.totals,...billing.totals]}).state,"unverified");
  assert.equal(readinessObservation("billing",{scope:billing.scope,state:"not_configured"}).state,"not_configured");
  const report=readinessReport({backend:readinessObservation("backend",{...backend,uid:"private-user"}),infrastructure:readinessObservation("infrastructure",partial),billing:readinessObservation("billing",billing)});
@@ -583,4 +595,14 @@ test("operations readiness uses existing requests and clears session evidence on
  assert.match(ops,/recordReadiness\("infrastructure",result\)/);
  assert.match(ops,/recordReadiness\("billing",result\)/);
  assert.match(ops,/report=combinedReport\(\)/);
+});
+
+test("continuity and release comparisons retain explicit verification boundaries",()=>{
+ const gov=read("js/core/platform-governance.mjs"),ops=read("platform-operations.html");
+ assert.match(gov,/Administrator access continuity/);
+ assert.match(gov,/Do not revoke your own or another grant based on this summary/);
+ assert.match(gov,/Same commits do not prove compatibility or installed runtime/);
+ assert.match(gov,/ADMINERVA_CLOUD_METRICS_ENABLED=true/);
+ assert.match(gov,/ADMINERVA_BILLING_VIEW/);
+ assert.match(ops,/review administrator access continuity/);
 });

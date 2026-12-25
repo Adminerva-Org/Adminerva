@@ -1015,3 +1015,34 @@ test("maintenance communication and readiness evidence never implies delivery or
  assert.ok([...docs.values()].some(v=>v.action==="maintenance_plan_record_closeout"&&v.planSnapshot.closeout.outcome==="reported_performed"));
  assert.ok(![...docs.keys()].some(k=>k.startsWith("notifications/")||k.startsWith("schools/")));
 });
+
+
+test("administrator continuity counts only enabled verified explicit non-demo candidates",async()=>{
+ const {api,docs}=fixture();
+ let r=await api(request("governance_access"));
+ assert.equal(r.continuity.state,"single_candidate_observed");assert.equal(r.continuity.eligible,1);
+ docs.set("platform_admins/second",{role:"platform_admin",status:"active"});
+ docs.set("platform_admins/demo",{role:"platform_admin",status:"active"});
+ docs.set("platform_test_accounts/demo",{kind:"demo"});
+ docs.set("platform_admins/retired",{role:"platform_admin",status:"retired"});
+ r=await api(request("governance_access"));
+ assert.deepEqual(r.continuity,{state:"multiple_candidates_observed",eligible:2,reserved:1,uncertain:0,complete:true,recoveryVerified:false,effectiveAccessVerified:false});
+ assert.equal(r.grants.find(x=>x.uid==="demo").demoState,"reserved");
+ assert.equal(r.grants.find(x=>x.uid==="retired").demoState,"not_checked");
+ for(let i=0;i<101;i++)docs.set("platform_admins/extra-"+i,{role:"platform_admin",status:"retired"});
+ r=await api(request("governance_access"));assert.equal(r.continuity.state,"incomplete");assert.equal(r.continuity.complete,false);
+ const partial=fixture({identityLookup:async()=>({users:[],notFound:[]})});
+ r=await partial.api(request("governance_access"));assert.equal(r.continuity.state,"incomplete");assert.equal(r.continuity.eligible,0);
+});
+test("release source comparison requires fresh exact step evidence for both components",async()=>{
+ const {api,docs,advance}=fixture(),path="platform_operations/latest_monitoring",sha="a".repeat(40);
+ const front={kind:"frontend",runId:1,sha,completedAt:700000,evidence:{state:"deployment_step_succeeded"}};
+ const back={kind:"backend",runId:2,sha,completedAt:800000,evidence:{state:"deployment_step_succeeded"}};
+ const set=runs=>docs.set(path,{status:"returned",deployments:{state:"observed",source:"successful_github_workflow",observedAt:900000,runs}});
+ set([front,back]);let r=await api(request("governance_deployment_readiness"));
+ assert.deepEqual(r.sourceComparison,{state:"same_recorded_source",frontendSha:sha,backendSha:sha,compatibilityVerified:false,runtimeVerified:false});
+ set([front,{...back,sha:"b".repeat(40)}]);r=await api(request("governance_deployment_readiness"));assert.equal(r.sourceComparison.state,"different_recorded_sources");
+ set([front,{...back,evidence:{state:"recognized_steps_skipped"}}]);r=await api(request("governance_deployment_readiness"));assert.equal(r.sourceComparison.state,"unverified");assert.equal(r.sourceComparison.backendSha,null);
+ set([front,back,{...back,runId:3}]);r=await api(request("governance_deployment_readiness"));assert.equal(r.sourceComparison.state,"unverified");
+ set([front,back]);advance(86400000);r=await api(request("governance_deployment_readiness"));assert.equal(r.sourceComparison.state,"historical");
+});
