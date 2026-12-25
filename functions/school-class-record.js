@@ -973,7 +973,7 @@ function createSchoolClassRecordService({db,resolveUsers=null}){
     if(exactSchemeActions.has(input.action))return exactSchemeOperation({db,ctx,input,prefix:"schools/"+ctx.schoolId+"/",cleanSettings});
     if(deliberationActions.has(input.action))return deliberationOperation({db,ctx,input,prefix:"schools/"+ctx.schoolId+"/",officialRecordingMatches,gradeSubmissionEvidenceMatches,recordedApprovalReleaseMatches,gradeApprovalStages});
     if(["get_subject_grading_policy","preview_subject_grading_policy","preview_exact_subject_grading_policy","stage_exact_subject_grading_policy","authorize_exact_subject_grading_policy","assign_subject_grading_policy"].includes(input.action))return subjectPolicyOperation({db,ctx,prefix:"schools/"+ctx.schoolId+"/",input,cleanSettings,resolveSchoolGradingPolicy,settingsCoreKey});
-    if(["list_grade_corrections","get_grade_correction","submit_grade_correction","withdraw_grade_correction","review_grade_correction","decide_grade_correction","apply_grade_correction","review_corrected_grade_release"].includes(input.action))return correctionOperation({db,ctx,input,prefix:"schools/"+ctx.schoolId+"/",officialRecordingMatches,validApprovalPolicy,gradeApprovalStages,readCanonicalOfficialSources,computePeriodSnapshot,gradeSubmissionEvidenceMatches,computationEvidenceSetMatches,recordedApprovalReleaseMatches});
+    if(["list_grade_corrections","get_grade_correction","submit_grade_correction","withdraw_grade_correction","review_grade_correction","decide_grade_correction","apply_grade_correction","review_corrected_grade_release","release_corrected_grade"].includes(input.action))return correctionOperation({db,ctx,input,prefix:"schools/"+ctx.schoolId+"/",officialRecordingMatches,validApprovalPolicy,gradeApprovalStages,readCanonicalOfficialSources,computePeriodSnapshot,gradeSubmissionEvidenceMatches,computationEvidenceSetMatches,recordedApprovalReleaseMatches});
     if(["configure_grade_approval","get_grade_approval_policy","list_grade_approval_queue","review_grade_approval","decide_grade_approval","record_official_grade"].includes(input.action))return gradeApprovalOperation({db,ctx,input,prefix:"schools/"+ctx.schoolId+"/"});
     const teacher=ctx.roles.includes("teacher"),admin=ctx.roles.includes("school_admin");
     if(!teacher&&!admin)
@@ -2504,6 +2504,7 @@ function createSchoolClassRecordService({db,resolveUsers=null}){
            !currentOffering.exists||currentOffering.data().schoolId!==ctx.schoolId)
           deny("permission-denied","Your class assignment changed. Reload before withdrawing Final Grade.");
         await requirePrimaryInTransaction(tx,currentOffering.data());
+        if(current.data()?.officialRecording?.origin==="approved_grade_correction"||Object.hasOwn(current.data()||{},"correctedReleaseDigest")||Object.hasOwn(current.data()||{},"academicRecordReview"))deny("failed-precondition","Corrected grade withdrawal requires dedicated Registrar reconciliation.");
         if(!current.exists||current.data().schoolId!==ctx.schoolId||
            Number(current.data().releasedRevision)!==expectedReleasedRevision)
           deny("failed-precondition","The released Final Grade changed. Reload before withdrawing it.");
