@@ -474,6 +474,19 @@ test("staff staging consumes only an exact current reservation and keeps members
  assert.equal(rows.get(invitePath).status,"demo_staged");
  assert.equal(rows.get("platform_users/"+uid+"/memberships/"+schoolId).status,"suspended");
  await assert.rejects(getSchoolContext({db,request:request({},uid,email),schoolId,allowDraftAdmin:true}),/reserved/);
+ const {demoAdmissionReceipt}=require("../functions/tenant-access.js");
+ const check={action:"set_demo_admission_check",schoolId,mode:"open",targetUid:uid,expectedSchoolRevision:2,expectedCheckRevision:0,confirmSyntheticOnly:true,reason:"Verify exact staged demo login."};
+ const probe=request({schoolId,demoAdmissionCheck:true},uid,email);
+ await assert.rejects(demoAdmissionReceipt({db,request:probe}),/No current/);
+ const opened=await service(request(check));assert.equal(opened.status,"open");assert.equal(opened.accessEnabled,false);
+ const receipt=await demoAdmissionReceipt({db,request:probe});assert.equal(receipt.role,"teacher");assert.equal(receipt.accessEnabled,false);
+ await assert.rejects(demoAdmissionReceipt({db,request:request({schoolId},uid,"wrong@example.test")}),/requires review/);
+ await assert.rejects(demoAdmissionReceipt({db,request:probe,now:opened.expiresAt}),/No current/);
+ await assert.rejects(demoAdmissionReceipt({db,request:request({schoolId},"other",email)}),/No current/);
+ await assert.rejects(service(request(check)),/changed/);
+ const paused=await service(request({...check,mode:"pause",expectedCheckRevision:1}));assert.equal(paused.status,"paused");
+ await assert.rejects(demoAdmissionReceipt({db,request:probe}),/No current/);
+ await service(request({...check,expectedCheckRevision:2}));
  const users=createPlatformUserService({db,auth}),retire={action:"retire_demo_reservation",uid,schoolId,expectedRevision:2,confirmKeepRestricted:true,confirmPreserveSchoolRecords:true,reason:"Quarantine incorrect staged synthetic identity."};
  const memberPath=prefix+"memberships/"+uid,indexPath="platform_users/"+uid+"/memberships/"+schoolId,personPath=prefix+"people/"+personId;
  const before=[memberPath,indexPath,personPath,invitePath].map(path=>[path,JSON.stringify(rows.get(path))]);
@@ -486,6 +499,7 @@ test("staff staging consumes only an exact current reservation and keeps members
  assert.equal(rows.get(testPath).revision,3);assert.equal(rows.get(testPath).staged,true);
  for(const [path,value] of before)assert.equal(JSON.stringify(rows.get(path)),value);
  assert.ok([...rows.values()].some(row=>row.action==="demo_staged_identity_quarantined"&&row.targetUid===uid));
+ await assert.rejects(demoAdmissionReceipt({db,request:probe}),/requires review/);
  await assert.rejects(users(request(retire)),/changed/);
  await assert.rejects(getSchoolContext({db,request:request({},uid,email),schoolId,allowDraftAdmin:true}),/reserved/);
 });

@@ -331,6 +331,31 @@ async function loadDemoOnboardingReview(){
       for(const check of result.setupChecks){const row=document.createElement("li");row.textContent=(check.ok?"✓ ":"○ ")+check.label+" — "+check.detail;list.append(row);}host.append(list);
     }else{const unavailable=document.createElement("p");unavailable.textContent="Academic setup evidence unavailable.";host.append(unavailable);}
     jump("Open academic configuration",()=>enterSchoolAssist("school-academic-configuration.html"));
+    heading("Demo sign-in verification window");
+    const gate=result.admissionCheck,actor=auth.currentUser?.uid;
+    const gateStatus=document.createElement("p");gateStatus.textContent=gate?.status==="open"?"A verification window is open until "+new Date(gate.expiresAt).toLocaleTimeString()+".":"No current verification window. Ordinary school access remains blocked.";host.append(gateStatus);
+    if(gate&&Number.isSafeInteger(gate.revision)&&["open","paused","expired"].includes(gate.status)){
+      const form=document.createElement("form");form.style.cssText="display:grid;gap:.5rem;max-width:34rem";
+      const target=document.createElement("input");target.className="own-field";target.placeholder="Exact staged account UID (from System Users)";target.setAttribute("aria-label","Staged account UID");target.maxLength=128;target.required=gate.status!=="open";target.hidden=gate.status==="open";
+      const reason=document.createElement("input");reason.className="own-field";reason.placeholder="Verification or pause reason";reason.setAttribute("aria-label","Verification reason");reason.required=true;reason.minLength=12;reason.maxLength=500;
+      const submit=document.createElement("button");submit.type="submit";submit.className="own-button";submit.textContent=gate.status==="open"?"Pause verification window":"Open 15-minute verification window";
+      const link=document.createElement("a");link.href="join-school.html?mode=demo-check&schoolId="+encodeURIComponent(schoolId);link.textContent="Open demo sign-in verification page";
+      form.append(target,reason,submit);host.append(form,link);
+      form.addEventListener("submit",async event=>{
+        event.preventDefault();if(!current()||busy||submit.disabled||!actor||auth.currentUser?.uid!==actor)return;
+        const opening=gate.status!=="open";
+        if(!confirm(opening?"Confirm this exact UID belongs to the dedicated synthetic demo account. Open verification only, not school access?":"Pause the verification window immediately?"))return;
+        for(const field of form.elements)field.disabled=true;
+        try{
+          const receipt=await execute("set_demo_admission_check",{schoolId,mode:opening?"open":"pause",targetUid:target.value.trim(),
+            expectedSchoolRevision:result.schoolRevision,expectedCheckRevision:gate.revision,confirmSyntheticOnly:opening,reason:reason.value});
+          if(!current()||auth.currentUser?.uid!==actor)return;
+          if(receipt.schoolId!==schoolId||receipt.schoolRevision!==result.schoolRevision||receipt.checkRevision!==gate.revision+1||
+             receipt.status!==(opening?"open":"paused")||receipt.accessEnabled!==false)throw Error("Window change could not be verified.");
+          gateStatus.textContent="Verification window "+receipt.status+". Reload prepared accounts before another change.";
+        }catch(error){if(current()&&auth.currentUser?.uid===actor)gateStatus.textContent=(error?.message||"Outcome unconfirmed.")+" Reload prepared accounts before retrying.";}
+      });
+    }
     heading("People and school memberships");append(result.counts,labels);
     jump("Open People & Access",()=>enterSchoolAssist("people-access.html"));
     heading("Staff invitation and login review");

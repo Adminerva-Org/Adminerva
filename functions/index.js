@@ -105,10 +105,11 @@ async function requireLegacyMcsCompatibility(request){
 }
 // 4.0 tenant API: requires server-verified active school membership for every call.
 // Legacy 3.0 APIs remain untouched until a separately approved pilot cutover.
-const {listVerifiedSchools,selectVerifiedSchool,platformAuthority,getSchoolContext,assertOrdinarySchoolIdentity,isDemoIdentityReservation}=require("./tenant-access.js");
+const {listVerifiedSchools,selectVerifiedSchool,platformAuthority,getSchoolContext,assertOrdinarySchoolIdentity,isDemoIdentityReservation,demoAdmissionReceipt}=require("./tenant-access.js");
 const {createTeacherBlueprintService}=require("./teacher-blueprints.js");
 const teacherBlueprints=createTeacherBlueprintService({db});
 exports.tenantSchools=onCall(callOptions,safeCallable(async request=>{
+  if(request.data?.demoAdmissionCheck===true)return demoAdmissionReceipt({db,request});
   const [schools,authority,legacySchool]=await Promise.all([
     listVerifiedSchools({db,request}),platformAuthority({db,request}),
     db.doc("platform_schools/mcs-manila").get()

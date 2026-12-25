@@ -62,6 +62,64 @@ function isStagedDemoTeacher({school,schoolId,uid,membership,person,invitation,r
     invitation.demoAdmissionReview.uid===uid&&invitation.demoAdmissionReview.personId===membership.personId&&
     invitation.demoAdmissionReview.role==="teacher";
 }
+// This narrowly scoped check verifies an account binding without returning a
+// normal school context. No existing academic callable opts into demo access.
+async function readStagedDemoBinding({db,read,schoolId,school,uid,email}){
+  const deny=()=>{throw new TenantAccessError("permission-denied","The staged demo account requires review.");};
+  if(!isDraftDemoSchool(school)||!/^[A-Za-z0-9_-]{1,128}$/.test(uid||"")||!email)deny();
+  const {rosterEmailHash}=require("./school-roster-identity.js"),prefix="schools/"+schoolId+"/";
+  const [reservationSnap,memberSnap,indexSnap,privileged]=await Promise.all([
+    read(db.doc("platform_test_accounts/"+uid)),read(db.doc(prefix+"memberships/"+uid)),
+    read(db.doc("platform_users/"+uid+"/memberships/"+schoolId)),read(db.doc("platform_admins/"+uid))]);
+  const reservation=reservationSnap.data(),member=memberSnap.data(),pointer=indexSnap.data();
+  if(!reservationSnap.exists||reservation?.kind!=="demo"||reservation.status!=="reserved"||reservation.staged!==true||
+     reservation.uid!==uid||reservation.schoolId!==schoolId||reservation.emailHash!==rosterEmailHash(email)||
+     privileged.exists||LEGACY_PLATFORM_ADMIN_EMAILS.has(String(email).trim().toLowerCase())||
+     !["teacher","registrar","student"].includes(reservation.role)||!/^[A-Za-z0-9_-]{1,128}$/.test(reservation.personId||""))deny();
+  const role=reservation.role,personId=reservation.personId;
+  const matches=row=>row?.schoolId===schoolId&&row.status==="suspended"&&Array.isArray(row.roles)&&row.roles.length===1&&row.roles[0]===role&&
+    row.demoPreparation?.status==="staged"&&row.demoPreparation.personId===personId;
+  if(!memberSnap.exists||!indexSnap.exists||!matches(member)||!matches(pointer)||member.personId!==personId)deny();
+  const personSnap=await read(db.doc(prefix+"people/"+personId)),person=personSnap.data();
+  if(!personSnap.exists||person.schoolId!==schoolId||person.status!=="active"||person.authUid!==uid||
+     person.kind!==(role==="student"?"student":"staff"))deny();
+  if(role==="student"){
+    const registrations=reservation.registrationIds;
+    if(!Array.isArray(registrations)||registrations.length<1||registrations.length>50||
+       new Set(registrations).size!==registrations.length||registrations.some(id=>typeof id!=="string"||!id||id.includes("/"))||
+       JSON.stringify(member.demoPreparation.registrationIds)!==JSON.stringify(registrations)||
+       JSON.stringify(pointer.demoPreparation.registrationIds)!==JSON.stringify(registrations)||
+       person.accountResponsibility!=="student"||person.activationEmailHash!==reservation.emailHash)deny();
+    const current=await read(db.collection(prefix+"student_registrations").where("personId","==",personId).where("status","==","active").limit(51));
+    if(current.size!==registrations.length||current.docs.some(doc=>!registrations.includes(doc.id)||doc.data().schoolId!==schoolId||
+       doc.data().personId!==personId||doc.data().status!=="active"||doc.data().accountResponsibility!=="student"||
+       doc.data().studentEmailRequired!==true||doc.data().accountLinked!==true))deny();
+  }else{
+    const invitationId=reservation.invitationId;
+    if(!/^[a-f0-9]{48}$/.test(invitationId||"")||member.demoPreparation.invitationId!==invitationId||pointer.demoPreparation.invitationId!==invitationId)deny();
+    const snap=await read(db.doc(prefix+"invitations/"+invitationId)),invitation=snap.data();
+    if(!snap.exists||invitation.schoolId!==schoolId||invitation.personId!==personId||invitation.requestedRole!==role||
+       invitation.status!=="demo_staged"||invitation.stagedUid!==uid||rosterEmailHash(invitation.email)!==reservation.emailHash||
+       invitation.demoAdmissionReview?.status!=="staged"||invitation.demoAdmissionReview.uid!==uid||
+       invitation.demoAdmissionReview.personId!==personId||invitation.demoAdmissionReview.role!==role)deny();
+  }
+  const revisions=[reservation.revision,member.revision,pointer.revision,person.revision];
+  if(revisions.some(n=>!Number.isSafeInteger(n)||n<1))deny();
+  return {uid,personId,role,reservationRevision:revisions[0],membershipRevision:revisions[1],indexRevision:revisions[2],personRevision:revisions[3]};
+}
+async function demoAdmissionReceipt({db,request,now=Date.now()}){
+  const uid=verifiedUid(request),schoolId=checkedSchoolId(request.data?.schoolId);
+  const email=verifiedAuthEmail(request);
+  return db.runTransaction(async tx=>{
+    const read=ref=>tx.get(ref),snap=await read(db.doc("platform_schools/"+schoolId)),school=snap.data(),gate=school?.demoAdmissionCheck;
+    const denied=()=>{throw new TenantAccessError("permission-denied","No current demo verification window for this account. Ask the System Administrator.");};
+    if(!snap.exists||!isDraftDemoSchool(school)||gate?.status!=="open"||gate.uid!==uid||gate.schoolRevision!==school.revision||
+       !Number.isSafeInteger(gate.revision)||gate.revision<1||!Number.isSafeInteger(gate.expiresAt)||gate.expiresAt<=now||gate.expiresAt>now+900000)denied();
+    const binding=await readStagedDemoBinding({db,read,schoolId,school,uid,email});
+    if(Object.entries(binding).some(([key,value])=>gate[key]!==value))denied();
+    return {schoolId,role:binding.role,status:"verified",checkRevision:gate.revision,validUntil:gate.expiresAt,accessEnabled:false};
+  },{readOnly:true});
+}
 async function getSchoolContext({db,request,schoolId,roles=[],allowDraftAdmin=false}) {
   const uid=verifiedUid(request), id=checkedSchoolId(schoolId);
   const schoolRef=db.doc("platform_schools/"+id);
@@ -148,4 +206,4 @@ function selectVerifiedSchool(options,preferredId) {
   const preferred=options.find(option=>option.schoolId===preferredId);
   return {state:preferred?"ready":"choose_school",schoolId:preferred?.schoolId||null,showSwitcher:true};
 }
-module.exports={isDraftDemoSchool,isStagedDemoTeacher,TenantAccessError,checkedSchoolId,verifiedUid,activeRoles,schoolEnrollmentMode,getSchoolContext,listVerifiedSchools,selectVerifiedSchool,platformAuthority,isDemoIdentityReservation,assertOrdinarySchoolIdentity};
+module.exports={readStagedDemoBinding,demoAdmissionReceipt,isDraftDemoSchool,isStagedDemoTeacher,TenantAccessError,checkedSchoolId,verifiedUid,activeRoles,schoolEnrollmentMode,getSchoolContext,listVerifiedSchools,selectVerifiedSchool,platformAuthority,isDemoIdentityReservation,assertOrdinarySchoolIdentity};

@@ -6,7 +6,7 @@
 const {getAuth}=require("firebase-admin/auth");
 const {createHash}=require("node:crypto");
 const {FieldValue}=require("firebase-admin/firestore");
-const {TenantAccessError,checkedSchoolId,verifiedUid,platformAuthority,assertOrdinarySchoolIdentity}=require("./tenant-access.js");
+const {TenantAccessError,checkedSchoolId,verifiedUid,platformAuthority,assertOrdinarySchoolIdentity,readStagedDemoBinding}=require("./tenant-access.js");
 const {evaluateSchoolCutoverReadiness}=require("./school-cutover-readiness.js");
 const {hasEligibleRegistration}=require("./school-roster-activation.js");
 const {rosterEmailHash}=require("./school-roster-identity.js");
@@ -782,6 +782,50 @@ function createPlatformSchoolService({db,auth=getAuth()}) {
       });
       return {schoolId,invitationId,revision:reserving?input.expectedInvitationRevision:revision,status:staging?"staged":reserving?"reserved_only":"prepared_only",accessEnabled:false};
     }
+    if(action==="set_demo_admission_check"){
+      const expectedSchoolRevision=input.expectedSchoolRevision,expectedCheckRevision=input.expectedCheckRevision,
+        opening=input.mode==="open",reason=phrase(input.reason,12,500,"Verification window reason");
+      if(!["open","pause"].includes(input.mode)||!Number.isSafeInteger(expectedSchoolRevision)||expectedSchoolRevision<1||
+         !Number.isSafeInteger(expectedCheckRevision)||expectedCheckRevision<0)
+        fail("invalid-argument","Review the exact school and verification window revision.");
+      let account=null,targetUid=null;
+      if(opening){
+        targetUid=phrase(input.targetUid,1,128,"Staged account UID");
+        if(!/^[A-Za-z0-9_-]{1,128}$/.test(targetUid)||input.confirmSyntheticOnly!==true)
+          fail("invalid-argument","Confirm the exact staged synthetic login.");
+        try{account=await auth.getUser(targetUid);}catch{fail("failed-precondition","The selected login could not be verified.");}
+        if(account?.uid!==targetUid||account.disabled||account.emailVerified!==true||!account.email)
+          fail("failed-precondition","Select an enabled verified staged login.");
+      }
+      return db.runTransaction(async tx=>{
+        const read=ref=>tx.get(ref);
+        const [snap,actor,actorDesignation]=await Promise.all([read(schoolRef),read(db.doc("platform_admins/"+uid)),read(db.doc("platform_test_accounts/"+uid))]);
+        if(!actor.exists||actor.data()?.status!=="active"||actor.data()?.role!=="platform_admin"||actorDesignation.data()?.kind==="demo")
+          fail("permission-denied","An explicit active System Administrator grant is required.");
+        const school=snap.data(),previous=school?.demoAdmissionCheck;
+        assertDemoDesignation(school);
+        if(!snap.exists||!isDemoTenant(school)||school.revision!==expectedSchoolRevision||
+           (previous?.revision??0)!==expectedCheckRevision||
+           (previous&&(!Number.isSafeInteger(previous.revision)||!["open","paused"].includes(previous.status))))
+          fail("failed-precondition","Verification window or school changed. Reload the review.");
+        const now=Date.now(),revision=expectedCheckRevision+1;
+        let gate;
+        if(opening){
+          if(previous?.status==="open"&&previous.expiresAt>now)
+            fail("failed-precondition","Pause the current verification window before opening another.");
+          const binding=await readStagedDemoBinding({db,read,schoolId,school,uid:targetUid,email:account.email});
+          gate={...binding,status:"open",revision,schoolRevision:school.revision,expiresAt:now+900000};
+        }else{
+          if(previous?.status!=="open")fail("failed-precondition","No open verification window to pause.");
+          gate={...previous,status:"paused",revision,expiresAt:0};
+        }
+        const at=FieldValue.serverTimestamp();
+        tx.update(schoolRef,{demoAdmissionCheck:{...gate,changedAt:at,changedByUid:uid}});
+        tx.create(auditRef,{schoolId,actorUid:uid,targetUid:gate.uid,action:opening?"demo_admission_check_opened":"demo_admission_check_paused",
+          reason,revision,createdAt:at});
+        return {schoolId,schoolRevision:school.revision,checkRevision:revision,status:gate.status,expiresAt:gate.expiresAt,accessEnabled:false};
+      });
+    }
     if(action==="get_demo_onboarding_review"){
       const school=await schoolRef.get();
       if(!school.exists)fail("not-found","The school does not exist.");
@@ -792,7 +836,10 @@ function createPlatformSchoolService({db,auth=getAuth()}) {
       if(!current.exists||current.data().revision!==data.revision||!isDemoTenant(current.data()))
         fail("failed-precondition","School selection changed. Refresh the review.");
       assertDemoDesignation(current.data());
-      return {...result,schoolRevision:data.revision,setupChecks:setup?.checks||null};
+      const gate=current.data().demoAdmissionCheck;
+      return {...result,schoolRevision:data.revision,setupChecks:setup?.checks||null,
+        admissionCheck:{status:gate?.status==="open"&&gate.expiresAt>Date.now()?"open":gate?.status==="open"?"expired":"paused",
+          revision:gate?.revision??0,expiresAt:gate?.expiresAt??0}};
     }
     if(action==="get_setup_status"){
       const school=await schoolRef.get();
