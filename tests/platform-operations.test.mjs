@@ -6,18 +6,18 @@ const {createPlatformOperationsService,vendorProbe}=require("../functions/platfo
 const PATTERN="a".repeat(20),REASON="Investigate operational failure sample";
 const request=(action,extra={},uid="owner")=>({auth:{uid,token:{email:uid+"@example.test",email_verified:true}},data:{action,reason:REASON,...extra}});
 function fixture({unavailableSource="",cloudMetrics,billingMetrics,identityLookup}={}){
- const docs=new Map([["platform_admins/owner",{role:"platform_admin",status:"active"}]]);let seq=0,clock=1000000;
- const ref=path=>({path,id:path.split("/").at(-1),get:async()=>{if(unavailableSource==="health"&&path==="platform_operations/latest_probe")throw Error("Temporary probe read failure");return snap(path);}});
+ const docs=new Map([["platform_admins/owner",{role:"platform_admin",status:"active"}]]);let seq=0,clock=1000000;const documentReads=[];
+ const ref=path=>({path,id:path.split("/").at(-1),get:async()=>{documentReads.push(path);if(unavailableSource==="health"&&path==="platform_operations/latest_probe")throw Error("Temporary probe read failure");return snap(path);}});
  const snap=path=>({id:path.split("/").at(-1),exists:docs.has(path),data:()=>docs.get(path)});
  const children=path=>[...docs.keys()].filter(key=>key.startsWith(path+"/")&&!key.slice(path.length+1).includes("/")).map(snap);
- const db={doc:ref,collection:path=>({doc:()=>ref(path+"/auto_"+(++seq)),add:async value=>docs.set(path+"/auto_"+(++seq),value),limit:n=>({get:async()=>({docs:children(path).slice(0,n)})}),orderBy:()=>({limit:n=>({get:async()=>{if(unavailableSource===path)throw Error("Source unavailable");return {docs:children(path).slice(0,n),size:Math.min(n,children(path).length)};}})})}),
+ const db={doc:ref,collection:path=>({doc:()=>ref(path+"/auto_"+(++seq)),add:async value=>docs.set(path+"/auto_"+(++seq),value),limit:n=>({get:async()=>({docs:children(path).slice(0,n),size:Math.min(n,children(path).length)})}),where:(key,op,value)=>({limit:n=>({get:async()=>{assert.equal(op,"==");const rows=children(path).filter(doc=>doc.data()?.[key]===value).slice(0,n);return {docs:rows,size:rows.length};}})}),orderBy:()=>({limit:n=>({get:async()=>{if(unavailableSource===path)throw Error("Source unavailable");return {docs:children(path).slice(0,n),size:Math.min(n,children(path).length)};}})})}),
  runTransaction:async cb=>cb({get:async r=>snap(r.path),create:(r,v)=>{assert.equal(docs.has(r.path),false);docs.set(r.path,v);},update:(r,v)=>docs.set(r.path,{...docs.get(r.path),...v}),set:(r,v)=>docs.set(r.path,v)})};
  const reads=[];
  const diagnostics={service:async req=>{reads.push(req);if(req.data.action===unavailableSource)throw Error("Temporary diagnostic read failure");if(req.data.action==="global_impact")return {windowHours:24,eventsSampled:7,truncated:true,clusters:[{key:PATTERN,module:"studio",action:"api_failed",errorCode:"unavailable",severity:"failure",observedAccounts:3,observedEvents:5,firstAt:100,lastAt:200}]};return {eventsSampled:7};}};
  const auth={listUsers:async()=>({users:[]}),getUsers:identityLookup|| (async ids=>({users:ids.map(({uid})=>({uid,disabled:false,emailVerified:true,email:"private@example.test"})),notFound:[]}))};
  const fetcher=async url=>({ok:true,json:async()=>url.includes("google")?[]:{status:{indicator:"none"}}});
  const api=createPlatformOperationsService({db,auth,diagnostics,FieldValue:{serverTimestamp:()=>clock},fetcher,now:()=>clock,cloudMetrics,billingMetrics});
- return {api,docs,reads,advance:ms=>clock+=ms};
+ return {api,docs,reads,documentReads,advance:ms=>clock+=ms};
 }
 test("operations reads use the canonical reason-audited queries and reject non-platform accounts",async()=>{
  const {api,reads}=fixture();
@@ -537,4 +537,44 @@ test("deployment readiness reviews recorded workflow evidence without runtime or
  let result=await api(request("governance_deployment_readiness"));assert.equal(result.sourceState,"observed");assert.equal(result.runs[0].evidence,"deployment_step_succeeded");assert.equal(result.runtimeVerified,false);assert.equal(result.maintenanceExecutable,false);assert.ok(result.requirements.every(x=>x.state==="not_verified"));assert.doesNotMatch(JSON.stringify(result),/secret provider response/);
  advance(86400000);assert.equal((await api(request("governance_deployment_readiness"))).stale,true);
  docs.set(path,{status:"failed"});assert.equal((await api(request("governance_deployment_readiness"))).sourceState,"unverified");
+});
+
+
+test("institution scorecard reuses required setup checks and excludes private optional configuration",async()=>{
+ const {api,docs,documentReads}=fixture(),input={reviewSchoolId:"school-a"};
+ const registry={state:"active",productionAuthorized:true,compatibilityMode:"v4_only",provisioningMode:"standard",readiness:{institutionalDataAuthority:true,provenanceVerified:true,calendarConfigured:true,privacyPolicyApproved:true}};
+ docs.set("platform_schools/school-a",registry);
+ docs.set("schools/school-a/memberships/admin",{schoolId:"school-a",status:"active",roles:["school_admin"],privateName:"private identity"});
+ docs.set("schools/school-a/private_config/ai",{enabled:true,apiKey:"private credential"});
+ for(const action of ["governance_school_readiness","governance_school_health","governance_school_modules","governance_school_comparison"])await assert.rejects(api(request(action,input,"teacher")),/System Administrator/);
+ await assert.rejects(api(request("governance_school_readiness",{...input,schoolId:"school-a"})),/Exit the school/);
+ await assert.rejects(api(request("governance_school_readiness",{reviewSchoolId:"school-b"})),/not registered/);
+ let result=await api(request("governance_school_readiness",input));assert.equal(result.institution.setup.state,"recorded");assert.deepEqual(result.institution.setup.progress,{completedRequired:2,totalRequired:9});assert.equal(result.operationalHealthVerified,false);
+ assert.doesNotMatch(JSON.stringify(result),/private credential|private identity|apiKey/);assert.ok(!documentReads.includes("schools/school-a/private_config/ai"));
+ docs.set("schools/school-a/people/foreign",{schoolId:"school-b",status:"active"});result=await api(request("governance_school_readiness",input));assert.equal(result.institution.setup.state,"scope_or_evidence_review_required");assert.equal(result.institution.setup.progress,null);
+ docs.delete("schools/school-a/people/foreign");
+ for(let i=0;i<1001;i++)docs.set("schools/school-a/people/p"+i,{schoolId:"school-a",status:"active"});
+ assert.equal((await api(request("governance_school_readiness",input))).institution.setup.state,"bounded_review_exceeded");
+ docs.set("platform_schools/school-a",{...registry,tenantPurpose:"demo"});assert.equal((await api(request("governance_school_readiness",input))).institution.setup.state,"demo_excluded");
+});
+test("institution health returns only explicitly scoped incident aggregates and module metadata",async()=>{
+ const {api,docs,documentReads}=fixture(),input={reviewSchoolId:"school-a"};
+ docs.set("platform_schools/school-a",{state:"active",storageEnabled:false,aiEnabled:true});
+ docs.set("platform_operations_incidents/a",{schoolId:"school-a",status:"open",title:"private incident"});
+ docs.set("platform_operations_incidents/b",{schoolId:"school-b",status:"open"});
+ docs.set("platform_operations_incidents/global",{schoolId:"",status:"investigating"});
+ let health=await api(request("governance_school_health",input));assert.equal(health.incidents.counts.open,1);assert.equal(health.incidents.sampled,1);assert.equal(health.operationalHealthVerified,false);assert.doesNotMatch(JSON.stringify(health),/private incident/);
+ for(let i=0;i<51;i++)docs.set("platform_operations_incidents/extra"+i,{schoolId:"school-a",status:"resolved"});health=await api(request("governance_school_health",input));assert.equal(health.incidents.state,"partial");assert.equal(health.incidents.sampled,50);
+ const modules=await api(request("governance_school_modules",input));assert.equal(modules.registry.aiEnabled,true);assert.equal(modules.attachmentPolicy.state,"not_recorded");assert.equal(modules.otherModulesState,"not_evaluated");assert.equal(modules.providerAccessVerified,false);assert.ok(!documentReads.includes("schools/school-a/private_config/ai"));
+});
+test("institutional comparison is like-for-like, bounded, and reason-audited for both institutions",async()=>{
+ const {api,docs}=fixture(),input={reviewSchoolId:"school-a",comparisonSchoolId:"school-b"},registry={state:"active",productionAuthorized:true,compatibilityMode:"v4_only",provisioningMode:"standard"};
+ docs.set("platform_schools/school-a",registry);docs.set("platform_schools/school-b",registry);
+ await assert.rejects(api(request("governance_school_comparison",{...input,comparisonSchoolId:"school-a"})),/different schools/);
+ await assert.rejects(api(request("governance_school_readiness",input)),/one institution/);
+ let result=await api(request("governance_school_comparison",input));assert.equal(result.comparable,true);assert.equal(result.rankingAvailable,false);assert.deepEqual(result.schools.map(x=>x.registry.schoolId),["school-a","school-b"]);
+ assert.ok([...docs.values()].some(v=>v.action==="governance_school_comparison_viewed"&&v.schoolId==="school-a"&&v.resourceId==="school-b"));
+ for(const change of [{tenantPurpose:"demo"},{productionAuthorized:false},{state:"draft"},{compatibilityMode:"legacy_allowed"}]){
+  docs.set("platform_schools/school-b",{...registry,...change});await assert.rejects(api(request("governance_school_comparison",input)),/Compare two active/);
+ }
 });
