@@ -102,6 +102,7 @@ test("Class TV workflow keeps manual rollback and changed-path releases scoped",
     assert.equal(select({event:"push",paths:["functions/platform-cloud-metrics.js","firestore.rules"]}).output,broad);
     assert.equal(select({event:"push",paths:[]}).output,"scope=configuration_only\nclass_tv_indexes=false\nclass_tv_profile=false\n");
     const receiptOnly = "scope=operations_receipt_integrity\nclass_tv_indexes=false\nclass_tv_profile=false\n";
+    assert.equal(select({event:"push",paths:["functions/platform-governance-read.js","functions/platform-operations-deployments.js","functions/platform-operations-insights.js","functions/platform-operations-monitor.js"]}).output,receiptOnly);
     assert.equal(select({event:"push",paths:["functions/platform-operations-insights.js"]}).output,receiptOnly);
     assert.equal(select({event:"push",paths:["functions/platform-operations-insights.js","functions/platform-operations-monitor.js"]}).output,receiptOnly);
     assert.equal(select({event:"push",paths:["functions/platform-operations-monitor.js"]}).output,"scope=operations_deployment_evidence\nclass_tv_indexes=false\nclass_tv_profile=false\n");
