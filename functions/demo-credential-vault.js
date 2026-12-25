@@ -68,30 +68,73 @@ async function liveUser(auth,uid){
 function exactBinding(left,right){
   return ["ownerUid","targetUid","schoolId","personId","role","emailHash","reservationRevision"].every(key=>left?.[key]===right[key]);
 }
+// School administrators of a demo draft use an ordinary canonical membership
+// rather than the staged teacher/student reservation. Revalidate exclusivity;
+// a mailbox alias is never eligibility and a production grant fails closed.
+async function readDemoAdminBinding({db,read,schoolId,school,uid,email,customClaims}){
+  const deny=()=>fail("permission-denied","This account requires review as an exclusive demo School Administrator.");
+  if(!isDraftDemoSchool(school)||!validUid(uid)||typeof email!=="string"||
+     !/^[^\s@/]+@[^\s@/]+\.[^\s@/]+$/.test(email)||Object.keys(customClaims||{}).length)deny();
+  const root="schools/"+schoolId+"/";
+  const [member,index,designation,privileged,legacyStaff,legacyStudent,legacyPeople,legacyRequest,registry]=await Promise.all([
+    read(db.doc(root+"memberships/"+uid)),
+    read(db.collection("platform_users/"+uid+"/memberships").limit(2)),
+    read(db.doc("platform_test_accounts/"+uid)),read(db.doc("platform_admins/"+uid)),
+    read(db.doc("staff_access/"+email)),read(db.doc("student_access/"+uid)),
+    read(db.collection("students").where("email","==",email).limit(1)),read(db.doc("account_requests/"+uid)),
+    read(db.collection("platform_schools").limit(101))
+  ]);
+  const row=member.data(),pointer=index.docs?.[0];
+  const valid=row=>row?.schoolId===schoolId&&row.status==="active"&&Array.isArray(row.roles)&&
+    row.roles.length===1&&row.roles[0]==="school_admin"&&Number.isSafeInteger(row.revision)&&row.revision>0;
+  if(!member.exists||!valid(row)||index.size!==1||pointer?.id!==schoolId||!valid(pointer.data())||
+     pointer.data().revision!==row.revision||designation.exists||privileged.exists||legacyStaff.exists||
+     legacyStudent.exists||legacyPeople.size>0||
+     (legacyRequest.exists&&!["pending","rejected"].includes(legacyRequest.data()?.status)))deny();
+  if(!Array.isArray(registry.docs)||registry.docs.length!==registry.size||registry.size>100||
+     !registry.docs.some(doc=>doc.id===schoolId))deny();
+  for(const doc of registry.docs)checkedSchoolId(doc.id);
+  // Check canonical membership AND person records even if a foreign index is
+  // missing. Historical/ambiguous links require review, not an inferred grant.
+  for(let start=0;start<registry.docs.length;start+=8){
+    const foreign=registry.docs.slice(start,start+8).filter(doc=>doc.id!==schoolId);
+    const conflicts=await Promise.all(foreign.map(async doc=>{
+      const prefix="schools/"+doc.id+"/";
+      const [membership,people,roster,invites]=await Promise.all([
+        read(db.doc(prefix+"memberships/"+uid)),
+        read(db.collection(prefix+"people").where("authUid","==",uid).limit(1)),
+        read(db.collection(prefix+"people").where("activationEmailHash","==",rosterEmailHash(email)).limit(1)),
+        read(db.collection(prefix+"invitations").where("email","==",email).limit(1))]);
+      return membership.exists||people.size>0||roster.size>0||invites.size>0;
+    }));
+    if(conflicts.some(Boolean))deny();
+  }
+  return {personId:null,role:"school_admin",reservationRevision:row.revision};
+}
 function createDemoCredentialVault({db,auth,FieldValue,resolveKey,clock=Date.now}){
   return async request=>{
     const now=clock(),authority=await platformAuthority({db,request});
     const ownerUid=authority.uid,input=request.data||{},targetUid=input.targetUid,action=input.action;
     if(authority.authoritySource!=="platform_admin_grant"||!validUid(ownerUid)||!validUid(targetUid)||ownerUid===targetUid)
       fail("permission-denied","Explicit System Administrator authority and a separate demo identity are required.");
-    if(!["status","save","reveal","forget"].includes(action))fail("invalid-argument","Unknown demo credential operation.");
+    if(!["status","check","save","reveal","forget"].includes(action))fail("invalid-argument","Unknown demo credential operation.");
     const authTime=requireRecentAuth(request,now),actor=await liveUser(auth,ownerUid);
     if(actor.email.toLowerCase()!==String(request.auth.token.email||"").toLowerCase())
       fail("permission-denied","The System Administrator session requires review.");
     const validAfter=Date.parse(actor.tokensValidAfterTime||"");
     if(Number.isFinite(validAfter)&&authTime<Math.floor(validAfter/1000))
       fail("permission-denied","The System Administrator session requires review.");
-    if(action!=="status"&&input.confirm!==true)
+    if(!["status","check"].includes(action)&&input.confirm!==true)
       fail("invalid-argument","Explicitly confirm this demo credential operation.");
-    if(action!=="status"&&(!Number.isSafeInteger(input.expectedRevision)||input.expectedRevision<0))
+    if(!["status","check"].includes(action)&&(!Number.isSafeInteger(input.expectedRevision)||input.expectedRevision<0))
       fail("invalid-argument","Refresh the saved credential status before continuing.");
     // Removal remains available to the owning administrator after a demo identity
     // has been quarantined, deleted or rebound. It never returns a password.
-    const needsBinding=action==="save"||action==="reveal";
+    const needsBinding=["check","save","reveal"].includes(action);
     const target=needsBinding?await liveUser(auth,targetUid):null;
     const schoolId=needsBinding?checkedSchoolId(input.schoolId):null;
     let material=null;
-    if(needsBinding){
+    if(action==="save"||action==="reveal"){
       try{material=keyMaterial(await resolveKey());}
       catch{fail("unavailable","The demo credential vault encryption key is unavailable.");}
     }
@@ -108,20 +151,22 @@ function createDemoCredentialVault({db,auth,FieldValue,resolveKey,clock=Date.now
       const previous=record?.retired===true?null:record;
       if(!Number.isSafeInteger(revision)||revision<0||(stored.exists&&(revision<1||!record||record.retired!==true&&!record.envelope)))
         fail("failed-precondition","Saved credential metadata requires review.");
-      if(action!=="status"&&input.expectedRevision!==revision)
+      if(!["status","check"].includes(action)&&input.expectedRevision!==revision)
         fail("failed-precondition","Saved credential changed. Refresh before continuing.");
       let binding=null;
       if(needsBinding){
         const schoolSnap=await read(db.doc("platform_schools/"+schoolId));
         if(!schoolSnap.exists||!isDraftDemoSchool(schoolSnap.data()))
           fail("permission-denied","Only a designated non-production demo draft is eligible.");
-        const staged=await readStagedDemoBinding({db,read,schoolId,school:schoolSnap.data(),uid:targetUid,email:target.email});
+        const scope={db,read,schoolId,school:schoolSnap.data(),uid:targetUid,email:target.email.trim().toLowerCase()};
+        const designation=await read(db.doc("platform_test_accounts/"+targetUid));
+        const staged=designation.exists?await readStagedDemoBinding(scope):await readDemoAdminBinding({...scope,customClaims:target.customClaims});
         binding={ownerUid,targetUid,schoolId,personId:staged.personId,role:staged.role,
           emailHash:rosterEmailHash(target.email),reservationRevision:staged.reservationRevision};
         if(previous&&!exactBinding(previous.binding,binding))
           fail("failed-precondition","Demo identity binding changed. Remove the stale saved copy before saving again.");
       }
-      if(action==="status")return {targetUid,revision,saved:Boolean(previous),passwordVerified:false};
+      if(action==="status"||action==="check")return {targetUid,revision,saved:Boolean(previous),passwordVerified:false,...(binding?{schoolId,role:binding.role,eligible:true}:{})};
       if(action==="forget"&&!previous)return {targetUid,revision,saved:false};
       if(action==="reveal"&&!previous)fail("not-found","No password has been saved for this demo account.");
       const audit={actorUid:ownerUid,targetUid,action:"demo_credential_"+action,
@@ -145,4 +190,4 @@ function createDemoCredentialVault({db,auth,FieldValue,resolveKey,clock=Date.now
     });
   };
 }
-module.exports={encryptDemoPassword,decryptDemoPassword,requireRecentAuth,createDemoCredentialVault};
+module.exports={encryptDemoPassword,decryptDemoPassword,requireRecentAuth,readDemoAdminBinding,createDemoCredentialVault};
