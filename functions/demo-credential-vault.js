@@ -84,7 +84,7 @@ function exactBinding(left,right){
 async function readDemoAdminBinding({db,read,schoolId,school,uid,email,customClaims}){
   const deny=()=>fail("permission-denied","This account requires review as an exclusive demo School Administrator.");
   if(!isDraftDemoSchool(school)||!validUid(uid)||typeof email!=="string"||
-     !/^[^\s@/]+@[^\s@/]+\.[^\s@/]+$/.test(email)||Object.keys(customClaims||{}).length)deny();
+     !/^[a-z0-9]+(?:\.[a-z0-9]+)*\+[a-z0-9._+\-]+@gmail\.com$/.test(email)||Object.keys(customClaims||{}).length)deny();
   const root="schools/"+schoolId+"/";
   const [member,index,designation,privileged,legacyStaff,legacyStudent,legacyPeople,legacyRequest,registry]=await Promise.all([
     read(db.doc(root+"memberships/"+uid)),
@@ -175,6 +175,7 @@ function createDemoCredentialVault({db,auth,FieldValue,resolveKey,clock=Date.now
         if(previous&&!exactBinding(previous.binding,binding))
           fail("failed-precondition","Demo identity binding changed. Remove the stale saved copy before saving again.");
       }
+      requireRecentAuth(request,clock());
       if(action==="status"||action==="check")return {targetUid,revision,saved:Boolean(previous),passwordVerified:false,...(binding?{schoolId,role:binding.role,eligible:true}:{})};
       if(action==="forget"&&!previous)return {targetUid,revision,saved:false};
       if(action==="reveal"&&!previous)fail("not-found","No password has been saved for this demo account.");
