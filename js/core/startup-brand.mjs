@@ -44,7 +44,7 @@ export function mountStartupBrand(win=window,doc=document) {
   video.muted=false;video.defaultMuted=false;video.playsInline=true;video.preload="auto";
   video.controls=false;
   video.setAttribute("playsinline","");
-  video.setAttribute("aria-hidden","true");video.disablePictureInPicture=true;
+  video.setAttribute("aria-hidden","true");video.disablePictureInPicture=true;video.disableRemotePlayback=true;
   video.style.cssText="display:block;width:min(100vw,100vh,1440px);height:min(100vw,100vh,1440px);object-fit:contain;max-width:100%;max-height:100%";
   overlay.append(video);
   doc.body.append(overlay);
@@ -82,6 +82,7 @@ export function mountStartupBrand(win=window,doc=document) {
        (doc.activeElement && doc.activeElement!==doc.body && doc.activeElement!==doc.documentElement)){finish();return;}
     visible=true;mark();win.clearTimeout(startTimer);
     // Decorative only: no focusable controls, no tap-to-dismiss, no forced focus.
+    overlay.inert=false; // Capture pointer input without exposing decorative content to AT.
     overlay.style.opacity="1";overlay.style.pointerEvents="auto";
     // Give the full clip its own bounded playback window after decoding begins.
     hardTimer=win.setTimeout(()=>finish(),5500);
