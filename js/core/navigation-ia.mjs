@@ -404,7 +404,7 @@ export function buildNavigationIA(ctx){
         live("institution-identity-review","Identity & Membership Reconciliation","platform-governance.html?view=identity","Review aggregate identity and membership findings without mutations.")
       ])
     ]),
-    ws("platform-integrations","Integrations","future-workspace.html?workspace=platform-integrations","Platform services, connectors and external systems",[
+    ws("platform-integrations","Integrations","platform-governance.html?view=integrations&workspace=platform-integrations","Platform services, connectors and external systems",[
       group("Core Integrations",[
         future("identity","Identity / SSO"),future("github","GitHub"),future("ai","AI Providers"),
         future("email-sms-platform","Email / SMS"),future("payments","Payment Gateways"),

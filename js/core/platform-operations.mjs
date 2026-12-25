@@ -328,7 +328,7 @@ function renderIntegrationReadiness(data){
  const host=$("opc-integrations");host.replaceChildren();
  for(const [key,label,target] of [["infrastructure","Cloud Monitoring","opc-cloud-metrics"],["billing","Billing export","opc-billing-metrics"],["presence","Online presence",""]]){
   const state=data.integrations?.[key];const tile=node("div","","opc-integration");tile.append(node("strong",label),node("span",({configured:"Configured · access not verified",disabled:"Disabled",incomplete:"Configuration incomplete",not_implemented:"Not implemented"})[state]||"Configuration unknown","opc-muted"));
-  if(target){const a=node("a","Check data access");a.href=detailHref(target);tile.append(a);}
+  if(target){const a=node("a","Check data access");a.href=detailHref(target);tile.append(a);const review=node("a",key==="billing"?"Review budget evidence":"Review resource capacity");review.href="platform-governance.html?view="+(key==="billing"?"budget":"capacity");tile.append(review);}else{const a=node("a","Review integration configuration");a.href="platform-governance.html?view=integrations";tile.append(a);}
   host.append(tile);
  }
 }
