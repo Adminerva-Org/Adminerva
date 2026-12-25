@@ -87,9 +87,14 @@ function createDemoCredentialVault({db,auth,FieldValue,resolveKey,clock=Date.now
       fail("invalid-argument","Refresh the saved credential status before continuing.");
     // Removal remains available to the owning administrator after a demo identity
     // has been quarantined, deleted or rebound. It never returns a password.
-    const target=action==="forget"?null:await liveUser(auth,targetUid);
-    const schoolId=action==="forget"?null:checkedSchoolId(input.schoolId);
-    const material=action==="save"||action==="reveal"?keyMaterial(await resolveKey()):null;
+    const needsBinding=action==="save"||action==="reveal";
+    const target=needsBinding?await liveUser(auth,targetUid):null;
+    const schoolId=needsBinding?checkedSchoolId(input.schoolId):null;
+    let material=null;
+    if(needsBinding){
+      try{material=keyMaterial(await resolveKey());}
+      catch{fail("unavailable","The demo credential vault encryption key is unavailable.");}
+    }
     const ref=db.doc("system_private/demo_credentials/owners/"+ownerUid+"/accounts/"+targetUid);
     return db.runTransaction(async tx=>{
       requireRecentAuth(request,clock());
@@ -106,7 +111,7 @@ function createDemoCredentialVault({db,auth,FieldValue,resolveKey,clock=Date.now
       if(action!=="status"&&input.expectedRevision!==revision)
         fail("failed-precondition","Saved credential changed. Refresh before continuing.");
       let binding=null;
-      if(action!=="forget"){
+      if(needsBinding){
         const schoolSnap=await read(db.doc("platform_schools/"+schoolId));
         if(!schoolSnap.exists||!isDraftDemoSchool(schoolSnap.data()))
           fail("permission-denied","Only a designated non-production demo draft is eligible.");
@@ -116,7 +121,7 @@ function createDemoCredentialVault({db,auth,FieldValue,resolveKey,clock=Date.now
         if(previous&&!exactBinding(previous.binding,binding))
           fail("failed-precondition","Demo identity binding changed. Remove the stale saved copy before saving again.");
       }
-      if(action==="status")return {targetUid,schoolId,revision,saved:Boolean(previous),passwordVerified:false};
+      if(action==="status")return {targetUid,revision,saved:Boolean(previous),passwordVerified:false};
       if(action==="forget"&&!previous)return {targetUid,revision,saved:false};
       if(action==="reveal"&&!previous)fail("not-found","No password has been saved for this demo account.");
       const audit={actorUid:ownerUid,targetUid,action:"demo_credential_"+action,
