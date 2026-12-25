@@ -229,9 +229,18 @@ function renderSections(rows){
   for(const entry of [...groups.values()].sort((a,b)=>a.name.localeCompare(b.name))){
     const card=make("article","rounded-xl border border-slate-200 p-4");card.append(make("h3","font-extrabold",entry.name),make("p","text-xs text-slate-500 mt-1",entry.period+" · "+entry.classes.length+" visible class"+(entry.classes.length===1?"":"es")));
     const adviser=model.advisories.find(row=>row.sectionId===entry.sectionId&&row.yearId===entry.yearId&&row.status==="active");
-    card.append(make("p","text-sm mt-2",adviser?"Adviser: "+(teachers.get(adviser.teacherUid)?.name||"Review assignment"):"No verified adviser"));
     const count=population?.sections.find(row=>row.sectionId===entry.sectionId&&population.yearId===entry.yearId&&population.termId===entry.termId);
+    const adviserLabel=count?.adviserState==="assigned"?"Adviser: "+(teachers.get(count.adviserUid)?.name||"Verified assignment — refresh faculty list"):count?.adviserState==="unassigned"?"No adviser assigned":count?.adviserState==="review_required"?"Adviser assignment requires review":adviser?"Adviser (overview): "+(teachers.get(adviser.teacherUid)?.name||"Review assignment"):"No adviser in overview";
+    card.append(make("p","text-sm mt-2",adviserLabel));
+    if(count?.adviserState==="assigned")card.append(make("p","text-xs text-slate-600",count.advisoryPopulation===null?"Advisory population requires review":count.advisoryPopulation+" verified students in selected period · not teaching hours"));
     if(count)card.append(make("p","text-sm font-bold mt-2",count.population===null?"Population not established — no automatic classes":count.population+" distinct student references · "+count.verifiedPeople+" active directory matches"),make("p","text-xs text-amber-800",count.reviewCount?count.reviewCount+" reference(s) need review":""));
+    if(count){
+      const label=count.capacityState==="invalid_target"?"Capacity target needs correction":count.plannedCapacity==null?"No capacity target set":count.capacityState==="review_required"?"Planning target "+count.plannedCapacity+" · comparison requires review":count.population+" / "+count.plannedCapacity+" planned"+(count.remainingPlaces<0?" · "+Math.abs(count.remainingPlaces)+" above target":count.remainingPlaces===0?" · at target":" · "+count.remainingPlaces+" below target");
+      card.append(make("p","text-sm font-bold mt-2",label));
+      if(["below_target","at_target","over_target"].includes(count.capacityState)){
+        const bar=make("progress","w-full mt-1");bar.max=count.plannedCapacity;bar.value=Math.min(count.population,count.plannedCapacity);bar.setAttribute("aria-label","Section population relative to planning target");card.append(bar);
+      }
+    }
     const list=make("div","mt-3 divide-y divide-slate-100");
     for(const row of entry.classes.sort((a,b)=>String(a.subjectName).localeCompare(String(b.subjectName)))){
       const line=make("button","w-full py-2 text-left text-sm","");line.type="button";
@@ -274,6 +283,21 @@ function renderPopulationState(){
   const host=el("csPopulationTools"),btn=el("csPopulationLoad"),status=el("csPopulationStatus");
   host.hidden=view!=="sections";if(host.hidden)return;
   btn.disabled=!overviewReady||busy||populationPending||!el("csYearFilter").value||!el("csTermFilter").value;
+  const summary=el("csCapacitySummary");summary.replaceChildren();
+  if(population&&!populationPending&&!populationError){
+    const states=population.sections;
+    for(const [label,total] of [["Below target",states.filter(x=>x.capacityState==="below_target").length],["At target",states.filter(x=>x.capacityState==="at_target").length],["Above target",states.filter(x=>x.capacityState==="over_target").length],["Not comparable",states.filter(x=>!["below_target","at_target","over_target"].includes(x.capacityState)).length]]){
+      const card=make("div","rounded-lg border border-slate-200 p-2");card.append(make("strong","block text-lg",String(total)),make("span","text-xs text-slate-600",label));summary.append(card);
+    }
+    summary.append(make("p","col-span-2 sm:col-span-4 text-xs text-slate-500","Selected period, all returned sections. Targets are advisory. Compatibility counts and conflicting references are not treated as verified capacity comparisons."));
+    if(Array.isArray(population.gradeDistribution)){
+      const adviserSummary=make("div","col-span-2 sm:col-span-4 space-y-2");
+      adviserSummary.append(make("h3","font-bold text-sm","Adviser coverage and grade distribution"),make("p","text-sm",states.filter(row=>row.adviserState==="assigned").length+" assigned · "+states.filter(row=>row.adviserState==="unassigned").length+" unassigned · "+states.filter(row=>row.adviserState==="review_required").length+" require adviser review"));
+      for(const row of population.gradeDistribution)adviserSummary.append(make("p","text-sm text-slate-600",row.gradeLevel+" · "+row.sectionCount+" section(s) · "+(row.state==="comparable"?"smallest "+row.minPopulation+", largest "+row.maxPopulation+", spread "+row.populationSpread+" students":"population comparison requires review")));
+      adviserSummary.append(make("p","text-xs text-slate-500","Grade groups use stored grade labels within the chosen program and period. Spread is descriptive, not a prescribed class size. Adviser counts are year-level assignments joined to period population."));
+      summary.append(adviserSummary);
+    }
+  }
   status.textContent=populationPending?"Checking official placement references…":populationError||(!population?"Choose a school year and period, then check population. Counts do not include login accounts.":(population.mode==="canonical"?"Official registrations":"Compatibility automatic class relationships")+" · "+population.distinctPlacedPeople+" distinct placed person references · "+population.verifiedPlacedPeople+" match active student records · "+population.activeDirectoryStudents+" active directory students school-wide (not a period headcount). "+population.conflictingPeople+" cross-section conflicts · "+population.invalidPeople+" missing/inactive student references · "+population.invalidRows+" inconsistent relationship rows. Do not sum section totals when conflicts exist.");
 }
 async function checkPopulation(){
@@ -281,9 +305,18 @@ async function checkPopulation(){
   if(!overviewReady||busy||populationPending||view!=="sections"||!yearId||!termId)return;
   clearPopulation();const turn=populationRun;populationPending=true;renderPopulationState();
   try{
-    const result=await scoped("section_population",{yearId,termId});
+    const includeAdviserCoverage=picker.scope.current?.roles.includes("school_admin")&&!picker.scope.current?.platformOverride;
+    const result=await scoped("section_population",{yearId,termId,...(includeAdviserCoverage?{includeAdviserCoverage:true}:{})});
     if(turn!==populationRun)return;
     if(result.schoolId!==picker.scope.current?.schoolId||result.yearId!==yearId||result.termId!==termId||!Array.isArray(result.sections))throw Error("Population scope could not be verified.");
+    if(result.sections.some(row=>!["not_set","invalid_target","review_required","below_target","at_target","over_target"].includes(row.capacityState)||
+       (row.plannedCapacity!==null&&(!Number.isSafeInteger(row.plannedCapacity)||row.plannedCapacity<15||row.plannedCapacity>120))||
+       (["below_target","at_target","over_target"].includes(row.capacityState)&&(!Number.isSafeInteger(row.population)||row.population<0||row.remainingPlaces!==row.plannedCapacity-row.population))))throw Error("Capacity comparison response could not be verified.");
+    if(includeAdviserCoverage&&(!Array.isArray(result.gradeDistribution)||result.sections.some(row=>!["assigned","unassigned","review_required"].includes(row.adviserState)||
+      (row.adviserState==="assigned"?typeof row.adviserUid!=="string":row.adviserUid!==null)||
+      (row.advisoryPopulation!==null&&(row.adviserState!=="assigned"||result.mode!=="canonical"||result.invalidRows!==0||row.reviewCount!==0||row.advisoryPopulation!==row.population||row.verifiedPeople!==row.population||!Number.isSafeInteger(row.advisoryPopulation)||row.advisoryPopulation<0)))||
+      result.gradeDistribution.some(row=>!["comparable","review_required"].includes(row.state)||typeof row.gradeLevel!=="string"||!Number.isSafeInteger(row.sectionCount)||row.sectionCount<1||
+       (row.state==="comparable"?(!Number.isSafeInteger(row.minPopulation)||row.minPopulation<0||!Number.isSafeInteger(row.maxPopulation)||row.maxPopulation<row.minPopulation||row.populationSpread!==row.maxPopulation-row.minPopulation):[row.minPopulation,row.maxPopulation,row.populationSpread].some(value=>value!==null)))))throw Error("Adviser or grade distribution response could not be verified.");
     population=result;
   }catch(error){if(turn===populationRun)populationError=error?.message||"Population unavailable. Retry.";
   }finally{if(turn===populationRun){populationPending=false;renderList();}}

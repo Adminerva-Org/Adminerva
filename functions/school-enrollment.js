@@ -6,8 +6,10 @@
  * intentionally registrar-ready. Online applicants and onsite/manual entries
  * converge here before official student/person/class records are created.
  */
+const {assertOfferingGradeWritable}=require("./school-grade-governance.js");
 const {FieldValue,FieldPath}=require("firebase-admin/firestore");
 const {createHash}=require("node:crypto");
+const {readCorrectedAcademicRelease,gradeDigest:correctedGradeDigest}=require("./school-corrected-release-evidence.js");
 const {getSchoolContext,TenantAccessError}=require("./tenant-access.js");
 const {ACTIONS:ADMISSION_DOCUMENT_ACTIONS,admissionDocumentAction}=require("./school-admission-documents.js");
 const {rosterEmailHash,normalizedRosterEmail}=require("./school-roster-identity.js");
@@ -139,6 +141,22 @@ function summarizeProgressionCoverage(registrations,audits,{schoolId,yearId}){
   return {state:"reviewed",outcomes,unmatchedAuditRecords,unclassifiedRecords,currentGradesRevalidated:false};
 }
 
+// Reverse coverage is a record-reference diagnostic, not an enrollment headcount.
+function summarizeDirectoryReferenceCoverage(rows,people,{schoolId,yearId}){
+  const validId=value=>typeof value==="string"&&/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(value);
+  const counts={records:rows.length,matched:0,missingPerson:0,invalidPersonReference:0,wrongPersonKind:0,scopeConflict:0};
+  for(const row of rows){
+    if(row.schoolId!==schoolId||row.yearId!==yearId){counts.scopeConflict++;continue;}
+    if(!validId(row.personId)){counts.invalidPersonReference++;continue;}
+    const person=people.get(row.personId);
+    if(!person){counts.missingPerson++;continue;}
+    if(person.schoolId!==schoolId){counts.scopeConflict++;continue;}
+    if(person.kind!=="student"){counts.wrongPersonKind++;continue;}
+    counts.matched++;
+  }
+  return counts;
+}
+
 function admissionType(value){
   if(!ADMISSION_TYPES.includes(value))deny("invalid-argument","Choose a valid applicant type.");
   return value;
@@ -216,22 +234,49 @@ function millis(value){
 // Audit timestamps describe when Adminerva recorded a lifecycle change, not the
 // school's legal effective enrollment date. Never use these intervals as an
 // attendance denominator or as proof of enrollment on a historical school day.
+// Marked moves bind both lifecycle revisions. A return reverses one exact
+// earlier move, rather than replacing immutable creation/lineage pointers.
+function markedSectionMove(event){
+ return ["sourceEndedRevision","targetRegistrationRevision","returnedToPreviousSection","reversesAuditId"].some(field=>Object.hasOwn(event,field));
+}
+function sectionMoveAuditValid(event,rows,events){
+ const from=rows.get(event.previousRegistrationId),to=rows.get(event.registrationId);
+ if(!from||!to||from===to||from.sectionId===to.sectionId||
+    from.yearId!==event.yearId||to.yearId!==event.yearId||from.termId!==event.termId||to.termId!==event.termId||
+    from.programId!==event.programId||to.programId!==event.programId||from.sectionId!==event.fromSectionId||to.sectionId!==event.toSectionId||
+    !Number.isSafeInteger(event.sourceEndedRevision)||event.sourceEndedRevision<2||event.sourceEndedRevision>from.revision||
+    !Number.isSafeInteger(event.targetRegistrationRevision)||event.targetRegistrationRevision<1||event.targetRegistrationRevision>to.revision)return false;
+ if(event.returnedToPreviousSection===true){
+   if(typeof event.reversesAuditId!=="string"||!event.reversesAuditId||event.targetRegistrationRevision<3)return false;
+   const matches=events.filter(row=>row.auditId===event.reversesAuditId);
+   if(matches.length!==1)return false;
+   const prior=matches[0];
+   return prior.action==="student_registration_section_changed"&&prior.createdAt<event.createdAt&&
+      prior.registrationId===event.previousRegistrationId&&prior.previousRegistrationId===event.registrationId&&
+      prior.yearId===event.yearId&&prior.termId===event.termId&&prior.programId===event.programId&&
+      prior.fromSectionId===event.toSectionId&&prior.toSectionId===event.fromSectionId&&
+      prior.targetRegistrationRevision===event.sourceEndedRevision-1&&prior.sourceEndedRevision===event.targetRegistrationRevision-1;
+ }
+ return (event.returnedToPreviousSection===undefined||event.returnedToPreviousSection===false)&&
+    !event.reversesAuditId&&event.targetRegistrationRevision===1&&to.createdAt===event.createdAt&&to.previousRegistrationId===from.registrationId;
+}
 function recordedPlacementReview(registrations,events,{complete=true}={}){
   const byId=new Map(registrations.map(row=>[row.registrationId,row]));
   const transitions=new Map(registrations.map(row=>[row.registrationId,[]]));
-  const add=(registrationId,kind,event,yearId,termId,sectionId,programId)=>{
+  const add=(registrationId,kind,event,yearId,termId,sectionId,programId,revision=null,linked=true)=>{
     const row=byId.get(registrationId);
     if(!row)return;
-    transitions.get(registrationId).push({kind,at:event.createdAt,auditId:event.auditId,
-      matches:[yearId,termId,sectionId,programId].every(value=>typeof value==="string"&&value.length>0)&&row.yearId===yearId&&row.termId===termId&&row.sectionId===sectionId&&row.programId===programId});
+    transitions.get(registrationId).push({kind,at:event.createdAt,auditId:event.auditId,revision,
+      matches:linked&&[yearId,termId,sectionId,programId].every(value=>typeof value==="string"&&value.length>0)&&row.yearId===yearId&&row.termId===termId&&row.sectionId===sectionId&&row.programId===programId});
   };
   for(const event of events){
     const {action,registrationId,previousRegistrationId,targetRegistrationId}=event;
     if(action==="student_registered_and_enrolled"||action==="student_registration_restored"||action==="student_registration_ended"){
       add(registrationId,action==="student_registration_ended"?"end":action==="student_registration_restored"?"restore":"register",event,event.yearId,event.termId,event.sectionId,event.programId);
     }else if(action==="student_registration_section_changed"){
-      add(previousRegistrationId,"end",event,event.yearId,event.termId,event.fromSectionId,event.programId);
-      add(registrationId,"register",event,event.yearId,event.termId,event.toSectionId,event.programId);
+      const marked=markedSectionMove(event),linked=!marked||sectionMoveAuditValid(event,byId,events);
+      add(previousRegistrationId,"end",event,event.yearId,event.termId,event.fromSectionId,event.programId,marked?event.sourceEndedRevision:null,linked);
+      add(registrationId,event.returnedToPreviousSection===true?"restore":"register",event,event.yearId,event.termId,event.toSectionId,event.programId,marked?event.targetRegistrationRevision:null,linked);
     }else if(action==="student_registration_progressed"){
       add(registrationId,"end",event,event.fromYearId,event.fromTermId,event.fromSectionId,event.fromProgramId);
       if(targetRegistrationId)add(targetRegistrationId,"register",event,event.toYearId,event.toTermId,event.toSectionId,event.toProgramId);
@@ -243,8 +288,9 @@ function recordedPlacementReview(registrations,events,{complete=true}={}){
     if(!Number.isSafeInteger(row.revision)||row.revision<1||steps.length!==row.revision)issues.push("Lifecycle audit count does not match the registration revision.");
     if(!steps.length||steps[0].kind!=="register"||steps[0].at!==row.createdAt)issues.push("Original registration creation is not confirmed by its audit.");
     let open=null,last=null;const intervals=[];
-    for(const step of steps){
-      if(!Number.isFinite(step.at)||step.at<=0||!step.matches||last!==null&&step.at<=last){
+    for(const [index,step] of steps.entries()){
+      if(!Number.isFinite(step.at)||step.at<=0||!step.matches||last!==null&&step.at<=last||
+         step.revision!==null&&step.revision!==index+1||index>0&&step.kind==="register"){
         issues.push("A lifecycle event has an invalid timestamp, placement or sequence.");break;
       }
       if(step.kind==="end"){
@@ -458,9 +504,15 @@ function registrationMovementReview(history,review,registrationId,throughDate){
       }else if(event.action==="student_registration_section_changed"){
         relatedRegistrationId=opening?event.previousRegistrationId:event.registrationId;
         const other=byId.get(relatedRegistrationId);
-        if(!other||other.registrationId===registrationId||lifecycle.get(relatedRegistrationId)?.state!=="audit_consistent"||
-           (opening?row.previousRegistrationId!==relatedRegistrationId||other.replacedByRegistrationId!==registrationId:row.replacedByRegistrationId!==relatedRegistrationId||other.previousRegistrationId!==registrationId))return unresolved;
-        type=opening?"section_change_in":"section_change_out";
+        if(!other||other.registrationId===registrationId||lifecycle.get(relatedRegistrationId)?.state!=="audit_consistent")return unresolved;
+        if(markedSectionMove(event)){
+          if(!sectionMoveAuditValid(event,byId,history.events))return unresolved;
+          // For the last closing event, the current terminal relationship must
+          // still agree; earlier boundaries are established by the paired audit.
+          if(!opening&&index===intervals.length-1&&row.status==="ended"&&
+             (row.endReasonType!=="section_change"||row.replacedByRegistrationId!==relatedRegistrationId))return unresolved;
+        }else if(opening?row.previousRegistrationId!==relatedRegistrationId||other.replacedByRegistrationId!==registrationId:row.replacedByRegistrationId!==relatedRegistrationId||other.previousRegistrationId!==registrationId)return unresolved;
+        type=event.returnedToPreviousSection===true?(opening?"section_return_in":"section_return_out"):(opening?"section_change_in":"section_change_out");
       }else if(event.action==="student_registration_progressed"){
         if(!["promotion","retention","graduation"].includes(event.progressionType))return unresolved;
         relatedRegistrationId=opening?event.registrationId:event.targetRegistrationId;
@@ -512,10 +564,61 @@ function progressionEvidenceToken({schoolId,registrationId,personId,sourceRevisi
   return key("progression_evidence_v1",schoolId,registrationId,personId,sourceRevision,progressionType,target?.registrationId||null,sorted);
 }
 
+// A pending correction must never be interpreted as a completed progression result.
+function progressionReleaseCurrent(head,schoolId,offeringId,releasedRevision,correctedEvidence=null){
+ if(!head||head.schoolId!==schoolId||!Number.isSafeInteger(releasedRevision)||releasedRevision<1||
+    head.releasedRevision!==releasedRevision||Object.hasOwn(head,"academicRecordReview")||head.gradeComputation==="exact_table_v1")return false;
+ if(Object.hasOwn(head,"correctedReleaseDigest")||head.officialRecording?.origin==="approved_grade_correction"){
+   if(!correctedEvidence||correctedEvidence.releaseDigest!==head.correctedReleaseDigest||!/^[a-f0-9]{64}$/.test(head.correctedReleaseDigest||""))return false;
+ }
+ if(!Object.hasOwn(head,"officialRecording"))return !Object.hasOwn(head,"correctedReleaseDigest")&&!Object.hasOwn(head,"submissionFreeze");
+ const recorded=head.officialRecording;
+ return Boolean(recorded&&head.offeringId===offeringId&&head.revision===releasedRevision&&recorded.schoolId===schoolId&&
+   recorded.offeringId===offeringId&&recorded.finalizationRevision===releasedRevision&&typeof head.sourceDigest==="string"&&head.sourceDigest&&
+   recorded.sourceDigest===head.sourceDigest&&recorded.submissionId===key(offeringId,releasedRevision)&&
+   (recorded.origin!=="approved_grade_correction"?!Object.hasOwn(head,"correctedReleaseDigest"):Boolean(correctedEvidence)));
+}
+function assertReviewOwnership(snapshot,schoolId,expected={}){
+  for(const doc of snapshot.docs){
+    const row=doc.data();
+    if(row.schoolId!==schoolId||Object.entries(expected).some(([field,value])=>row[field]!==value))
+      deny("data-loss","Enrollment review contains records whose ownership or academic scope could not be verified.");
+  }
+}
 function registrationOwnsEnrollment(registrationId,enrollment,offering){
   if(!enrollment||typeof enrollment!=="object")return false;
   if(enrollment.registrationId)return enrollment.registrationId===registrationId;
   return Boolean(offering&&offering.rosterMode!=="selective");
+}
+// A return review never reopens a registration. It establishes the exact
+// previous move basis without altering original creation/progression lineage.
+function sectionReturnEvidence({schoolId,personId,yearId,termId,programId,sectionId,sourceSectionId,registrationId,targetRegistrationId,source,prior,audits,targets,enrollments}){
+ const blockers=[];
+ if(!prior||prior.schoolId!==schoolId||prior.personId!==personId||prior.yearId!==yearId||prior.termId!==termId||
+    prior.programId!==programId||prior.sectionId!==sectionId||prior.status!=="ended"||prior.endReasonType!=="section_change"||
+    prior.progressionType||prior.progressedToRegistrationId||prior.replacedByRegistrationId!==registrationId||
+    (prior.applicationId||null)!==(source.applicationId||null)||
+    !Number.isSafeInteger(prior.sectionMoveEndedRevision)||prior.sectionMoveEndedRevision<2||prior.sectionMoveEndedRevision!==prior.revision||
+    String(prior.gradeLevel||"").trim().toLowerCase()!==String(source.gradeLevel||"").trim().toLowerCase())
+   blockers.push("The previous registration is not an unchanged, explicitly recorded section move.");
+ const moves=audits.filter(row=>row.action==="student_registration_section_changed"&&row.previousRegistrationId===targetRegistrationId&&row.registrationId===registrationId&&
+    row.sourceEndedRevision===prior?.revision&&row.targetRegistrationRevision===source.revision);
+ if(moves.length!==1||moves.some(row=>row.schoolId!==schoolId||row.personId!==personId||row.yearId!==yearId||row.termId!==termId||row.programId!==programId||row.fromSectionId!==sectionId||row.toSectionId!==sourceSectionId))
+   blockers.push("The exact previous move audit and revisions cannot be verified.");
+ const ids=new Set(targets.map(doc=>doc.id)),owned=enrollments.filter(doc=>doc.data().registrationId===targetRegistrationId);
+ if(!Number.isSafeInteger(prior?.courseCount)||prior.courseCount!==targets.length||owned.length!==targets.length||
+    owned.some(doc=>!ids.has(doc.data().offeringId)))blockers.push("Previous official class coverage differs from the current destination roster.");
+ for(const course of targets){
+   const related=enrollments.filter(doc=>doc.data().offeringId===course.id),row=related[0]?.data();
+   if(related.length!==1||related[0].id!==key(personId,course.id)||!row||row.schoolId!==schoolId||row.personId!==personId||
+      row.registrationId!==targetRegistrationId||row.yearId!==yearId||row.termId!==termId||row.programId!==programId||
+      row.sectionId!==sectionId||row.subjectId!==course.data().subjectId||row.status!=="ended"||row.endReasonType!=="section_change"||
+      row.endedByRegistrationId!==targetRegistrationId||row.replacedByRegistrationId!==registrationId||
+      !Number.isSafeInteger(row.sectionMoveEndedRevision)||row.sectionMoveEndedRevision<2||row.sectionMoveEndedRevision!==row.revision){
+     blockers.push("One or more previous class relationships require historical reconciliation.");break;
+   }
+ }
+ return [...new Set(blockers)];
 }
 // Resolve the complete same-period roster from the transaction snapshot.
 function planCanonicalSectionChange({schoolId,personId,registrationId,sourceSectionId,sectionId,yearId,termId,programId,enrollments,sourceOfferings,targetOfferings,reviewedTargetIds}){
@@ -618,6 +721,32 @@ function createSchoolEnrollmentService({db}){
       deny("failed-precondition",
         "Enrollment & Registration requires a standard canonical school workspace. This school's compatibility workflow remains unchanged.");
 
+    async function movementAcademicBlockers(tx,personId,person,ids){
+      const blockers=[];
+          const gradeDocs=await Promise.all(ids.flatMap(id=>[tx.get(db.doc(root+"class_record_finalizations/"+id)),tx.get(db.doc(root+"class_record_period_grades/"+key(id,personId)))]));
+          if(gradeDocs.some(doc=>doc.exists))blockers.push("Existing class finalization or student final-grade evidence requires academic review before automated movement.");
+          // External historical assessment mappings may not have a canonical
+          // student grade row yet. Do not infer absence of evidence in that case.
+          const historicalLinks=await Promise.all(ids.map(id=>tx.get(db.collection(root+"class_record_historical_links").where("offeringId","==",id).limit(1))));
+          if(historicalLinks.some(snap=>snap.size>0))blockers.push("Historical assessment mappings require academic review before automated movement.");
+          // This first return path is deliberately limited to evidence-free cases.
+          // Query both canonical person identity and verified account identity
+          // where supported; do not migrate, delete or rewrite academic evidence.
+          const evidenceKinds=["class_record_scores","class_record_cell_states","student_grades","assessment_submissions","studio_submissions","github_evidence","class_record_period_grades"];
+          const evidenceQueries=evidenceKinds.map(kind=>tx.get(db.collection(root+kind).where("personId","==",personId).limit(501)));
+          const linkedUid=person.data().authUid||null;
+          if(linkedUid){
+            const member=await tx.get(db.doc(root+"memberships/"+checkId(linkedUid,"Student account",128)));
+            if(!member.exists||member.data().schoolId!==ctx.schoolId||member.data().personId!==personId||!member.data().roles?.includes("student"))blockers.push("The linked student account requires identity reconciliation.");
+            for(const kind of ["student_grades","assessment_submissions","studio_submissions","github_evidence"])evidenceQueries.push(tx.get(db.collection(root+kind).where("studentUid","==",linkedUid).limit(501)));
+          }
+          const evidence=await Promise.all(evidenceQueries),affected=new Set(ids);
+          if(evidence.some(snap=>snap.size>=501))blockers.push("Student academic evidence exceeds the bounded movement review.");
+          if(evidence.some(snap=>snap.docs.some(doc=>{const row=doc.data();return row.schoolId!==ctx.schoolId||!row.offeringId||affected.has(row.offeringId)||row.personId&&row.personId!==personId;})))
+            blockers.push("Existing or ambiguous assessment, submission or Class Record evidence requires academic review.");
+
+      return {blockers,linkedUid};
+    }
     async function requireCurrentAdmin(tx){
       if(ctx.platformOverride)return;
       const [currentSchool,member]=await Promise.all([tx.get(schoolRef),tx.get(adminRef)]);
@@ -747,6 +876,9 @@ function createSchoolEnrollmentService({db}){
         deny("failed-precondition","The student directory record must be active before progression.");
       if(enrollmentSnap.size===251||offeringSnap.size===251||termSnap.size===51)
         deny("resource-exhausted","Progression review requires pagination before this student can be processed safely.");
+      assertReviewOwnership(enrollmentSnap,ctx.schoolId,{personId,status:"active"});
+      assertReviewOwnership(offeringSnap,ctx.schoolId,{yearId:source.yearId,termId:source.termId,sectionId:source.sectionId});
+      assertReviewOwnership(termSnap,ctx.schoolId,{yearId:source.yearId});
       const offeringMap=new Map(offeringSnap.docs.filter(doc=>doc.data().schoolId===ctx.schoolId)
         .map(doc=>[doc.id,doc])),
         sourceEnrollments=enrollmentSnap.docs.filter(doc=>{
@@ -788,12 +920,19 @@ function createSchoolEnrollmentService({db}){
         db.doc(root+"class_record_period_grades/"+key(doc.data().offeringId,personId))),
         finalizations=await Promise.all(finalizationRefs.map(read)),
         grades=await Promise.all(gradeRefs.map(read));
-      const completion=sourceEnrollments.map((enrollment,index)=>{
+      const completion=await Promise.all(sourceEnrollments.map(async(enrollment,index)=>{
         const offering=offeringMap.get(enrollment.data().offeringId),finalization=finalizations[index],
           grade=grades[index],releasedRevision=finalization.exists&&finalization.data().schoolId===ctx.schoolId?
             Number(finalization.data().releasedRevision)||0:0,
-          gradeData=grade.exists&&grade.data().schoolId===ctx.schoolId?grade.data():null,
-          ready=Number.isSafeInteger(releasedRevision)&&releasedRevision>0&&gradeData&&gradeData.status==="finalized"&&
+          gradeData=grade.exists&&grade.data().schoolId===ctx.schoolId?grade.data():null,head=finalization.exists?finalization.data():null;
+        let correctedEvidence=null;
+        if(head&&(head.officialRecording?.origin==="approved_grade_correction"||Object.hasOwn(head,"correctedReleaseDigest"))&&releasedRevision>0&&Number.isSafeInteger(releasedRevision)&&gradeData&&offering?.data()?.subjectId){
+          const offeringId=enrollment.data().offeringId,scope={schoolId:ctx.schoolId,offeringId,yearId:source.yearId,termId:source.termId,programId:source.programId,sectionId:source.sectionId,subjectId:offering.data().subjectId};
+          const [header,immutable]=await Promise.all([read(finalizationRefs[index].collection("revisions").doc(String(releasedRevision))),read(gradeRefs[index].collection("revisions").doc(String(releasedRevision)))]);
+          if(header.exists&&immutable.exists&&correctedGradeDigest(immutable.data())===correctedGradeDigest(gradeData))
+            correctedEvidence=await readCorrectedAcademicRelease({get:async path=>(await read(db.doc(root+path))).data(),head,header:header.data(),grade:immutable.data(),scope,personId,registrationId});
+        }
+        const ready=progressionReleaseCurrent(head,ctx.schoolId,enrollment.data().offeringId,releasedRevision,correctedEvidence)&&gradeData&&gradeData.status==="finalized"&&
             gradeData.personId===personId&&gradeData.offeringId===enrollment.data().offeringId&&
             Number(gradeData.finalizationRevision)===releasedRevision&&typeof gradeData.finalGrade==="number"&&Number.isFinite(gradeData.finalGrade)&&
             gradeData.yearId===source.yearId&&gradeData.termId===source.termId&&gradeData.sectionId===source.sectionId&&
@@ -804,8 +943,8 @@ function createSchoolEnrollmentService({db}){
           message:"A registration-owned class does not yet have the student's released Final Grade."
         });
         return {offeringId:enrollment.data().offeringId,subjectId:offering?.data().subjectId||null,
-          releasedRevision,ready:Boolean(ready),gradeDigest:ready?key("progression_grade_v1",ctx.schoolId,personId,enrollment.data().offeringId,releasedRevision,gradeData.finalGrade,gradeData.sourceDigest||null):null};
-      });
+          releasedRevision,ready:Boolean(ready),gradeDigest:ready?key("progression_grade_v1",ctx.schoolId,personId,enrollment.data().offeringId,releasedRevision,gradeData.finalGrade,gradeData.sourceDigest||null,...(correctedEvidence?[correctedEvidence.releaseDigest,correctedEvidence.closureRevision]:[])):null};
+      }));
 
       let admissionApplication=null,admissionRef=null;
       let target=null,targetRegistrationRef=null,targetSlotRef=null,targetOfferings=[],targetEnrollmentRefs=[],
@@ -861,6 +1000,7 @@ function createSchoolEnrollmentService({db}){
             message:"The target grade requires a student sign-in identity. Prepare the student's activation email or link their verified account in People & Access before progression."});
         const targetOfferingSnap=await read(db.collection(root+"course_offerings").where("sectionId","==",sectionId).where("yearId","==",yearId).where("termId","==",termId).limit(251));
         if(targetOfferingSnap.size===251)deny("resource-exhausted","Target section offering history requires pagination.");
+        assertReviewOwnership(targetOfferingSnap,ctx.schoolId,{yearId,termId,sectionId});
         targetOfferings=targetOfferingSnap.docs.filter(doc=>{
           const row=doc.data();
           return row.schoolId===ctx.schoolId&&row.status==="active"&&row.yearId===yearId&&
@@ -904,6 +1044,26 @@ function createSchoolEnrollmentService({db}){
       const results=await Promise.all(groups.map(async ([key,query,states])=>[key,Object.fromEntries(await Promise.all(states.map(async state=>[state,await count(query,state)])))]));
       return {asOf:Date.now(),...Object.fromEntries(results)};
     }
+    if(input.action==="annual_directory_reference_coverage"){
+      if(ctx.platformOverride)deny("permission-denied","School Registrar or School Administrator membership is required for directory reference review.");
+      const yearId=checkId(input.yearId,"Academic year");
+      return db.runTransaction(async tx=>{
+        await requireCurrentAdmin(tx);
+        const year=await tx.get(db.doc(root+"academic_years/"+yearId));
+        if(!year.exists||year.data().schoolId!==ctx.schoolId)deny("not-found","Academic year not found.");
+        const [people,registrations,enrollments]=await Promise.all([
+          tx.get(db.collection(root+"people").select("schoolId","kind").limit(5001)),
+          tx.get(db.collection(root+"student_registrations").where("yearId","==",yearId).select("schoolId","yearId","personId").limit(5001)),
+          tx.get(db.collection(root+"enrollments").where("yearId","==",yearId).select("schoolId","yearId","personId").limit(10001))
+        ]);
+        const base={schoolId:ctx.schoolId,yearId,asOf:Date.now(),basis:"stored_year_record_references",officialPopulationVerified:false};
+        if(people.size>5000)return {...base,state:"directory_limit",registrations:null,enrollments:null};
+        const directory=new Map(people.docs.map(doc=>[doc.id,doc.data()]));
+        const summarize=(snap,limit)=>snap.size>limit?null:summarizeDirectoryReferenceCoverage(snap.docs.map(doc=>doc.data()),directory,{schoolId:ctx.schoolId,yearId});
+        return {...base,state:"reviewed",registrations:summarize(registrations,5000),enrollments:summarize(enrollments,10000)};
+      },{readOnly:true});
+    }
+
     if(input.action==="annual_registration_coverage"){
       if(ctx.platformOverride)deny("permission-denied","School Registrar or School Administrator membership is required for annual registration coverage.");
       const yearId=checkId(input.yearId,"Academic year");
@@ -1016,10 +1176,12 @@ function createSchoolEnrollmentService({db}){
         if(personId){
           const placements=await tx.get(db.collection(root+"student_registrations").where("personId","==",personId).limit(101));
           if(placements.size===101)deny("resource-exhausted","Review student registration history before starting another application.");
+          assertReviewOwnership(placements,ctx.schoolId,{personId});
           if(placements.docs.some(doc=>doc.data().schoolId===ctx.schoolId&&doc.data().yearId===yearId&&doc.data().termId===termId&&doc.data().status==="active"))
             deny("failed-precondition","The student is already enrolled for this academic period.");
           const history=await tx.get(db.collection(root+"enrollment_applications").where("personId","==",personId).limit(101));
           if(history.size===101)deny("resource-exhausted","Review existing applications before creating another.");
+          assertReviewOwnership(history,ctx.schoolId,{personId});
           if(history.docs.some(doc=>doc.id!==applicationId&&doc.data().schoolId===ctx.schoolId&&doc.data().yearId===yearId&&
             !["rejected","withdrawn","enrolled"].includes(doc.data().status)))
             deny("already-exists","This student has an open application for this school year. Review the existing application.");
@@ -1222,10 +1384,11 @@ function createSchoolEnrollmentService({db}){
     if(input.action==="student_candidate"){
       const personId=checkId(input.personId,"Person ID",128),
         personRef=db.doc(root+"people/"+personId);
-      const [person,registrations,enrollments]=await Promise.all([
+      const [person,registrations,enrollments,applicationHistory]=await Promise.all([
         personRef.get(),
         db.collection(root+"student_registrations").where("personId","==",personId).where("status","==","active").limit(51).get(),
-        db.collection(root+"enrollments").where("personId","==",personId).where("status","==","active").limit(251).get()
+        db.collection(root+"enrollments").where("personId","==",personId).where("status","==","active").limit(251).get(),
+        db.collection(root+"enrollment_applications").where("personId","==",personId).limit(101).get()
       ]);
       if(!person.exists||person.data().schoolId!==ctx.schoolId)
         deny("not-found","The student is not in this school directory.");
@@ -1234,6 +1397,13 @@ function createSchoolEnrollmentService({db}){
         deny("failed-precondition","Only an active student directory record can be placed through Enrollment & Registration.");
       if(registrations.size===51||enrollments.size===251)
         deny("resource-exhausted","This student has too much registration or class-enrollment history for a safe enrollment handoff.");
+      assertReviewOwnership(registrations,ctx.schoolId,{personId,status:"active"});
+      assertReviewOwnership(enrollments,ctx.schoolId,{personId,status:"active"});
+      assertReviewOwnership(applicationHistory,ctx.schoolId,{personId});
+      if(applicationHistory.size===101)deny("resource-exhausted","Review the student's application history before preparing another application.");
+      const openApplications=applicationHistory.docs.filter(doc=>!["rejected","withdrawn","enrolled"].includes(doc.data().status))
+        .map(doc=>({applicationId:doc.id,reference:applicationReference(doc),yearId:doc.data().yearId||null,
+          status:doc.data().status||"unknown"}));
       const activeRegistrations=registrations.docs.filter(doc=>{
         const row=doc.data();
         return row.schoolId===ctx.schoolId&&row.status==="active";
@@ -1256,7 +1426,7 @@ function createSchoolEnrollmentService({db}){
           accountLinked:Boolean(data.authUid),activationReady:Boolean(data.activationEmailHash),
           revision:Number(data.revision)||1
         },
-        activeRegistrations,
+        activeRegistrations,openApplications,
         activeLegacyEnrollments:enrollments.docs.filter(doc=>{
           const row=doc.data();
           return row.schoolId===ctx.schoolId&&row.status==="active";
@@ -1309,6 +1479,11 @@ function createSchoolEnrollmentService({db}){
           targetRegistrationId:row.targetRegistrationId||null,
           progressionType:row.progressionType||null,endReasonType:row.endReasonType||null,
           ...(row.action==="student_registration_progressed"?{gradeEvidenceState:row.gradeEvidenceVersion===1&&Array.isArray(row.gradeEvidence)&&row.gradeEvidence.length===row.completedCourseCount&&row.gradeEvidence.length>0&&typeof row.gradeEvidenceToken==="string"?"captured":"not_captured",gradeEvidenceCount:row.gradeEvidenceVersion===1&&Array.isArray(row.gradeEvidence)?row.gradeEvidence.length:0}:{}),
+          ...(row.action==="student_registration_section_changed"&&markedSectionMove(row)?{
+            sourceEndedRevision:row.sourceEndedRevision??null,targetRegistrationRevision:row.targetRegistrationRevision??null,
+            ...(Object.hasOwn(row,"returnedToPreviousSection")?{returnedToPreviousSection:row.returnedToPreviousSection}:{}),
+            ...(Object.hasOwn(row,"reversesAuditId")?{reversesAuditId:row.reversesAuditId}:{}),
+          }:{}),
           fromSectionId:row.fromSectionId||null,toSectionId:row.toSectionId||null,
           yearId:row.yearId||null,termId:row.termId||null,programId:row.programId||null,sectionId:row.sectionId||null,
           fromYearId:row.fromYearId||null,fromTermId:row.fromTermId||null,fromProgramId:row.fromProgramId||null,
@@ -1693,9 +1868,23 @@ function createSchoolEnrollmentService({db}){
 
     if(input.action==="list_progression_cohort"){
       const yearId=checkId(input.yearId,"Academic year"),termId=checkId(input.termId,"Academic period"),sectionId=checkId(input.sectionId,"Section");
-      const snap=await db.collection(root+"student_registrations").where("yearId","==",yearId).where("termId","==",termId).where("sectionId","==",sectionId).where("status","==","active").limit(61).get();
-      if(snap.size===61)deny("resource-exhausted","This cohort exceeds 60 active registrations. Use individual progression for larger cohorts.");
-      return {schoolId:ctx.schoolId,items:await registrationRows(snap.docs)};
+      const paginated=input.paginated===true,cursor=paginated&&input.cursor?checkId(input.cursor,"Cohort cursor",128):null;
+      if(input.cursor&&!paginated)deny("invalid-argument","Use paginated cohort review with a cursor.");
+      const base=db.collection(root+"student_registrations").where("yearId","==",yearId).where("termId","==",termId).where("sectionId","==",sectionId).where("status","==","active");
+      if(!paginated){
+        const snap=await base.limit(61).get();
+        if(snap.size===61)deny("resource-exhausted","This cohort exceeds 60 active registrations. Refresh to use paginated progression.");
+        assertReviewOwnership(snap,ctx.schoolId,{yearId,termId,sectionId,status:"active"});
+        return {schoolId:ctx.schoolId,items:await registrationRows(snap.docs)};
+      }
+      const pageSize=30;
+      let query=base.orderBy(FieldPath.documentId()).limit(pageSize+1);
+      if(cursor)query=query.startAfter(cursor);
+      const snap=await query.get();
+      assertReviewOwnership(snap,ctx.schoolId,{yearId,termId,sectionId,status:"active"});
+      const page=snap.docs.slice(0,pageSize);
+      return {schoolId:ctx.schoolId,yearId,termId,sectionId,items:await registrationRows(page),
+        paginated:true,nextCursor:snap.size>pageSize?page.at(-1).id:null};
     }
 
     if(input.action==="list_legacy_candidates"){
@@ -1891,6 +2080,7 @@ function createSchoolEnrollmentService({db}){
             tx.get(db.doc(root+"course_offerings/"+checkId(doc.data().offeringId,"Course offering ID",330)))));
           if(offerings.some(doc=>!doc.exists||doc.data().schoolId!==ctx.schoolId||doc.data().status!=="active"))
             deny("failed-precondition","One or more course offerings are no longer active. Create a new placement instead of restoring this registration.");
+          await Promise.all([...new Set(restorable.map(doc=>doc.data().offeringId))].map(offeringId=>assertOfferingGradeWritable({db,tx,schoolId:ctx.schoolId,offeringId})));
           const now=FieldValue.serverTimestamp();
           for(const doc of restorable){
             tx.update(doc.ref,{status:"active",restoredByUid:ctx.uid,restoredAt:now,
@@ -1916,6 +2106,7 @@ function createSchoolEnrollmentService({db}){
             return registrationOwnsEnrollment(registrationId,row,
               offering?.exists&&offering.data().schoolId===ctx.schoolId?offering.data():null);
           });
+          await Promise.all([...new Set(active.map(doc=>doc.data().offeringId))].map(offeringId=>assertOfferingGradeWritable({db,tx,schoolId:ctx.schoolId,offeringId})));
           const now=FieldValue.serverTimestamp();
           for(const doc of active){
             tx.update(doc.ref,{status:"ended",endedByUid:ctx.uid,endedAt:now,endReason:reason,
@@ -1942,13 +2133,19 @@ function createSchoolEnrollmentService({db}){
         revision:expectedRevision+1,...(!restoring?{endReasonType}:{})};
     }
 
-    if(input.action==="change_registration_section"){
+    if(["change_registration_section","review_section_return","apply_section_return","review_section_move","apply_reviewed_section_move"].includes(input.action)){
+      const applyReturn=input.action==="apply_section_return",reviewReturn=input.action==="review_section_return"||applyReturn;
+      const applyMove=input.action==="apply_reviewed_section_move",reviewMove=input.action==="review_section_move"||applyMove;
+      if(reviewMove&&ctx.platformOverride)deny("permission-denied","Actual school Registrar or School Administrator membership is required for reviewed movement.");
+      if(applyMove&&(typeof input.moveToken!=="string"||!/^[a-f0-9]{64}$/.test(input.moveToken)))deny("invalid-argument","Review this exact move before applying.");
+      if(reviewReturn&&ctx.platformOverride)deny("permission-denied","Actual school Registrar or School Administrator membership is required for section return.");
+      if(applyReturn&&(typeof input.returnToken!=="string"||!/^[a-f0-9]{64}$/.test(input.returnToken)))deny("invalid-argument","Review the exact section return before applying.");
       const registrationId=checkId(input.registrationId,"Registration ID",128),
         sectionId=checkId(input.sectionId,"Section"),
         expectedRevision=Number(input.expectedRevision),
         reason=text(input.reason,"Section change reason",500);
       const reviewedTargetIds=input.targetOfferingIds===undefined?null:(Array.isArray(input.targetOfferingIds)?input.targetOfferingIds.map(id=>checkId(id,"Course offering ID",330)):[]);
-      if(reviewedTargetIds&&(!reviewedTargetIds.length||reviewedTargetIds.length>60||new Set(reviewedTargetIds).size!==reviewedTargetIds.length))
+      if((reviewMove&&!reviewedTargetIds)||(reviewedTargetIds&&(!reviewedTargetIds.length||reviewedTargetIds.length>60||new Set(reviewedTargetIds).size!==reviewedTargetIds.length)))
         deny("invalid-argument","Review the exact destination class list before moving.");
       if(!Number.isSafeInteger(expectedRevision)||expectedRevision<1)
         deny("invalid-argument","Refresh this registration before changing its section.");
@@ -2006,7 +2203,10 @@ function createSchoolEnrollmentService({db}){
         if(data.personId!==personId||data.yearId!==yearId||data.programId!==programId||
            data.termId!==termId||data.sectionId!==current.sectionId)
           deny("failed-precondition","The registration placement changed. Refresh before trying again.");
-        if(newRegistration.exists)
+        assertReviewOwnership(registrations,ctx.schoolId,{personId});
+        assertReviewOwnership(enrollmentSnap,ctx.schoolId,{personId});
+        assertReviewOwnership(offeringSnap,ctx.schoolId,{sectionId});
+        if(newRegistration.exists&&!reviewReturn)
           deny("failed-precondition",newRegistration.data().status==="ended"
             ?"The target section already has ended registration history for this student. Review that history instead of silently reopening it."
             :"The target section already has a registration for this student.");
@@ -2034,6 +2234,88 @@ function createSchoolEnrollmentService({db}){
            application.data().personId!==personId||application.data().registrationId!==registrationId))
           deny("failed-precondition","The enrollment application link changed. Refresh before moving the student.");
 
+        if(reviewReturn){
+          if(!["active","pilot"].includes(liveSchool.data().state))deny("failed-precondition","Section return requires an active school.");
+          if(!newRegistration.exists||newRegistration.data().status!=="ended"){
+            if(applyReturn)deny("failed-precondition","Previous registration is no longer eligible.");
+            result={schoolId:ctx.schoolId,personId,registrationId,sectionId,state:"review_required",canApply:false,blockers:["No ended official registration is available for this destination."]};return;
+          }
+          const targets=offeringSnap.docs.filter(doc=>{const row=doc.data();return row.status==="active"&&row.yearId===yearId&&row.termId===termId&&row.programId===programId&&row.rosterMode!=="selective";});
+          if(!targets.length||targets.length>60||targets.some(doc=>!doc.data().subjectId)||!reviewedTargetIds||reviewedTargetIds.length!==targets.length||reviewedTargetIds.some(id=>!targets.some(doc=>doc.id===id)))
+            deny("failed-precondition","Review the exact current destination classes.");
+          const auditSnap=await tx.get(db.collection(root+"directory_audit").where("personId","==",personId).limit(501));
+          if(auditSnap.size>=501)deny("resource-exhausted","Previous move audit history exceeds the bounded review.");
+          assertReviewOwnership(auditSnap,ctx.schoolId,{personId});
+          const blockers=sectionReturnEvidence({schoolId:ctx.schoolId,personId,yearId,termId,programId,sectionId,sourceSectionId:data.sectionId,registrationId,targetRegistrationId:newRegistrationId,source:data,prior:newRegistration.data(),audits:auditSnap.docs.map(doc=>doc.data()),targets,enrollments:enrollmentSnap.docs});
+          if(!slot.exists)blockers.push("The current official registration slot is missing.");
+          const currentOwned=enrollmentSnap.docs.filter(doc=>doc.data().status==="active"&&doc.data().registrationId===registrationId);
+          if(!Number.isSafeInteger(data.courseCount)||data.courseCount<1||data.courseCount>60||currentOwned.length!==data.courseCount||currentOwned.some(doc=>{const row=doc.data();return row.yearId!==yearId||row.termId!==termId||row.programId!==programId||row.sectionId!==data.sectionId||!row.offeringId;}))blockers.push("Current official class coverage requires reconciliation.");
+          const sourceSnap=await tx.get(db.collection(root+"course_offerings").where("sectionId","==",data.sectionId).limit(1001));
+          if(sourceSnap.size>=1001)deny("resource-exhausted","Source class catalog exceeds the bounded review.");
+          assertReviewOwnership(sourceSnap,ctx.schoolId,{sectionId:data.sectionId});
+          const sourceTargets=sourceSnap.docs.filter(doc=>{const row=doc.data();return row.status==="active"&&row.yearId===yearId&&row.termId===termId&&row.programId===programId&&row.rosterMode!=="selective";});
+          const sourceById=new Map(sourceTargets.map(doc=>[doc.id,doc.data()]));
+          if(sourceTargets.length!==currentOwned.length||currentOwned.some(doc=>{const row=doc.data(),course=sourceById.get(row.offeringId);return !course||!course.subjectId||row.subjectId!==course.subjectId||doc.id!==key(personId,row.offeringId)||!Number.isSafeInteger(row.revision)||row.revision<1;})||
+             new Set(currentOwned.map(doc=>doc.data().offeringId)).size!==currentOwned.length)
+            blockers.push("The current source automatic roster is not an exact canonical match.");
+          // Check every active same-period relationship, including unlinked legacy rows;
+          // unrelated selective classes are kept intact only if independently owned.
+          const activePeriod=enrollmentSnap.docs.filter(doc=>{const row=doc.data();return row.status==="active"&&row.yearId===yearId&&row.termId===termId;});
+          const activeCourses=await Promise.all([...new Set(activePeriod.map(doc=>checkId(doc.data().offeringId,"Course offering ID",330)))].map(id=>tx.get(db.doc(root+"course_offerings/"+id))));
+          const activeById=new Map(activeCourses.map(doc=>[doc.id,doc.exists?doc.data():null]));
+          if(activePeriod.some(doc=>{const row=doc.data(),course=activeById.get(row.offeringId);
+             return !course||course.schoolId!==ctx.schoolId||course.yearId!==yearId||course.termId!==termId||course.programId!==programId||course.sectionId!==row.sectionId||
+              (course.rosterMode==="selective"?Boolean(row.registrationId):!currentOwned.some(owned=>owned.id===doc.id));}))
+            blockers.push("Unexpected active class relationships require reconciliation.");
+          const ids=[...new Set([...targets.map(doc=>doc.id),...currentOwned.map(doc=>checkId(doc.data().offeringId,"Course offering ID",330))])];
+          if(ids.length>120)deny("resource-exhausted","Return grade evidence exceeds the bounded review.");
+          // Both the review and application must respect the same class-wide grade lock.
+          await Promise.all(ids.map(offeringId=>assertOfferingGradeWritable({db,tx,schoolId:ctx.schoolId,offeringId})));
+          const {blockers:academicBlockers,linkedUid}=await movementAcademicBlockers(tx,personId,person,ids);
+          blockers.push(...academicBlockers);
+          const history=await readStudentHistory(personId,ref=>tx.get(ref));
+          const periodRows=history.registrations.filter(row=>row.yearId===yearId&&row.termId===termId);
+          const states=new Map(history.placementReview.registrations.map(row=>[row.registrationId,row]));
+          if(!history.complete||!periodRows.length||periodRows.length>20||
+             periodRows.some(row=>states.get(row.registrationId)?.state!=="audit_consistent")||
+             periodRows.reduce((n,row)=>n+(states.get(row.registrationId)?.intervals.length||0),0)>=40)
+            blockers.push("Official enrollment interval history requires reconciliation before return.");
+          const prior=newRegistration.data(),previousMoves=auditSnap.docs.filter(doc=>{const row=doc.data();return row.action==="student_registration_section_changed"&&row.previousRegistrationId===newRegistrationId&&row.registrationId===registrationId&&row.sourceEndedRevision===prior.revision&&row.targetRegistrationRevision===data.revision;});
+          if(previousMoves.length!==1)blockers.push("Previous move audit is ambiguous.");
+          const stableDocs=docs=>docs.map(doc=>[doc.id,doc.data()]).sort((a,b)=>a[0].localeCompare(b[0]));
+          const returnToken=blockers.length?null:key("section_return_v1",ctx.schoolId,personId,registrationId,newRegistrationId,
+            data,prior,slot.data(),application?.data()||null,linkedUid,stableDocs(currentOwned),stableDocs(targets),stableDocs(sourceTargets),
+            stableDocs(enrollmentSnap.docs),stableDocs(auditSnap.docs));
+          if(!applyReturn){
+            result={schoolId:ctx.schoolId,personId,registrationId,sectionId,targetRegistrationId:newRegistrationId,state:blockers.length?"review_required":"basis_verified",canApply:!blockers.length,returnToken,blockers:[...new Set(blockers)]};return;
+          }
+          if(blockers.length||!returnToken||input.returnToken!==returnToken)
+            deny("failed-precondition","Section return evidence changed or requires reconciliation. Review again before applying.");
+          const now=FieldValue.serverTimestamp(),sourceRevision=data.revision+1,targetRevision=prior.revision+1;
+          if(!Number.isSafeInteger(sourceRevision)||!Number.isSafeInteger(targetRevision))deny("failed-precondition","Registration revisions require reconciliation.");
+          for(const doc of currentOwned){
+            const revision=doc.data().revision+1;
+            tx.update(doc.ref,{status:"ended",endedAt:now,endedByUid:ctx.uid,endReason:reason,endReasonType:"section_change",
+              endedByRegistrationId:registrationId,replacedByRegistrationId:newRegistrationId,sectionMoveEndedRevision:revision,revision});
+          }
+          const restored=enrollmentSnap.docs.filter(doc=>doc.data().registrationId===newRegistrationId);
+          for(const doc of restored)tx.update(doc.ref,{status:"active",restoredAt:now,restoredByUid:ctx.uid,restoreReason:reason,
+            endReasonType:null,replacedByRegistrationId:null,sectionMoveEndedRevision:null,revision:doc.data().revision+1});
+          tx.update(registrationRef,{status:"ended",endedAt:now,endedByUid:ctx.uid,endReason:reason,endReasonType:"section_change",
+            replacedByRegistrationId:newRegistrationId,sectionMoveEndedRevision:sourceRevision,updatedAt:now,updatedByUid:ctx.uid,revision:sourceRevision});
+          tx.update(newRegistrationRef,{status:"active",restoredAt:now,restoredByUid:ctx.uid,restoreReason:reason,
+            lastSectionReturnFromRegistrationId:registrationId,endReasonType:null,replacedByRegistrationId:null,sectionMoveEndedRevision:null,
+            updatedAt:now,updatedByUid:ctx.uid,revision:targetRevision});
+          tx.update(slotRef,{sectionId,registrationId:newRegistrationId,updatedAt:now,updatedByUid:ctx.uid,revision:(Number(slot.data().revision)||1)+1});
+          if(application)tx.update(applicationRef,{registrationId:newRegistrationId,previousRegistrationId:registrationId,officialProgramId:programId,
+            officialTermId:termId,officialSectionId:sectionId,placementChangedAt:now,placementChangedByUid:ctx.uid,updatedAt:now,revision:(Number(application.data().revision)||1)+1});
+          tx.create(auditRef,{schoolId:ctx.schoolId,actorUid:ctx.uid,personId,registrationId:newRegistrationId,previousRegistrationId:registrationId,
+            action:"student_registration_section_changed",yearId,programId,termId,fromSectionId:data.sectionId,toSectionId:sectionId,
+            sourceEndedRevision:sourceRevision,targetRegistrationRevision:targetRevision,returnedToPreviousSection:true,reversesAuditId:previousMoves[0].id,
+            endedCourses:currentOwned.length,restoredCourses:restored.length,courseCount:restored.length,reason,createdAt:now});
+          result={schoolId:ctx.schoolId,personId,registrationId:newRegistrationId,previousRegistrationId:registrationId,sectionId,returnedToPreviousSection:true,
+            courseCount:restored.length,endedCourses:currentOwned.length,restoredCourses:restored.length,revision:targetRevision};return;
+        }
         const candidateIds=[...new Set(enrollmentSnap.docs.filter(doc=>doc.data().status==="active"&&doc.data().yearId===yearId&&doc.data().termId===termId).map(doc=>checkId(doc.data().offeringId,"Course offering ID",330)))];
         const sourceOfferings=(await Promise.all(candidateIds.map(id=>tx.get(db.doc(root+"course_offerings/"+id))))).filter(doc=>doc.exists);
         const {oldEnrollments,targets:targetOfferings}=planCanonicalSectionChange({schoolId:ctx.schoolId,personId,registrationId,sourceSectionId:data.sectionId,sectionId,yearId,termId,programId,
@@ -2050,6 +2332,29 @@ function createSchoolEnrollmentService({db}){
             deny("failed-precondition","A destination enrollment has incompatible ownership or history. Review before moving.");
         }
 
+        await Promise.all([...new Set([...oldEnrollments.filter(doc=>doc.exists&&doc.data().status==="active").map(doc=>doc.data().offeringId),...targetOfferings.map(doc=>doc.id)])].map(offeringId=>assertOfferingGradeWritable({db,tx,schoolId:ctx.schoolId,offeringId})));
+        if(reviewMove){
+          if(!["active","pilot"].includes(liveSchool.data().state))deny("failed-precondition","Reviewed movement requires an active school.");
+          if(!slot.exists||!Number.isSafeInteger(data.revision)||data.revision<1||!Number.isSafeInteger(data.courseCount)||data.courseCount<1||data.courseCount!==oldEnrollments.length||
+            oldEnrollments.some(doc=>{const row=doc.data();return row.registrationId!==registrationId||doc.id!==key(personId,row.offeringId)||!Number.isSafeInteger(row.revision)||row.revision<1;}))
+            deny("failed-precondition","Current official roster or placement slot requires reconciliation.");
+          // Initial batch path only creates fresh destination relationships. Adoption
+          // and returns remain explicit individual workflows.
+          if(targetEnrollments.some(doc=>doc.exists))deny("failed-precondition","Existing destination enrollment requires individual review.");
+          const ids=[...new Set([...oldEnrollments.map(doc=>doc.data().offeringId),...targetOfferings.map(doc=>doc.id)])];
+          if(ids.length>120)deny("resource-exhausted","Affected classes exceed the safe movement review.");
+          const {blockers,linkedUid}=await movementAcademicBlockers(tx,personId,person,ids);
+          const history=await readStudentHistory(personId,ref=>tx.get(ref));
+          const periodRows=history.registrations.filter(row=>row.yearId===yearId&&row.termId===termId);
+          const states=new Map(history.placementReview.registrations.map(row=>[row.registrationId,row]));
+          if(!history.complete||!periodRows.some(row=>row.registrationId===registrationId)||periodRows.some(row=>states.get(row.registrationId)?.state!=="audit_consistent"))blockers.push("Recorded placement history requires individual reconciliation.");
+          const stable=docs=>docs.map(doc=>[doc.id,doc.data()]).sort((a,b)=>a[0].localeCompare(b[0]));
+          const moveToken=blockers.length?null:key("reviewed_section_move_v1",ctx.schoolId,personId,registrationId,newRegistrationId,reason,data,slot.data(),application?.data()||null,linkedUid,
+            stable(enrollmentSnap.docs),stable(registrations.docs),stable(sourceOfferings),stable(targetOfferings),history.events);
+          if(!applyMove){result={schoolId:ctx.schoolId,personId,registrationId,sourceSectionId:data.sectionId,sectionId,yearId,termId,programId,targetRegistrationId:newRegistrationId,canApply:!blockers.length,moveToken,blockers,courseCount:targetOfferings.length};return;}
+          if(blockers.length||!moveToken||moveToken!==input.moveToken)deny("failed-precondition","Reviewed movement changed or requires individual reconciliation. Review again.");
+        }
+
         const now=FieldValue.serverTimestamp();
         let endedCourses=0,createdCourses=0,adoptedCourses=0;
         for(const doc of oldEnrollments){
@@ -2057,8 +2362,8 @@ function createSchoolEnrollmentService({db}){
           if(doc.data().registrationId&&doc.data().registrationId!==registrationId)
             deny("failed-precondition","An active class in the current section belongs to another registration. Review the student's enrollment history.");
           tx.update(doc.ref,{status:"ended",endedByUid:ctx.uid,endedAt:now,endReason:reason,
-            endedByRegistrationId:registrationId,replacedByRegistrationId:newRegistrationId,
-            revision:(Number(doc.data().revision)||1)+1});
+            endedByRegistrationId:registrationId,replacedByRegistrationId:newRegistrationId,endReasonType:"section_change",
+            sectionMoveEndedRevision:(Number(doc.data().revision)||1)+1,revision:(Number(doc.data().revision)||1)+1});
           endedCourses++;
         }
 
@@ -2087,7 +2392,7 @@ function createSchoolEnrollmentService({db}){
 
         tx.update(registrationRef,{status:"ended",endedByUid:ctx.uid,endedAt:now,
           endReason:reason,endReasonType:"section_change",replacedByRegistrationId:newRegistrationId,
-          updatedByUid:ctx.uid,updatedAt:now,revision:actualRevision+1});
+          sectionMoveEndedRevision:actualRevision+1,updatedByUid:ctx.uid,updatedAt:now,revision:actualRevision+1});
 
         const targetGradeValue=String(targetSection.data().gradeLevel||data.gradeLevel||"").trim().toLowerCase();
         const newRegistrationData={
@@ -2125,9 +2430,10 @@ function createSchoolEnrollmentService({db}){
           registrationId:newRegistrationId,previousRegistrationId:registrationId,
           action:"student_registration_section_changed",yearId,programId,termId,
           fromSectionId:data.sectionId,toSectionId:sectionId,endedCourses,
+          sourceEndedRevision:actualRevision+1,targetRegistrationRevision:1,
           courseCount:targetOfferings.length,createdCourses,adoptedCourses,reason,createdAt:now});
-        result={registrationId:newRegistrationId,previousRegistrationId:registrationId,
-          sectionId,courseCount:targetOfferings.length,endedCourses,createdCourses,adoptedCourses};
+        result={schoolId:ctx.schoolId,personId,yearId,termId,programId,sourceSectionId:data.sectionId,registrationId:newRegistrationId,previousRegistrationId:registrationId,
+          sectionId,courseCount:targetOfferings.length,endedCourses,createdCourses,adoptedCourses,revision:1};
       });
       return result;
     }
@@ -2163,6 +2469,7 @@ function createSchoolEnrollmentService({db}){
         const sourceSlotRef=db.doc(root+"student_registration_slots/"+key(personId,source.yearId,source.termId)),
           sourceSlot=await tx.get(sourceSlotRef),now=FieldValue.serverTimestamp(),
           targetRegistrationId=review.target?.registrationId||null;
+        await Promise.all([...new Set(review.targetOfferings.map(doc=>doc.id))].map(offeringId=>assertOfferingGradeWritable({db,tx,schoolId:ctx.schoolId,offeringId})));
         for(const enrollment of review.sourceEnrollments)
           tx.update(enrollment.ref,{status:"ended",endedByUid:ctx.uid,endedAt:now,
             endReason:reason,endReasonType:"progression",progressionType,
@@ -2406,6 +2713,7 @@ function createSchoolEnrollmentService({db}){
         const liveIds=liveOfferings.docs.filter(doc=>{const row=doc.data();return row.schoolId===ctx.schoolId&&row.status==="active"&&row.yearId===yearId&&row.programId===programId&&row.termId===termId&&row.sectionId===sectionId&&row.rosterMode!=="selective";}).map(doc=>doc.id).sort();
         if(JSON.stringify(liveIds)!==JSON.stringify(offerings.map(doc=>doc.id).sort())||offerings.some(doc=>liveOfferings.docs.find(item=>item.id===doc.id)?.data().subjectId!==doc.data().subjectId))
           deny("failed-precondition","The automatic class roster changed. Refresh before enrolling.");
+        await Promise.all([...new Set(offerings.map(doc=>doc.id))].map(offeringId=>assertOfferingGradeWritable({db,tx,schoolId:ctx.schoolId,offeringId})));
         const placementHistory=await tx.get(db.collection(root+"student_registrations").where("personId","==",personId).limit(101));
         if(placementHistory.size===101)deny("resource-exhausted","Review the full registration history before enrolling.");
         const schoolHistory=placementHistory.docs.filter(doc=>doc.data().schoolId===ctx.schoolId).map(doc=>doc.data());
@@ -2589,7 +2897,7 @@ function createSchoolEnrollmentService({db}){
           yearId,programId,termId,sectionId,gradeLevel,courseCount:activeCourses,
           createdCourses,createdAt:now
         });
-        result={registrationId,personId,displayName,gradeLevel,studentEmailRequired,
+        result={schoolId:ctx.schoolId,applicationId,yearId,termId,programId,sectionId,registrationId,personId,displayName,gradeLevel,studentEmailRequired,
           accountResponsibility,courseCount:activeCourses,createdCourses,accountLinked,source,
           reusedDirectoryPerson:Boolean(explicitPersonId),
           guardianRelationshipId:guardianRelationshipKey};
@@ -2605,7 +2913,7 @@ module.exports={
   createSchoolEnrollmentService,
   standardSchool,
   gradeRequiresStudentEmail,
-  registrationOwnsEnrollment,planCanonicalSectionChange,progressionEvidenceToken,
+  assertReviewOwnership,progressionReleaseCurrent,registrationOwnsEnrollment,planCanonicalSectionChange,sectionReturnEvidence,sectionMoveAuditValid,progressionEvidenceToken,
   progressionGradeValid,recordedPlacementReview,validateEffectivePlacementDates,resolveEffectivePlacementOnDate,classifyAnnualPlacementDate,populationEnrollmentCoverage,schoolRegisterCoreIssues,savedAttendanceMembership,compareSavedAttendanceMembership,registrationMovementReview,
   canReviewApplication,
   isReviewedApplicationRevision,
@@ -2614,7 +2922,7 @@ module.exports={
   normalizeRequirementTemplate,
   templateCovered,
   pendingRequirementsReady,
-  normalizeClearanceTypes,enrollmentClearanceReady,summarizeActivePlacements,summarizeAnnualRegistrations,summarizeProgressionCoverage,
+  normalizeClearanceTypes,enrollmentClearanceReady,summarizeActivePlacements,summarizeAnnualRegistrations,summarizeProgressionCoverage,summarizeDirectoryReferenceCoverage,
   admissionApplicationId,
   acceptedIdentityMatches
 };

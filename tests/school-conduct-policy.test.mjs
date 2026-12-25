@@ -1,0 +1,33 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {createRequire} from "node:module";
+const require=createRequire(import.meta.url);
+function checks({normalizePolicy,validRevision,validHead,numericResult,numericCurrent,evaluateAward,normalizeAwards}){
+ let n=0;const ck=v=>{assert.ok(v);n++;},reject=fn=>{assert.throws(fn);n++;};
+ const source="Synthetic institutional policy fixture";
+ const raw={source,zeroCountRule:"zero_unexcused",rubric:{criteria:[{id:"respect",label:"Respect",kind:"observed_indicators",maximumPoints:4,indicators:[{id:"a",label:"Observed action A"},{id:"b",label:"Observed action B"}],pointsByDemonstratedCount:[0,2,4]}],gradeByScore:[60,70,80,90,100],letterBands:[{minimumGrade:0,code:"L",label:"Lower"},{minimumGrade:85,code:"H",label:"Higher"}]}};
+ const policy={revision:1,...normalizePolicy(raw)};
+ const scope={schoolId:"school",yearId:"year",programId:"program",termId:"term"};
+ ck(validRevision({...scope,...policy},scope,1));ck(!validRevision({...scope,...policy,schoolId:"other"},scope,1));ck(!validRevision({...scope,...policy},scope,2));
+ ck(validHead({...scope,revision:3,draftRevision:3,activeRevision:1},scope));ck(!validHead({...scope,revision:2,draftRevision:3,activeRevision:1},scope));ck(!validHead({...scope,revision:3,draftRevision:1,activeRevision:2},scope));
+ reject(()=>normalizePolicy({...raw,source:""}));reject(()=>normalizePolicy({...raw,zeroCountRule:"unspecified"}));
+ reject(()=>normalizePolicy({...raw,rubric:{...raw.rubric,letterBands:[{minimumGrade:0,code:"L",label:"One"}]}}));
+ reject(()=>normalizePolicy({...raw,rubric:{...raw.rubric,letterBands:[{minimumGrade:0,code:"L",label:"One"},{minimumGrade:85,code:"l",label:"Two"}]}}));
+ const observed=[{value:"Respect",observation:"observed_strength"}],marks={respect:{a:"demonstrated",b:"not_demonstrated"}};
+ const out=numericResult(policy,marks,observed);ck(out.result.grade===80&&out.result.totalScore===2&&out.result.letter==="L");ck(out.policyRevision===1);
+ reject(()=>numericResult(policy,marks,[]));reject(()=>numericResult(policy,marks,[{value:"Respect",observation:"insufficient_evidence"}]));
+ reject(()=>numericResult(policy,{respect:{a:"demonstrated"}},observed));reject(()=>numericResult(policy,{respect:{a:"demonstrated",b:"unknown"}},observed));reject(()=>numericResult(policy,{...marks,foreign:{}},observed));
+ const row={...out,revision:3,observationDigest:"obs",state:"submitted",adviserPersonId:"adviser"};
+ ck(numericCurrent(row,policy,"obs",observed));ck(!numericCurrent(row,policy,"different",observed));ck(!numericCurrent(row,{...policy,revision:2},"obs",observed));ck(!numericCurrent({...row,result:{...out.result,grade:100}},policy,"obs",observed));ck(!numericCurrent({...row,ratings:[{value:"Overall conduct",rating:"H"}]},policy,"obs",observed));
+ ck(!numericCurrent({...row,state:"approved",approvedByPersonId:"adviser"},policy,"obs",observed));ck(numericCurrent({...row,state:"approved",approvedByPersonId:"leader"},policy,"obs",observed));
+ const count={...raw,rubric:{...raw.rubric,criteria:[{id:"attendance",label:"Attendance",kind:"verified_count",metric:"unexcused_absences",maximumPoints:4,bands:[{minimumCount:0,points:4},{minimumCount:1,points:0}]}]}};
+ reject(()=>numericResult({revision:1,...normalizePolicy(count)}, {}, []));
+ const award=normalizeAwards([{name:"Merit",minimumAverage:90,minimumSubjectGrade:85,minimumConductGrade:85}])[0],grades=[{subjectId:"s",finalGrade:95}];
+ ck(evaluateAward({award,grades,conduct:{current:true,state:"approved",result:{grade:85,complete:true}}}).eligible);
+ ck(evaluateAward({award,grades,conduct:{current:true,state:"approved",result:{grade:84,complete:true}}}).reasons.includes("conduct_grade_below_minimum"));
+ ck(evaluateAward({award,grades,conduct:{current:true,state:"approved",ratings:[{rating:"H"}]}}).reasons.includes("approved_numeric_conduct_required"));
+ ck(!evaluateAward({award,grades,conduct:{current:false,state:"approved",result:{grade:100,complete:true}}}).eligible);
+ reject(()=>normalizeAwards([{name:"Merit",minimumAverage:90,minimumSubjectGrade:85,minimumConductGrade:85.5}]));
+ return n;
+}
+test("numeric conduct policy evidence, version integrity and award requirements",()=>assert.equal(checks({...require("../functions/school-conduct-policy.js"),...require("../functions/school-academic-award-policy.js"),normalizePolicy:require("../functions/school-conduct-policy.js").normalizePolicy}),30));

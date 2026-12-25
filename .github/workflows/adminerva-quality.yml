@@ -66,7 +66,7 @@ jobs:
           node --check js/student/v4-assessments.mjs
           node --check js/repo-review/teacher-assessment-library.mjs
           node --check js/assessment/assessment-studio-library-shell.mjs
-          node --test tests/school-class-record-historical.test.mjs
+          node --test tests/school-class-record-historical.test.mjs tests/school-academic-deliberation.test.mjs tests/school-academic-transmutation.test.mjs tests/school-attendance-excusal.test.mjs tests/school-class-record-exact-preview.test.mjs tests/school-conduct-attendance-evidence.test.mjs tests/school-conduct-policy.test.mjs tests/school-exact-computation-receipt.test.mjs tests/school-exact-finalization.test.mjs tests/school-exact-grade-comparison.test.mjs tests/school-exact-grade-evidence.test.mjs tests/school-exact-grading-policy.test.mjs tests/school-exact-subject-policy.test.mjs tests/school-grade-computation-evidence.test.mjs tests/school-numeric-conduct-rubric.test.mjs
           node --test tests/school-legacy-studio-review.test.mjs
           node --test tests/school-legacy-github-review.test.mjs
           node --check js/repo-review/v4-gradebook.mjs
@@ -89,7 +89,7 @@ jobs:
           node --check js/student/project-studio.mjs
           node --check js/student/v4-studio-service.mjs
           node --input-type=module --check < js/student/playground.js
-          node --test js/school-admin/enrollment.test.mjs tests/platform-school-setup-readiness.test.mjs tests/grading-policy-overlap.test.mjs tests/school-enrollment-ownership.test.mjs tests/school-enrollment-progression.test.mjs tests/school-student-records.test.mjs tests/registrar-role-access.test.mjs tests/school-enrollment-capability.test.mjs tests/verified-school-enrollment-mode.test.mjs tests/academic-crud-lifecycle.test.mjs tests/school-crud-completion.test.mjs tests/platform-user-lifecycle.test.mjs tests/system-admin-crud-coverage.test.mjs tests/people-header-safety.test.mjs tests/people-invitation-lifecycle.test.mjs tests/people-lifecycle-dependencies.test.mjs tests/student-account-recovery.test.mjs
+          node --test js/school-admin/enrollment.test.mjs tests/platform-school-setup-readiness.test.mjs tests/grading-policy-overlap.test.mjs tests/school-enrollment-ownership.test.mjs tests/school-enrollment-progression.test.mjs tests/school-student-records.test.mjs tests/school-academic-packet.test.mjs tests/school-released-computation-evidence.test.mjs tests/registrar-role-access.test.mjs tests/school-enrollment-capability.test.mjs tests/verified-school-enrollment-mode.test.mjs tests/academic-crud-lifecycle.test.mjs tests/school-crud-completion.test.mjs tests/platform-user-lifecycle.test.mjs tests/system-admin-crud-coverage.test.mjs tests/people-header-safety.test.mjs tests/people-invitation-lifecycle.test.mjs tests/people-lifecycle-dependencies.test.mjs tests/student-account-recovery.test.mjs
           node --test js/analytics/academic-model.test.mjs
           node --test js/analytics/activity-model.test.mjs tests/loading-and-routes.test.mjs tests/monitoring-model.test.mjs
           node --test tests/pilot-studio-research.test.mjs tests/school-research-invitation.test.mjs tests/platform-account-diagnostics.test.mjs tests/platform-global-diagnostics.test.mjs tests/platform-log-viewer.test.mjs tests/platform-operations.test.mjs tests/platform-diagnostic-backoff.test.mjs

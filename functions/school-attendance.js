@@ -157,6 +157,18 @@ function short(value,max=300){return String(value??"").trim().slice(0,max)}
 function dayId(yearId,sectionId,date){
  return createHash("sha256").update(JSON.stringify([yearId,sectionId,date])).digest("hex");
 }
+// Classification is additional evidence, not another attendance status.
+// Legacy absent/late entries are unknown; notes are never parsed to infer excusal.
+function attendanceExcusal(entry){
+ if(!["absent","late"].includes(entry?.status))return null;
+ return ["excused","unexcused"].includes(entry.excusal)?entry.excusal:null;
+}
+function mergeAttendanceExcusal(entry,prior){
+ if(!["absent","late"].includes(entry.status))return entry;
+ if(Object.hasOwn(entry,"excusal"))return entry;
+ const previous=prior?.status===entry.status?attendanceExcusal(prior):null;
+ return previous?{...entry,excusal:previous}:entry;
+}
 function cleanEntries(raw,allowed){
  if(!Array.isArray(raw)||raw.length>220)deny("invalid-argument","Attendance entries exceed the supported section size.");
  const seen=new Set(),out=Object.create(null);
@@ -168,7 +180,9 @@ function cleanEntries(raw,allowed){
   const status=String(item?.status||"unmarked").trim().toLowerCase();
   if(!STATUSES.has(status))deny("invalid-argument","Choose a supported attendance status.");
   const note=short(item?.note,240);
-  out[personId]={status,note};
+  const excusal=item?.excusal;
+  if(excusal!==undefined&&excusal!==null&&(!["absent","late"].includes(status)||!["excused","unexcused"].includes(excusal)))deny("invalid-argument","Excusal classification requires an absent or late mark.");
+  out[personId]={status,note,...(["absent","late"].includes(status)&&Object.hasOwn(item,"excusal")?{excusal:excusal??null}:{})};
  }
  return out;
 }
@@ -181,7 +195,7 @@ function savedAttendanceRows(data,currentStudents,peopleById=new Map()){
  return Object.keys(stored).map(personId=>{
   const identity=Object.hasOwn(snapshot,personId)?snapshot[personId]:current.get(personId)||peopleById.get(personId)||{};
   return {personId,name:short(identity.name,140)||"Student (historical identity unavailable)",studentNumber:short(identity.studentNumber,80),
-   status:STATUSES.has(stored[personId]?.status)?stored[personId].status:"unmarked",note:short(stored[personId]?.note,240)};
+   status:STATUSES.has(stored[personId]?.status)?stored[personId].status:"unmarked",note:short(stored[personId]?.note,240),excusal:attendanceExcusal(stored[personId])};
  }).sort((a,b)=>a.name.localeCompare(b.name,undefined,{sensitivity:"base"}));
 }
 function prepareHistoricalCorrection(prior,changes,reason){
@@ -191,9 +205,9 @@ function prepareHistoricalCorrection(prior,changes,reason){
  const allowed=new Set(Object.keys(prior.entries));
  if(!Array.isArray(changes)||!changes.length)deny("invalid-argument","Select at least one student correction.");
  const patch=cleanEntries(changes,allowed),entries=Object.assign(Object.create(null),prior.entries),changed=[];
- for(const [id,row] of Object.entries(patch)){
-  const old=prior.entries[id];
-  if(row.status===old?.status&&row.note===(old?.note||""))continue;
+ for(const [id,patchRow] of Object.entries(patch)){
+  const old=prior.entries[id],row=mergeAttendanceExcusal(patchRow,old);
+  if(row.status===old?.status&&row.note===(old?.note||"")&&attendanceExcusal(row)===attendanceExcusal(old))continue;
   entries[id]=row;changed.push(id);
  }
  if(!changed.length)deny("invalid-argument","No attendance changes were supplied.");
@@ -210,7 +224,7 @@ function usableOfficerDraft(row,students){
 }
 function officerMarks(raw,students){
  const entries=cleanEntries(raw,new Set(students.map(row=>row.personId)));
- if(Object.keys(entries).length!==students.length||!students.length||Object.values(entries).some(row=>row.note||row.status==="unmarked"))deny("invalid-argument","Submit exactly the current roster with explicit marks and no notes.");
+ if(Object.keys(entries).length!==students.length||!students.length||Object.values(entries).some(row=>row.note||row.status==="unmarked"||Object.hasOwn(row,"excusal")))deny("invalid-argument","Submit exactly the current roster with explicit marks and no notes.");
  return Object.fromEntries(Object.entries(entries).map(([id,row])=>[id,row.status]));
 }
 function createSchoolAttendanceService({db}){
@@ -535,7 +549,7 @@ function createSchoolAttendanceService({db}){
     yearId,yearName:String(scope.year.name||yearId),date,revision:data?Number(data.revision)||1:0,dayType:storedDayType(data),calendarType:calendar.type==="instruction"?null:calendar.type,specialInstruction:Boolean(calendar.specialInstruction),expectation:dayExpectation(date,weeklySchedule(scheduleSnap,ctx.schoolId),calendar),correctionAllowed:admin&&!ctx.platformOverride&&Boolean(data)&&storedDayType(data)==="instruction"&&calendar.type==="instruction",
     students:data?savedAttendanceRows(data,students,historicalPeople):students.map(student=>({
      ...student,status:STATUSES.has(stored[student.personId]?.status)?stored[student.personId].status:"unmarked",
-     note:short(stored[student.personId]?.note,240)
+     note:short(stored[student.personId]?.note,240),excusal:attendanceExcusal(stored[student.personId])
     })),
     rosterChanged:Boolean(data&&(rosterUnavailable||savedRosterChanged(stored,students))),rosterUnavailable,
     studentDraftPending:Boolean(pendingDraft),draftPendingRevision:pendingDraft?.revision||0,studentDraft,
@@ -610,6 +624,7 @@ function createSchoolAttendanceService({db}){
     if(prior&&(prior.schoolId!==ctx.schoolId||prior.sectionId!==sectionId||prior.yearId!==yearId||prior.date!==date||prior.status!=="active"))deny("permission-denied","Attendance record ownership or status changed.");
     if(prior&&(!prior.entries||typeof prior.entries!=="object"||Array.isArray(prior.entries)))deny("failed-precondition","Saved attendance data requires institutional review.");
     assertRosterForSave(allowed,latestIds,entries,prior);
+    for(const personId of latestIds)entries[personId]=mergeAttendanceExcusal(entries[personId],prior?.entries?.[personId]);
     if(revision!==expected)deny("failed-precondition","A newer attendance revision exists. Reload the day before saving.");
     assertDayTypeChange(prior,dayType,entries,input.dayType!==undefined,date,schoolToday(profile.exists?profile.data().timezone:null));
     const now=FieldValue.serverTimestamp(),nextRevision=revision+1;
@@ -636,4 +651,4 @@ function createSchoolAttendanceService({db}){
   deny("invalid-argument","Unknown attendance operation.");
  };
 }
-module.exports={dayId,createSchoolAttendanceService,assertRosterForSave,savedAttendanceRows,savedRosterChanged,attendanceMonth,schoolToday,assertDayTypeChange,calendarRecord,assertCalendarDeclaration,reportDates,reportPeriod,summarizeAttendanceReport,prepareHistoricalCorrection,checkedWeekdays,weeklySchedule,updateWeeklySchedule,dayExpectation,expectedCoverage,officerMarks,usableOfficerDraft};
+module.exports={attendanceExcusal,mergeAttendanceExcusal,cleanEntries,dayId,createSchoolAttendanceService,assertRosterForSave,savedAttendanceRows,savedRosterChanged,attendanceMonth,schoolToday,assertDayTypeChange,calendarRecord,assertCalendarDeclaration,reportDates,reportPeriod,summarizeAttendanceReport,prepareHistoricalCorrection,checkedWeekdays,weeklySchedule,updateWeeklySchedule,dayExpectation,expectedCoverage,officerMarks,usableOfficerDraft};

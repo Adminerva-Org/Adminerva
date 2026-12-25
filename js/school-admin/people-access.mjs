@@ -21,6 +21,7 @@ const tabNames=new Set(["overview","people","import","invites","classes","access
 const TAB_STATE_KEY="Adminerva_people_access_active_tab";
 const directoryParams=new URL(location.href).searchParams;
 const requestedPersonId=String(directoryParams.get("personId")||"");
+const transferRegistrationId=String(directoryParams.get("transferRegistrationId")||"");
 const requestedKind=["student","staff"].includes(directoryParams.get("kind"))?directoryParams.get("kind"):"";
 let requestedPersonSchoolId=null;
 let schoolReady=false,canonicalClassMode=false,standardEnrollmentMode=false,reconciliationRun=0,overviewRun=0;
@@ -1389,8 +1390,9 @@ function renderPersonInvitations(items){
   }
 }
 const accountReadinessLabel=value=>({school_access_active:"Active school membership (login not verified)",school_access_inactive:"Inactive school access",person_inactive:"Inactive person record",identity_review:"Identity / membership review required",compatibility_identity_review:"Compatibility account review required",registration_required:"Official registration required",guardian_managed:"Guardian-managed; student login not required",registration_review:"Registration account policy needs review",activation_not_enabled:"Roster activation not enabled",email_review_required:"Roster email review required",verified_email_activation_pending:"Verified email activation pending",unavailable:"Account readiness unavailable"})[value]||"Account readiness unavailable";
-let currentStaffAppointment=null;
+let currentStaffAppointment=null,currentAcademicAuthority=null,authorityRun=0;
 function renderStaffAppointment(person,appointment,membership,demoDraftPreparation=false){
+  ++authorityRun;currentAcademicAuthority=null;get("pa-academic-authority-card").hidden=true;get("pa-academic-authority-editor").hidden=true;get("pa-academic-authority-rows").replaceChildren();get("pa-academic-authority-summary").textContent="Save or reload the current appointment before reviewing approval assignments.";
   const card=get("pa-staff-appointment-card"),form=get("pa-staff-appointment-form"),status=get("pa-staff-appointment-status");
   card.hidden=person.kind!=="staff"||person.status!=="active"||picker.scope.current?.platformOverride===true;
   currentStaffAppointment=card.hidden?null:{personId:person.personId,revision:appointment?.revision||0,status:appointment?.status||"unclassified",membership,demoDraftPreparation};
@@ -1422,6 +1424,7 @@ async function saveStaffAppointment(ending=false){
     picker.scope.assertLease(lease);
     if(run!==detailRun||currentDetailPerson?.personId!==record.personId||!get("pa-person-detail-dialog").open)return;
     renderStaffAppointment(person,result.appointment,record.membership,record.demoDraftPreparation);
+    if(!ending)void openPersonDetail(person);
     status.textContent=ending?"Appointment ended. Historical revisions preserved.":"Staff appointment saved. Access roles unchanged.";
   }catch(error){if(run===detailRun)status.textContent=error?.message||"Appointment save could not be confirmed.";}
   finally{pendingWrite=false;for(const field of form.elements)field.disabled=false;}
@@ -1429,9 +1432,73 @@ async function saveStaffAppointment(ending=false){
 get("pa-staff-appointment-form").addEventListener("submit",event=>{event.preventDefault();void saveStaffAppointment();});
 get("pa-staff-appointment-form").elements.managementLevel.addEventListener("change",event=>{get("pa-staff-appointment-form").elements.positionTitle.required=event.target.value!=="none";});
 get("pa-staff-appointment-end").addEventListener("click",()=>void saveStaffAppointment(true));
+function renderAcademicAuthority(person,appointment,authority){
+ const card=get("pa-academic-authority-card"),summary=get("pa-academic-authority-summary");
+ card.hidden=appointment?.status!=="active"||person.kind!=="staff"||picker.scope.current?.platformOverride===true||!authority;
+ if(card.hidden)return;
+ currentAcademicAuthority={person,appointment,authority};
+ summary.textContent=authority.revision?(authority.current?"Reviewed assignments":"Appointment changed; re-review required")+" · revision "+authority.revision+" · "+authority.assignments.length+" assignment(s)":"No explicit academic approval assignments.";
+}
+const authorityKinds=[["sac","Subject Area Coordinator"],["shs_coordinator","SHS Coordinator"],["principal","Principal"]];
+let authorityCatalog=null;
+function authorityDate(value){
+ if(!Number.isFinite(value))return "";
+ const d=new Date(value),local=new Date(value-d.getTimezoneOffset()*60000);return local.toISOString().slice(0,16);
+}
+function appendAuthorityRow(entry={}){
+ const wrap=document.createElement("fieldset");wrap.className="pa-card";wrap.style.cssText="display:grid;gap:.5rem;min-width:0";
+ const select=(label,choices,value)=>{
+  const box=document.createElement("label"),control=document.createElement("select");control.className="pa-field";control.required=true;control.append(new Option("Choose",""));
+  for(const [key,title] of choices)control.append(new Option(title,key));control.value=value||"";box.append(document.createTextNode(label),control);wrap.append(box);return control;
+ };
+ const kind=select("Approval authority",authorityKinds,entry.kind),scope=select("Subject or program",[],"");
+ function scopes(value){
+  scope.replaceChildren(new Option("Choose",""));
+  const items=kind.value==="sac"?authorityCatalog.subjects:kind.value==="shs_coordinator"?authorityCatalog.programs:[];
+  if(kind.value==="principal"){scope.append(new Option("Entire school","school"));scope.value="school";scope.disabled=true;return;}
+  scope.disabled=false;for(const item of items)scope.append(new Option(item.name||item.id,item.id));
+  if(value&&!items.some(item=>item.id===value))scope.append(new Option("Unavailable catalog record",value));
+  scope.value=value||"";
+ }
+ scopes(entry.scopeId);kind.addEventListener("change",()=>scopes(""));
+ function date(label,value){const box=document.createElement("label"),input=document.createElement("input");input.type="datetime-local";input.className="pa-field";input.required=true;input.value=authorityDate(value);box.append(document.createTextNode(label),input);wrap.append(box);return input;}
+ const from=date("Effective from (device local time)",entry.effectiveFrom),until=date("Effective until, exclusive (device local time)",entry.effectiveUntil);
+ const remove=document.createElement("button");remove.type="button";remove.className="pa-action";remove.textContent="Remove assignment";remove.addEventListener("click",()=>wrap.remove());wrap.append(remove);
+ wrap.readAssignment=()=>({kind:kind.value,scopeId:kind.value==="principal"?null:scope.value,effectiveFrom:new Date(from.value).getTime(),effectiveUntil:new Date(until.value).getTime()});
+ get("pa-academic-authority-rows").append(wrap);
+}
+get("pa-academic-authority-open").addEventListener("click",()=>void(async()=>{
+ const record=currentAcademicAuthority;if(!record||pendingWrite)return;
+ const run=++authorityRun,lease=picker.scope.lease(),summary=get("pa-academic-authority-summary");
+ summary.textContent="Loading school subject and program catalog…";
+ try{
+  const [subjects,programs]=await Promise.all([performAcademic("list_catalog",{kind:"subjects"}),performAcademic("list_catalog",{kind:"academic_programs"})]);
+  picker.scope.assertLease(lease);if(run!==authorityRun||currentAcademicAuthority!==record||!get("pa-person-detail-dialog").open)return;
+  authorityCatalog={subjects:(subjects.items||[]).filter(row=>row.status==="active"),programs:(programs.items||[]).filter(row=>row.status==="active")};
+  get("pa-academic-authority-rows").replaceChildren();get("pa-academic-authority-editor").reset();
+  for(const row of record.authority.assignments)appendAuthorityRow(row);
+  get("pa-academic-authority-editor").hidden=false;summary.textContent="Review all assignments. Removing an assignment revokes its authority; prior revisions remain.";
+ }catch(error){if(run===authorityRun)summary.textContent=error?.message||"Academic catalog unavailable.";}
+})());
+get("pa-academic-authority-add").addEventListener("click",()=>{if(currentAcademicAuthority&&authorityCatalog&&!pendingWrite)appendAuthorityRow();});
+get("pa-academic-authority-editor").addEventListener("submit",event=>void(async()=>{
+ event.preventDefault();const form=event.currentTarget,record=currentAcademicAuthority;if(!record||pendingWrite||!form.reportValidity())return;
+ const assignments=[...get("pa-academic-authority-rows").children].map(row=>row.readAssignment());
+ if(!confirm("Save these explicit academic approval assignments? Existing assignments not listed will be revoked."))return;
+ const lease=picker.scope.lease(),run=authorityRun,summary=get("pa-academic-authority-summary");
+ pendingWrite=true;for(const field of form.elements)field.disabled=true;summary.textContent="Saving academic authority…";
+ try{
+  const result=await perform("save_academic_approval_authority",{personId:record.person.personId,expectedRevision:record.authority.revision,expectedAppointmentRevision:record.appointment.revision,confirmReviewed:true,reason:form.elements.reason.value.trim(),assignments});
+  picker.scope.assertLease(lease);if(run!==authorityRun||currentAcademicAuthority!==record)return;
+  if(result.schoolId!==lease.schoolId||result.personId!==record.person.personId)throw Error("Academic authority scope could not be verified.");
+  form.hidden=true;get("pa-academic-authority-rows").replaceChildren();renderAcademicAuthority(record.person,record.appointment,result.authority);
+ }catch(error){if(run===authorityRun){form.hidden=true;summary.textContent=(error?.message||"Authority save could not be confirmed.")+" Reload this person before retrying.";currentAcademicAuthority=null;}}
+ finally{pendingWrite=false;for(const field of form.elements)field.disabled=false;}
+})());
 async function openPersonDetail(person){
   const run=++detailRun,dialog=get("pa-person-detail-dialog"),lease=picker.scope.lease();
-  currentStaffAppointment=null;get("pa-staff-appointment-card").hidden=true;get("pa-staff-appointment-unavailable").hidden=true;
+  currentStaffAppointment=null;currentAcademicAuthority=null;++authorityRun;get("pa-academic-authority-card").hidden=true;get("pa-academic-authority-editor").hidden=true;get("pa-staff-appointment-card").hidden=true;get("pa-staff-appointment-unavailable").hidden=true;
+  get("pa-transfer-account-card").hidden=true;get("pa-transfer-account-form").reset();get("pa-transfer-account-result").replaceChildren();
   currentDetailPerson=null;legacyPlacementReview=null;legacyIdentityCandidate=null;recoveryPreview=null;recoveryCanonicalPersonId=null;++recoverySearchRun;
   for(const id of ["pa-account-recovery-card","pa-legacy-identity-card","pa-detail-placement-card"])get(id).hidden=true;
   get("pa-person-detail-account-readiness").textContent="Checking account readiness…";
@@ -1448,6 +1515,7 @@ async function openPersonDetail(person){
     picker.scope.assertLease(lease);
     const p=result.person;if(result.schoolId!==lease.schoolId||p?.personId!==person.personId)throw Error("Person scope could not be verified.");currentDetailPerson=p;
     renderStaffAppointment(p,result.staffAppointment,result.membership,result.demoDraftPreparation===true);
+    renderAcademicAuthority(p,result.staffAppointment,result.academicAuthority);
     get("pa-person-detail-account-readiness").textContent=p.kind==="student"?accountReadinessLabel(p.accountReadiness)+". School membership does not verify Firebase password or sign-in availability.":staffOnboardingReadiness({person:p,membership:result.membership,invitations:result.invitations,schoolState:picker.scope.current?.schoolState}).message;
     const personQuery=new URLSearchParams({schoolId:lease.schoolId,personId:p.personId});
     get("pa-person-detail-title").textContent=p.displayName;
@@ -1470,6 +1538,7 @@ async function openPersonDetail(person){
       recordsAction.style.display=p.kind==="student"?"inline-flex":"none";
       if(p.kind==="student")recordsAction.href="school-student-records.html?"+personQuery;
     }
+    get("pa-transfer-account-card").hidden=!(standardEnrollmentMode&&!picker.scope.current.platformOverride&&p.kind==="student"&&p.status==="active"&&!p.accountLinked&&p.personId===requestedPersonId&&directoryParams.get("schoolId")===lease.schoolId&&/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(transferRegistrationId));
     const recoveryCard=get("pa-account-recovery-card");
     recoveryCard.hidden=p.kind!=="student"||p.status!=="active";
     recoveryPreview=null;recoveryCanonicalPersonId=recoveryCard.hidden?null:p.personId;
@@ -2008,6 +2077,24 @@ get("pa-person-search").addEventListener("input",()=>{
   peopleSearchTimer=setTimeout(()=>{after=null;void loadPeople(false);},250);
 });
 get("pa-person-search").addEventListener("change",()=>{after=null;void loadPeople(false);});
+get("pa-transfer-account-form").addEventListener("submit",event=>{
+  event.preventDefault();const form=event.currentTarget,p=currentDetailPerson;
+  if(pendingWrite||!p||get("pa-transfer-account-card").hidden||!form.reportValidity())return;
+  const lease=picker.scope.lease(),email=String(new FormData(form).get("email")||"").trim(),run=detailRun;
+  if(!confirm("Issue an invitation for this student’s original verified account? No access is granted until the student accepts."))return;
+  void (async()=>{
+    pendingWrite=true;const button=form.querySelector("button");button.disabled=true;
+    const host=get("pa-transfer-account-result");host.textContent="Checking transfer and account continuity…";
+    try{
+      const result=await perform("invite_transfer_student",{personId:p.personId,registrationId:transferRegistrationId,role:"student",email});
+      picker.scope.assertLease(lease);if(run!==detailRun||currentDetailPerson?.personId!==p.personId)return;
+      const url=new URL("join-school.html",location.href);url.searchParams.set("schoolId",lease.schoolId);url.searchParams.set("invitationId",result.invitationId);
+      const link=document.createElement("a");link.href=url.href;link.textContent=url.href;link.style.overflowWrap="anywhere";
+      host.replaceChildren(document.createTextNode("Pending invitation. Send only to the intended student: "),link);form.reset();
+    }catch(error){if(run===detailRun)host.textContent=error?.message||"Transfer invitation could not be confirmed.";}
+    finally{pendingWrite=false;button.disabled=false;}
+  })();
+});
 async function submitForm(form,action,details,{provisionName=""}={}) {
   if(pendingWrite)return null;
   const button=form.querySelector('button[type="submit"]'),lease=picker.scope.lease(),actorUid=auth.currentUser?.uid;

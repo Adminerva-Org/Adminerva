@@ -5,6 +5,7 @@ import {createHash} from "node:crypto";
 import vm from "node:vm";
 
 const source=readFileSync(new URL("../functions/school-studio-submissions.js",import.meta.url),"utf8");
+const fenceSource=readFileSync(new URL("../functions/school-grade-write-fence.js",import.meta.url),"utf8");
 const SCHOOL="school-one",TASK="assessment-one",OFFERING="course-one",STUDENT="student-one",PERSON="person-one";
 const submissionId=uid=>createHash("sha256").update(JSON.stringify([SCHOOL,TASK,uid])).digest("hex");
 const VARIANT="a".repeat(24),POOL="b".repeat(64);
@@ -85,6 +86,12 @@ function harness({locked=false,missing=false,invalidDigest=false,uid=STUDENT,exa
         currentUid,...(Array.isArray(person?.previousAuthUids)?person.previousAuthUids:[])
       ].includes(recordUid)
     };
+    if(name==="./school-grade-governance.js"){
+      // Exercise the actual canonical grade fence against the same transaction fixture.
+      const fence={exports:{}};
+      vm.runInNewContext(fenceSource,{module:fence,require:mockedRequire},{filename:"school-grade-write-fence.js"});
+      return fence.exports;
+    }
     throw Error("Unexpected dependency "+name);
   };
   const module={exports:{}};
@@ -317,4 +324,26 @@ test("conflicting historical personalized assignments cannot be submitted",async
   assert.equal((await service(statusRequest)).canSubmitClosedExam,false);
   await assert.rejects(service(closedSubmit),/personalized task/i);
   assert.equal(service.records.has(closedHead),false);
+});
+
+
+test("official class grade lock denies new Studio evidence and teacher reopening but preserves read-only receipts",async()=>{
+ const root="schools/"+SCHOOL+"/",head=root+"class_record_finalizations/"+OFFERING;
+ const submission=root+"studio_submissions/"+submissionId(STUDENT);
+ const lock={schoolId:SCHOOL,offeringId:OFFERING,revision:2,officialRecording:{finalizationRevision:2}};
+ const service=harness({exam:false});
+ service.records.set(head,lock);
+ const before=[...service.records];
+ await assert.rejects(service(submitRequest),/official grades are locked/i);
+ assert.deepEqual([...service.records],before);
+ const receipt=await service({data:{...request.data,action:"my_receipt",projectId:"assessment-project",projectRevision:1,version:1}});
+ assert.equal(receipt.found,true);
+ assert.equal(receipt.version,1);
+ assert.deepEqual([...service.records],before);
+ const teacherService=harness({teacher:true,exam:false});
+ teacherService.records.set(head,lock);
+ const original=[...teacherService.records];
+ await assert.rejects(teacherService({data:{action:"request_revision",schoolId:SCHOOL,taskId:TASK,submissionId:submissionId(STUDENT),expectedVersion:1}}),/official grades are locked/i);
+ assert.deepEqual([...teacherService.records],original);
+ assert.equal(teacherService.records.get(submission).status,"submitted");
 });

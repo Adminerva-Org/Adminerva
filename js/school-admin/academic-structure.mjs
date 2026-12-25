@@ -145,7 +145,10 @@ function renderList(){
     const title=document.createElement("strong");title.textContent=item.name||item.id;
     const meta=document.createElement("p");meta.className="as-muted mt-1";meta.textContent=displayMeta(currentKind,item);
     left.append(title,meta);
-    if(sectionMode)appendSectionDetails(left,item.id);
+    if(sectionMode){
+      const capacity=document.createElement("p");capacity.className="as-muted mt-1";capacity.textContent=Number.isSafeInteger(item.plannedCapacity)&&item.plannedCapacity>=15&&item.plannedCapacity<=120?"Planned capacity: "+item.plannedCapacity:item.plannedCapacity==null?"Planned capacity: not set":"Planned capacity: review invalid value";left.append(capacity);
+      appendSectionDetails(left,item.id);
+    }
     const edit=document.createElement("button");edit.type="button";edit.className="as-btn";edit.textContent="Edit";
     edit.addEventListener("click",()=>openEditor(item.id));
     row.append(left,edit);host.append(row);
@@ -176,6 +179,7 @@ function openEditor(id){
   if(currentKind==="sections"){
     updateLevelPicker(item.programId,item.gradeLevel);
     form.elements.pathway.value=item.pathway||"";
+    form.elements.plannedCapacity.value=item.plannedCapacity??"";
   }
   el("as-editor-title").textContent="Edit "+(item.name||item.id);
   el("as-save-status").hidden=true;el("as-editor-panel").hidden=false;
@@ -216,6 +220,7 @@ function payload(){
   }else if(currentKind==="sections"){
     data.programId=form.elements.sectionProgramId.value;data.gradeLevel=form.elements.gradeLevel.value;
     data.pathway=isShs(data.programId)?form.elements.pathway.value.trim():"";
+    data.plannedCapacity=form.elements.plannedCapacity.value===""?null:Number(form.elements.plannedCapacity.value);
   }
   return data;
 }

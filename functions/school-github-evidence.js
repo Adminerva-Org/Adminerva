@@ -9,6 +9,7 @@
 const {FieldValue,Timestamp}=require("firebase-admin/firestore");
 const {createHash}=require("node:crypto");
 const {getSchoolContext,TenantAccessError}=require("./tenant-access.js");
+const {assertOfferingGradeWritable}=require("./school-grade-governance.js");
 const {rowKey,checkId}=require("./school-academics.js");
 const {writeSchoolNotification}=require("./school-notifications.js");
 const {studentAccountUids,studentRecordUidAllowed}=require("./student-account-history.js");
@@ -194,6 +195,7 @@ function createSchoolGithubEvidenceService({db}){
         deny("failed-precondition","Evidence is already submitted. Your teacher must request a revision before changes.");
       version=prior.currentVersion+1;
     }
+    await assertOfferingGradeWritable({db,tx,schoolId:ctx.schoolId,offeringId});
     const versionRef=evidenceRef.collection("versions").doc(String(version));
     const when=FieldValue.serverTimestamp();
     const linkedIds=request.auth?.token?.firebase?.identities?.["github.com"];
@@ -251,7 +253,7 @@ function createSchoolGithubEvidenceService({db}){
       grant.data().offeringId!==offeringId||grant.data().status!=="active"||
       !currentTask.exists||currentTask.data().schoolId!==ctx.schoolId||
       (currentTask.data().reviewerUid||currentTask.data().ownerUid)!==ctx.uid||
-      currentTask.data().submissionSource!=="github")
+      currentTask.data().submissionSource!=="github"||currentTask.data().offeringId!==offeringId)
     deny("permission-denied","Teacher review scope changed.");
    return currentTask.data();
   }
@@ -303,6 +305,7 @@ function createSchoolGithubEvidenceService({db}){
    let approvedStudentUid=null,approvedNotificationUid=null;
    await db.runTransaction(async tx=>{
     const currentTask=await teacherWriteAuthority(tx),lifecycle=currentTask.lifecycle||"active";
+    await assertOfferingGradeWritable({db,tx,schoolId:ctx.schoolId,offeringId});
     if(["archived","cancelled"].includes(lifecycle))
       deny("failed-precondition","Archived or cancelled assessments cannot request new evidence revisions.");
     const record=await tx.get(targetRef);
@@ -360,6 +363,7 @@ function createSchoolGithubEvidenceService({db}){
    let revisionStudentUid=null,revisionNotificationUid=null;
    await db.runTransaction(async tx=>{
     await teacherWriteAuthority(tx);
+    await assertOfferingGradeWritable({db,tx,schoolId:ctx.schoolId,offeringId});
     const record=await tx.get(targetRef);
     if(!record.exists||record.data().schoolId!==ctx.schoolId||
        record.data().taskId!==taskId||record.data().offeringId!==offeringId||
