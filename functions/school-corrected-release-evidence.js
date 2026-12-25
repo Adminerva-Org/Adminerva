@@ -52,4 +52,22 @@ function correctedReleaseMatches({head,header,grade,receipt,scope}){
   return true;
  }catch{return false;}
 }
-module.exports={buildCorrectedReleaseReceipt,correctedReleaseMatches,gradeDigest,receiptDigest};
+// Progression and working packets must not turn an affected prior closure
+// into a current academic outcome merely because the grade is released.
+function correctedClosureMatches({receipt,scope,session,closure,personId,registrationId}){
+ try{
+   const d=receipt?.deliberation;
+   if(!d&&!session)return true;
+   if(!receipt||!scope||!session||!closure||!text(personId)||!text(registrationId))return false;
+   const sessionId=createHash("sha256").update(JSON.stringify([scope.yearId,scope.programId,scope.termId,scope.sectionId])).digest("hex");
+   if(!["schoolId","yearId","programId","termId","sectionId"].every(k=>scope[k]===receipt[k]&&session[k]===scope[k]&&closure[k]===scope[k])||
+      session.sessionId!==sessionId||closure.sessionId!==sessionId||session.state!=="closed"||!positive(session.closedRevision)||session.closedRevision!==closure.revision||
+      !positive(session.revision)||session.revision<session.closedRevision||!text(session.evidenceDigest)||session.evidenceDigest!==closure.evidenceDigest||
+      (d&&(d.sessionId!==sessionId||closure.revision<=d.revision))||!Array.isArray(closure.studentBindings)||closure.studentBindings.length>100)return false;
+   const rows=closure.studentBindings.filter(b=>b.personId===personId&&b.registrationId===registrationId);
+   if(rows.length!==1||!positive(rows[0].reviewRevision)||!text(rows[0].contextDigest)||!Array.isArray(rows[0].gradeBindings)||rows[0].gradeBindings.length>20)return false;
+   const matches=rows[0].gradeBindings.filter(g=>g.offeringId===receipt.offeringId);
+   return matches.length===1&&matches[0].subjectId===receipt.subjectId&&matches[0].revision===receipt.revision&&matches[0].sourceDigest===receipt.sourceDigest;
+ }catch{return false;}
+}
+module.exports={buildCorrectedReleaseReceipt,correctedReleaseMatches,correctedClosureMatches,gradeDigest,receiptDigest};
