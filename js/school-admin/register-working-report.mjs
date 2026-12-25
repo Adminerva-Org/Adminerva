@@ -6,7 +6,7 @@ export const attendanceComparisonLabel=state=>({eligible_row_saved:"Eligible; sa
 export function preparationLabel(preparation){
  return preparation?.state==="core_fields_available"?"Core fields available (not official form-ready)":preparation?.state==="review_required"?"Review: "+(preparation.issues||[]).map(preparationIssueLabel).join(", "):"Core-field verification unavailable";
 }
-const movementTypes={registration_opened:"Registration opened",registration_restored:"Registration restored",withdrawal:"Withdrawal",transfer_out:"Transfer out",registration_cancelled:"Registration cancelled",other:"Other recorded ending",section_change_in:"Section change in",section_change_out:"Section change out",promotion_in:"Promotion placement opened",promotion_out:"Promotion placement ended",retention_in:"Retention placement opened",retention_out:"Retention placement ended",graduation_out:"Graduation placement ended"};
+const movementTypes={registration_opened:"Registration opened",registration_restored:"Registration restored",withdrawal:"Withdrawal",transfer_out:"Transfer out",registration_cancelled:"Registration cancelled",other:"Other recorded ending",section_change_in:"Section change in",section_change_out:"Section change out",section_return_in:"Section return in",section_return_out:"Section return out",promotion_in:"Promotion placement opened",promotion_out:"Promotion placement ended",retention_in:"Retention placement opened",retention_out:"Retention placement ended",graduation_out:"Graduation placement ended"};
 export function movementLabels(review){
  if(!review||!Array.isArray(review.events)||review.state==="review_required")return ["Movement evidence requires review"];
  const rows=review.events.map(event=>{
