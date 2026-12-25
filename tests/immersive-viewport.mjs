@@ -546,6 +546,11 @@ try{
           assert.equal(await dock.isVisible(),false);
           assert.equal(await dock.evaluate(n=>getComputedStyle(n).display),"none");
           assert.ok((await alertPanel.getByRole("button",{name:"Mark read"}).boundingBox()).height>=44);
+          await alertPanel.locator(".av-notification-list").evaluate(list=>{for(let i=0;i<40;i++){const item=document.createElement("p");item.textContent="Synthetic notification "+i;item.style.minHeight="44px";list.append(item);}});
+          assert.equal(await alertPanel.locator(".av-notification-list").evaluate(list=>getComputedStyle(list).overflowY),"visible","Notification list has no nested vertical scrolling");
+          assert.ok(await alertPanel.evaluate(panel=>panel.scrollHeight>panel.clientHeight),"Long notification list remains scrollable within panel");
+          await alertPanel.evaluate(panel=>panel.scrollTop=panel.scrollHeight);
+          assert.ok(await alertPanel.evaluate(panel=>panel.scrollTop>0),"Panel owns vertical scroll");
           await page.locator("#av-alert-toggle").click();
           assert.equal(await alertPanel.isVisible(),false);
           assert.equal(await dock.isVisible(),true);
