@@ -1336,3 +1336,13 @@ test("native push records are server-owned and cannot be converted to browser de
   await assertFails(setDoc(doc(owner,"push_devices",forgedId),{...browser,transport:"native-android"}));
   await assertSucceeds(deleteDoc(doc(owner,"push_devices",browserId)));
 });
+
+test("persistent biometric credential records remain private even to their account owner and legacy admin",async()=>{
+ const id="x".repeat(43),row={uid:"alice",publicKey:"synthetic-public-key",state:"active",expiresAt:Timestamp.fromMillis(10000)};
+ await env.withSecurityRulesDisabled(async ctx=>setDoc(doc(ctx.firestore(),"native_device_credentials",id),row));
+ for(const database of [client("alice",EMAIL_A),client("bob",EMAIL_B),client("admin",ADMIN)]){
+  const ref=doc(database,"native_device_credentials",id);
+  await assertFails(getDoc(ref));await assertFails(setDoc(ref,row));await assertFails(deleteDoc(ref));
+  await assertFails(setDoc(doc(database,"native_device_credentials","y".repeat(43)),row));
+ }
+});
