@@ -643,3 +643,34 @@ test("demo home routing remains a navigation hint, never an ordinary role grant"
  assert.deepEqual(await demoNavigationHint({db,request}),{schoolId:null,role:null});
  rows.clear();assert.equal(await demoNavigationHint({db,request}),null);
 });
+
+test("shared report, help and accessibility initialization works before and after DOM readiness",()=>{
+ const {readFileSync}=require("node:fs"),{runInNewContext}=require("node:vm");
+ const source=readFileSync(new URL("../js/core/adminerva-loader.js",import.meta.url),"utf8");
+ const start=source.indexOf("function mountAdminervaReportAndHelp(){"),end=source.indexOf("// GLOBAL LOADER FUNCTIONS",start);
+ assert.ok(start>=0&&end>start);
+ const block=source.slice(start,end);
+ // Replace only the dynamic import in this isolated DOM fixture; track that
+ // the actual initializer requests help and binds the actual report dialog.
+ const executable=block.replace(/import\("\.\.\/help\/page-help\.mjs\?v=[^"]+"\)/,"loadHelp()");
+ assert.notEqual(executable,block);
+ for(const readyState of ["loading","interactive","complete"]){
+  const nodes=new Map(),listeners=new Map(),calls={reports:0,help:0};
+  const main={id:"",setAttribute(){}};
+  const document={
+   readyState,getElementById:id=>nodes.get(id)||null,
+   createElement:()=>({}),querySelector:()=>main,
+   head:{append:node=>nodes.set(node.id,node)},
+   body:{insertAdjacentHTML:(_position,html)=>{assert.match(html,/id="bug-modal"/);nodes.set("bug-modal",{});},
+    prepend:node=>nodes.set(node.id,node)},
+   addEventListener:(event,fn,options)=>{assert.equal(event,"DOMContentLoaded");assert.equal(options.once,true);listeners.set(event,fn);}
+  };
+  const context={document,updateLoadingStatus(){},bindBugReporterLogic(){calls.reports++;},loadHelp(){calls.help++;return {then(){return {catch(){}};}};}};
+  runInNewContext(executable,context);
+  if(readyState==="loading"){assert.equal(calls.reports,0);listeners.get("DOMContentLoaded")();}
+  assert.equal(calls.reports,1);assert.equal(calls.help,1);
+  assert.ok(nodes.has("bug-modal"));assert.equal(nodes.get("av-skip-link").href,"#av-main-content");
+  runInNewContext("mountAdminervaReportAndHelp()",context);
+  assert.equal(calls.reports,1);assert.equal(calls.help,1);
+ }
+});

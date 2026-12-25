@@ -13,9 +13,10 @@ if(new URLSearchParams(location.search).get("mode")==="demo"){
     document.body.append(script);
   });
   try{
-    // Match the former parser-blocking loader, then deferred footer/nav order.
-    for(const source of scripts.filter(node=>node.type!=="module"&&!node.hasAttribute("defer")))await load(source);
-    for(const source of scripts.filter(node=>node.type!=="module"&&node.hasAttribute("defer")))await load(source);
+    // Mount the existing footer before the loader so its recovery check sees
+    // the canonical footer script (template scripts are inert). Then load
+    // the ready-state-aware loader and ordinary navigation in source order.
+    for(const source of scripts.filter(node=>node.type!=="module"))await load(source);
     await Promise.all(scripts.filter(node=>node.type==="module").map(load));
   }catch{
     if(document.body.classList.contains("hidden")){
