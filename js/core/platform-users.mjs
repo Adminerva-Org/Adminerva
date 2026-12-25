@@ -1,4 +1,4 @@
-import {platformWorkspaceAdmitted} from "./platform-operations-attention.mjs?v=20261225-usability1";
+import {platformWorkspaceAdmitted,platformScopedRequest} from "./platform-operations-attention.mjs?v=20261225-resilience1";
 import {app,auth} from "./firebase-core.js?v=1.3.0";
 import {sendPasswordResetEmail,onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
@@ -10,7 +10,7 @@ const peopleApi=httpsCallable(functions,"peopleDirectory");
 let workspaceOwner="",workspaceEpoch=0;
 const admitted=()=>Boolean(auth.currentUser?.emailVerified&&workspaceOwner===auth.currentUser.uid&&platformWorkspaceAdmitted(el("adminerva-nav").dataset,workspaceOwner));
 const current=turn=>turn===workspaceEpoch&&admitted();
-async function scopedCall(call,fields){const turn=workspaceEpoch;if(!current(turn))throw Error("Verified platform workspace required.");const result=await call(fields);if(!current(turn))throw Error("Workspace changed.");return result;}
+const scopedCall=(call,fields)=>platformScopedRequest(call,fields,{capture:()=>workspaceEpoch,isCurrent:current,onDenied:()=>{workspaceOwner="";clearWorkspace();status.textContent="Backend access denied. Account data cleared. Reload and verify Platform Administrator access before continuing.";}});
 const api=fields=>scopedCall(usersApi,fields),schoolAccessApi=fields=>scopedCall(peopleApi,fields);
 const list=el("pu-list"),status=el("pu-status"),dialog=el("pu-detail"),createDialog=el("pu-create-dialog");
 let displayPage=0,directoryLoaded=false,directoryError=false,creationNeedsRefresh=false;
@@ -549,10 +549,9 @@ async function reconcileWorkspace(){
  if(uid&&uid===workspaceOwner)return;
  workspaceOwner=uid;clearWorkspace();
  if(!uid){status.textContent=user?"Waiting for verified platform workspace access…":"Sign in with a verified System Administrator account.";return;}
- const turn=workspaceEpoch;await loadAll();
- if(!current(turn)||!directoryLoaded||!routePending)return;
- routePending=false;
- const target=new URLSearchParams(location.hash.slice(1)).get("account");
+ const turn=workspaceEpoch,target=routePending?new URLSearchParams(location.hash.slice(1)).get("account"):null;routePending=false;
+ await loadAll();
+ if(!current(turn)||!directoryLoaded)return;
  if(target){const item=items.find(row=>row.uid===target);if(item)await openDetail(item);else status.textContent="The requested account is not in the returned directory. Review the account identity before creating or restoring anything.";}
 }
 document.addEventListener("adminerva:role-ready",()=>void reconcileWorkspace());
