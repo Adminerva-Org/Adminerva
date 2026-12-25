@@ -21,7 +21,11 @@ async function main(){
  const info=await host.capabilities();
  if(info?.platform!==kind||info.protocol!==1||info.privateSessionReady!==true)throw Error("Unsupported device");
  let passwordBusy=false, updateBusy=false, biometricBusy=false, updateBlocked=kind==="android"&&info.pilotUpdateEnabled===true;
- const syncShell=()=>{root.inert=passwordBusy||updateBusy||biometricBusy||updateBlocked;};
+ const protectOption=document.querySelector("#pilot-resume-lock-option"),protectControl=document.querySelector("#pilot-resume-lock");
+ const resumeSupported=kind==="android"&&info.biometricResumeSupported===true;
+ protectOption.hidden=!resumeSupported;
+ const protectSession=()=>resumeSupported&&protectControl.checked;
+ const syncShell=()=>{root.inert=passwordBusy||updateBusy||biometricBusy||updateBlocked;protectControl.disabled=root.inert;};
  syncShell();
  const mounted=await mountMobileSignIn(root,{
   kind,app,isOnline:()=>navigator.onLine!==false,
@@ -35,7 +39,7 @@ async function main(){
   redeemInHost:async(pairing,{signal})=>{
    if(signal.aborted)throw Error("Authorization canceled");
    // Native code owns the exchange result and private view. Guest receives only status.
-   const result=await host.redeemSchoolSession({flowId:pairing.flowId,verifier:pairing.verifier});
+   const result=await host.redeemSchoolSession({flowId:pairing.flowId,verifier:pairing.verifier,...(resumeSupported?{protectSession:protectSession()}:{})});
    if(!["waiting","expired","unavailable","authorized"].includes(result?.state)||Object.hasOwn(result,"customToken"))
     throw Error("Invalid native admission");
    return {state:result.state,admitted:result.admitted===true};
@@ -59,7 +63,7 @@ async function main(){
    if(passwordBusy||root.inert||!idle()){status.textContent="Finish or cancel the current sign-in first.";return;}
    passwordBusy=true;syncShell();status.textContent="Opening secure Android sign-in…";
    try{
-    const result=await host.signInWithPassword();
+    const result=await host.signInWithPassword({protectSession:protectSession()});
     const messages={
      authorized:"Account connected.",
      canceled:"Sign-in canceled. You can try again.",
@@ -83,7 +87,7 @@ async function main(){
    }catch{status.textContent="School sign-in could not finish. Try again.";}
    finally{passwordBusy=false;syncShell();}
   });
-  await host.addListener("privateSessionEnded",()=>{status.textContent="School session closed. Sign in again with the same account to recover saved work.";});
+  await host.addListener("privateSessionEnded",()=>{protectControl.checked=false;status.textContent="School session closed. Sign in again with the same account to recover saved work.";});
  }
  if(kind==="android"&&typeof info.version==="string"&&/^\d+\.\d+\.\d+$/.test(info.version)){
   const version=document.createElement("p");version.className="mobile-school-build";version.textContent="Android · v"+info.version;notice.before(version);
