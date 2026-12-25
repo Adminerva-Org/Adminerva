@@ -35,6 +35,15 @@ function activeRoles(membership) {
   if(membership?.status!=="active" || !Array.isArray(membership.roles)) return [];
   return [...new Set(membership.roles.filter(role=>VALID_ROLES.has(role)))];
 }
+// Demo reservations are stored in the existing server-owned test account registry.
+// A reserved identity is not an institutional role, and malformed/retired demo
+// designations remain fenced until a reviewed release workflow exists.
+function isDemoIdentityReservation(data){return data?.kind==="demo";}
+async function assertOrdinarySchoolIdentity({db,uid,read=ref=>ref.get()}){
+  const designation=await read(db.doc("platform_test_accounts/"+uid));
+  if(isDemoIdentityReservation(designation.data()))
+    throw new TenantAccessError("permission-denied","This login is reserved for controlled demonstration access. Ordinary school admission is not permitted.");
+}
 function schoolEnrollmentMode(school){
   return school?.compatibilityMode==="v4_only" && (school?.provisioningMode||"standard")==="standard"?
     "canonical":"compatibility";
@@ -44,7 +53,7 @@ async function getSchoolContext({db,request,schoolId,roles=[],allowDraftAdmin=fa
   const schoolRef=db.doc("platform_schools/"+id);
   const memberRef=db.doc("schools/"+id+"/memberships/"+uid);
   const [school,member,platform]=await Promise.all([
-    schoolRef.get(),memberRef.get(),db.doc("platform_admins/"+uid).get()
+    schoolRef.get(),memberRef.get(),db.doc("platform_admins/"+uid).get(),assertOrdinarySchoolIdentity({db,uid})
   ]);
   const data=school.exists?school.data():null;
   const grant=member.exists?member.data():null;
@@ -73,14 +82,16 @@ async function getSchoolContext({db,request,schoolId,roles=[],allowDraftAdmin=fa
 }
 async function platformAuthority({db,request}) {
   const uid=verifiedUid(request);
-  const snapshot=await db.doc("platform_admins/"+uid).get();
+  const [snapshot,designation]=await Promise.all([db.doc("platform_admins/"+uid).get(),db.doc("platform_test_accounts/"+uid).get()]);
+  if(isDemoIdentityReservation(designation.data()))return Object.freeze({uid,platformAdmin:false,authoritySource:null,demoReserved:true});
   const explicit=activePlatformGrant(snapshot),legacy=legacyPlatformAdmin(request);
   return Object.freeze({uid,platformAdmin:Boolean(explicit||legacy),
     authoritySource:explicit?"platform_admin_grant":legacy?"verified_legacy_owner":null});
 }
 async function listVerifiedSchools({db,request}) {
   const uid=verifiedUid(request);
-  const platform=await db.doc("platform_admins/"+uid).get();
+  const [platform,designation]=await Promise.all([db.doc("platform_admins/"+uid).get(),db.doc("platform_test_accounts/"+uid).get()]);
+  if(isDemoIdentityReservation(designation.data()))return [];
   if(activePlatformGrant(platform)||legacyPlatformAdmin(request)){
     const schools=await db.collection("platform_schools").orderBy("displayName").limit(100).get();
     return schools.docs.filter(doc=>doc.data().state!=="archived").map(doc=>({
@@ -123,4 +134,4 @@ function selectVerifiedSchool(options,preferredId) {
   const preferred=options.find(option=>option.schoolId===preferredId);
   return {state:preferred?"ready":"choose_school",schoolId:preferred?.schoolId||null,showSwitcher:true};
 }
-module.exports={TenantAccessError,checkedSchoolId,verifiedUid,activeRoles,schoolEnrollmentMode,getSchoolContext,listVerifiedSchools,selectVerifiedSchool,platformAuthority};
+module.exports={TenantAccessError,checkedSchoolId,verifiedUid,activeRoles,schoolEnrollmentMode,getSchoolContext,listVerifiedSchools,selectVerifiedSchool,platformAuthority,isDemoIdentityReservation,assertOrdinarySchoolIdentity};
