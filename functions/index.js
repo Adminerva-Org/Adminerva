@@ -195,9 +195,7 @@ const {createNativeClientHandoffService}=require("./native-client-handoff.js");
 const {createNativeHandoffLimiter}=require("./native-handoff-rate-limit.js");
 const {nativePilotConfiguration}=require("./native-pilot-configuration.js");
 const nativePilot=nativePilotConfiguration(process.env,{db});
-exports.nativeClientHandoff=onCall(
- {...callOptions,cors:[...callOptions.cors,"https://localhost","capacitor://localhost"],secrets:[defineSecret("ADMINERVA_NATIVE_HANDOFF_RATE_SECRET")],maxInstances:1,concurrency:5,timeoutSeconds:20},
- safeCallable(createNativeClientHandoffService({
+const nativeHandoffHandler=createNativeClientHandoffService({
   db,auth:getAuth(),Timestamp,
   enabled:nativePilot.enabled,
   clientKindEnabled:nativePilot.clientKindEnabled,
@@ -207,7 +205,18 @@ exports.nativeClientHandoff=onCall(
   limiter:createNativeHandoffLimiter({
    db,Timestamp,secret:nativePilot.rateSecret
   })
- }))
+});
+const {createNativePushRegistration}=require("./native-push-registration.js");
+const nativePushRegistration=createNativePushRegistration({
+ db,Timestamp,validateSession:nativeHandoffHandler,
+ // Explicitly inactive until native token custody, platform credentials,
+ // revocation on departure and delivery acceptance are reviewed.
+ enabled:()=>false
+});
+exports.nativeClientHandoff=onCall(
+ {...callOptions,cors:[...callOptions.cors,"https://localhost","capacitor://localhost"],secrets:[defineSecret("ADMINERVA_NATIVE_HANDOFF_RATE_SECRET")],maxInstances:1,concurrency:5,timeoutSeconds:20},
+ safeCallable(request=>["register_native_push","revoke_native_push"].includes(request?.data?.action)
+  ?nativePushRegistration(request):nativeHandoffHandler(request))
 );
 
 // Teacher Open/Close writes a durable outbox atomically with its exam state.
