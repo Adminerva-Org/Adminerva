@@ -157,6 +157,10 @@ function short(value,max=300){return String(value??"").trim().slice(0,max)}
 function dayId(yearId,sectionId,date){
  return createHash("sha256").update(JSON.stringify([yearId,sectionId,date])).digest("hex");
 }
+function attendanceExcusal(entry){
+ if(!["absent","late"].includes(entry?.status))return null;
+ return ["excused","unexcused"].includes(entry.excusal)?entry.excusal:null;
+}
 function cleanEntries(raw,allowed){
  if(!Array.isArray(raw)||raw.length>220)deny("invalid-argument","Attendance entries exceed the supported section size.");
  const seen=new Set(),out=Object.create(null);
@@ -636,4 +640,4 @@ function createSchoolAttendanceService({db}){
   deny("invalid-argument","Unknown attendance operation.");
  };
 }
-module.exports={dayId,createSchoolAttendanceService,assertRosterForSave,savedAttendanceRows,savedRosterChanged,attendanceMonth,schoolToday,assertDayTypeChange,calendarRecord,assertCalendarDeclaration,reportDates,reportPeriod,summarizeAttendanceReport,prepareHistoricalCorrection,checkedWeekdays,weeklySchedule,updateWeeklySchedule,dayExpectation,expectedCoverage,officerMarks,usableOfficerDraft};
+module.exports={attendanceExcusal,dayId,createSchoolAttendanceService,assertRosterForSave,savedAttendanceRows,savedRosterChanged,attendanceMonth,schoolToday,assertDayTypeChange,calendarRecord,assertCalendarDeclaration,reportDates,reportPeriod,summarizeAttendanceReport,prepareHistoricalCorrection,checkedWeekdays,weeklySchedule,updateWeeklySchedule,dayExpectation,expectedCoverage,officerMarks,usableOfficerDraft};
