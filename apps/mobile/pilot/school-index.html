@@ -21,6 +21,13 @@
         <input id="pilot-resume-lock" type="checkbox">
         <span><strong>Protect this session with biometrics</strong><small>Require device verification after at least one minute away. Regular account sign-in is still required.</small></span>
       </label>
+      <label id="pilot-persistent-option" class="mobile-resume-option" hidden>
+        <input id="pilot-persistent-enroll" type="checkbox">
+        <span><strong>Enable biometric sign-in on this device</strong><small>For up to seven days after verified password sign-in. Online school access checks remain required.</small></span>
+      </label>
+      <button id="pilot-persistent-signin" type="button" hidden>Sign in with fingerprint or face</button>
+      <button id="pilot-persistent-forget" type="button" hidden>Forget biometric sign-in</button>
+      <p id="pilot-persistent-status" role="status" aria-live="polite"></p>
       <div id="school-signin"></div>
     </section>
     <section class="mobile-school-tools" aria-label="Device settings">
