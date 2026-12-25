@@ -17,15 +17,15 @@ function checkedKey(value){
 }
 function digest(value){return createHash("sha256").update(value).digest("hex");}
 function challengeText(id,nonce){return "adminerva-native-resume-v1:"+id+":"+nonce;}
-function createNativeDeviceResume({db,Timestamp,auth,validatePassword,validateStored,limit,enabled=()=>false,now=Date.now}){
+function createNativeDeviceResume({db,Timestamp,auth,validatePassword,validateStored,limit,enabled=()=>false,accountAllowed=()=>true,now=Date.now}){
  if(!db||!Timestamp||!auth||typeof validatePassword!=="function"||typeof validateStored!=="function"||typeof limit!=="function")throw Error("Native resume dependencies unavailable.");
  async function live(row){
-  if(!row||row.state!=="active"||row.kind!=="android"||!Number.isSafeInteger(row.expiresAtMs)||row.expiresAtMs<=now())return false;
+  if(!row||row.state!=="active"||row.kind!=="android"||accountAllowed(row.uid)!==true||!Number.isSafeInteger(row.expiresAtMs)||row.expiresAtMs<=now())return false;
   return await validateStored(row)==="valid";
  }
  async function validateClaim(request){
   const id=request?.auth?.token?.adminerva_native_resume_id,uid=request?.auth?.uid;
-  if(!enabled()||typeof id!=="string"||!ID.test(id)||!uid)return {state:"revoked"};
+  if(!enabled()||typeof id!=="string"||!ID.test(id)||!uid||accountAllowed(uid)!==true)return {state:"revoked"};
   const snapshot=await db.doc(root+id).get(),row=snapshot.exists?snapshot.data():null;
   if(row?.uid!==uid||row?.passwordAt!==request.auth.token.adminerva_native_password_at||
      row.state!=="active"||row.kind!=="android"||!Number.isSafeInteger(row.expiresAtMs)||row.expiresAtMs<=now())return {state:"revoked"};
@@ -49,7 +49,7 @@ function createNativeDeviceResume({db,Timestamp,auth,validatePassword,validateSt
       token.email_verified!==true||typeof token.email!=="string"||!Number.isSafeInteger(token.auth_time))
     fail("unauthenticated","Recent verified password sign-in required.");
    checkedKey(data.publicKey);
-   if(await validatePassword(request)!=="valid")fail("permission-denied","Device enrollment unavailable.");
+   if(accountAllowed(uid)!==true||await validatePassword(request)!=="valid")fail("permission-denied","Device enrollment unavailable.");
    const expiresAtMs=clock+LIFE;
    await db.runTransaction(async tx=>{
     if((await tx.get(ref)).exists)fail("already-exists","Device enrollment already exists.");
