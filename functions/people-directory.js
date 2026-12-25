@@ -1,5 +1,5 @@
 "use strict";
-const {getSchoolContext,TenantAccessError,checkedSchoolId,verifiedUid}=require("./tenant-access.js");
+const {getSchoolContext,TenantAccessError,checkedSchoolId,verifiedUid,assertOrdinarySchoolIdentity}=require("./tenant-access.js");
 const {FieldValue,Timestamp}=require("firebase-admin/firestore");
 const {createHash}=require("node:crypto");
 const {rosterEmailHash}=require("./school-roster-identity.js");
@@ -22,7 +22,7 @@ function assertBatchStaffInvitationHistory({schoolId,personId,email,invitationId
 function assertDemoAdmissionBlocked(school){
   if(school?.tenantPurpose==="demo")throw new TenantAccessError("failed-precondition","Demonstration account admission is not enabled. Prepare directory records and invitations without granting school access.");
 }
-const DEMO_ADMISSION_ACTIONS=new Set(["activate_test_student_access","activate_linked_staff","restore_access"]);
+const DEMO_ADMISSION_ACTIONS=new Set(["activate_test_student_access","activate_linked_staff","restore_access","recover_student_account"]);
 function field(value,max,label) {
   if(typeof value!=="string"||!value.trim()||value.trim().length>max)invalid(label+" is required and must be shorter.");
   return value.trim();
@@ -878,6 +878,7 @@ function createPeopleDirectoryService({db,platformSummaryOnly=false}) {
       await db.runTransaction(async tx=>{
         await requireCurrentAdmin(tx);
         const [person,member]=await Promise.all([tx.get(personRef),tx.get(memberRef)]);
+        await assertOrdinarySchoolIdentity({db,uid:targetUid,read:ref=>tx.get(ref)});
         if(!person.exists||person.data().schoolId!==ctx.schoolId||
            person.data().status!=="active"||person.data().kind!=="staff"||
            person.data().authUid!==targetUid||
@@ -959,6 +960,7 @@ function createPeopleDirectoryService({db,platformSummaryOnly=false}) {
       await db.runTransaction(async tx=>{
         await requireCurrentAdmin(tx);
         const current=await tx.get(targetRef);
+        await assertOrdinarySchoolIdentity({db,uid:targetUid,read:ref=>tx.get(ref)});
         if(!current.exists||current.data().schoolId!==ctx.schoolId||
           current.data().status!=="suspended")
           throw new TenantAccessError("failed-precondition","The school membership is not suspended.");
@@ -1021,6 +1023,7 @@ function createPeopleDirectoryService({db,platformSummaryOnly=false}) {
       await db.runTransaction(async tx=>{
         await requireCurrentAdmin(tx);
         const review=await reviewStudentAccountRecovery(personId,replacementPersonId,tx);
+        await assertOrdinarySchoolIdentity({db,uid:review.replacementUid,read:ref=>tx.get(ref)});
         if(review.blockers.length)
           throw new TenantAccessError("failed-precondition",review.blockers[0]);
         const {canonical,replacement,replacementMember,canonicalMember}=review.docs;
@@ -1556,6 +1559,7 @@ function createInvitationAcceptanceService({db}) {
       if(!school.exists||!["active","pilot"].includes(school.data().state))
         throw new TenantAccessError("permission-denied","This school invitation is unavailable.");
       assertDemoAdmissionBlocked(school.data());
+      await assertOrdinarySchoolIdentity({db,uid,read:ref=>tx.get(ref)});
       let inviteId=requestedId;
       if(!explicitInvitation){
         // Same deterministic keys as invite creation. Exact verified email only;

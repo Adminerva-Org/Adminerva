@@ -146,6 +146,13 @@ function renderTestControls(){
   const state=el("pu-test-state"),toggle=el("pu-test-toggle"),grant=el("pu-test-grant"),
     select=el("pu-test-school"),note=el("pu-test-school-note");
   if(!state||!toggle||!grant||!select||!note)return;
+  select.disabled=busy;
+  if(String(currentTestAccount?.status||"").startsWith("demo_")){
+    const canRetire=currentTestAccount.status==="demo_reserved";
+    state.textContent=(canRetire?"Demo-only reservation":currentTestAccount.status==="demo_retired"?"Demo reservation retired":"Demo reservation requires review")+" · "+(currentTestAccount.demoSchoolId||"review required")+" · No ordinary school access";
+    toggle.textContent=canRetire?"Retire demo reservation":"Demo-only restriction";toggle.className="pu-btn warn";toggle.disabled=busy||!canRetire;grant.disabled=true;select.disabled=true;
+    note.textContent=canRetire?"Retirement preserves the identity restriction and audit history. It does not release this account to ordinary school or platform access.":"This account remains restricted. Conversion and ordinary access are not available.";return;
+  }
   state.textContent=active
     ?"Test student designation active · revision "+(currentTestAccount.revision||1)
     :"Not designated as a test student";
@@ -413,6 +420,19 @@ el("pu-test-school").addEventListener("change",renderTestControls);
 el("pu-test-toggle").addEventListener("click",async()=>{
   if(busy||!currentAccount)return;
   const reason=testStudentReason();if(!reason)return;
+  if(String(currentTestAccount?.status||"").startsWith("demo_")){
+    if(currentTestAccount.status!=="demo_reserved")return;
+    const uid=currentAccount.uid,schoolId=currentTestAccount.demoSchoolId,expectedRevision=currentTestAccount.revision;
+    if(!confirm("Retire the demo reservation for "+schoolId+"? The login remains restricted. No school or platform access will be granted."))return;
+    setBusy(true,"Retiring reviewed demo reservation…");
+    try{
+      const result=(await api({action:"retire_demo_reservation",uid,schoolId,expectedRevision,confirmKeepRestricted:true,reason})).data;
+      if(result.uid!==uid||result.schoolId!==schoolId||result.status!=="retired"||result.ordinaryAccessRestricted!==true||result.accessEnabled!==false)throw Error("Retirement outcome unconfirmed.");
+      await fetchDetail(uid);el("pu-test-status").textContent="Reservation retired. Login remains restricted.";
+    }catch(error){el("pu-test-status").textContent=(error?.message||"Retirement could not be confirmed.")+" Refresh the account before retrying.";}
+    finally{setBusy(false);renderTestControls();}
+    return;
+  }
   const action=currentTestAccount.active?"retire_test_student":"mark_test_student",uid=currentAccount.uid;
   if(!currentTestAccount.active&&!confirm("Designate this login as a TEST STUDENT? Use this only for a controlled test account. Existing school history will remain intact."))return;
   setBusy(true,currentTestAccount.active?"Retiring test-student designation…":"Designating test student…");

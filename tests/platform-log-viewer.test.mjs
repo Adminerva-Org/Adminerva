@@ -330,3 +330,31 @@ test("visual environment charts and account windows remain aggregate and disting
  assert.equal(m.series[0].browserAccounts,2);
  assert.deepEqual(visualMetrics({sources:{trends:"unavailable"},trends:{activity:{observedAccountWindows:[{hours:1,accounts:9}]}}}).accountWindows,[]);
 });
+
+
+test("action center follows authoritative incident states and exports only aggregate evidence",async()=>{
+ const {operationsWorklist,executiveOperationsReport}=await import("../js/core/platform-operations-attention.mjs");
+ const at=90000000,base={generatedAt:at,sources:{incidents:"available",health:"available",impact:"available",jobs:"available",monitoring:"available"},incidents:[
+ {id:"low",status:"open",severity:"low",updatedAt:at-1,title:"private title",description:"secret incident content"},
+ {id:"critical",status:"investigating",severity:"critical",updatedAt:at-2},
+ {id:"closed",status:"resolved",severity:"high",updatedAt:at-3},
+ {id:"future",status:"open",severity:"high",updatedAt:at+1},
+ {id:"low",status:"open",severity:"high",updatedAt:at-5}
+ ],incidentsTruncated:true,health:{at:at-1,services:[{state:"degraded"}]},impact:{eventsSampled:10,severityCounts:{failure:2,warning:0}},jobs:[{status:"failed",startedAt:at-10}],monitoring:{policy:{revision:2}}};
+ const work=operationsWorklist(base,24);assert.deepEqual(work.followups.map(x=>x.id),["critical","low"]);assert.equal(work.followups[0].next,"Review evidence and resolution");assert.equal(work.snapshot.active,2);assert.equal(work.snapshot.resolved,1);assert.equal(work.snapshot.invalidIncidents,2);assert.equal(work.snapshot.incidentCoverage,"partial");
+ assert.ok(work.alerts.every(x=>x.target!=="opc-incidents"&&x.target!=="opc-coverage"));assert.equal(work.snapshot.jobsAttention,1);assert.equal(work.snapshot.warnings,0);
+ const report=executiveOperationsReport(work.snapshot);assert.match(report,/Diagnostic window: 24 hours/);assert.match(report,/2 validated active/);assert.doesNotMatch(report,/private title|secret incident content|Incident critical/);
+ const absent=operationsWorklist({generatedAt:at},24);assert.equal(absent.snapshot.active,null);assert.equal(absent.snapshot.events,null);assert.match(executiveOperationsReport(absent.snapshot),/Unavailable/);assert.equal(executiveOperationsReport(operationsWorklist({}).snapshot),null);
+ const next=operationsWorklist({...base,incidents:[{id:"critical",status:"resolved",severity:"critical",updatedAt:at}]},24);assert.equal(next.followups.length,0);assert.equal(next.snapshot.resolved,1);
+ const page=read("platform-operations.html");assert.match(page,/id="opc-action-filter"/);assert.match(page,/id="opc-executive-report" readonly/);assert.match(read("js/core/platform-operations.mjs"),/history\(\{id:item.id\}\)/);
+});
+
+
+test("governance selector retains direct review routes and exact incident handoffs",()=>{
+ const page=read("platform-governance.html"),client=read("js/core/platform-governance.mjs"),ops=read("js/core/platform-operations.mjs");
+ assert.match(page,/<details class="opc-panel pg-tool-picker" id="pg-tool-picker">/);
+ const ids=[...page.matchAll(/id="pg-([a-z]+)-tab"/g)].map(m=>m[1]);assert.equal(ids.length,30);assert.equal(new Set(ids).size,30);
+ assert.match(client,/new URLSearchParams\(\{view:"details",incident:c.id\}\)/);
+ assert.match(ops,/pendingIncident=null;void history\(\{id\}\)/);
+ assert.match(ops,/change_incident_ownership/);
+});

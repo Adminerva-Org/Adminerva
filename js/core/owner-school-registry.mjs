@@ -363,25 +363,27 @@ async function loadDemoStaffCandidates(){
       const card=document.createElement("section");card.style.cssText="display:grid;gap:.5rem;border:1px solid #cbd5e1;border-radius:.5rem;padding:.75rem;min-width:0;overflow-wrap:anywhere";
       const title=document.createElement("strong");title.textContent=item.displayName+" · "+item.role;
       const email=document.createElement("p");email.textContent=item.email;
-      const state=document.createElement("p");state.textContent=item.reviewed?"Candidate review recorded (not access authorization).":"Not reviewed.";
+      const state=document.createElement("p"),reserved=item.reservationState==="reserved",conflict=item.reservationState==="review_required";
+      state.textContent=reserved?"Demo-only login reserved. Ready to stage for class setup.":conflict?"Existing designation requires individual reconciliation.":item.reviewed?"Candidate review recorded. Reserve the exact login first.":"Not reviewed.";
+      if(conflict){card.append(title,email,state);host.append(card);continue;}
       const form=document.createElement("form");form.style.cssText="display:grid;gap:.5rem";
       const confirmLabel=document.createElement("label"),confirmInput=document.createElement("input");
       confirmInput.type="checkbox";confirmInput.required=true;confirmLabel.append(confirmInput,document.createTextNode(" I confirm this exact account is intended only for synthetic demonstration."));
       const reason=document.createElement("input");reason.className="own-field";reason.required=true;reason.minLength=12;reason.maxLength=500;reason.placeholder="Reason for synthetic-only candidate review";reason.setAttribute("aria-label","Review reason");
-      const submit=document.createElement("button");submit.type="submit";submit.className="own-button";submit.textContent=item.reviewed?"Stage identity for class setup":"Record candidate review";
+      const submit=document.createElement("button");submit.type="submit";submit.className="own-button";submit.textContent=reserved?"Stage identity for class setup":item.reviewed?"Reserve demo-only login":"Record candidate review";
       form.append(confirmLabel,reason,submit);
       form.addEventListener("submit",async event=>{
         event.preventDefault();if(busy||!current()||submit.disabled)return;
-        const staging=item.reviewed===true;
-        if(!confirm((staging?"Link this reviewed synthetic identity for draft staff and class setup? School sign-in remains blocked. ":"Review this candidate without granting access? ")+item.email+" · "+schoolId))return;
+        const staging=reserved,reserving=item.reviewed===true&&!reserved;
+        if(!confirm((staging?"Link this reserved synthetic identity for draft class setup? School sign-in remains blocked. ":reserving?"Reserve this login for this demo school only? Ordinary access remains blocked until reviewed recovery. ":"Review this candidate without granting access? ")+item.email+" · "+schoolId))return;
         submit.disabled=true;state.textContent="Checking exact verified login and existing identity records…";
         try{
-          const saved=await execute(staging?"stage_demo_staff_candidate":"record_demo_staff_candidate",{schoolId,personId:item.personId,invitationId:item.invitationId,
+          const saved=await execute(staging?"stage_demo_staff_candidate":reserving?"reserve_demo_staff_identity":"record_demo_staff_candidate",{schoolId,personId:item.personId,invitationId:item.invitationId,
             expectedSchoolRevision:result.schoolRevision,expectedPersonRevision:item.personRevision,expectedInvitationRevision:item.invitationRevision,
             confirmEmail:item.email,confirmSyntheticOnly:confirmInput.checked,reason:reason.value});
           if(!current())return;
-          if(saved.schoolId!==schoolId||saved.status!==(staging?"staged":"prepared_only")||saved.accessEnabled!==false)throw Error("Review outcome could not be confirmed.");
-          state.textContent=staging?"Identity linked for draft class setup. School sign-in remains blocked. Open Classes in School Admin Assist to prepare assignments.":"Candidate review recorded. Reload candidates to stage the identity. No school access granted.";form.hidden=true;
+          if(saved.schoolId!==schoolId||saved.invitationId!==item.invitationId||saved.status!==(staging?"staged":reserving?"reserved_only":"prepared_only")||saved.accessEnabled!==false)throw Error("Review outcome could not be confirmed.");
+          state.textContent=staging?"Identity linked for draft class setup. School sign-in remains blocked.":reserving?"Demo-only login reserved. Reload candidates to stage the identity.":"Candidate review recorded. Reload candidates to reserve the login.";form.hidden=true;
         }catch(error){if(current())state.textContent=(error?.message||"Review outcome unconfirmed.")+" Reload candidates before retrying.";}
       });
       card.append(title,email,state,form);host.append(card);

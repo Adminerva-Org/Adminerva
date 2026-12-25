@@ -256,14 +256,14 @@ function createSchoolAcademicsService({db}) {
    if(member?.schoolId!==ctx.schoolId||member.status!=="suspended"||member.demoPreparation?.status!=="staged"||
       !/^[A-Za-z0-9_-]{1,128}$/.test(member.personId||"")||!/^[a-f0-9]{48}$/.test(member.demoPreparation.invitationId||""))return false;
    const read=ref=>tx?tx.get(ref):ref.get();
-   const [school,person,invitation]=await Promise.all([read(schoolRef),read(schoolRoot.doc("people/"+member.personId)),
-     read(schoolRoot.doc("invitations/"+member.demoPreparation.invitationId))]);
+   const [school,person,invitation,reservation]=await Promise.all([read(schoolRef),read(schoolRoot.doc("people/"+member.personId)),
+     read(schoolRoot.doc("invitations/"+member.demoPreparation.invitationId)),read(db.doc("platform_test_accounts/"+targetUid))]);
    if(tx&&ctx.platformOverride){
      const actor=await tx.get(db.doc("platform_admins/"+uid));
      if(input.platformMode!=="assist"||actor.data()?.status!=="active"||actor.data()?.role!=="platform_admin")
        deny("permission-denied","Explicit System Admin Assist is required for demo class preparation.");
    }
-   return isStagedDemoTeacher({school:school.data(),schoolId:ctx.schoolId,uid:targetUid,membership:member,person:person.data(),invitation:invitation.data()});
+   return isStagedDemoTeacher({school:school.data(),schoolId:ctx.schoolId,uid:targetUid,membership:member,person:person.data(),invitation:invitation.data(),reservation:reservation.data()});
   }
   async function ensureTeacherScheduleAvailable(tx,teacherUid,offeringId){
    const targetScheduleRef=schoolRoot.doc("class_schedules/"+offeringId),

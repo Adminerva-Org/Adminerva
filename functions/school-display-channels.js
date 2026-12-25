@@ -209,7 +209,7 @@ async function manageDisplayChannels({db,request,now,secret,activationEnabled=fa
   const member=(await tx.get(db.doc(prefix+"memberships/"+uid))).data();
   // Actual active school appointment only, not platform preview or a
   // caller-selected role. Future department delegation is a separate gate.
-  if(!["active","pilot"].includes(school?.state)||member?.schoolId!==schoolId||!activeRoles(member).includes("school_admin"))
+  if(school?.tenantPurpose==="demo"||!["active","pilot"].includes(school?.state)||member?.schoolId!==schoolId||!activeRoles(member).includes("school_admin"))
     deny("permission-denied","School administrator access required.");
   if(input.action==="display_channel_catalog"){
    const result=await tx.get(db.collection(collection).where("status","in",["draft","active","disabled"]).limit(201));

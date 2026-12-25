@@ -161,3 +161,12 @@ test("batch server refuses conflicting invitation history while preserving exact
  assert.throws(()=>assertBatchStaffInvitationHistory({...input,emailMatches:snap("exact",{...row,status:"revoked"})}),/Conflicting invitation/);
  assert.throws(()=>assertBatchStaffInvitationHistory({...input,emailMatches:{size:51,docs:[]}}),/too large/);
 });
+
+
+test("a demo-reserved login cannot accept ordinary invitations even with an exact verified email",async()=>{
+ const f=fixture();
+ f.rows.set("platform_test_accounts/"+uid,{kind:"demo",status:"reserved",schoolId:"demo-other",uid});
+ await assert.rejects(f.accept(),/reserved/);
+ await assert.rejects(f.accept({schoolId,invitationId:f.key}),/reserved/);
+ assert.equal(f.writes.length,0);
+});
