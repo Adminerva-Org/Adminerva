@@ -24,14 +24,14 @@ export function visualMetrics(data={}){
 export function scheduledJobMetrics(data={}){
  const jobs=data.sources?.jobs==="available"&&Array.isArray(data.jobs)?data.jobs:null;
  if(!jobs)return {available:false,states:[],outcomes:[],jobs:[]};
- const stateCounts={returned:0,failed:0,skipped:0,running:0,not_observed:0,unavailable:0};
+ const stateCounts={returned:0,failed:0,skipped:0,running:0,not_observed:0,unavailable:0,unverified:0};
  const outcomeCounts={returned:0,failed:0,skipped:0};
  const rows=jobs.map(job=>{
   const state=Object.hasOwn(stateCounts,job.status)?job.status:"not_observed";
   stateCounts[state]++;
   const history=(Array.isArray(job.history)?job.history:[]).filter(run=>Object.hasOwn(outcomeCounts,run.status)&&Number.isFinite(run.finishedAt)).slice(0,10).sort((a,b)=>a.finishedAt-b.finishedAt);
-  for(const run of history)outcomeCounts[run.status]++;
-  return {name:String(job.name||"Unknown job"),state,stale:job.stale===true,prolonged:job.prolonged===true,history};
+  if(job.historyState!=="partial"&&state!=="unverified")for(const run of history)outcomeCounts[run.status]++;
+  return {name:String(job.name||"Unknown job"),state,stale:job.stale===true,prolonged:job.prolonged===true,history,historyState:job.historyState};
  });
  const rowsOf=counts=>Object.entries(counts).map(([label,value])=>({label,value}));
  return {available:true,states:rowsOf(stateCounts),outcomes:rowsOf(outcomeCounts),jobs:rows,stale:rows.filter(j=>j.stale).length,prolonged:rows.filter(j=>j.prolonged).length};
