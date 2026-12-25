@@ -625,7 +625,7 @@ test("Android password flow uses native credential entry and Firebase-authentica
  assert.match(owner,/uid.equals\(result.optString\("uid"\)\)/);
  assert.match(owner,/FLAG_SECURE/);
  assert.match(plugin,/schoolSession\(\).signInWithPassword\(call\)/);
- assert.match(entry,/await host.signInWithPassword\(\{protectSession:protectSession\(\)\}\)/);
+ assert.match(entry,/await host.signInWithPassword\(\{protectSession:protectSession\(\),rememberDevice:persistentAvailable&&remember.checked&&!rememberOption.hidden\}\)/);
  assert.doesNotMatch(entry,/host.signInWithPassword\(\{[^}]*\b(?:email|password|token)\s*:/);
 });
 
@@ -877,4 +877,28 @@ test("Android FCM connection probe exists only in debug school build and never e
  assert.match(entry,/info.nativePushConnectionTest===true/);
  assert.match(entry,/await host.testNativePushConnection\(\)/);
  assert.match(entry,/Background alerts remain disabled/);
+});
+
+
+test("persistent Android biometric sign-in uses a per-use Keystore signature and fresh admission",()=>{
+ const read=name=>readFileSync(new URL("../apps/mobile/pilot/"+name,import.meta.url),"utf8");
+ const key=read("NativeDeviceKey.java"),owner=read("SchoolSessionOwner.java"),plugin=read("PilotHostPlugin.java"),entry=read("school-entry.mjs"),wire=read("wire-native-pilot.mjs"),bridge=read("mobile-bridge-runtime.js");
+ assert.match(key,/KeyPairGenerator.getInstance\(KeyProperties.KEY_ALGORITHM_EC,"AndroidKeyStore"\)/);
+ assert.match(key,/setUserAuthenticationRequired\(true\)/);
+ assert.match(key,/setUserAuthenticationParameters\(0,KeyProperties.AUTH_BIOMETRIC_STRONG\)/);
+ assert.match(key,/setInvalidatedByBiometricEnrollment\(true\)/);
+ assert.doesNotMatch(key,/getPrivate\(\).getEncoded|putString\("password"|putString\("token"|refreshToken/);
+ assert.match(owner,/deviceResumeRequest\("enroll_native_resume",candidate.id,fields,idToken\)/);
+ assert.match(owner,/new android.hardware.biometrics.BiometricPrompt.CryptoObject\(signer\)/);
+ assert.match(owner,/if\(authenticated!=signer\)/);
+ assert.match(owner,/NativeDeviceKey.sign\(authenticated,saved,nonce\)/);
+ assert.match(owner,/deviceResumeRequest\("redeem_native_resume",saved.id,fields,null\)/);
+ assert.match(owner,/!saved.uid.equals\(uid\)/);
+ assert.match(owner,/if\(active\)NativeDeviceKey.forget\(activity\)/);
+ assert.match(owner,/NativeDeviceKey.remember\(activity,pendingDeviceKey,pendingDeviceUid,pendingDeviceExpiry\)/);
+ assert.match(plugin,/schoolSession\(\).resumePersistentSession\(call\)/);
+ assert.match(entry,/state\?\.available===true/);
+ assert.match(entry,/await host.resumePersistentSession\(\)/);
+ assert.match(wire,/"NativeDeviceKey.java"/);
+ assert.match(bridge,/api.resumeCredentialId=config.resumeCredential/);
 });
