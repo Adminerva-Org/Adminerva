@@ -617,3 +617,34 @@ test("privacy and retention reviews validate historical school policy bindings a
  docs.set(path,{...decision,schoolId:"school-b"});docs.set(file,{...docs.get(file),schoolId:"school-b"});
  result=await api(request("governance_data_retention",input));assert.equal(result.decisions.state,"binding_unverified");assert.equal(result.decisions.retentionMode,null);assert.equal(result.filePolicy.state,"invalid");assert.equal(result.filePolicy.retentionDays,null);
 });
+
+
+test("compliance and rollout reviews preserve school scope and do not certify or change settings",async()=>{
+ const {api,docs}=fixture(),input={reviewSchoolId:"school-a"};
+ docs.set("platform_schools/school-a",{state:"active",productionAuthorized:true,compatibilityMode:"v4_only",provisioningMode:"standard",readiness:{privacyPolicyApproved:true}});
+ for(const action of ["governance_compliance","governance_rollout","governance_jobs","governance_support"])await assert.rejects(api(request(action,{},"teacher")),/System Administrator/);
+ await assert.rejects(api(request("governance_compliance",{...input,schoolId:"school-a"})),/Exit the school/);
+ await assert.rejects(api(request("governance_rollout",{reviewSchoolId:"school-b"})),/not registered/);
+ await assert.rejects(api(request("governance_jobs",input)),/platform-wide/);
+ let result=await api(request("governance_compliance",input));assert.equal(result.rows.find(x=>x.id==="privacyPolicyApproved").state,"attested");assert.equal(result.rows.find(x=>x.id==="currentLegalApproval").state,"not_verified");assert.equal(result.legalComplianceVerified,false);
+ const path="platform_operations/monitoring_policy",policy={revision:3,automatedChecks:true,automaticIncidents:false,dailyDigest:true};docs.set(path,policy);
+ result=await api(request("governance_rollout",input));assert.equal(result.monitoring.snapshot.revision,3);assert.equal(result.registry.schoolId,"school-a");assert.equal(result.runtimeAccessVerified,false);assert.equal(result.rolloutChanged,false);assert.deepEqual(docs.get(path),policy);
+ assert.ok([...docs.values()].some(v=>v.action==="governance_rollout_viewed"&&v.schoolId==="school-a"));
+});
+test("job execution review validates bounded history, times and fixed catalog",async()=>{
+ const {api,docs,advance}=fixture(),path="platform_operations/job_schoolFileRetentionCleanup";
+ let result=await api(request("governance_jobs"));assert.equal(result.jobs.find(x=>x.name==="schoolFileRetentionCleanup").state,"not_recorded");
+ const latest={name:"schoolFileRetentionCleanup",status:"returned",startedAt:800000,finishedAt:900000,consecutiveFailures:0};
+ docs.set(path,{...latest,history:[latest,{status:"failed",startedAt:700000,finishedAt:750000,privateNote:"private output"},{status:"returned",startedAt:950000,finishedAt:960000}]});
+ result=await api(request("governance_jobs"));let job=result.jobs.find(x=>x.name===latest.name);assert.equal(job.latest.durationMs,100000);assert.equal(job.history.length,2);assert.equal(job.historyState,"partial");assert.equal(result.executionTriggered,false);assert.doesNotMatch(JSON.stringify(result),/private output/);
+ advance(13*3600000);assert.equal((await api(request("governance_jobs"))).jobs.find(x=>x.name===latest.name).stale,true);
+ docs.set(path,{...latest,startedAt:9999999999});assert.equal((await api(request("governance_jobs"))).jobs.find(x=>x.name===latest.name).state,"invalid");
+});
+test("support escalation prioritizes recorded incident metadata without reading private tickets",async()=>{
+ const {api,docs,documentReads}=fixture(),root="platform_operations_incidents/";
+ docs.set(root+"low",{schoolId:"school-a",status:"open",severity:"low",updatedAt:900000,title:"private title",description:"private description"});
+ docs.set(root+"critical",{schoolId:"",status:"investigating",severity:"critical",updatedAt:800000});
+ docs.set(root+"resolved",{schoolId:"",status:"resolved",severity:"high",updatedAt:700000});
+ docs.set(root+"future",{schoolId:"",status:"open",severity:"high",updatedAt:999999999});
+ const result=await api(request("governance_support"));assert.deepEqual(result.cases.map(x=>x.id),["critical","low"]);assert.equal(result.unverified,1);assert.equal(result.counts.resolved,1);assert.equal(result.privateSchoolReportsIncluded,false);assert.equal(result.assignmentAvailable,false);assert.doesNotMatch(JSON.stringify(result),/private title|private description/);assert.ok(!documentReads.some(x=>x.includes("support_reports")));
+});
