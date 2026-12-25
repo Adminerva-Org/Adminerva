@@ -7,6 +7,16 @@ const adminPages=new Set(["users.html","teacher-accounts.html","admin-analytics.
 const schoolAdminPages=new Set(["school-admin.html","school-pilot.html","school-classes.html","school-profile.html","school-attendance.html","people-access.html","school-enrollment.html","school-student-records.html","reclaim-inbox.html","teacher-assessment-library.html","issues.html","school-grading-schemes.html","school-class-records.html","school-academic-configuration.html","school-academic-structure.html"]);
 const registrarPages=new Set(["school-enrollment.html","school-student-records.html","settings.html","issues.html","wiki.html"]);
 const guestPages=new Set(["guest-home.html","guest-practice.html","guest-playground.html"]);
+// The hint is returned only for the current login's server-owned reservation.
+export function demoHomeDestination(access){
+  if(access?.demoReserved!==true)return "";
+  const entry=access.demoEntry,id=entry?.schoolId;
+  if(typeof id!=="string"||!/^[a-z][a-z0-9-]{1,63}$/.test(id))return "join-school.html?mode=demo-check";
+  const query="schoolId="+encodeURIComponent(id);
+  if(entry.role==="teacher"||entry.role==="student")
+    return entry.role+"-home.html?mode=demo&"+query;
+  return "join-school.html?mode=demo-check&"+query;
+}
 export function workspaceHome(access){return access.platformAdmin&&!access.role&&!access.schoolAdmin&&!access.schoolRegistrar&&!access.schoolTeacher?"platform-operations.html":access.schoolAdmin?"school-admin.html":access.schoolRegistrar?"school-enrollment.html":access.role||access.schoolTeacher?"teacher-home.html":access.schoolStudent||access.students?.length?"student-home.html":"guest-home.html";}
 function selectedMembership(access,uid,requested=""){
   if(!uid||access.platformAdmin||access.legacyRole==="admin"||actualSchoolChoices(access.v4Schools).length<2)return null;
@@ -31,6 +41,7 @@ export function homeResumeCandidate(uid,{storageSchoolId="",verifiedSchoolId=""}
   }catch{return "";}
 }
 export function sessionDestination(candidate,access,{uid=""}={}){
+  if(access?.demoReserved===true)return demoHomeDestination(access);
   const initialSchool=selectedMembership(access,uid);
   let fallback=initialSchool?schoolHome(initialSchool)+"?schoolId="+encodeURIComponent(initialSchool.schoolId):workspaceHome(access);
   if(!candidate)return fallback;

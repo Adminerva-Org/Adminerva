@@ -613,3 +613,33 @@ test("staff staging consumes only an exact current reservation and keeps members
  await assert.rejects(users(request(retire)),/changed/);
  await assert.rejects(getSchoolContext({db,request:request({},uid,email),schoolId,allowDraftAdmin:true}),/reserved/);
 });
+
+test("demo home routing remains a navigation hint, never an ordinary role grant",async()=>{
+ const {demoHomeDestination,sessionDestination}=await import("../js/core/session-destination-v4-pilot.mjs");
+ const access={demoReserved:true,demoEntry:{schoolId:"demo-one",role:"teacher"}};
+ assert.equal(demoHomeDestination(access),"teacher-home.html?mode=demo&schoolId=demo-one");
+ assert.equal(sessionDestination("platform-operations.html",access),"teacher-home.html?mode=demo&schoolId=demo-one");
+ assert.equal(demoHomeDestination({...access,demoEntry:{schoolId:"demo-one",role:"student"}}),"student-home.html?mode=demo&schoolId=demo-one");
+ assert.equal(demoHomeDestination({...access,demoEntry:{schoolId:"demo-one",role:null}}),"join-school.html?mode=demo-check&schoolId=demo-one");
+ assert.equal(demoHomeDestination({...access,demoEntry:{schoolId:"../other",role:"teacher"}}),"join-school.html?mode=demo-check");
+ assert.equal(demoHomeDestination({demoReserved:false,demoEntry:access.demoEntry}),"");
+ const {readFileSync}=require("node:fs");
+ for(const page of ["teacher-home.html","student-home.html"]){
+  const html=readFileSync(new URL("../"+page,import.meta.url),"utf8");
+  const template=html.match(/<template id="role-home-standard-scripts">([\s\S]*?)<\/template>/)?.[1];
+  assert.ok(template?.includes("auth-guard-v4-pilot.js"));
+  assert.ok(template?.includes("home-workspace.mjs"));
+  assert.ok(!html.replace(template,"").includes('src="js/core/auth-guard-v4-pilot.js'));
+  assert.match(html,/role-home-entry\.mjs/);
+ }
+ const {demoNavigationHint}=require("../functions/tenant-access.js");
+ const rows=new Map([["u",{uid:"u",kind:"demo",status:"reserved",staged:true,schoolId:"demo-one",role:"student"}]]);
+ const db={doc:path=>({get:async()=>({exists:rows.has(path.split("/").pop()),data:()=>rows.get(path.split("/").pop())})})};
+ const request={auth:{uid:"u",token:{email_verified:true,email:"test@example.test"}}};
+ assert.deepEqual(await demoNavigationHint({db,request}),{schoolId:"demo-one",role:"student"});
+ rows.get("u").status="retired";
+ assert.deepEqual(await demoNavigationHint({db,request}),{schoolId:"demo-one",role:null});
+ rows.get("u").uid="different";
+ assert.deepEqual(await demoNavigationHint({db,request}),{schoolId:null,role:null});
+ rows.clear();assert.equal(await demoNavigationHint({db,request}),null);
+});

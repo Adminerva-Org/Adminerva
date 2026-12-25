@@ -20,7 +20,8 @@ async function resolveTenantMemberships(user){
           .flatMap(s=>Array.isArray(s.roles)?s.roles:[]))],
         platformAdmin:response.data?.platformAdmin===true,
         available:true,
-        legacyCompatibilityAllowed:response.data?.legacyCompatibilityAllowed!==false,
+        demoReserved:response.data?.demoReserved===true,demoEntry:response.data?.demoEntry||null,
+        legacyCompatibilityAllowed:response.data?.demoReserved!==true&&response.data?.legacyCompatibilityAllowed!==false,
         v4Cutover:schools.length>0&&schools.every(s=>s.compatibilityMode==="v4_only")
       };
     }).catch(error=>{
@@ -64,6 +65,7 @@ export function resolveAccountAccess(user) {
       return {
         role,legacyRole,platformAdmin,schoolAdmin,schoolRegistrar,schoolTeacher,schoolStudent,
         v4Schools:tenant.schools,v4MembershipLookupAvailable:tenant.available,
+        demoReserved:tenant.demoReserved===true,demoEntry:tenant.demoEntry||null,
         legacyCompatibilityAllowed:legacyAllowed,
         v4Cutover:tenant.v4Cutover===true,
         teachers:legacyTeachers,students:activeStudents,
