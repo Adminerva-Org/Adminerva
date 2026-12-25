@@ -108,6 +108,10 @@ export async function savePushPreferences(values,uid=auth.currentUser?.uid){
   return data;
 }
 export async function getDevicePushState(){
+  // The native shell does not own a background push token yet. Do not
+  // consult browser permission, registration storage or deployment config.
+  if(["desktop","android","ios"].includes(window.adminervaClient?.kind))
+    return {supported:false,configured:false,permission:"unsupported",registered:false,deviceOptedOut:false,setupError:"",reason:"native-push-not-configured"};
   const config=await loadPushConfig(),supported=await pushSupported();
   const permission=typeof Notification==="undefined"?"unsupported":Notification.permission;
   const uid=auth.currentUser?.uid||"";
@@ -121,6 +125,8 @@ export async function getDevicePushState(){
 }
 export async function enableDevicePush({requestPermission=true,explicit=true}={}){
   const user=auth.currentUser;if(!user)throw Error("Sign in before enabling device notifications.");
+  if(["desktop","android","ios"].includes(window.adminervaClient?.kind))
+    throw Error("Background push is not enabled in this app build. In-app alerts remain available.");
   const uid=user.uid;
   if(!explicit&&deviceOptedOut(uid))return {enabled:false,permission:typeof Notification==="undefined"?"unsupported":Notification.permission,reason:"device-opted-out"};
   if(explicit)setDeviceOptOut(uid,false);
@@ -188,6 +194,8 @@ export async function departPushAccount(uid=auth.currentUser?.uid){
 }
 export async function disableDevicePush(){
   const user=auth.currentUser;if(!user)throw Error("Sign in before changing device notifications.");
+  if(["desktop","android","ios"].includes(window.adminervaClient?.kind))
+    throw Error("Background push is not enabled in this app build.");
   const uid=user.uid;
   setDeviceOptOut(uid,true);
   const id=await currentDeviceId(uid);
