@@ -120,7 +120,7 @@ function incidentSummary(doc){
     source:row.source==="automated"?"automated":"manual",
     revision:Number.isInteger(row.revision)?row.revision:1,
     ownership:incidentOwner(row.assignedUid),
-    createdAt:timestamp(row.createdAt),updatedAt:timestamp(row.updatedAt),
+    createdAt:timestamp(row.createdAt),cycleOpenedAt:timestamp(row.cycleOpenedAt),updatedAt:timestamp(row.updatedAt),
     acknowledgedAt:timestamp(row.acknowledgedAt),resolvedAt:timestamp(row.resolvedAt),
     diagnosticEvidence:row.diagnosticEvidence&&/^[a-f0-9]{20}$/.test(row.diagnosticEvidence.fingerprint||"")?Object.fromEntries(["fingerprint","module","action","errorCode","severity","observedAccounts","observedEvents","firstAt","lastAt","windowHours","truncated","eventsSampled","serverFailures","serverFailureAccounts","serverFirstAt","serverLastAt"].filter(key=>row.diagnosticEvidence[key]!==undefined).map(key=>[key,row.diagnosticEvidence[key]])):null};
 }
