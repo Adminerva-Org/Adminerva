@@ -170,7 +170,7 @@ if(root){
     for(const input of pushOptions)input.checked=prefs[input.value]!==false;
     let state=await getDevicePushState();
     if(version!==authVersion||owner!==uid||turn!==pushTurn)return;
-    if(state.permission==="granted"&&!state.registered&&!state.deviceOptedOut&&prefs.enabled!==false&&state.supported&&state.configured){
+    if(!state.native&&state.permission==="granted"&&!state.registered&&!state.deviceOptedOut&&prefs.enabled!==false&&state.supported&&state.configured){
       pushStatus.textContent="Reconnecting…";
       const result=await syncDevicePush();
       if(version!==authVersion||owner!==uid||turn!==pushTurn)return;
@@ -183,7 +183,15 @@ if(root){
     enablePush.classList.toggle("hidden",registered);
     testPush.classList.toggle("hidden",!registered);
     disablePush.classList.toggle("hidden",!registered);
-    if(state.reason==="native-push-not-configured"){
+    if(state.native){
+      testPush.classList.add("hidden");testPush.disabled=true;
+      enablePush.classList.toggle("hidden",!state.configured||state.permission==="denied");
+      enablePush.disabled=!state.configured||state.permission==="denied";
+      enablePush.textContent=state.registered?"Renew device alerts":"Enable notifications";
+      disablePush.classList.toggle("hidden",!state.registered&&!state.cleanupPending);
+      disablePush.disabled=!state.registered&&!state.cleanupPending;
+      pushStatus.textContent=state.cleanupPending?"Device cleanup pending. Disable or retry setup.":state.permission==="denied"?"Allow Android notifications in device settings.":!state.configured?"Native alerts are not enabled for this pilot account.":state.registered?(prefs.enabled===false?"Account push is off.":"Device alerts enabled for up to 24 hours."):"Enable background alerts on this device.";
+    }else if(state.reason==="native-push-not-configured"){
       enablePush.classList.add("hidden");testPush.classList.add("hidden");disablePush.classList.add("hidden");
       enablePush.disabled=true;testPush.disabled=true;disablePush.disabled=true;
       pushStatus.textContent="Background push is not enabled in this app build. In-app alerts remain available. Account push preferences still apply to supported connected devices.";
