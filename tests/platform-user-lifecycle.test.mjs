@@ -353,3 +353,42 @@ test("demo vault UI is transient and uses a dedicated non-diagnostic callable",(
  assert.match(index,/defineSecret\("ADMINERVA_DEMO_VAULT_KEY"\)/);
  assert.match(index,/exports\.platformDemoCredentials=onCall\(\{\.\.\.callOptions,secrets:\[demoVaultKey\],maxInstances:1,concurrency:5\},async request=>/);
 });
+
+
+test("vault discards a backgrounded reveal and prevents duplicate requests until settlement",async()=>{
+ const {createDemoVaultControls}=await import("../js/core/demo-credential-vault.mjs");
+ const previousDocument=globalThis.document,previousWindow=globalThis.window,previousConfirm=globalThis.confirm;
+ const controls=new Map(),events=new Map();
+ const el=id=>{if(!controls.has(id))controls.set(id,{value:"",hidden:false,disabled:false,textContent:"",
+   addEventListener(type,fn){this[type]=fn;}});return controls.get(id);};
+ globalThis.document={hidden:false,addEventListener:(name,fn)=>events.set(name,fn)};
+ globalThis.window={addEventListener:(name,fn)=>events.set(name,fn)};globalThis.confirm=()=>true;
+ let release,requests=[],busy=false;
+ const flush=()=>new Promise(resolve=>setImmediate(resolve));
+ try{
+  const vault=createDemoVaultControls({el,isCurrent:()=>true,isBusy:()=>busy,call:async data=>{
+   requests.push(data.action);
+   if(data.action==="reveal")return await new Promise(resolve=>{release=resolve;});
+   return {data:{targetUid:"demo-id",schoolId:"demo-vault",revision:1,saved:true,eligible:true}};
+  }});
+  const configure=()=>vault.configure({target:{uid:"demo-id"},visible:true,testAccount:{status:"demo_reserved",demoStaged:true,demoSchoolId:"demo-vault"}});
+  configure();el("pu-vault-check").click();await flush();
+  assert.equal(el("pu-vault-reveal").disabled,false);
+  busy=true;vault.render();assert.equal(el("pu-vault-reveal").disabled,true);busy=false;vault.render();
+  el("pu-vault-reveal").click();await flush();
+  globalThis.document.hidden=true;events.get("visibilitychange")();
+  globalThis.document.hidden=false;configure();
+  assert.equal(el("pu-vault-check").disabled,true);
+  el("pu-vault-check").click();assert.deepEqual(requests,["status","check","reveal"]);
+  release({data:{targetUid:"demo-id",schoolId:"demo-vault",revision:1,saved:true,password:"Synthetic only"}});await flush();
+  assert.equal(el("pu-vault-revealed").value,"");assert.equal(el("pu-vault-revealed").hidden,true);
+  assert.equal(el("pu-vault-check").disabled,false);
+  el("pu-vault-check").click();await flush();
+  assert.equal(el("pu-vault-reveal").disabled,false);
+  vault.reset();assert.equal(el("pu-vault-revealed").value,"");
+ }finally{
+  if(previousDocument===undefined)delete globalThis.document;else globalThis.document=previousDocument;
+  if(previousWindow===undefined)delete globalThis.window;else globalThis.window=previousWindow;
+  if(previousConfirm===undefined)delete globalThis.confirm;else globalThis.confirm=previousConfirm;
+ }
+});
