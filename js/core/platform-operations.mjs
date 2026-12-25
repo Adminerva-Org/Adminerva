@@ -1,5 +1,5 @@
 import {visualMetrics,scheduledJobMetrics} from "./platform-operations-visuals.mjs?v=20261213-resources6";
-import {operationsWorklist,executiveOperationsReport,probeFreshness,normalizeOperationsPreferences,filterIncidentFollowups,platformWorkspaceAdmitted,acceptanceReceiptValid,platformScopedRequest,readinessObservation,readinessReportRows,readinessReport} from "./platform-operations-attention.mjs?v=20261225-readiness1";
+import {operationsWorklist,executiveOperationsReport,probeFreshness,normalizeOperationsPreferences,filterIncidentFollowups,platformWorkspaceAdmitted,acceptanceReceiptValid,platformScopedRequest,readinessObservation,readinessReportRows,readinessReport} from "./platform-operations-attention.mjs?v=20261225-acceptance2";
 import {app,auth} from "./firebase-core.js?v=1.3.0";
 import {onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
@@ -52,7 +52,7 @@ function renderReadinessEvidence(){
  const host=$("opc-readiness-evidence");host.replaceChildren();
  if(!valid())return;
  for(const row of readinessReportRows(readinessEvidence)){
-  const card=node("div","","opc-readiness-row");card.append(node("strong",row.label),node("span",row.state.replaceAll("_"," ")+(row.coverage?" · "+row.coverage:""),"opc-readiness-state"),node("small",row.at?when(row.at):"No observation time","opc-muted"));host.append(card);
+  const card=node("div","","opc-readiness-row");card.append(node("strong",row.label),node("span",row.state.replaceAll("_"," ")+(row.coverage?" · "+row.coverage+" "+row.coverageLabel:""),"opc-readiness-state"),node("small",row.at?when(row.at):"No observation time","opc-muted"));host.append(card);
  }
  if(worklist)$("opc-executive-report").value=combinedReport()||"Observation time unavailable; refresh before preparing a report.";
 }
