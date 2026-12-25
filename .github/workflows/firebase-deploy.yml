@@ -128,6 +128,8 @@ jobs:
               scope=operations_deployment_evidence
             elif [[ "$changes" == "$(printf '%s\n' functions/index.js functions/platform-operations-insights.js functions/platform-operations-monitor.js)" ]]; then
               scope=operations_scheduler_receipts
+            elif [[ "$changes" == "$(printf '%s\n' functions/platform-governance-read.js functions/platform-operations.js functions/school-onboarding-readiness.js)" ]]; then
+              scope=institution_oversight
             elif [[ -n "$changes" ]] && [[ -z "$(printf '%s\n' "$changes" | grep -Ev '^functions/platform-(operations|cloud-metrics|billing-metrics|directory-metrics|governance-read)\.js$' || true)" ]]; then
               scope=platform_operations
             elif [[ "$changes" == "functions/pilot-studio-research.js" ]]; then
@@ -263,8 +265,11 @@ jobs:
         if: steps.deploy_scope.outputs.scope == 'operations_deployment_evidence'
         run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:platformOperations,functions:platformOperationsMonitoring --non-interactive
       - name: Deploy Operations Center callable only
-        if: steps.deploy_scope.outputs.scope == 'platform_operations'
+        if: steps.deploy_scope.outputs.scope == 'platform_operations' || steps.deploy_scope.outputs.scope == 'institution_oversight'
         run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:platformOperations --non-interactive
+      - name: Deploy shared school onboarding readiness callable
+        if: steps.deploy_scope.outputs.scope == 'institution_oversight'
+        run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:schoolOnboardingReadiness --non-interactive
       - name: Deploy research module consumers
         if: steps.deploy_scope.outputs.scope == 'operations_research'
         run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:platformPilotResearchOverview,functions:schoolPilotResearch,functions:pilotResearchRetention --non-interactive
