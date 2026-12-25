@@ -292,3 +292,64 @@ test("demo vault requires explicit recent owner authority, staged binding and au
  docs.set("platform_admins/"+owner,{...grant,status:"archived"});
  await assert.rejects(run("status"),/Explicit System Administrator/);
 });
+
+
+test("exclusive demo school admin binding rejects other memberships, legacy records and ambiguous roles",async()=>{
+ const {readDemoAdminBinding,parseDemoVaultKey}=require("../functions/demo-credential-vault.js");
+ const {randomBytes}=require("node:crypto");
+ const uid="synthetic-admin",schoolId="demo-vault",email="synthetic+admin@gmail.com",foreign="other-school";
+ const school={tenantPurpose:"demo",state:"draft",productionAuthorized:false,compatibilityMode:"v4_only",provisioningMode:"standard"};
+ const row={schoolId,status:"active",roles:["school_admin"],revision:3};
+ const docs=new Map([["platform_schools/"+schoolId,school],["platform_schools/"+foreign,{state:"active"}],
+   ["schools/"+schoolId+"/memberships/"+uid,row],["platform_users/"+uid+"/memberships/"+schoolId,row]]);
+ const snap=path=>({id:path.split("/").at(-1),exists:docs.has(path),data:()=>docs.get(path)});
+ const db={doc:path=>({path}),collection:path=>{
+  const query=(filters=[])=>({where:(key,op,value)=>query([...filters,[key,value]]),limit:n=>({path,filters,n,query:true})});
+  return query();
+ }};
+ const read=async ref=>{
+  if(!ref.query)return snap(ref.path);
+  const prefix=ref.path+"/",found=[...docs].filter(([p,d])=>p.startsWith(prefix)&&!p.slice(prefix.length).includes("/")&&ref.filters.every(([k,v])=>d[k]===v)).slice(0,ref.n).map(([p])=>snap(p));
+  return {docs:found,size:found.length};
+ };
+ const run=(extra={})=>readDemoAdminBinding({db,read,schoolId,school,uid,email,...extra});
+ assert.deepEqual(await run(),{personId:null,role:"school_admin",reservationRevision:3});
+ for(const extra of [{school:{...school,productionAuthorized:true}},{school:{...school,tenantPurpose:"standard"}},{email:"synthetic@gmail.com"},{customClaims:{admin:true}}])
+  await assert.rejects(run(extra),/exclusive demo/);
+ for(const [path,value] of [
+  ["platform_users/"+uid+"/memberships/"+foreign,{schoolId:foreign,status:"suspended"}],
+  ["schools/"+foreign+"/memberships/"+uid,{schoolId:foreign,status:"active"}],
+  ["schools/"+foreign+"/people/other",{authUid:uid}],
+  ["schools/"+foreign+"/invitations/other",{email}],
+  ["platform_admins/"+uid,{status:"archived"}],
+  ["staff_access/"+email,{status:"active"}],
+  ["student_access/"+uid,{status:"active"}],
+  ["account_requests/"+uid,{status:"approved"}],
+  ["students/other",{email}],
+  ["platform_test_accounts/"+uid,{kind:"student"}]
+ ]){
+  docs.set(path,value);await assert.rejects(run(),/exclusive demo/,path);docs.delete(path);
+ }
+ docs.set("schools/"+schoolId+"/memberships/"+uid,{...row,roles:["school_admin","teacher"]});
+ await assert.rejects(run(),/exclusive demo/);
+ docs.set("schools/"+schoolId+"/memberships/"+uid,row);
+ docs.set("platform_users/"+uid+"/memberships/"+schoolId,{...row,revision:2});
+ await assert.rejects(run(),/exclusive demo/);
+ const material=randomBytes(32);assert.deepEqual(parseDemoVaultKey(material.toString("base64")).key,material);
+ for(const invalid of ["",material.toString("base64")+"\n","not-a-key",randomBytes(31).toString("base64")])
+  assert.throws(()=>parseDemoVaultKey(invalid),/key is unavailable/);
+});
+
+test("demo vault UI is transient and uses a dedicated non-diagnostic callable",()=>{
+ const vault=readFileSync(new URL("../js/core/demo-credential-vault.mjs",import.meta.url),"utf8");
+ const index=readFileSync(new URL("../functions/index.js",import.meta.url),"utf8");
+ for(const id of ["pu-vault-password","pu-vault-revealed","pu-vault-check","pu-vault-save","pu-vault-reveal","pu-vault-forget","pu-vault-hide","pu-vault-copy"])
+  assert.match(page,new RegExp('id="'+id+'"'));
+ assert.match(vault,/setTimeout\(clearSecret,30000\)/);
+ assert.match(vault,/field\.value="";output\.value=""/);
+ assert.match(vault,/visibilitychange/);assert.match(vault,/pagehide/);
+ assert.doesNotMatch(vault,/localStorage|sessionStorage|console\.|innerHTML/);
+ assert.match(client,/vault\.reset\(\)/);assert.match(client,/vault\.invalidate\(\)/);
+ assert.match(index,/defineSecret\("ADMINERVA_DEMO_VAULT_KEY"\)/);
+ assert.match(index,/exports\.platformDemoCredentials=onCall\(\{\.\.\.callOptions,secrets:\[demoVaultKey\],maxInstances:1,concurrency:5\},async request=>/);
+});
