@@ -40,23 +40,13 @@ export function mountStartupBrand(win=window,doc=document) {
   overlay.setAttribute("aria-hidden","true");
   overlay.style.cssText="position:fixed;inset:0;z-index:10060;display:grid;place-items:center;background:#061323;opacity:0;pointer-events:none;overflow:hidden";
   const video=doc.createElement("video");
-  // Normal browser visits stay quiet until the user explicitly enables sound.
-  // Native app entry can request the original soundtrack, subject to media policy.
-  const preferSound=mobileShell||clientKind==="desktop";
-  video.muted=!preferSound;video.defaultMuted=!preferSound;video.playsInline=true;video.preload="auto";
-  if(!preferSound)video.setAttribute("muted","");
+  // Request the original soundtrack on every eligible startup. Respect host autoplay policy.
+  video.muted=false;video.defaultMuted=false;video.playsInline=true;video.preload="auto";
+  video.controls=false;
   video.setAttribute("playsinline","");
   video.setAttribute("aria-hidden","true");video.disablePictureInPicture=true;
   video.style.cssText="display:block;width:min(100vw,100vh,1440px);height:min(100vw,100vh,1440px);object-fit:contain;max-width:100%;max-height:100%";
-  const skip=doc.createElement("button");
-  skip.type="button";skip.textContent="Skip intro";
-  skip.style.cssText="position:absolute;right:calc(16px + env(safe-area-inset-right, 0px));bottom:calc(16px + env(safe-area-inset-bottom, 0px));min-height:48px;padding:0 18px;border:1px solid #76dce8;border-radius:999px;background:#10263d;color:#fff;font:600 14px system-ui,sans-serif;cursor:pointer";
-  const sound=doc.createElement("button");
-  sound.type="button";
-  sound.style.cssText=skip.style.cssText.replace("right:calc(16px + env(safe-area-inset-right, 0px))","left:calc(16px + env(safe-area-inset-left, 0px))");
-  const syncSound=()=>{sound.textContent=video.muted?"Play sound":"Mute sound";};
-  syncSound();
-  overlay.append(video,skip,sound);
+  overlay.append(video);
   doc.body.append(overlay);
   let done=false,visible=false;
   let startTimer,hardTimer;
@@ -77,16 +67,7 @@ export function mountStartupBrand(win=window,doc=document) {
   const leave=event=>finish(visible||event.persisted===true);
   const visibility=()=>{if(doc.hidden)finish();};
   const interact=()=>{if(!visible)finish();};
-  const keyboard=event=>{
-    if(!visible||event.key==="Escape"){finish();return;}
-    if(event.key==="Tab"){
-      event.preventDefault();
-      (doc.activeElement===sound?skip:doc.activeElement===skip?sound:event.shiftKey?skip:sound).focus();
-      return;
-    }
-    if(event.target===sound||event.target===skip)return;
-    finish();
-  };
+  const keyboard=()=>{if(!visible)finish();};
   const focus=event=>{if(!overlay.contains(event.target))finish();};
   const motionChanged=event=>{if(event.matches)finish();};
   win.addEventListener("pagehide",leave,{once:true});
@@ -95,37 +76,28 @@ export function mountStartupBrand(win=window,doc=document) {
   doc.addEventListener("keydown",keyboard,true);
   doc.addEventListener("focusin",focus,true);
   motion.addEventListener?.("change",motionChanged);
-  skip.addEventListener("click",()=>finish());
-  overlay.addEventListener("click",event=>{if(event.target===overlay||event.target===video)finish();});
-  sound.addEventListener("click",()=>{
-    if(done||!visible)return;
-    if(!video.muted){video.muted=true;syncSound();return;}
-    video.muted=false;syncSound();
-    // Only a deliberate button activation requests audio in ordinary browsers.
-    try{Promise.resolve(video.play()).catch(()=>{if(!done){video.muted=true;syncSound();}});}
-    catch{if(!done){video.muted=true;syncSound();}}
-  });
   video.addEventListener("playing",()=>{
     if(done||visible)return;
     if(doc.hidden||motion.matches||win.navigator.userActivation?.hasBeenActive===true||
        (doc.activeElement && doc.activeElement!==doc.body && doc.activeElement!==doc.documentElement)){finish();return;}
     visible=true;mark();win.clearTimeout(startTimer);
-    overlay.inert=false;overlay.removeAttribute("aria-hidden");
+    // Decorative only: no focusable controls, no tap-to-dismiss, no forced focus.
     overlay.style.opacity="1";overlay.style.pointerEvents="auto";
+    // Give the full clip its own bounded playback window after decoding begins.
+    hardTimer=win.setTimeout(()=>finish(),5500);
   });
   video.addEventListener("ended",()=>finish());
   video.addEventListener("error",()=>finish());
   video.addEventListener("waiting",()=>{if(visible)finish();});
   // Never hold the interface for a late or stalled video.
   startTimer=win.setTimeout(()=>finish(),1200);
-  hardTimer=win.setTimeout(()=>finish(),5500);
   video.src=new URL("../../assets/adminerva-startup.mp4",import.meta.url).href;
   const play=()=>{try{return Promise.resolve(video.play());}catch(error){return Promise.reject(error);}};
   play().catch(()=>{
     if(done)return;
-    // Exactly one muted retry if the native/desktop host rejects audible autoplay.
+    // Exactly one muted retry if the browser or native host rejects audible autoplay.
     if(video.muted){finish();return;}
-    video.muted=true;video.defaultMuted=true;video.setAttribute("muted","");syncSound();
+    video.muted=true;video.defaultMuted=true;video.setAttribute("muted","");
     play().catch(()=>finish());
   });
 }
