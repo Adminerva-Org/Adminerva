@@ -464,3 +464,20 @@ test("continuity aggregates distinguish reopened cycles and missing service and 
  assert.equal(operationsWorklist({generatedAt:at}).snapshot.reopened,null);
  const page=read("platform-operations.html");assert.match(page,/id="opc-evidence-dialog"/);assert.match(page,/id="opc-continuity-summary"/);
 });
+
+
+test("preventive queue includes resolved incidents and job reliability rejects ambiguous receipts",async()=>{
+ const {operationsWorklist,executiveOperationsReport,jobReliabilityEvidence}=await import("../js/core/platform-operations-attention.mjs");
+ const at=1000000,receipt={startedAt:100,finishedAt:200,durationMs:100,status:"failed"};
+ assert.deepEqual(jobReliabilityEvidence({history:[receipt]},at),{state:"recorded",returned:0,failed:1,skipped:0,observed:1,firstAt:100,lastAt:200});
+ assert.equal(jobReliabilityEvidence({history:[receipt,receipt]},at).state,"unverified");
+ assert.equal(jobReliabilityEvidence({history:[{...receipt,durationMs:9}]},at).state,"unverified");
+ assert.equal(jobReliabilityEvidence({history:[{...receipt,finishedAt:at+1}]},at).state,"unverified");
+ assert.equal(jobReliabilityEvidence({status:"unavailable",history:[]},at).state,"unavailable");
+ const work=operationsWorklist({generatedAt:at,sources:{incidents:"available",jobs:"available"},incidents:[{id:"resolved-private",status:"resolved",severity:"high",updatedAt:500,preventiveState:"pending"},{id:"open-private",status:"open",severity:"high",updatedAt:500,preventiveState:"completed"},{id:"unknown-private",status:"open",severity:"medium",updatedAt:500}],jobs:[{name:"job",history:[receipt]},{name:"missing",history:[]}]});
+ assert.equal(work.preventionQueue[0].id,"resolved-private");assert.equal(work.snapshot.preventionCompleted,1);assert.equal(work.snapshot.preventionUnknown,1);assert.equal(work.snapshot.jobHistoryFailures,1);assert.equal(work.snapshot.jobHistoryUnknown,1);
+ assert.match(executiveOperationsReport(work.snapshot),/1 pending; 1 completion recorded/);assert.doesNotMatch(executiveOperationsReport(work.snapshot),/resolved-private|open-private|unknown-private/);
+ assert.equal(operationsWorklist({generatedAt:at,sources:{jobs:"available"},jobs:[{history:[]}]}).snapshot.jobHistoryFailures,null);
+ assert.equal(operationsWorklist({generatedAt:at}).snapshot.preventionPending,null);
+ assert.match(read("platform-operations.html"),/platform-governance.html\?view=deployments/);
+});
