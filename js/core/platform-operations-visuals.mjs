@@ -36,3 +36,13 @@ export function scheduledJobMetrics(data={}){
  const rowsOf=counts=>Object.entries(counts).map(([label,value])=>({label,value}));
  return {available:true,states:rowsOf(stateCounts),outcomes:rowsOf(outcomeCounts),jobs:rows,stale:rows.filter(j=>j.stale).length,prolonged:rows.filter(j=>j.prolonged).length};
 }
+
+// Compare only two complete windows of the same metric; never compare unlike units.
+export function weeklyResourceComparison(metric){
+ const valid=v=>typeof v==="number"&&Number.isFinite(v)&&v>=0;
+ const previous=metric?.previousDays===7&&valid(metric.previous)?metric.previous:null;
+ const recent=metric?.recentDays===7&&valid(metric.recent)?metric.recent:null;
+ if(metric?.state!=="available"||previous===null||recent===null)return {state:"not_comparable",previous,recent,previousWidth:null,recentWidth:null,changePercent:null};
+ const max=Math.max(previous,recent),change=previous>0?(recent-previous)/previous*100:null;
+ return {state:"comparable",previous,recent,previousWidth:max===0?0:previous/max*100,recentWidth:max===0?0:recent/max*100,changePercent:Number.isFinite(change)?change:null};
+}
