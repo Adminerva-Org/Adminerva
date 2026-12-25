@@ -30,14 +30,18 @@ final class NativePushProbe {
         final Context context = activity.getApplicationContext();
         final SharedPreferences prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         final boolean cleanupOnly = prefs.getBoolean(PENDING, false);
-        final AtomicBoolean answered = new AtomicBoolean(false);
+        final AtomicBoolean answered = new AtomicBoolean(false), finished = new AtomicBoolean(false), launched = new AtomicBoolean(false);
         final Handler ui = new Handler(Looper.getMainLooper());
         final Consumer<String> answer = state -> {
             if (answered.compareAndSet(false, true)) reply.accept(state);
         };
-        final Consumer<String> finish = state -> { BUSY.set(false); answer.accept(state); };
+        final Consumer<String> finish = state -> {
+            if (finished.compareAndSet(false, true)) { BUSY.set(false); answer.accept(state); }
+        };
         final Runnable timeout = () -> answer.accept("cleanup-pending");
         final Runnable run = () -> {
+            if (activity.isFinishing() || activity.isDestroyed()) { finish.accept("canceled"); return; }
+            launched.set(true);
             // The app must remain opt-in even on subsequent starts. The
             // manifest prevents automatic registration before this code runs.
             try {
@@ -98,6 +102,7 @@ final class NativePushProbe {
                 .setPositiveButton(cleanupOnly ? "Clean up" : "Run test", (d,w) -> run.run())
                 .create();
             dialog.setOnCancelListener(d -> finish.accept("canceled"));
+            dialog.setOnDismissListener(d -> { if (!launched.get()) finish.accept("canceled"); });
             dialog.show();
         } catch (Exception failure) { finish.accept("unavailable"); }
     }
