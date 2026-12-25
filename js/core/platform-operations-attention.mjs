@@ -48,6 +48,15 @@ const validAt=(v,now)=>Number.isFinite(v)&&v>0&&Number.isFinite(now)&&v<=now;
 const safeId=v=>typeof v==="string"&&/^[A-Za-z0-9_.:-]{1,128}$/.test(v)&&![".",".."].includes(v)&&!/^__.*__$/.test(v);
 const activeStates=["open","acknowledged","investigating"];
 const rank={critical:0,high:1,medium:2,low:3,unknown:4};
+// Review targets are advisory, not a contractual SLA or automatic escalation.
+const reviewHours={critical:1,high:4,medium:24,low:72};
+export function incidentReviewAge(row,at){
+ const target=reviewHours[row?.severity],start=row?.cycleOpenedAt;
+ if(!activeStates.includes(row?.status)||!Number.isFinite(target)||!validAt(start,at)||!validAt(row?.createdAt,at)||start<row.createdAt||!validAt(row?.updatedAt,at)||start>row.updatedAt)return {state:"unknown",ageHours:null,targetHours:target??null,dueAt:null};
+ const dueAt=start+target*3600000;
+ if(!Number.isSafeInteger(dueAt))return {state:"unknown",ageHours:null,targetHours:target,dueAt:null};
+ return {state:at>=dueAt?"review_due":"within_target",ageHours:(at-start)/3600000,targetHours:target,dueAt};
+}
 export function operationsWorklist(data={},windowHours=24){
  const attention=operationsAttention(data),available=name=>data.sources?.[name]==="available",at=validAt(data.generatedAt,data.generatedAt)?data.generatedAt:null;
  const raw=available("incidents")&&Array.isArray(data.incidents)?data.incidents:null,records=raw?.slice(0,50)||[],seen=new Set(),followups=[];
@@ -58,9 +67,9 @@ export function operationsWorklist(data={},windowHours=24){
   if(item.status==="resolved"){resolved++;continue;}
   const next={open:"Review and acknowledge",acknowledged:"Begin investigation",investigating:"Review evidence and resolution"}[item.status];
   const ownership=item.ownership?.state==="assigned"&&safeId(item.ownership.uid)?{state:"assigned",uid:item.ownership.uid}:item.ownership?.state==="unassigned"?{state:"unassigned",uid:null}:{state:"unknown",uid:null};
-  followups.push({id:item.id,status:item.status,severity:item.severity,updatedAt:item.updatedAt,ownership,next:ownership.state==="unassigned"&&["critical","high"].includes(item.severity)?"Review and claim ownership":next,kind:item.severity==="critical"||item.severity==="high"?"failure":"attention"});
+  followups.push({id:item.id,status:item.status,severity:item.severity,updatedAt:item.updatedAt,ownership,reviewAge:incidentReviewAge(item,at),next:ownership.state==="unassigned"&&["critical","high"].includes(item.severity)?"Review and claim ownership":next,kind:item.severity==="critical"||item.severity==="high"?"failure":"attention"});
  }
- followups.sort((a,b)=>rank[a.severity]-rank[b.severity]||activeStates.indexOf(a.status)-activeStates.indexOf(b.status)||b.updatedAt-a.updatedAt);
+ followups.sort((a,b)=>rank[a.severity]-rank[b.severity]||Number(b.reviewAge.state==="review_due")-Number(a.reviewAge.state==="review_due")||activeStates.indexOf(a.status)-activeStates.indexOf(b.status)||b.updatedAt-a.updatedAt);
  const gaps=[...attention.gaps];
  if(invalid)gaps.push(invalid+" incident record(s) require metadata review");
  if(raw&&raw.length>50&&!data.incidentsTruncated)gaps.push("incident list exceeds display bound");
@@ -75,6 +84,7 @@ export function operationsWorklist(data={},windowHours=24){
   incidentCoverage:raw===null?"unavailable":invalid||data.incidentsTruncated||raw.length>50?"partial":"loaded",
   incidentCount:raw===null?null:records.length,active:raw===null?null:followups.length,resolved:raw===null?null:resolved,
   urgent:raw===null?null:followups.filter(x=>x.kind==="failure").length,unassignedUrgent:raw===null?null:followups.filter(x=>x.kind==="failure"&&x.ownership.state==="unassigned").length,invalidIncidents:raw===null?null:invalid,
+  reviewDue:raw===null?null:followups.filter(x=>x.reviewAge.state==="review_due").length,ageUnknown:raw===null?null:followups.filter(x=>x.reviewAge.state==="unknown").length,assigned:raw===null?null:followups.filter(x=>x.ownership.state==="assigned").length,unassigned:raw===null?null:followups.filter(x=>x.ownership.state==="unassigned").length,ownershipUnknown:raw===null?null:followups.filter(x=>x.ownership.state==="unknown").length,
   events,failures,warnings,diagnosticsCapped:impact?impact.truncated===true:null,
   probeFreshness:probeFreshness(data.health,at),serviceChecks:health?.length??null,
   jobsObserved:jobs?jobs.filter(j=>["running","returned","failed","skipped"].includes(j.status)&&validAt(j.startedAt,at)).length:null,
@@ -92,6 +102,7 @@ export function executiveOperationsReport(snapshot){
  return ["Adminerva — Operational evidence snapshot",
   "Observed UTC: "+new Date(snapshot.observedAt).toISOString()+" | Diagnostic window: "+snapshot.windowHours+" hours",
   "Incident sample ("+snapshot.incidentCoverage+"): "+n(snapshot.incidentCount)+" records; "+n(snapshot.active)+" validated active; "+n(snapshot.urgent)+" high/critical; "+n(snapshot.resolved)+" resolved; "+n(snapshot.invalidIncidents)+" unverified.",
+  "Accountability: "+n(snapshot.assigned)+" assigned; "+n(snapshot.unassigned)+" unassigned; "+n(snapshot.ownershipUnknown)+" ownership unknown; "+n(snapshot.reviewDue)+" review targets due; "+n(snapshot.ageUnknown)+" cycle ages unknown (advisory targets).",
   "Diagnostic sample: "+n(snapshot.events)+" events; "+n(snapshot.failures)+" failures; "+n(snapshot.warnings)+" warnings"+(snapshot.diagnosticsCapped?" (capped sample)":"")+".",
   "Service probe: "+snapshot.probeFreshness+"; "+n(snapshot.serviceChecks)+" recorded service checks.",
   "Scheduled jobs: "+n(snapshot.jobsObserved)+"/"+n(snapshot.jobsRegistered)+" observed; "+n(snapshot.jobsAttention)+" flagged receipts.",
@@ -104,10 +115,10 @@ export function executiveOperationsReport(snapshot){
 // Presentation preferences contain only fixed enums, never case IDs or data.
 export function normalizeOperationsPreferences(value){
  const v=value&&typeof value==="object"?value:{};
- return {windowHours:[24,168,720].includes(v.windowHours)?v.windowHours:24,filter:["all","followups","alerts","coverage"].includes(v.filter)?v.filter:"all",ownership:["all","mine","unassigned","unassigned_urgent"].includes(v.ownership)?v.ownership:"all"};
+ return {windowHours:[24,168,720].includes(v.windowHours)?v.windowHours:24,filter:["all","followups","alerts","coverage"].includes(v.filter)?v.filter:"all",ownership:["all","mine","unassigned","unassigned_urgent","review_due"].includes(v.ownership)?v.ownership:"all"};
 }
 export function filterIncidentFollowups(rows,scope,uid){
- return (Array.isArray(rows)?rows:[]).filter(row=>scope==="mine"?Boolean(uid&&row.ownership?.state==="assigned"&&row.ownership.uid===uid):scope==="unassigned_urgent"?row.ownership?.state==="unassigned"&&["critical","high"].includes(row.severity):scope==="unassigned"?row.ownership?.state==="unassigned":true);
+ return (Array.isArray(rows)?rows:[]).filter(row=>scope==="mine"?Boolean(uid&&row.ownership?.state==="assigned"&&row.ownership.uid===uid):scope==="review_due"?row.reviewAge?.state==="review_due":scope==="unassigned_urgent"?row.ownership?.state==="unassigned"&&["critical","high"].includes(row.severity):scope==="unassigned"?row.ownership?.state==="unassigned":true);
 }
 export function platformWorkspaceAdmitted(dataset,uid){
  return Boolean(uid&&dataset?.verifiedAccountUid===uid&&dataset.platformAdmin==="true"&&!dataset.platformViewSchool&&dataset.platformTestMode!=="true"&&dataset.platformAssistMode!=="true");
