@@ -235,7 +235,7 @@ async function deliberationOperation({db,ctx,prefix,input,officialRecordingMatch
       const enrollmentByPerson=new Map(enrolled.map(x=>[x.personId,x]));
       const expected=[...people.values()].filter(p=>o.rosterMode!=="selective"||enrollmentByPerson.has(p.personId));
       if(!["section","selective"].includes(o.rosterMode))deny("failed-precondition","Class roster mode must be reviewed before deliberation.");
-      const verified=head&&officialRecordingMatches(head,ctx.schoolId,offeringId)&&!head.academicRecordReview&&positive(head.revision)&&same(head)&&head.subjectId===o.subjectId;
+      const verified=head&&officialRecordingMatches(head,ctx.schoolId,offeringId)&&!head.academicRecordReview&&positive(head.revision)&&same({...head,programId:head.programId??o.programId})&&head.subjectId===o.subjectId;
       let grades=[];
       if(verified){
         const header=await get("class_record_finalizations/"+offeringId+"/revisions/"+head.revision);
@@ -250,7 +250,7 @@ async function deliberationOperation({db,ctx,prefix,input,officialRecordingMatch
           Promise.all(stages.map((_,i)=>get(submissionPath+"/decisions/"+String(i+2)))),
           get(submissionPath+"/decisions/"+String(stages.length+2))
         ]);
-        if(!recordedApprovalReleaseMatches({head,submission:receipt,decisions,recordingEvent,schoolId:ctx.schoolId,offeringId}))
+        if(!recordedApprovalReleaseMatches({head,submission:receipt,decisions,recordingEvent,schoolId:ctx.schoolId,offeringId,offering:o}))
           deny("data-loss","Official grade approval and recording evidence requires reconciliation before deliberation.");
         grades=await Promise.all(header.personIds.map(p=>get("class_record_period_grades/"+hash(offeringId,p)+"/revisions/"+head.revision)));
         if(!gradeSubmissionEvidenceMatches({schoolId:ctx.schoolId,offeringId,offering:o,revision:head.revision,sheetRevision:head.sheetRevision,sourceDigest:head.sourceDigest,head,header,grades}))deny("data-loss","Official grade evidence requires reconciliation.");
