@@ -11,7 +11,7 @@ function fixture({unavailableSource="",cloudMetrics,billingMetrics,identityLooku
  const snap=path=>({id:path.split("/").at(-1),exists:docs.has(path),data:()=>docs.get(path)});
  const children=path=>[...docs.keys()].filter(key=>key.startsWith(path+"/")&&!key.slice(path.length+1).includes("/")).map(snap);
  const db={doc:ref,collection:path=>({doc:()=>ref(path+"/auto_"+(++seq)),add:async value=>docs.set(path+"/auto_"+(++seq),value),limit:n=>({get:async()=>({docs:children(path).slice(0,n),size:Math.min(n,children(path).length)})}),where:(key,op,value)=>({limit:n=>({get:async()=>{assert.equal(op,"==");const rows=children(path).filter(doc=>doc.data()?.[key]===value).slice(0,n);return {docs:rows,size:rows.length};}})}),orderBy:()=>({limit:n=>({get:async()=>{if(unavailableSource===path)throw Error("Source unavailable");return {docs:children(path).slice(0,n),size:Math.min(n,children(path).length)};}})})}),
- runTransaction:async cb=>cb({get:async r=>snap(r.path),create:(r,v)=>{assert.equal(docs.has(r.path),false);docs.set(r.path,v);},update:(r,v)=>docs.set(r.path,{...docs.get(r.path),...v}),set:(r,v)=>docs.set(r.path,v)})};
+ runTransaction:async cb=>cb({get:async r=>r.path?snap(r.path):r.get(),create:(r,v)=>{assert.equal(docs.has(r.path),false);docs.set(r.path,v);},update:(r,v)=>docs.set(r.path,{...docs.get(r.path),...v}),set:(r,v)=>docs.set(r.path,v)})};
  const reads=[];
  const diagnostics={service:async req=>{reads.push(req);if(req.data.action===unavailableSource)throw Error("Temporary diagnostic read failure");if(req.data.action==="global_impact")return {windowHours:24,eventsSampled:7,truncated:true,clusters:[{key:PATTERN,module:"studio",action:"api_failed",errorCode:"unavailable",severity:"failure",observedAccounts:3,observedEvents:5,firstAt:100,lastAt:200}]};return {eventsSampled:7};}};
  const auth={listUsers:async()=>({users:[]}),getUsers:identityLookup|| (async ids=>({users:ids.map(({uid})=>({uid,disabled:false,emailVerified:true,email:"private@example.test"})),notFound:[]}))};
@@ -577,4 +577,74 @@ test("institutional comparison is like-for-like, bounded, and reason-audited for
  for(const change of [{tenantPurpose:"demo"},{productionAuthorized:false},{state:"draft"},{compatibilityMode:"legacy_allowed"}]){
   docs.set("platform_schools/school-b",{...registry,...change});await assert.rejects(api(request("governance_school_comparison",input)),/Compare two active/);
  }
+});
+
+
+test("platform directory governance returns full bounded counts with no person details",async()=>{
+ const {api,docs}=fixture(),input={reviewSchoolId:"school-a"},registry={state:"active",compatibilityMode:"v4_only",provisioningMode:"standard"};
+ docs.set("platform_schools/school-a",registry);
+ for(let i=0;i<160;i++)docs.set("schools/school-a/people/p"+i,{schoolId:"school-a",status:"active",kind:"student",displayName:"Private student "+i});
+ for(const action of ["governance_data_integrity","governance_data_identity","governance_data_privacy","governance_data_retention"])await assert.rejects(api(request(action,input,"teacher")),/System Administrator/);
+ await assert.rejects(api(request("governance_data_integrity",{...input,schoolId:"school-a"})),/Exit the school/);
+ let result=await api(request("governance_data_integrity",input));
+ assert.equal(result.state,"recorded");assert.equal(result.counts.total,320);assert.equal(result.findings.find(x=>x.label==="Student account unlinked").count,160);assert.equal(result.findings.find(x=>x.label==="Student placement needs review").count,160);assert.equal(result.repairExecutable,false);
+ assert.doesNotMatch(JSON.stringify(result),/Private student|personId|targetUid/);
+ result=await api(request("governance_data_identity",input));assert.ok(result.findings.every(x=>x.category==="identity"));assert.equal(result.counts.total,320);
+ docs.set("schools/school-a/people/foreign",{schoolId:"school-b",status:"active",kind:"student"});
+ result=await api(request("governance_data_integrity",input));assert.equal(result.state,"scope_or_evidence_review_required");assert.equal(result.counts,null);
+ docs.delete("schools/school-a/people/foreign");
+ for(let i=160;i<3001;i++)docs.set("schools/school-a/people/p"+i,{schoolId:"school-a",status:"active",kind:"student"});
+ result=await api(request("governance_data_integrity",input));assert.equal(result.state,"bounded_review_exceeded");assert.equal(result.counts,null);
+ docs.set("platform_schools/school-a",{...registry,tenantPurpose:"demo"});assert.equal((await api(request("governance_data_integrity",input))).state,"excluded_lifecycle");
+ assert.ok([...docs.values()].some(v=>v.action==="governance_data_identity_viewed"&&v.schoolId==="school-a"));
+});
+test("privacy and retention reviews validate historical school policy bindings and never expose reference values",async()=>{
+ const {api,docs,advance}=fixture(),input={reviewSchoolId:"school-a"};
+ const {SCHEMA}=require("../functions/school-cutover-policy.js"),{POLICY_SCHEMA}=require("../functions/school-file-policy.js");
+ const registry={state:"active",firstAdminUid:"private-uid",storageEnabled:true,readiness:{privacyPolicyApproved:true}};
+ docs.set("platform_schools/school-a",registry);
+ const path="platform_schools/school-a/private_config/cutover_decisions",file="schools/school-a/private_config/file_policy";
+ let result=await api(request("governance_data_privacy",input));assert.equal(result.decisions.state,"not_recorded");assert.equal(result.attestations.privacyPolicyApproved,true);assert.equal(result.legalComplianceVerified,false);
+ const decision={schema:SCHEMA,schoolId:"school-a",firstAdminUid:"private-uid",institutionalAuthorityReference:"private authority",calendarReference:"private calendar",privacyPolicyReference:"private policy",retentionPolicyReference:"private retention",backupPolicyReference:"private backup",retentionMode:"policy_defined",dataStewardRole:"school_admin",aiPermission:"disabled",repositoryPermission:"approved",firstAdminAcknowledged:true,schoolAdminConfigurationReviewed:true,notes:"private notes"};
+ docs.set(path,decision);
+ docs.set(file,{schema:POLICY_SCHEMA,schoolId:"school-a",enabled:true,supportAttachmentsEnabled:true,revision:1,maxBytes:1048576,retentionDays:30});
+ result=await api(request("governance_data_privacy",input));assert.equal(result.decisions.state,"recorded");assert.equal(result.decisions.aiPermission,"disabled");assert.doesNotMatch(JSON.stringify(result),/private /);assert.doesNotMatch(JSON.stringify(result),/private-uid/);
+ const job="platform_operations/job_schoolFileRetentionCleanup";
+ docs.set(job,{name:"schoolFileRetentionCleanup",status:"returned",startedAt:800000,finishedAt:900000,history:[]});
+ result=await api(request("governance_data_retention",input));assert.equal(result.filePolicy.retentionDays,30);assert.equal(result.job.state,"returned");assert.equal(result.cleanupCoverage,"global_scheduler_receipt_only");assert.equal(result.schoolDeletionVerified,false);assert.equal(result.deletionExecuted,false);
+ advance(13*3600000);assert.equal((await api(request("governance_data_retention",input))).job.stale,true);
+ docs.set(job,{name:"schoolFileRetentionCleanup",status:"returned",startedAt:9999999999,finishedAt:9999999999});assert.equal((await api(request("governance_data_retention",input))).job.state,"invalid");
+ docs.set(path,{...decision,schoolId:"school-b"});docs.set(file,{...docs.get(file),schoolId:"school-b"});
+ result=await api(request("governance_data_retention",input));assert.equal(result.decisions.state,"binding_unverified");assert.equal(result.decisions.retentionMode,null);assert.equal(result.filePolicy.state,"invalid");assert.equal(result.filePolicy.retentionDays,null);
+});
+
+
+test("compliance and rollout reviews preserve school scope and do not certify or change settings",async()=>{
+ const {api,docs}=fixture(),input={reviewSchoolId:"school-a"};
+ docs.set("platform_schools/school-a",{state:"active",productionAuthorized:true,compatibilityMode:"v4_only",provisioningMode:"standard",readiness:{privacyPolicyApproved:true}});
+ for(const action of ["governance_compliance","governance_rollout","governance_jobs","governance_support"])await assert.rejects(api(request(action,{},"teacher")),/System Administrator/);
+ await assert.rejects(api(request("governance_compliance",{...input,schoolId:"school-a"})),/Exit the school/);
+ await assert.rejects(api(request("governance_rollout",{reviewSchoolId:"school-b"})),/not registered/);
+ await assert.rejects(api(request("governance_jobs",input)),/platform-wide/);
+ let result=await api(request("governance_compliance",input));assert.equal(result.rows.find(x=>x.id==="privacyPolicyApproved").state,"attested");assert.equal(result.rows.find(x=>x.id==="currentLegalApproval").state,"not_verified");assert.equal(result.legalComplianceVerified,false);
+ const path="platform_operations/monitoring_policy",policy={revision:3,automatedChecks:true,automaticIncidents:false,dailyDigest:true};docs.set(path,policy);
+ result=await api(request("governance_rollout",input));assert.equal(result.monitoring.snapshot.revision,3);assert.equal(result.registry.schoolId,"school-a");assert.equal(result.runtimeAccessVerified,false);assert.equal(result.rolloutChanged,false);assert.deepEqual(docs.get(path),policy);
+ assert.ok([...docs.values()].some(v=>v.action==="governance_rollout_viewed"&&v.schoolId==="school-a"));
+});
+test("job execution review validates bounded history, times and fixed catalog",async()=>{
+ const {api,docs,advance}=fixture(),path="platform_operations/job_schoolFileRetentionCleanup";
+ let result=await api(request("governance_jobs"));assert.equal(result.jobs.find(x=>x.name==="schoolFileRetentionCleanup").state,"not_recorded");
+ const latest={name:"schoolFileRetentionCleanup",status:"returned",startedAt:800000,finishedAt:900000,consecutiveFailures:0};
+ docs.set(path,{...latest,history:[latest,{status:"failed",startedAt:700000,finishedAt:750000,privateNote:"private output"},{status:"returned",startedAt:950000,finishedAt:960000}]});
+ result=await api(request("governance_jobs"));let job=result.jobs.find(x=>x.name===latest.name);assert.equal(job.latest.durationMs,100000);assert.equal(job.history.length,2);assert.equal(job.historyState,"partial");assert.equal(result.executionTriggered,false);assert.doesNotMatch(JSON.stringify(result),/private output/);
+ advance(13*3600000);assert.equal((await api(request("governance_jobs"))).jobs.find(x=>x.name===latest.name).stale,true);
+ docs.set(path,{...latest,startedAt:9999999999});assert.equal((await api(request("governance_jobs"))).jobs.find(x=>x.name===latest.name).state,"invalid");
+});
+test("support escalation prioritizes recorded incident metadata without reading private tickets",async()=>{
+ const {api,docs,documentReads}=fixture(),root="platform_operations_incidents/";
+ docs.set(root+"low",{schoolId:"school-a",status:"open",severity:"low",updatedAt:900000,title:"private title",description:"private description"});
+ docs.set(root+"critical",{schoolId:"",status:"investigating",severity:"critical",updatedAt:800000});
+ docs.set(root+"resolved",{schoolId:"",status:"resolved",severity:"high",updatedAt:700000});
+ docs.set(root+"future",{schoolId:"",status:"open",severity:"high",updatedAt:999999999});
+ const result=await api(request("governance_support"));assert.deepEqual(result.cases.map(x=>x.id),["critical","low"]);assert.equal(result.unverified,1);assert.equal(result.counts.resolved,1);assert.equal(result.privateSchoolReportsIncluded,false);assert.equal(result.assignmentAvailable,false);assert.doesNotMatch(JSON.stringify(result),/private title|private description/);assert.ok(!documentReads.some(x=>x.includes("support_reports")));
 });

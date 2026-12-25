@@ -7,7 +7,7 @@ const {deriveInsights,readJobs}=require("./platform-operations-insights.js");
 const {runCompiler}=require("./studio-compiler-relay.js");
 const {readMonitoring,updateMonitoring}=require("./platform-operations-monitor.js");
 const {readDirectoryMetrics}=require("./platform-directory-metrics.js");
-const {readPlatformAudit,readPrivilegedAccess,readSecurityEvents,inspectAccount,readContinuityReview,readMonitoringHistory,previewMonitoringRollback,readIntegrationReview,readCapacityReview,readBudgetReview,readInstitutionResources,readResourceTrends,readDeploymentReadiness,readInstitutionOversight}=require("./platform-governance-read.js");
+const {readPlatformAudit,readPrivilegedAccess,readSecurityEvents,inspectAccount,readContinuityReview,readMonitoringHistory,previewMonitoringRollback,readIntegrationReview,readCapacityReview,readBudgetReview,readInstitutionResources,readResourceTrends,readDeploymentReadiness,readInstitutionOversight,readDirectoryGovernance,readPolicyGovernance,readComplianceReadiness,readJobExecutionReview,readRolloutGovernance,readSupportEscalation}=require("./platform-governance-read.js");
 const INCIDENTS="platform_operations_incidents";
 // Ordinary access is still audited by action, actor, scope and time. A typed note is reserved for consequential changes.
 const ROUTINE_PURPOSE="Routine platform operations review";
@@ -197,6 +197,28 @@ function createPlatformOperationsService({db,auth,diagnostics,FieldValue,fetcher
        const reason=required(input.reason,"Investigation reason",12,300),action=input.action;
        const result=await readInstitutionOversight(db,{reviewSchoolId:input.reviewSchoolId,comparisonSchoolId:input.comparisonSchoolId,mode:action.slice("governance_school_".length),now:now()});
        await db.collection("platform_operations_audit").add(audit({action:action+"_viewed",uid,schoolId:result.schoolId,resourceId:result.comparisonSchoolId||"",reason}));
+       return result;
+     }
+     case "governance_data_integrity":
+     case "governance_data_identity":
+     case "governance_data_privacy":
+     case "governance_data_retention":{
+       if(input.schoolId||input.platformViewSchool||input.platformAssistMode||input.platformTestMode||input.comparisonSchoolId!==undefined)fail("invalid-argument","Exit the school workspace and select one institution.");
+       const reason=required(input.reason,"Investigation reason",12,300),action=input.action,mode=action.slice("governance_data_".length),options={reviewSchoolId:input.reviewSchoolId,mode,now:now()};
+       const result=["integrity","identity"].includes(mode)?await readDirectoryGovernance(db,request,options):await readPolicyGovernance(db,options);
+       await db.collection("platform_operations_audit").add(audit({action:action+"_viewed",uid,schoolId:result.schoolId,reason}));
+       return result;
+     }
+     case "governance_compliance":
+     case "governance_jobs":
+     case "governance_rollout":
+     case "governance_support":{
+       if(input.schoolId||input.platformViewSchool||input.platformAssistMode||input.platformTestMode||input.comparisonSchoolId!==undefined)fail("invalid-argument","Exit the school workspace before reviewing platform governance.");
+       const reason=required(input.reason,"Investigation reason",12,300),action=input.action,at=now(),schoolReview=["governance_compliance","governance_rollout"].includes(action);
+       if(!schoolReview&&input.reviewSchoolId!==undefined)fail("invalid-argument","This review is platform-wide.");
+       const opts={reviewSchoolId:input.reviewSchoolId,now:at};
+       const result=action==="governance_compliance"?await readComplianceReadiness(db,opts):action==="governance_rollout"?await readRolloutGovernance(db,opts):action==="governance_jobs"?await readJobExecutionReview(db,at):await readSupportEscalation(db,at);
+       await db.collection("platform_operations_audit").add(audit({action:action+"_viewed",uid,schoolId:result.schoolId||"",reason}));
        return result;
      }
      case "directory_metrics":{

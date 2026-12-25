@@ -374,8 +374,8 @@ export function buildNavigationIA(ctx){
         live("platform-access-review","Privileged Access Review","platform-governance.html?view=access","Review explicit platform grants and account identity status.")
       ]),
       group("Governance",[
-        future("privacy-governance","Privacy & Data Governance"),future("retention-governance","Retention Policies"),
-        future("compliance","Compliance"),future("incident-response","Incident Management")
+        live("privacy-governance","Privacy & Data Governance","platform-governance.html?view=privacy","Review recorded institutional policy evidence without revealing private references."),live("retention-governance","Retention Policies","platform-governance.html?view=retention","Review recorded retention policy and scheduler receipt."),
+        live("compliance","Compliance Readiness","platform-governance.html?view=compliance","Review institutional compliance prerequisites."),live("incident-response","Incident Management","platform-operations.html?view=details#opc-incidents","Use the existing incident lifecycle."),live("incident-escalation-review","Administrative Support & Escalation","platform-governance.html?view=support","Review platform incident metadata and follow up in the existing incident lifecycle.")
       ]),
       group("Continuity & Configuration",[
         live("backup-evidence","Backup Evidence","platform-governance.html?view=backup","Review recorded school continuity receipt metadata, not stored backup artifacts."),
@@ -391,13 +391,17 @@ export function buildNavigationIA(ctx){
         live("institution-resource-review","Institutional Usage","platform-governance.html?view=institution","Review exact school-scoped media and attachment policy evidence."),
         live("institution-quota-review","Institutional Quotas & Warnings","platform-governance.html?view=quotas","Review existing application caps and advisory warnings."),
         live("resource-trend-review","Resource Trends & Demand","platform-governance.html?view=trends","Compare complete weekly project metric windows."),
-        live("deployment-readiness-review","Deployment & Maintenance Readiness","platform-governance.html?view=deployments","Review recorded workflow evidence and maintenance prerequisites.")
+        live("deployment-readiness-review","Deployment & Maintenance Readiness","platform-governance.html?view=deployments","Review recorded workflow evidence and maintenance prerequisites."),
+        live("scheduled-job-review","Scheduled Job History","platform-governance.html?view=jobs","Review registered job execution receipts."),
+        live("feature-rollout-review","Feature Controls & Rollout Governance","platform-governance.html?view=rollout","Review existing monitoring and institutional rollout flags.")
       ]),
       group("Institutional Oversight",[
         live("institution-readiness-scorecard","Institutional Readiness Scorecard","platform-governance.html?view=scorecard","Review existing required setup checks."),
         live("institution-health-review","School Health Overview","platform-governance.html?view=health","Review school-tagged incidents and bounded setup evidence."),
         live("institution-module-review","Module Configuration Review","platform-governance.html?view=modules","Review recorded module flags and file policies."),
-        live("institution-comparison","Institutional Comparison","platform-governance.html?view=comparison","Compare like-for-like institutional setup indicators without ranking.")
+        live("institution-comparison","Institutional Comparison","platform-governance.html?view=comparison","Compare like-for-like institutional setup indicators without ranking."),
+        live("institution-data-integrity","Institutional Data Integrity","platform-governance.html?view=integrity","Review canonical aggregate directory and relationship findings."),
+        live("institution-identity-review","Identity & Membership Reconciliation","platform-governance.html?view=identity","Review aggregate identity and membership findings without mutations.")
       ])
     ]),
     ws("platform-integrations","Integrations","future-workspace.html?workspace=platform-integrations","Platform services, connectors and external systems",[
@@ -414,7 +418,7 @@ export function buildNavigationIA(ctx){
     ws("platform-support","Support","issues.html","Platform reports, documentation and support operations",[
       group("Support",[
         live("reports","Reports & Support","issues.html"),live("wiki","Help / Wiki","wiki.html"),
-        future("knowledge-base","Knowledge Base Management"),future("support-queue","Support Queue")
+        future("knowledge-base","Knowledge Base Management"),live("support-queue","Platform Incident Escalation","platform-governance.html?view=support&workspace=platform-support","Review recorded platform incidents; no private school tickets.")
       ])
     ])
   ];
