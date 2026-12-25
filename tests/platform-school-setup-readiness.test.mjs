@@ -474,4 +474,18 @@ test("staff staging consumes only an exact current reservation and keeps members
  assert.equal(rows.get(invitePath).status,"demo_staged");
  assert.equal(rows.get("platform_users/"+uid+"/memberships/"+schoolId).status,"suspended");
  await assert.rejects(getSchoolContext({db,request:request({},uid,email),schoolId,allowDraftAdmin:true}),/reserved/);
+ const users=createPlatformUserService({db,auth}),retire={action:"retire_demo_reservation",uid,schoolId,expectedRevision:2,confirmKeepRestricted:true,confirmPreserveSchoolRecords:true,reason:"Quarantine incorrect staged synthetic identity."};
+ const memberPath=prefix+"memberships/"+uid,indexPath="platform_users/"+uid+"/memberships/"+schoolId,personPath=prefix+"people/"+personId;
+ const before=[memberPath,indexPath,personPath,invitePath].map(path=>[path,JSON.stringify(rows.get(path))]);
+ await assert.rejects(users(request({...retire,confirmPreserveSchoolRecords:false})),/Confirm preservation/);
+ const pointer=rows.get(indexPath);rows.set(indexPath,{...pointer,status:"active"});
+ await assert.rejects(users(request(retire)),/reconciliation/);rows.set(indexPath,pointer);
+ await assert.rejects(users(request({...retire,expectedRevision:1})),/changed/);
+ const retired=await users(request(retire));
+ assert.equal(retired.status,"retired");assert.equal(retired.schoolRecordsPreserved,true);assert.equal(retired.ordinaryAccessRestricted,true);
+ assert.equal(rows.get(testPath).revision,3);assert.equal(rows.get(testPath).staged,true);
+ for(const [path,value] of before)assert.equal(JSON.stringify(rows.get(path)),value);
+ assert.ok([...rows.values()].some(row=>row.action==="demo_staged_identity_quarantined"&&row.targetUid===uid));
+ await assert.rejects(users(request(retire)),/changed/);
+ await assert.rejects(getSchoolContext({db,request:request({},uid,email),schoolId,allowDraftAdmin:true}),/reserved/);
 });
