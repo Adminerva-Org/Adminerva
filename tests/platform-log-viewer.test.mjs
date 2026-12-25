@@ -370,3 +370,15 @@ test("platform dashboard preferences are allowlisted, workspace-bound and never 
  const receipt={contract:"platform-operations-acceptance-v1",authoritySource:"platform_admin_grant",observedAt:100,auditRecorded:true};assert.equal(acceptanceReceiptValid(receipt),true);assert.equal(acceptanceReceiptValid({...receipt,auditRecorded:false}),false);assert.equal(acceptanceReceiptValid({...receipt,contract:"older"}),false);
  const ops=read("js/core/platform-operations.mjs");assert.match(ops,/adminerva:role-ready/);assert.match(ops,/if\(!valid\(\)\|\|busy\)return/);assert.match(read("platform-operations.html"),/id="opc-owner-filter"/);assert.match(read("platform-governance.html"),/id="pg-tool-search"/);
 });
+
+
+test("operations overview avoids hidden detailed rendering and preserves specialized maintenance handoffs",()=>{
+ const ops=read("js/core/platform-operations.mjs"),page=read("platform-operations.html");
+ assert.match(ops,/if\(!detailView\)return;\s*incidentRows=/);
+ assert.match(ops,/worklist\.snapshot\.incidentCoverage==="partial"/);
+ assert.match(ops,/const impact=available\("impact"\)\?data\.impact:null,trends=available\("trends"\)/);
+ assert.match(page,/href="admin-analytics.html#operations"/);
+ assert.match(page,/href="admin-analytics.html#pilot-research"/);
+ assert.match(page,/id="opc-acceptance-guide"/);
+ assert.match(read("admin-analytics.html"),/This page retains the existing specialized legacy maintenance and research workflows/);
+});
