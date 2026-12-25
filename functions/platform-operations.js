@@ -362,9 +362,12 @@ function createPlatformOperationsService({db,auth,diagnostics,FieldValue,fetcher
      case "create_incident":return createIncident(uid,input,request);
      case "change_incident":return changeIncident(uid,input);
      case "change_incident_ownership":return changeIncidentOwnership(uid,input);
-     case "escalation_preference":return readEscalationPreference(uid,input);
-     case "update_escalation_preference":return updateEscalationPreference(uid,input);
-     case "queue_incident_reminder":return queueIncidentReminder(uid,input);
+     case "escalation_preference":
+     case "update_escalation_preference":
+     case "queue_incident_reminder":{
+       if(authority.authoritySource!=="platform_admin_grant")fail("permission-denied","An active explicit Platform Administrator grant is required.");
+       return input.action==="escalation_preference"?readEscalationPreference(uid,input):input.action==="update_escalation_preference"?updateEscalationPreference(uid,input):queueIncidentReminder(uid,input);
+     }
      case "incident_history":return incidentHistory(uid,input);
      case "run_probes":return runProbes(uid,input);
      case "update_monitoring":return updateMonitoring({db,FieldValue,uid,input,purpose:required(input.reason,"Investigation reason",12,300)});
