@@ -57,17 +57,27 @@ export function incidentReviewAge(row,at){
  if(!Number.isSafeInteger(dueAt))return {state:"unknown",ageHours:null,targetHours:target,dueAt:null};
  return {state:at>=dueAt?"review_due":"within_target",ageHours:(at-start)/3600000,targetHours:target,dueAt};
 }
+export function incidentRecurrence(row,at){
+ const {createdAt,cycleOpenedAt,updatedAt}=row||{};
+ if(!validAt(createdAt,at)||!validAt(cycleOpenedAt,at)||!validAt(updatedAt,at)||cycleOpenedAt<createdAt||cycleOpenedAt>updatedAt)return "unknown";
+ return cycleOpenedAt>createdAt?"reopened_cycle":"initial_cycle";
+}
 export function operationsWorklist(data={},windowHours=24){
  const attention=operationsAttention(data),available=name=>data.sources?.[name]==="available",at=validAt(data.generatedAt,data.generatedAt)?data.generatedAt:null;
  const raw=available("incidents")&&Array.isArray(data.incidents)?data.incidents:null,records=raw?.slice(0,50)||[],seen=new Set(),followups=[];
- let invalid=0,resolved=0;
+ let invalid=0,resolved=0,reopened=0,recurrenceUnknown=0,resolutionRecorded=0,resolutionNotVerified=0,resolutionUnknown=0,handoverRecorded=0,handoverUnknown=0,serviceUnknown=0;
+ const serviceGroups=new Map();
  for(const item of records){
   if(!safeId(item?.id)||seen.has(item.id)||!validAt(item.updatedAt,at)||![...activeStates,"resolved"].includes(item.status)||!Object.hasOwn(rank,item.severity)){invalid++;continue;}
   seen.add(item.id);
-  if(item.status==="resolved"){resolved++;continue;}
+  const recurrence=incidentRecurrence(item,at);
+  if(recurrence==="reopened_cycle")reopened++;else if(recurrence==="unknown")recurrenceUnknown++;
+  if(item.serviceRegistered===true&&/^[a-z0-9_]{1,50}$/.test(item.serviceId||"")){const group=serviceGroups.get(item.serviceId)||{serviceId:item.serviceId,total:0,active:0,reopened:0};group.total++;if(item.status!=="resolved")group.active++;if(recurrence==="reopened_cycle")group.reopened++;serviceGroups.set(item.serviceId,group);}else serviceUnknown++;
+  if(item.status==="resolved"){resolved++;if(item.resolutionReviewState==="recorded"&&["not_verified","manual_check","diagnostic_review","configuration_review"].includes(item.resolutionVerification)){resolutionRecorded++;if(item.resolutionVerification==="not_verified")resolutionNotVerified++;}else resolutionUnknown++;continue;}
+  if(item.handoverReviewState==="recorded")handoverRecorded++;else if(!["not_recorded","recorded"].includes(item.handoverReviewState))handoverUnknown++;
   const next={open:"Review and acknowledge",acknowledged:"Begin investigation",investigating:"Review evidence and resolution"}[item.status];
   const ownership=item.ownership?.state==="assigned"&&safeId(item.ownership.uid)?{state:"assigned",uid:item.ownership.uid}:item.ownership?.state==="unassigned"?{state:"unassigned",uid:null}:{state:"unknown",uid:null};
-  followups.push({id:item.id,status:item.status,severity:item.severity,updatedAt:item.updatedAt,ownership,reviewAge:incidentReviewAge(item,at),next:ownership.state==="unassigned"&&["critical","high"].includes(item.severity)?"Review and claim ownership":next,kind:item.severity==="critical"||item.severity==="high"?"failure":"attention"});
+  followups.push({id:item.id,status:item.status,severity:item.severity,updatedAt:item.updatedAt,ownership,recurrence,handoverRecorded:item.handoverReviewState==="recorded",reviewAge:incidentReviewAge(item,at),next:ownership.state==="unassigned"&&["critical","high"].includes(item.severity)?"Review and claim ownership":next,kind:item.severity==="critical"||item.severity==="high"?"failure":"attention"});
  }
  followups.sort((a,b)=>rank[a.severity]-rank[b.severity]||Number(b.reviewAge.state==="review_due")-Number(a.reviewAge.state==="review_due")||activeStates.indexOf(a.status)-activeStates.indexOf(b.status)||b.updatedAt-a.updatedAt);
  const gaps=[...attention.gaps];
@@ -85,6 +95,7 @@ export function operationsWorklist(data={},windowHours=24){
   incidentCount:raw===null?null:records.length,active:raw===null?null:followups.length,resolved:raw===null?null:resolved,
   urgent:raw===null?null:followups.filter(x=>x.kind==="failure").length,unassignedUrgent:raw===null?null:followups.filter(x=>x.kind==="failure"&&x.ownership.state==="unassigned").length,invalidIncidents:raw===null?null:invalid,
   reviewDue:raw===null?null:followups.filter(x=>x.reviewAge.state==="review_due").length,ageUnknown:raw===null?null:followups.filter(x=>x.reviewAge.state==="unknown").length,assigned:raw===null?null:followups.filter(x=>x.ownership.state==="assigned").length,unassigned:raw===null?null:followups.filter(x=>x.ownership.state==="unassigned").length,ownershipUnknown:raw===null?null:followups.filter(x=>x.ownership.state==="unknown").length,
+  reopened:raw===null?null:reopened,recurrenceUnknown:raw===null?null:recurrenceUnknown,resolutionRecorded:raw===null?null:resolutionRecorded,resolutionNotVerified:raw===null?null:resolutionNotVerified,resolutionUnknown:raw===null?null:resolutionUnknown,handoverRecorded:raw===null?null:handoverRecorded,handoverUnknown:raw===null?null:handoverUnknown,serviceUnknown:raw===null?null:serviceUnknown,serviceGroups:raw===null?null:[...serviceGroups.values()].sort((a,b)=>b.active-a.active||b.total-a.total||a.serviceId.localeCompare(b.serviceId)),
   events,failures,warnings,diagnosticsCapped:impact?impact.truncated===true:null,
   probeFreshness:probeFreshness(data.health,at),serviceChecks:health?.length??null,
   jobsObserved:jobs?jobs.filter(j=>["running","returned","failed","skipped"].includes(j.status)&&validAt(j.startedAt,at)).length:null,
@@ -103,6 +114,9 @@ export function executiveOperationsReport(snapshot){
   "Observed UTC: "+new Date(snapshot.observedAt).toISOString()+" | Diagnostic window: "+snapshot.windowHours+" hours",
   "Incident sample ("+snapshot.incidentCoverage+"): "+n(snapshot.incidentCount)+" records; "+n(snapshot.active)+" validated active; "+n(snapshot.urgent)+" high/critical; "+n(snapshot.resolved)+" resolved; "+n(snapshot.invalidIncidents)+" unverified.",
   "Accountability: "+n(snapshot.assigned)+" assigned; "+n(snapshot.unassigned)+" unassigned; "+n(snapshot.ownershipUnknown)+" ownership unknown; "+n(snapshot.reviewDue)+" review targets due; "+n(snapshot.ageUnknown)+" cycle ages unknown (advisory targets).",
+  "Continuity: "+n(snapshot.reopened)+" cases in reopened cycles; "+n(snapshot.recurrenceUnknown)+" recurrence unknown; "+n(snapshot.handoverRecorded)+" active cases with recorded handover; "+n(snapshot.handoverUnknown)+" handover state unknown.",
+  "Resolution evidence: "+n(snapshot.resolutionRecorded)+" structured; "+n(snapshot.resolutionNotVerified)+" explicitly not verified; "+n(snapshot.resolutionUnknown)+" missing or unverified structure. Operator-reported observations, not independent verification.",
+  "Service association: "+n(snapshot.serviceGroups?.length)+" registered services represented; "+n(snapshot.serviceUnknown)+" cases without verified service association. Not a service failure rate.",
   "Diagnostic sample: "+n(snapshot.events)+" events; "+n(snapshot.failures)+" failures; "+n(snapshot.warnings)+" warnings"+(snapshot.diagnosticsCapped?" (capped sample)":"")+".",
   "Service probe: "+snapshot.probeFreshness+"; "+n(snapshot.serviceChecks)+" recorded service checks.",
   "Scheduled jobs: "+n(snapshot.jobsObserved)+"/"+n(snapshot.jobsRegistered)+" observed; "+n(snapshot.jobsAttention)+" flagged receipts.",
