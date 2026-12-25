@@ -78,12 +78,12 @@ if(root&&homeResources.has(resourcePath)&&new URLSearchParams(location.search).g
           script.onload=resolve;script.onerror=reject;document.head.append(script);
         });
       }
-      if(verifiedNav.dataset.verifiedRole)await import("./adminerva-nav.js?v=a66e8340a721");
+      if(verifiedNav.dataset.verifiedRole)await import("./adminerva-nav.js?v=296046e9f7aa");
     }catch{
       // Never hide the public header if shared navigation cannot load.
       mounting=false;
     }
   };
   document.addEventListener("adminerva:role-ready",mountVerifiedShell);
-  import("./auth-guard-v4-pilot.js?v=a66e8340a721").catch(()=>{});
+  import("./auth-guard-v4-pilot.js?v=296046e9f7aa").catch(()=>{});
 }
