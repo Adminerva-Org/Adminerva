@@ -43,15 +43,19 @@ function fixture({page="index.html",mobile=false,stored=false,clientKind="",reje
   const overlay=()=>doc.getElementById("av-signature-startup");
   return {win,doc,memory,timers,runTimer,overlay,motion};
 }
-test("overlay is invisible until playback, muted, skippable and session-scoped",()=>{
+test("overlay is invisible until playback, control-free and session-scoped",()=>{
   const f=fixture();mountStartupBrand(f.win,f.doc);
   const panel=f.overlay(),video=panel.children[0];
   assert.equal(panel.style.cssText.includes("opacity:0"),true);
-  assert.equal(panel.inert,true);assert.equal(video.muted,true);assert.equal(video.playsInline,true);
+  assert.equal(panel.inert,true);assert.equal(video.muted,false);assert.equal(video.playsInline,true);
+  assert.equal(video.controls,false);assert.deepEqual(panel.children,[video]);
   assert.equal(f.memory.has(STARTUP_KEY),false);
   video.dispatchEvent(new Event("playing"));
   assert.equal(panel.style.opacity,"1");assert.equal(f.memory.get(STARTUP_KEY),"1");
   panel.dispatchEvent(new Event("click"));
+  f.doc.dispatchEvent(new Event("keydown"));
+  assert.equal(f.overlay(),panel); // No visible playback controls or click-to-dismiss.
+  video.dispatchEvent(new Event("ended"));
   assert.equal(f.overlay(),undefined);assert.equal(video.paused,true);assert.equal(f.timers.size,0);
   mountStartupBrand(f.win,f.doc);assert.equal(f.overlay(),undefined);
 });
@@ -91,25 +95,32 @@ test("never cover an already-interactive or restored page",()=>{
   const g=fixture();mountStartupBrand(g.win,g.doc);g.doc.activeElement=g.doc.createElement("input");
   g.overlay().children[0].dispatchEvent(new Event("playing"));assert.equal(g.overlay(),undefined);
 });
-test("original soundtrack is opt-in on browser entry and requested on native app launch",async()=>{
-  const f=fixture();mountStartupBrand(f.win,f.doc);
-  const [video,skip,sound]=f.overlay().children;
-  video.dispatchEvent(new Event("playing"));assert.equal(sound.textContent,"Play sound");
-  sound.dispatchEvent(new Event("click"));assert.equal(video.muted,false);assert.equal(sound.textContent,"Mute sound");
-  sound.dispatchEvent(new Event("click"));assert.equal(video.muted,true);assert.equal(sound.textContent,"Play sound");
-  assert.ok(f.overlay());skip.dispatchEvent(new Event("click"));assert.equal(f.overlay(),undefined);
-  for(const options of [{mobile:true,clientKind:"android"},{mobile:true,clientKind:"ios"},{clientKind:"desktop"}]){
+test("original soundtrack is requested automatically on every eligible startup with one muted fallback",async()=>{
+  for(const options of [{},{mobile:true,clientKind:"android"},{mobile:true,clientKind:"ios"},{clientKind:"desktop"}]){
     const g=fixture(options);mountStartupBrand(g.win,g.doc);
-    const [nativeVideo,,nativeSound]=g.overlay().children;
-    assert.equal(nativeVideo.muted,false);assert.equal(nativeSound.textContent,"Mute sound");
-    g.win.dispatchEvent(new Event("pagehide"));
+    const panel=g.overlay(),[video]=panel.children;
+    assert.equal(video.muted,false);assert.equal(video.controls,false);assert.equal(panel.children.length,1);
+    video.dispatchEvent(new Event("playing"));assert.equal(panel.style.opacity,"1");
+    panel.dispatchEvent(new Event("click"));assert.equal(g.overlay(),panel);
+    video.dispatchEvent(new Event("ended"));assert.equal(g.overlay(),undefined);
   }
-  const h=fixture({mobile:true,rejectAudible:true});mountStartupBrand(h.win,h.doc);
-  const [fallback,,fallbackSound]=h.overlay().children;
-  await Promise.resolve();await Promise.resolve();
-  assert.equal(fallback.playCalls,2);assert.equal(fallback.muted,true);assert.equal(fallbackSound.textContent,"Play sound");
-  fallback.dispatchEvent(new Event("playing"));assert.ok(h.overlay());
-  h.doc.hidden=true;h.doc.dispatchEvent(new Event("visibilitychange"));assert.equal(h.overlay(),undefined);
+  for(const options of [{rejectAudible:true},{mobile:true,rejectAudible:true}]){
+    const h=fixture(options);mountStartupBrand(h.win,h.doc);
+    const [fallback]=h.overlay().children;
+    await Promise.resolve();await Promise.resolve();
+    assert.equal(fallback.playCalls,2);assert.equal(fallback.muted,true);
+    fallback.dispatchEvent(new Event("playing"));assert.ok(h.overlay());
+    h.doc.hidden=true;h.doc.dispatchEvent(new Event("visibilitychange"));assert.equal(h.overlay(),undefined);
+  }
+});
+test("full playback receives its own bounded time budget only after playback begins",()=>{
+  const f=fixture();mountStartupBrand(f.win,f.doc);
+  assert.equal([...f.timers.values()].some(t=>t.ms===5500),false);
+  const panel=f.overlay(),video=panel.children[0];
+  video.dispatchEvent(new Event("playing"));
+  assert.equal([...f.timers.values()].some(t=>t.ms===1200),false);
+  assert.equal([...f.timers.values()].some(t=>t.ms===5500),true);
+  f.runTimer(5500);assert.equal(f.overlay(),undefined);
 });
 test("one reviewed original video with soundtrack is used by web and staged mobile shell",()=>{
   const bytes=readFileSync(new URL("../assets/adminerva-startup.mp4",import.meta.url));
