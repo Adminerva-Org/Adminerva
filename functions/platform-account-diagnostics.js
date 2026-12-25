@@ -179,6 +179,18 @@ function createdAtNumber(value){
   return typeof value?.toMillis==="function"?value.toMillis():
     typeof value==="number"?value:0;
 }
+// Retention visibility is independent of asynchronous physical deletion.
+function diagnosticVisible(row,at,field="createdAt"){
+ const created=createdAtNumber(row?.[field]);
+ if(!Number.isSafeInteger(at)||!Number.isFinite(created)||created<=at-RETENTION_DAYS*DAY_MS||created>at||created<=0)return false;
+ // Older diagnostic entries without an explicit expiry keep the same
+ // creation-time boundary. Invalid explicit expiry is not display evidence.
+ if(field==="createdAt"&&row&&Object.hasOwn(row,"expiresAt")){
+   const expiry=createdAtNumber(row.expiresAt);
+   if(!Number.isFinite(expiry)||expiry<=at)return false;
+ }
+ return true;
+}
 function safeProcess(value,max=70){
   return typeof value==="string"&&new RegExp("^[A-Za-z][A-Za-z0-9_-]{0,"+(max-1)+"}$").test(value)
     ?value:"call";
@@ -311,14 +323,14 @@ function createPlatformAccountDiagnostics({db,FieldValue,Timestamp,now=Date.now}
     const cursor=input.cursor===undefined||input.cursor===null||input.cursor===""?"":
       (typeof input.cursor==="string"&&UUID.test(input.cursor)?input.cursor:"invalid");
     if(cursor==="invalid")deny("invalid-argument","Diagnostic pagination cursor is invalid.");
-    const account=root(ownerUid);
-    let q=account.collection("entries").orderBy("createdAt","desc").limit(limit+1);
+    const account=root(ownerUid),sampledAt=now();
+    let q=account.collection("entries").where("createdAt",">=",Timestamp.fromMillis(sampledAt-RETENTION_DAYS*DAY_MS)).orderBy("createdAt","desc").limit(limit+1);
     if(cursor){
       const last=await account.collection("entries").doc(cursor).get();
-      if(!last.exists)deny("failed-precondition","Diagnostic page expired; refresh the account timeline.");
+      if(!last.exists||!diagnosticVisible(last.data(),sampledAt))deny("failed-precondition","Diagnostic page expired; refresh the account timeline.");
       q=q.startAfter(last);
     }
-    const rows=await q.get(),page=rows.docs.slice(0,limit);
+    const rows=await q.get(),page=rows.docs.slice(0,limit),events=page.filter(doc=>diagnosticVisible(doc.data(),sampledAt)).map(doc=>serialize(doc));
     // Historical platform lifecycle actions are already immutable in platform_audit.
     // Do not duplicate them as new diagnostic events.
     let accountAudit=[];
@@ -338,9 +350,9 @@ function createPlatformAccountDiagnostics({db,FieldValue,Timestamp,now=Date.now}
     // Viewing activity for any account is itself an immutable audited act.
     await db.collection("platform_audit").add({
       actorUid:authority.uid,targetUid:ownerUid,action:"platform_user_diagnostics_viewed",
-      reason:purpose,returned:page.length,createdAt:FieldValue.serverTimestamp()
+      reason:purpose,returned:events.length,createdAt:FieldValue.serverTimestamp()
     });
-    return {targetUid:ownerUid,events:page.map(doc=>serialize(doc)),accountAudit,
+    return {targetUid:ownerUid,events,accountAudit,
       auditSampleCapped:accountAudit.length===100,
       hasMore:rows.size>limit,cursor:rows.size>limit?page.at(-1)?.id:null,
       retentionDays:RETENTION_DAYS,
@@ -352,15 +364,16 @@ function createPlatformAccountDiagnostics({db,FieldValue,Timestamp,now=Date.now}
     const purpose=reason(input.reason);
     const limit=Number.isInteger(input.limit)&&input.limit>=1?Math.min(MAX_PAGE,input.limit):30;
     const cursor=input.cursor===undefined||input.cursor===null||input.cursor===""?"":uid(input.cursor);
-    let query=db.collection("platform_account_diagnostics")
+    const sampledAt=now();
+    let query=db.collection("platform_account_diagnostics").where("updatedAt",">=",Timestamp.fromMillis(sampledAt-RETENTION_DAYS*DAY_MS))
       .orderBy("updatedAt","desc").limit(limit+1);
     if(cursor){
       const previous=await root(cursor).get();
-      if(!previous.exists)deny("failed-precondition","Activity list changed; reload recent accounts.");
+      if(!previous.exists||!diagnosticVisible(previous.data(),sampledAt,"updatedAt"))deny("failed-precondition","Activity list changed; reload recent accounts.");
       query=query.startAfter(previous);
     }
     const response=await query.get(),page=response.docs.slice(0,limit);
-    const accounts=page.map(doc=>{
+    const accounts=page.filter(doc=>diagnosticVisible(doc.data(),sampledAt,"updatedAt")).map(doc=>{
       const row=doc.data()||{},severity=["normal","warning","failure"].includes(row.lastSeverity)
         ?row.lastSeverity:"unknown";
       return {
@@ -417,12 +430,12 @@ function createPlatformAccountDiagnostics({db,FieldValue,Timestamp,now=Date.now}
     query=query.where("createdAt",">=",Timestamp.fromMillis(sampledAt-windowHours*3600000));
     return query.orderBy("createdAt","desc");
   }
-  function safeGlobalDoc(doc){
+  function safeGlobalDoc(doc,sampledAt){
     const parent=doc?.ref?.parent;
     const account=parent?.parent;
     if(parent?.id!=="entries"||account?.parent?.id!=="platform_account_diagnostics"||
       !UID.test(account.id)||doc.data()?.ownerUid!==account.id||
-      doc.data()?.diagnosticScope!==GLOBAL_SCOPE)return null;
+      doc.data()?.diagnosticScope!==GLOBAL_SCOPE||!diagnosticVisible(doc.data(),sampledAt))return null;
     return {...serialize(doc),ownerUid:account.id};
   }
   async function globalFeed(request,input){
@@ -432,20 +445,21 @@ function createPlatformAccountDiagnostics({db,FieldValue,Timestamp,now=Date.now}
     const windowHours=input.windowHours===undefined?24:Number(input.windowHours);
     const severity=input.severity||"",module=input.module||"",pattern=input.fingerprint||"";
     const limit=Number.isInteger(input.limit)&&input.limit>=1?Math.min(MAX_PAGE,input.limit):35;
-    let query=globalQuery({severity,module,fingerprint:pattern,windowHours});
+    const sampledAt=now();
+    let query=globalQuery({severity,module,fingerprint:pattern,windowHours,sampledAt});
     if(input.cursor!==undefined&&input.cursor!==null&&input.cursor!==""){
       const parts=String(input.cursor).split("/");
       if(parts.length!==4||parts[0]!=="platform_account_diagnostics"||!UID.test(parts[1])||
         parts[2]!=="entries"||!UUID.test(parts[3]))
         deny("invalid-argument","Global feed page cursor is invalid.");
       const last=await root(parts[1]).collection("entries").doc(parts[3]).get();
-      if(!last.exists||last.data()?.diagnosticScope!==GLOBAL_SCOPE)
+      if(!last.exists||last.data()?.diagnosticScope!==GLOBAL_SCOPE||!diagnosticVisible(last.data(),sampledAt))
         deny("failed-precondition","This log page expired; refresh the feed.");
       query=query.startAfter(last);
     }
     const result=await query.limit(limit+1).get();
     const page=result.docs.slice(0,limit);
-    const events=page.map(safeGlobalDoc).filter(Boolean);
+    const events=page.map(doc=>safeGlobalDoc(doc,sampledAt)).filter(Boolean);
     // Every cross-account log query is itself a permanent platform action.
     await db.collection("platform_audit").add({
       actorUid:authority.uid,action:"platform_user_diagnostics_global_viewed",
@@ -479,7 +493,8 @@ function createPlatformAccountDiagnostics({db,FieldValue,Timestamp,now=Date.now}
         reason:purpose,windowMinutes:10,createdAt:FieldValue.serverTimestamp()
       });
     });
-    const scope=db.collectionGroup("entries").where("diagnosticScope","==",GLOBAL_SCOPE);
+    const sampledAt=now();
+    const scope=db.collectionGroup("entries").where("diagnosticScope","==",GLOBAL_SCOPE).where("createdAt",">=",Timestamp.fromMillis(sampledAt-RETENTION_DAYS*DAY_MS));
     const rawCursor=input.cursor===undefined||input.cursor===null?"":input.cursor;
     if(typeof rawCursor!=="string"||rawCursor.length>260)
       deny("invalid-argument","Invalid live diagnostic cursor.");
@@ -491,7 +506,7 @@ function createPlatformAccountDiagnostics({db,FieldValue,Timestamp,now=Date.now}
         deny("invalid-argument","Invalid live diagnostic cursor.");
       const last=await root(parts[1]).collection("entries").doc(parts[3]).get();
       if(!last.exists||last.data()?.ownerUid!==parts[1]||
-        last.data()?.diagnosticScope!==GLOBAL_SCOPE)
+        last.data()?.diagnosticScope!==GLOBAL_SCOPE||!diagnosticVisible(last.data(),sampledAt))
         deny("failed-precondition","Live cursor expired; restart from the latest indexed events.");
       const result=await scope.orderBy("createdAt","asc").startAfter(last).limit(limit+1).get();
       docs=result.docs.slice(0,limit);
@@ -502,7 +517,7 @@ function createPlatformAccountDiagnostics({db,FieldValue,Timestamp,now=Date.now}
       docs=result.docs.slice().reverse();
       nextCursor=result.docs[0]?.ref?.path||"";
     }
-    const events=docs.map(safeGlobalDoc).filter(Boolean);
+    const events=docs.map(doc=>safeGlobalDoc(doc,sampledAt)).filter(Boolean);
     return {
       scope:"live_indexed_account_events",initial,events,cursor:nextCursor,hasMore,
       pollAfterMs:3000,serverAt:now(),
@@ -524,7 +539,7 @@ function createPlatformAccountDiagnostics({db,FieldValue,Timestamp,now=Date.now}
     // samples at most 800 newest entries; a clipped period is never reported
     // as an exact fleet-wide rate or a complete zero-activity bucket.
     const result=snapshot??await globalQuery({module,windowHours,sampledAt}).limit(TREND_SAMPLE_LIMIT+1).get();
-    const events=result.docs.slice(0,TREND_SAMPLE_LIMIT).map(safeGlobalDoc).filter(Boolean);
+    const events=result.docs.slice(0,TREND_SAMPLE_LIMIT).map(doc=>safeGlobalDoc(doc,sampledAt)).filter(Boolean);
     const truncated=result.size>TREND_SAMPLE_LIMIT,periodStart=sampledAt-windowHours*3600000;
     const bucketHours=windowHours===24?1:windowHours===168?6:windowHours===720?24:48;
     const bucketMs=bucketHours*3600000,binCount=Math.ceil(windowHours/bucketHours);
@@ -662,10 +677,10 @@ function createPlatformAccountDiagnostics({db,FieldValue,Timestamp,now=Date.now}
     const purpose=reason(input.reason);
     return readImpact(input,{authority,purpose});
   }
-  async function readImpact(input,{authority,purpose,snapshot:shared=null}={}){
+  async function readImpact(input,{authority,purpose,snapshot:shared=null,sampledAt=now()}={}){
     const windowHours=input.windowHours===undefined?24:Number(input.windowHours);
-    const snapshot=shared??await globalQuery({windowHours}).limit(GLOBAL_SAMPLE_LIMIT+1).get();
-    const docs=snapshot.docs.slice(0,GLOBAL_SAMPLE_LIMIT).map(safeGlobalDoc).filter(Boolean);
+    const snapshot=shared??await globalQuery({windowHours,sampledAt}).limit(GLOBAL_SAMPLE_LIMIT+1).get();
+    const docs=snapshot.docs.slice(0,GLOBAL_SAMPLE_LIMIT).map(doc=>safeGlobalDoc(doc,sampledAt)).filter(Boolean);
     const severityCounts={normal:0,warning:0,failure:0};
     const modules=new Map(),patterns=new Map(),accounts=new Set();
     for(const event of docs){
@@ -742,7 +757,7 @@ function createPlatformAccountDiagnostics({db,FieldValue,Timestamp,now=Date.now}
   async function sharedSample(windowHours,options={}){
     const sampledAt=now(),snapshot=await globalQuery({windowHours,sampledAt}).limit(TREND_SAMPLE_LIMIT+1).get();
     return Promise.allSettled([
-      readImpact({windowHours},{...options,snapshot}),
+      readImpact({windowHours},{...options,snapshot,sampledAt}),
       readTrends({windowHours},{...options,snapshot,sampledAt})
     ]);
   }
