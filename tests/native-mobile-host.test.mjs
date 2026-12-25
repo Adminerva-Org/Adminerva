@@ -711,3 +711,23 @@ test("admission picker and browser read discard failed results from retired cont
  file.arrayBuffer=async()=>{current=false;throw error;};
  assert.equal(await readAdmissionUpload(file,receipt),null);
 });
+
+
+test("admission image preview is limited to validated selected images and exact picker owner",async()=>{
+ const {admissionPickerAvailable,admissionImagePreview,admissionUploadPayload}=await import("../js/core/native-document-export.mjs");
+ const client={kind:"android",protocol:1,accountUid:"registrar",pickAdmissionDocument:()=>{}};
+ assert.equal(admissionPickerAvailable("registrar",client),true);
+ for(const value of [{...client,accountUid:"other"},{...client,protocol:2},{...client,pickAdmissionDocument:null}])
+  assert.equal(admissionPickerAvailable("registrar",value),false);
+ const png=admissionUploadPayload("iVBORw0KGgo=");
+ const image=admissionImagePreview(png);
+ assert.equal(image.type,"image/png");assert.equal(image.size,png.size);
+ assert.equal(admissionImagePreview(admissionUploadPayload("JVBERi0=")),null);
+ assert.throws(()=>admissionImagePreview({...png,size:999}));
+ assert.throws(()=>admissionImagePreview({...png,base64:"JVBERi0="}));
+ const ui=readFileSync(new URL("../js/school-admin/enrollment.mjs",import.meta.url),"utf8");
+ assert.ok(ui.includes("URL.revokeObjectURL(admissionPreviewUrl)"));
+ assert.ok(ui.includes('image.removeAttribute("src")'));
+ assert.ok(ui.includes('document.addEventListener("adminerva:context-changed"'));
+ assert.ok(ui.includes('get("en-documents-native-remove").addEventListener("click"'));
+});
