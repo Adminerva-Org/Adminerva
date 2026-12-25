@@ -27,7 +27,7 @@ let picker=null,catalog={years:[],programs:[],terms:[],sections:[],subjects:[],o
   registrationChange=null,legacyCleanup=null,progressionChange=null,cohortPreview=null;
 const requestVersions={catalog:0,applications:0,registrations:0,legacy:0,candidate:0};
 let registrationCursor=null,registrationBusy=false,legacyCursor=null,legacyBusy=false,legacyScanned=false,legacyBlocked=0;
-let refreshVersion=0,progressionPreviewRun=0,historyRun=0,cohortRun=0;
+let refreshVersion=0,progressionPreviewRun=0,historyRun=0,cohortRun=0,cohortLoading=false;
 let activeEnrollmentView="overview",overviewRun=0;
 let requestedRegistrationId=(()=>{try{const value=new URL(location.href).searchParams.get("registrationId")||"";return /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(value)?value:"";}catch{return "";}})();
 let requestedTransfer=(()=>{try{return new URL(location.href).searchParams.get("intent")==="transfer_out";}catch{return false;}})();
@@ -57,7 +57,7 @@ async function loadOverview(){
       const card=document.createElement("div");card.className="en-summary";const heading=document.createElement("strong"),count=document.createElement("p");heading.textContent=label;count.className="text-2xl font-extrabold";count.textContent=String(data[group][state]);card.append(heading,count);
       const action=document.createElement(group==="documents"?"a":"button");action.className="en-btn secondary";action.textContent="Open queue";
       if(group==="documents")action.href="school-student-records.html?schoolId="+encodeURIComponent(schoolId)+"&view=requests&status="+encodeURIComponent(state);
-      else{action.type="button";action.addEventListener("click",()=>{if(saving||!discardDraft())return;get("en-application-search").value="";get("en-application-status").value=state;selectedApplications.clear();showEnrollmentView("applications");void loadApplications().catch(error=>{status.textContent=error?.message||"Queue unavailable.";});});}
+      else{action.type="button";action.addEventListener("click",()=>{if(saving||!discardDraft())return;get("en-application-search").value="";get("en-application-status").value=state;selectedApplications.clear();applications=[];applicationCursor=null;renderApplications();showEnrollmentView("applications");void loadApplications().catch(error=>{status.textContent=error?.message||"Queue unavailable.";});});}
       card.append(action);host.append(card);
     }
     get("en-overview-status").textContent="School-wide open queues · "+dateLabel(data.asOf);
@@ -65,6 +65,7 @@ async function loadOverview(){
 }
 get("en-overview-refresh").addEventListener("click",()=>void loadOverview());
 get("en-overview-new").addEventListener("click",()=>{if(!saving&&discardDraft())showEnrollmentView("register");});
+get("en-overview-progression").addEventListener("click",()=>{if(!saving&&discardDraft())showEnrollmentView("progression");});
 function assistMode(){
   try{return sessionStorage.getItem("Adminerva_platform_school_mode")==="assist"?"assist":"";}catch{return "";}
 }
@@ -93,6 +94,8 @@ function setSaving(value){
   if(value){
     ++refreshVersion;++overviewRun;clearHistoricalRoster();
     for(const source of Object.keys(requestVersions))++requestVersions[source];
+    applicationBusy=false;
+    if(cohortLoading)invalidateCohortPreview("Enrollment changed. Preview the cohort again.");
   }
   for(const control of form.elements)control.disabled=value;
   get("en-applicant-type").disabled=value||Boolean(loadedPerson);
@@ -107,9 +110,10 @@ function setSaving(value){
         progressionChange.previewSignature!==progressionSignature(payload);
     }
     refreshCohortOptions();
-    const cohortReady=cohortPreview?.rows?.some(row=>row.preview?.canApply&&!row.applied)&&
+    const cohortReady=!cohortPreview?.attempted&&cohortPreview?.rows?.some(row=>row.preview?.canApply&&!row.applied)&&
       cohortPreview.signature===cohortSignature();
     get("en-cohort-apply").disabled=!cohortReady;
+    get("en-cohort-next").disabled=!cohortPreview?.nextCursor||cohortPreview.signature!==cohortSignature();
     updateBulkControls();updateRegistrationControls();
   }
   syncAdmissionPicker();
@@ -188,6 +192,40 @@ function refreshPlacement(){
   options(form.elements.sectionId,sections,"Choose section");
   updateCoursePreview();
 }
+function returningApplicationConflict(yearId){
+  return Boolean(yearId&&loadedPerson?.openApplications?.some(item=>!item.yearId||item.yearId===yearId));
+}
+function renderReturningApplications(){
+  const host=get("en-returning-applications"),list=get("en-returning-application-list");
+  list.replaceChildren();host.hidden=!loadedPerson;
+  if(!loadedPerson)return;
+  const personId=loadedPerson.personId,rows=loadedPerson.openApplications;
+  get("en-returning-application-status").textContent=!Array.isArray(rows)?"Existing application review unavailable on this server version; the server will still check for duplicates on save.":rows.length?"Review an existing application instead of creating a duplicate for its school year.":"No linked open applications found in the current bounded review.";
+  for(const item of rows||[]){
+    const row=document.createElement("div");row.className="en-row";
+    const label=document.createElement("span");label.textContent=[item.reference,catalog.years.find(y=>y.id===item.yearId)?.name||item.yearId||"Year requires review",item.status.replaceAll("_"," ")].join(" · ");
+    const action=document.createElement("button");action.type="button";action.className="en-btn secondary";action.textContent="Review application";
+    action.addEventListener("click",()=>void openReturningApplication(personId,item));
+    row.append(label,action);list.append(row);
+  }
+}
+async function openReturningApplication(personId,item){
+  if(saving||loadedPerson?.personId!==personId||!discardDraft())return;
+  const run=++requestVersions.candidate;
+  try{
+    const result=await perform("list_applications",{applicationId:item.applicationId});
+    if(run!==requestVersions.candidate||loadedPerson?.personId!==personId)return;
+    const current=result?.items?.[0];
+    if(result?.items?.length!==1||current.applicationId!==item.applicationId||current.personId!==personId)
+      throw Error("The linked application could not be verified. Refresh the student record.");
+    clearLoadedApplication({resetIdentity:true});
+    ++requestVersions.applications;applicationBusy=false;selectedApplications.clear();
+    applications=[current];applicationCursor=null;
+    get("en-application-search").value=current.reference||"";
+    get("en-application-status").value="all";showEnrollmentView("applications");renderApplications();
+    status.textContent="Existing application opened. Review its current status before proceeding.";
+  }catch(error){if(run===requestVersions.candidate)status.textContent=error?.message||"Linked application unavailable.";}
+}
 function updateCoursePreview(){
   const yearId=selected("yearId"),programId=selected("programId"),
     termId=selected("termId"),sectionId=selected("sectionId");
@@ -209,7 +247,9 @@ function updateCoursePreview(){
         (subjectSummary?": "+subjectSummary:"")+" · "+
         (required?"student email required for Adminerva sign-in":"guardian-managed; student login not required")
       :"No active subject offerings match this placement. Configure the section subjects before enrolling students.";
-  get("en-register-button").disabled=saving||(loadedApplication?count===0:!yearId||!programId||!termId||!sectionId);
+  const existingApplication=returningApplicationConflict(yearId);
+  if(existingApplication)get("en-course-preview").textContent="An existing application requires review for this academic year. Open it above instead of creating another.";
+  get("en-register-button").disabled=saving||existingApplication||(loadedApplication?count===0:!yearId||!programId||!termId||!sectionId);
   get("en-register-button").textContent=loadedApplication?"Register & enroll student":"Save application";
 }
 async function loadCatalog(){
@@ -361,7 +401,7 @@ async function scanLegacy(){
 }
 get("en-legacy-scan").addEventListener("click",()=>void scanLegacy());
 get("en-registrations-more").addEventListener("click",()=>void loadRegistrations({more:true}).catch(error=>{status.textContent=error?.message||"Could not load more registrations.";}));
-async function loadRegistrations({more=false}={}){
+async function loadRegistrations({more=false,preserveCohort=false}={}){
   if(more&&(!registrationCursor||registrationBusy||saving))return;
   const cursor=more?registrationCursor:null;registrationBusy=true;updateRegistrationControls();
   try{
@@ -371,11 +411,8 @@ async function loadRegistrations({more=false}={}){
     registrations=[...rows.values()].sort((a,b)=>registrationLabel(a).localeCompare(registrationLabel(b))||a.displayName.localeCompare(b.displayName));registrationCursor=result.nextCursor||null;
     if(!more){++requestVersions.legacy;legacyRegistrations=[];legacyCursor=null;legacyScanned=false;legacyBlocked=0;get("en-legacy-scan-status").textContent="";}
   }finally{registrationBusy=false;renderRegistrations();renderLegacyRegistrations();}
-  if(cohortPreview){
-    ++cohortRun;cohortPreview=null;get("en-cohort-apply").disabled=true;
-    get("en-cohort-results").replaceChildren();
-    get("en-cohort-status").textContent="Registration data changed. Preview the cohort again before applying year-end progression.";
-  }
+  if(!preserveCohort&&(cohortPreview||cohortLoading))
+    invalidateCohortPreview("Registration data changed. Preview the cohort again before applying year-end progression.");
 }
 function historyEventLabel(action){
   return {
@@ -551,7 +588,8 @@ function cohortSignature(selection=cohortSelection()){
   return JSON.stringify(selection);
 }
 function invalidateCohortPreview(message="Selection changed. Preview the cohort again."){
-  ++cohortRun;cohortPreview=null;get("en-cohort-apply").disabled=true;
+  ++cohortRun;cohortPreview=null;cohortLoading=false;get("en-cohort-apply").disabled=true;
+  get("en-cohort-next").disabled=true;get("en-cohort-next").hidden=true;
   get("en-cohort-results").replaceChildren();
   if(message)get("en-cohort-status").textContent=message;
 }
@@ -566,8 +604,10 @@ function refreshCohortOptions(){
   const sourceTerms=(catalog.terms||[]).filter(row=>!sourceYear.value||row.yearId===sourceYear.value);
   options(sourceTerm,sourceTerms,"Choose source academic period");
   if(sourceTerms.some(row=>row.id===priorSource.term))sourceTerm.value=priorSource.term;
-  options(sourceSection,catalog.sections||[],"Choose source section");
-  if((catalog.sections||[]).some(row=>row.id===priorSource.section))sourceSection.value=priorSource.section;
+  const sourceProgram=sourceTerms.find(row=>row.id===sourceTerm.value)?.programId;
+  const sourceSections=(catalog.sections||[]).filter(row=>!sourceProgram||row.programId===sourceProgram);
+  options(sourceSection,sourceSections,"Choose source section");
+  if(sourceSections.some(row=>row.id===priorSource.section))sourceSection.value=priorSource.section;
 
   const targetMode=type==="promotion"||type==="retention",targetBox=get("en-cohort-target");
   targetBox.hidden=!targetMode;
@@ -615,7 +655,7 @@ function renderCohortResults(rows){
     const card=document.createElement("article");card.className="en-row";card.setAttribute("role","listitem");
     const info=document.createElement("div"),name=document.createElement("strong"),meta=document.createElement("p");
     name.textContent=row.item.displayName;meta.className="en-muted";
-    const state=row.applied?"Applied":row.applyError?"Apply failed":row.preview?.canApply?"Ready":"Blocked";
+    const state=row.applied?"Applied":row.applyError?"Failed or unconfirmed":row.preview?.canApply?"Ready":"Blocked";
     meta.textContent=[levelLabel(row.item.gradeLevel),state,
       row.preview?.completion?.length?row.preview.completion.filter(item=>item.ready).length+"/"+row.preview.completion.length+" Final Grades ready":"",row.preview?.admissionApplication?"Returning "+row.preview.admissionApplication.reference:""]
       .filter(Boolean).join(" · ");
@@ -630,10 +670,16 @@ function renderCohortResults(rows){
       info.append(detail);
     }
     if(row.applyError){const error=document.createElement("p");error.className="en-muted";error.textContent=row.applyError;info.append(error);}
-    card.append(info);host.append(card);
+    card.append(info);
+    if(!row.applied&&(!row.preview?.canApply||row.applyError)){
+      const link=document.createElement("a");link.className="en-btn secondary";link.textContent="Review student file";
+      link.href="school-student-records.html?"+new URLSearchParams({schoolId:picker.scope.current.schoolId,personId:row.item.personId});
+      card.append(link);
+    }
+    host.append(card);
   }
 }
-async function previewCohort(){
+async function previewCohort({cursor=null,pageNumber=1}={}){
   if(saving)return;
   const form=cohortForm(),selection=cohortSelection(),message=get("en-cohort-status");
   if(!selection.sourceYearId||!selection.sourceTermId||!selection.sourceSectionId){
@@ -644,13 +690,22 @@ async function previewCohort(){
     (!selection.targetYearId||!selection.targetProgramId||!selection.targetTermId||!selection.targetSectionId)){
     message.textContent="Choose the complete target placement before previewing the cohort.";return;
   }
-  const run=++cohortRun,signature=cohortSignature(selection);let candidates;
-  cohortPreview=null;get("en-cohort-apply").disabled=true;get("en-cohort-results").replaceChildren();
-  message.textContent="Loading the full selected cohort…";
-  try{const result=await perform("list_progression_cohort",{yearId:selection.sourceYearId,termId:selection.sourceTermId,sectionId:selection.sourceSectionId});if(run!==cohortRun)return;candidates=result.items||[];}catch(error){if(run===cohortRun)invalidateCohortPreview(error?.message||"Cohort could not be loaded.");return;}
-  if(!candidates.length){invalidateCohortPreview("No active registrations match the selected source cohort.");return;}
-  if(candidates.length>60){invalidateCohortPreview("This cohort exceeds 60 active registrations and requires paginated Registrar processing.");return;}
-  cohortPreview=null;get("en-cohort-apply").disabled=true;get("en-cohort-results").replaceChildren();
+  const run=++cohortRun,signature=cohortSignature(selection);let candidates,nextCursor;
+  cohortPreview=null;cohortLoading=true;get("en-cohort-apply").disabled=true;get("en-cohort-next").disabled=true;get("en-cohort-next").hidden=true;get("en-cohort-results").replaceChildren();
+  message.textContent="Loading cohort page "+pageNumber+"…";
+  try{
+    const result=await perform("list_progression_cohort",{yearId:selection.sourceYearId,termId:selection.sourceTermId,sectionId:selection.sourceSectionId,paginated:true,...(cursor?{cursor}:{})});
+    if(run!==cohortRun)return;
+    if(result?.schoolId!==picker.scope.current?.schoolId||result.paginated!==true||
+      result.yearId!==selection.sourceYearId||result.termId!==selection.sourceTermId||result.sectionId!==selection.sourceSectionId||
+      !Array.isArray(result.items)||result.items.length>30||
+      (result.nextCursor!==null&&(typeof result.nextCursor!=="string"||!result.items.length||result.nextCursor!==result.items.at(-1).registrationId||result.nextCursor===cursor))||
+      result.items.some(item=>item.yearId!==selection.sourceYearId||item.termId!==selection.sourceTermId||item.sectionId!==selection.sourceSectionId||item.status!=="active")||
+      new Set(result.items.map(item=>item.registrationId)).size!==result.items.length)
+      throw Error("Cohort page could not be verified. Refresh the workspace and start again.");
+    candidates=result.items;nextCursor=result.nextCursor;
+  }catch(error){if(run===cohortRun)invalidateCohortPreview(error?.message||"Cohort page could not be loaded.");return;}
+  if(!candidates.length){invalidateCohortPreview(cursor?"No further active registrations after this cursor. Start from the first page to check remaining or changed records.":"No active registrations match the selected source cohort.");return;}
   message.textContent="Checking "+candidates.length+" learner"+(candidates.length===1?"":"s")+" against released Final Grades and target placement…";
   const rows=await mapLimit(candidates,4,async item=>{
     const payload={
@@ -661,25 +716,41 @@ async function previewCohort(){
         targetTermId:selection.targetTermId,targetSectionId:selection.targetSectionId
       }:{})
     };
-    try{const preview=await perform("preview_progression",payload);return {item,payload:{...payload,expectedAdmissionApplicationId:preview.admissionApplication?.applicationId||null,expectedAdmissionRevision:preview.admissionApplication?.revision||null,expectedEvidenceToken:preview.evidenceToken},preview};}
+    try{
+      if(run!==cohortRun)return {item,payload,preview:{canApply:false,blockers:[]}};
+      const preview=await perform("preview_progression",payload);
+      if(preview?.registrationId!==item.registrationId||preview.progressionType!==selection.progressionType||
+         preview.source?.yearId!==selection.sourceYearId||preview.source?.termId!==selection.sourceTermId||preview.source?.sectionId!==selection.sourceSectionId||
+         (preview.canApply&&(!preview.evidenceToken||(selection.progressionType!=="graduation"&&
+           (preview.target?.yearId!==selection.targetYearId||preview.target?.programId!==selection.targetProgramId||preview.target?.termId!==selection.targetTermId||preview.target?.sectionId!==selection.targetSectionId)))))
+        throw Error("Progression preview scope could not be verified.");
+      return {item,payload:{...payload,expectedAdmissionApplicationId:preview.admissionApplication?.applicationId||null,expectedAdmissionRevision:preview.admissionApplication?.revision||null,expectedEvidenceToken:preview.evidenceToken},preview};
+    }
     catch(error){return {item,payload,preview:{canApply:false,blockers:[{message:error?.message||"Readiness check failed."}]}};}
   });
   if(run!==cohortRun)return;
   const ready=rows.filter(row=>row.preview?.canApply).length;
-  cohortPreview={signature,rows};renderCohortResults(rows);
+  cohortLoading=false;cohortPreview={signature,rows,nextCursor,pageNumber,attempted:false};renderCohortResults(rows);
   get("en-cohort-apply").disabled=ready===0;
-  message.textContent=ready+" ready · "+(rows.length-ready)+" blocked · "+rows.length+" learner"+(rows.length===1?"":"s")+" reviewed.";
+  get("en-cohort-next").hidden=!nextCursor;get("en-cohort-next").disabled=!nextCursor;
+  message.textContent="Page "+pageNumber+" · "+ready+" ready · "+(rows.length-ready)+" blocked · "+rows.length+" reviewed on this page. "+(nextCursor?"More active registrations are available.":"No further page at review time. Restart review to check remaining or changed records.");
 }
 get("en-cohort-preview").addEventListener("click",()=>void previewCohort());
+get("en-cohort-next").addEventListener("click",()=>{
+  const page=cohortPreview;
+  if(saving||cohortLoading||!page?.nextCursor||page.signature!==cohortSignature())return;
+  if(!page.attempted&&page.rows.some(row=>row.preview?.canApply)&&!confirm("Continue without applying the ready students on this page? They remain unchanged."))return;
+  void previewCohort({cursor:page.nextCursor,pageNumber:page.pageNumber+1});
+});
 for(const name of ["sourceYearId","sourceTermId","sourceSectionId","progressionType","targetYearId","targetProgramId","targetTermId","targetSectionId"]){
   cohortForm().elements[name].addEventListener("change",()=>{
-    if(["sourceYearId","sourceSectionId","progressionType","targetYearId","targetProgramId"].includes(name))
+    if(["sourceYearId","sourceTermId","sourceSectionId","progressionType","targetYearId","targetProgramId"].includes(name))
       refreshCohortOptions();
     invalidateCohortPreview();
   });
 }
 get("en-cohort-apply").addEventListener("click",()=>{
-  if(saving||!cohortPreview)return;
+  if(saving||cohortLoading||!cohortPreview||cohortPreview.attempted)return;
   const form=cohortForm(),selection=cohortSelection(),reason=String(new FormData(form).get("reason")||"").trim();
   if(!form.reportValidity())return;
   if(cohortPreview.signature!==cohortSignature(selection)){
@@ -690,20 +761,34 @@ get("en-cohort-apply").addEventListener("click",()=>{
   if(!confirm("Apply "+progressionTypeLabel(selection.progressionType).toLowerCase()+" to "+ready.length+
     " ready learner"+(ready.length===1?"":"s")+"? Each registration will be committed and audited independently; blocked learners will remain unchanged."))return;
   void (async()=>{
-    setSaving(true);const message=get("en-cohort-status");let applied=0,failed=0;
+    const page=cohortPreview,lease=picker.scope.lease();
+    cohortPreview.attempted=true;setSaving(true);const message=get("en-cohort-status");let applied=0,failed=0;
     try{
       for(let index=0;index<ready.length;index++){
+        picker.scope.assertLease(lease);
+        if(cohortPreview!==page)throw Error("Review context changed. Restart review before making further changes.");
         const row=ready[index];
         message.textContent="Applying "+(index+1)+" of "+ready.length+" · "+row.item.displayName+"…";
         try{
-          await perform("progress_registration",{...row.payload,reason});row.applied=true;applied++;
-        }catch(error){row.applyError=error?.message||"Progression failed.";failed++;}
-        renderCohortResults(cohortPreview.rows);
+          const receipt=await perform("progress_registration",{...row.payload,reason});
+          if(receipt?.registrationId!==row.item.registrationId||receipt.progressionType!==selection.progressionType||
+             receipt.targetRegistrationId!==(row.preview.target?.registrationId||null)||
+             receipt.revision!==row.payload.expectedRevision+1)
+            throw Error("Progression outcome could not be confirmed. Refresh before retrying.");
+          row.applied=true;applied++;
+        }catch(error){row.applyError=error?.message||"Progression outcome unconfirmed.";failed++;}
+        picker.scope.assertLease(lease);
+        if(cohortPreview!==page)throw Error("Review context changed. Restart review before making further changes.");
+        renderCohortResults(page.rows);
       }
-      await Promise.allSettled([loadRegistrations(),loadApplications()]);
+      await Promise.allSettled([loadRegistrations({preserveCohort:true}),loadApplications()]);
       get("en-cohort-apply").disabled=true;
-      message.textContent=applied+" progression"+(applied===1?"":"s")+" applied · "+failed+
-        " failed after final server revalidation · blocked learners were unchanged.";
+      picker.scope.assertLease(lease);
+      if(cohortPreview!==page)throw Error("Review context changed. Restart review before making further changes.");
+      message.textContent="Page "+page.pageNumber+" · "+applied+" confirmed applied · "+failed+
+        " failed or unconfirmed · blocked learners were unchanged. Restart review to reconcile remaining or uncertain outcomes; do not replay old previews.";
+    }catch(error){
+      if(cohortPreview===page)invalidateCohortPreview("Progression stopped because the review context or connection changed. Restart review to reconcile confirmed and uncertain outcomes.");
     }finally{setSaving(false);get("en-cohort-apply").disabled=true;}
   })();
 });
@@ -1027,7 +1112,7 @@ function loadApplicationIntoForm(item){
   if(saving||item.status!=="accepted"||!item.requirementsReady||item.clearanceReady===false||!discardDraft())return;
   ++requestVersions.candidate;
   if(loadedApplication?.applicationId===item.applicationId&&loadedApplication.revision===item.revision){showEnrollmentView("register");return;}
-  loadedPerson=null;form.elements.personId.value=item.personId||"";
+  loadedPerson=null;renderReturningApplications();form.elements.personId.value=item.personId||"";
   get("en-applicant-type-row").hidden=true;get("en-find-existing").hidden=true;
   for(const name of ["displayName","birthDate","guardianName","guardianRelationship","guardianEmail","guardianMobile","studentEmail","studentEmailType"]) {
     form.elements[name].readOnly=true;
@@ -1064,7 +1149,7 @@ function loadApplicationIntoForm(item){
 function clearLoadedApplication({resetIdentity=false}={}){
   ++requestVersions.candidate;
   const hadLoadedPerson=Boolean(loadedPerson);
-  loadedApplication=null;loadedPerson=null;
+  loadedApplication=null;loadedPerson=null;renderReturningApplications();
   form.elements.applicationId.value="";form.elements.personId.value="";
   for(const name of ["displayName","birthDate","studentNumber","guardianName","guardianRelationship","guardianEmail","guardianMobile","studentEmail","studentEmailType"]){form.elements[name].readOnly=false;form.elements[name].style.pointerEvents="";}
   get("en-applicant-type-row").hidden=false;get("en-applicant-type").value="new";get("en-applicant-type").disabled=false;get("en-find-existing").hidden=false;
@@ -1095,7 +1180,7 @@ async function loadStudentCandidate(personId,{scroll=true}={}){
     const person=result.person;
     if(result.schoolId!==picker.scope.current?.schoolId||person?.personId!==personId)throw Error("Student scope could not be verified.");
     const activeRegistrations=result.activeRegistrations||[];
-    const unresolvedLegacy=(result.activeLegacyEnrollments||[]).filter(row=>!activeRegistrations.some(reg=>row.registrationId===reg.registrationId||(!row.registrationId&&row.yearId===reg.yearId&&row.termId===reg.termId)));
+    const unresolvedLegacy=(result.activeLegacyEnrollments||[]).filter(row=>!activeRegistrations.some(reg=>(row.registrationId===reg.registrationId&&row.yearId===reg.yearId&&row.termId===reg.termId&&row.sectionId===reg.sectionId)||(!row.registrationId&&row.yearId===reg.yearId&&row.termId===reg.termId)));
     if(unresolvedLegacy.length){
       const legacyItem={
         personId:person.personId,displayName:person.displayName||"Student",
@@ -1121,7 +1206,11 @@ async function loadStudentCandidate(personId,{scroll=true}={}){
       return false;
     }
     if(draftDirty&&!discardDraft())return false;
-    clearLoadedApplication();loadedApplication=null;loadedPerson={...person,activeRegistrations};
+    const openApplications=result.openApplications;
+    if(openApplications!==undefined&&(!Array.isArray(openApplications)||openApplications.some(item=>!item||typeof item.applicationId!=="string"||typeof item.status!=="string")||new Set(openApplications.map(item=>item.applicationId)).size!==openApplications.length))
+      throw Error("Existing application review could not be verified.");
+    clearLoadedApplication();loadedApplication=null;loadedPerson={...person,activeRegistrations,openApplications};
+    renderReturningApplications();
     get("en-applicant-type").value="returning";get("en-applicant-type").disabled=true;get("en-find-existing").hidden=true;
     form.elements.applicationId.value="";form.elements.personId.value=person.personId;
     form.elements.displayName.value=person.displayName||"";
@@ -1651,10 +1740,32 @@ get("en-report-year").addEventListener("change",refreshReportTerms);
 get("en-report-term").addEventListener("change",()=>{clearReport();refreshHistoricalRosterSections();});
 const reportGroups=[["applications","Admissions · academic year"],["registrations","Registration records · selected period"],["documentRequests","Document requests · all years"]];
 function reportLabel(value){return value.replaceAll("_"," ");}
+const directoryReferenceLabels={records:"Stored records scanned",matched:"References to school-owned student identities",missingPerson:"Missing student directory record",invalidPersonReference:"Invalid person reference",wrongPersonKind:"Reference to non-student directory record",scopeConflict:"School or year ownership conflict"};
+function renderDirectoryReferenceCoverage(host,review){
+  const panel=document.createElement("details");panel.className="en-summary";
+  const heading=document.createElement("summary");heading.className="font-bold";heading.textContent="Reverse identity coverage · registration and class records";panel.append(heading);
+  const note=document.createElement("p");note.className="en-muted";
+  note.textContent=review?.state==="reviewed"?"Counts are stored records, not distinct learners. Checks directory ownership and student kind only. Missing-year records and external legacy stores are not included.":review?.state==="directory_limit"?"Directory exceeds 5,000 records; reverse identity totals withheld.":"Reverse identity coverage unavailable. Refresh to retry.";
+  panel.append(note);
+  let issues=false;
+  if(review?.state==="reviewed"){
+    for(const [key,label,limit] of [["registrations","Official registrations",5000],["enrollments","Class enrollments",10000]]){
+      const title=document.createElement("p");title.className="font-bold";title.textContent=label;panel.append(title);
+      const counts=review[key];
+      if(!counts){const p=document.createElement("p");p.className="en-notice";p.textContent="Scan exceeds "+limit+" records. No totals for this group.";panel.append(p);issues=true;continue;}
+      for(const [field,description] of Object.entries(directoryReferenceLabels)){
+        const p=document.createElement("p");p.className="en-muted";p.textContent=description+" · "+counts[field];panel.append(p);
+      }
+      if(counts.records!==counts.matched)issues=true;
+    }
+  }else issues=true;
+  panel.open=issues;host.append(panel);
+}
 function renderAnnualCoverage(data){
   const host=get("en-report-annual");host.replaceChildren();host.hidden=Boolean(data.termId);
   if(data.termId)return;
   const title=document.createElement("h3");title.className="font-bold";title.textContent="School-wide academic-year registration coverage";host.append(title);
+  renderDirectoryReferenceCoverage(host,data.directoryReferenceCoverage);
   const annual=data.annualCoverage;
   if(annual?.state!=="reviewed"||!annual.coverage){
     const notice=document.createElement("p");notice.className="en-notice";
@@ -1720,11 +1831,12 @@ get("en-report-load").addEventListener("click",()=>void (async()=>{
   clearReport();const run=reportRun;get("en-report-status").textContent="Generating…";
   try{
     const schoolId=picker.scope.current?.schoolId;
-    const [result,annual]=await Promise.all([perform("registrar_summary",{yearId,termId}),
-      termId?Promise.resolve(null):perform("annual_registration_coverage",{yearId}).catch(()=>null)]);
+    const [result,annual,identity]=await Promise.all([perform("registrar_summary",{yearId,termId}),
+      termId?Promise.resolve(null):perform("annual_registration_coverage",{yearId}).catch(()=>null),
+      termId?Promise.resolve(null):perform("annual_directory_reference_coverage",{yearId}).catch(()=>null)]);
     if(run!==reportRun)return;
     if(picker.scope.current?.schoolId!==schoolId||result.yearId!==yearId||(result.termId||"")!==termId)throw Error("Report scope could not be verified.");
-    reportData={...result,schoolId,annualCoverage:annual?.schoolId===schoolId&&annual.yearId===yearId&&annual.officialHistoricalHeadcount===false?annual:null};
+    reportData={...result,schoolId,annualCoverage:annual?.schoolId===schoolId&&annual.yearId===yearId&&annual.officialHistoricalHeadcount===false?annual:null,directoryReferenceCoverage:identity?.schoolId===schoolId&&identity.yearId===yearId&&identity.officialPopulationVerified===false&&identity.basis==="stored_year_record_references"?identity:null};
     renderReport(reportData);
   }
   catch(error){if(run===reportRun)get("en-report-status").textContent=error?.message||"Summary unavailable.";}
@@ -1743,6 +1855,14 @@ get("en-report-export").addEventListener("click",async()=>{
     const stamp=annual?.asOf?new Date(annual.asOf).toISOString():new Date(reportData.asOf).toISOString();
     const add=(group,label,count)=>rows.push([reportData.yearId,"all",group,label,count,stamp]);
     add("annual_coverage","internal working summary; stored records; not official historical headcount; identity ownership not independently verified",annual?.state||"unavailable");
+    const identity=reportData.directoryReferenceCoverage;
+    const identityAdd=(group,label,value)=>rows.push([reportData.yearId,"all",group,label,value,new Date(identity?.asOf||reportData.asOf).toISOString()]);
+    identityAdd("reverse_identity_coverage","stored record references only; excludes missing-year and external legacy records",identity?.state||"unavailable");
+    if(identity?.state==="reviewed")for(const group of ["registrations","enrollments"]){
+      const counts=identity[group];
+      if(!counts){identityAdd("reverse_identity_"+group,"scan_state","limit");continue;}
+      for(const field of Object.keys(directoryReferenceLabels))identityAdd("reverse_identity_"+group,field,counts[field]);
+    }
     if(annual?.state==="reviewed"&&annual.coverage){
       const c=annual.coverage;
       for(const key of ["recordCount","validRecordCount","distinctPersonIds","activeRecordCount","endedRecordCount","distinctWithActiveRecord","distinctWithEndedRecord","distinctWithBoth","duplicateActivePersonPeriods","invalidRecords","unresolvedPlacementRecords"])add("annual_coverage",key,c[key]);
@@ -1899,7 +2019,7 @@ function renderApplications(){
 }
 async function loadApplications({more=false,refreshItem=null}={}){
   if(more&&(!applicationCursor||applicationBusy||saving))return;
-  const cursor=more?applicationCursor:null;applicationBusy=true;
+  const cursor=more?applicationCursor:null,run=requestVersions.applications+1;applicationBusy=true;
   try{
     const filter=get("en-application-status").value||"pending";
     const result=await latest("applications","list_applications",refreshItem?{applicationId:refreshItem}:{status:filter,...(cursor?{cursor}:{})});
@@ -1909,7 +2029,7 @@ async function loadApplications({more=false,refreshItem=null}={}){
     for(const item of result.items||[])rows.set(item.applicationId,item);
     applications=[...rows.values()].sort((a,b)=>(b.updatedAt||0)-(a.updatedAt||0));if(!refreshItem)applicationCursor=result.nextCursor||null;
     for(const [id,old] of selectedApplications){const current=rows.get(id);if(!current||current.revision!==old.revision||current.status!=="accepted"||!current.requirementsReady||current.clearanceReady===false)selectedApplications.delete(id);}
-  }finally{applicationBusy=false;renderApplications();}
+  }finally{if(run===requestVersions.applications){applicationBusy=false;renderApplications();}}
 }
 get("en-applications-more").addEventListener("click",()=>void loadApplications({more:true}).catch(error=>{status.textContent=error?.message||"More applications could not be loaded.";}));
 get("en-application-search").addEventListener("input",renderApplications);
@@ -1972,6 +2092,7 @@ get("en-refresh-applications").addEventListener("click",()=>void loadApplication
 form.addEventListener("submit",event=>{
   event.preventDefault();updateStudentEmailPolicy();
   if(saving||!form.reportValidity())return;
+  if(returningApplicationConflict(selected("yearId"))){status.textContent="Review the existing application for this academic year before creating another.";return;}
   const data=new FormData(form);
   const applicationType=loadedPerson?"returning":get("en-applicant-type").value||"new";
   if(!loadedApplication&&applicationType==="returning"&&!loadedPerson){status.textContent="Find the existing student in Student Records first.";return;}
@@ -1986,8 +2107,8 @@ form.addEventListener("submit",event=>{
     status.textContent=loadedApplication
       ?"Creating official enrollment from the reviewed application…"
       :loadedPerson
-        ?"Creating official placement for the reviewed directory student…"
-        :"Registering onsite student and creating section subject enrollments…";
+        ?"Saving returning student application…"
+        :"Saving onsite application…";
     try{
       const result=await perform(loadedApplication?"register_student":"create_onsite_application",{
         applicationType,
@@ -2044,7 +2165,8 @@ picker=createTenantSchoolPicker({
     ++refreshVersion;requestedPersonId="";requestedRegistrationId="";requestedTransfer=false;requestedHistory=false;activeEnrollmentView="overview";clearOverview();
     for(const source of Object.keys(requestVersions))++requestVersions[source];
     loadedApplication=null;loadedPerson=null;registrationChange=null;progressionChange=null;cohortPreview=null;draftDirty=false;registrations=[];legacyRegistrations=[];
-    ++progressionPreviewRun;++historyRun;++cohortRun;
+    renderReturningApplications();
+    ++progressionPreviewRun;++historyRun;++cohortRun;cohortLoading=false;get("en-cohort-next").hidden=true;get("en-cohort-next").disabled=true;
     form.elements.displayName.readOnly=false;
     catalog={years:[],programs:[],terms:[],sections:[],subjects:[],offerings:[]};
     if(get("en-registration-change-dialog").open)get("en-registration-change-dialog").close();

@@ -82,7 +82,8 @@ test("cohort progression reuses individual preview and audited progression trans
   assert.match(frontend,/perform\("preview_progression",payload\)/);
   assert.match(frontend,/perform\("progress_registration",\{\.\.\.row\.payload,reason\}\)/);
   assert.match(frontend,/Each registration will be committed and audited independently/);
-  assert.match(frontend,/exceeds 60 active registrations/);
+  assert.match(frontend,/paginated:true/);
+  assert.match(frontend,/Apply|apply/);
 });
 
 test("cohort preview is invalidated when canonical registrations refresh",()=>{
@@ -110,9 +111,11 @@ test("advance returning admission is consumed by grade-gated progression instead
 });
 
 
-test("registration browsing is paginated while progression reads the complete selected cohort",()=>{
+test("registration browsing and progression use bounded pages with a fail-closed legacy client limit",()=>{
   assert.match(source,/if\(input.action==="list_progression_cohort"\)/);
-  assert.match(source,/where\("status","==","active"\)\.limit\(61\)/);
+  assert.match(source,/base\.limit\(61\)/);
+  assert.match(source,/base\.orderBy\(FieldPath\.documentId\(\)\)\.limit\(pageSize\+1\)/);
+  assert.match(source,/nextCursor:snap\.size>pageSize\?page\.at\(-1\)\.id:null/);
   assert.match(source,/if\(input.action==="list_legacy_candidates"\)/);
   assert.match(source,/liveEnrollments\.size===101/);
   assert.match(source,/Active legacy enrollments changed after preview/);
@@ -626,4 +629,83 @@ test("school population review surfaces class-reference exceptions without discl
   h.rows.set(h.root+"enrollments/foreignClass",{schoolId:"other",personId:"learner",yearId:"year"});
   result=await h.call("historical_school_population_review",{date:"2020-06-10"});
   assert.deepEqual(result.items.find(item=>item.personId==="learner").enrollmentCoverage,{state:"scope_conflict"});
+});
+
+
+test("enrollment review fails closed on school, person and academic-coordinate conflicts",()=>{
+  const {assertReviewOwnership}=require("../functions/school-enrollment.js");
+  const row={schoolId:"school",personId:"student",status:"active",yearId:"year",termId:"term",sectionId:"section"};
+  const snap=(...rows)=>({docs:rows.map(value=>({data:()=>value}))});
+  assert.doesNotThrow(()=>assertReviewOwnership(snap(row),"school",{personId:"student",status:"active"}));
+  for(const bad of [{schoolId:"other"},{personId:"other"},{status:"ended"},{yearId:"other"},{termId:"other"},{sectionId:"other"}]){
+    const {schoolId,...expected}=row;
+    assert.throws(()=>assertReviewOwnership(snap(row,{...row,...bad}),schoolId,expected),/ownership or academic scope could not be verified/);
+  }
+  const candidate=source.slice(source.indexOf('if(input.action==="student_candidate")'),source.indexOf("async function readStudentHistory"));
+  assert.match(candidate,/assertReviewOwnership\(registrations,ctx\.schoolId,\{personId,status:"active"\}\)/);
+  assert.match(candidate,/assertReviewOwnership\(enrollments,ctx\.schoolId,\{personId,status:"active"\}\)/);
+  const progression=source.slice(source.indexOf("async function reviewProgression"),source.indexOf('if(input.action==="registrar_overview")'));
+  assert.match(progression,/assertReviewOwnership\(enrollmentSnap/);
+  assert.match(progression,/assertReviewOwnership\(offeringSnap/);
+  assert.match(progression,/assertReviewOwnership\(termSnap/);
+  assert.match(progression,/assertReviewOwnership\(targetOfferingSnap/);
+});
+
+test("returning handoff reviews misplaced linked classes and dashboard queue resets old pages",()=>{
+  const ui=readFileSync(new URL("../js/school-admin/enrollment.mjs",import.meta.url),"utf8");
+  assert.match(ui,/row\.registrationId===reg\.registrationId&&row\.yearId===reg\.yearId&&row\.termId===reg\.termId&&row\.sectionId===reg\.sectionId/);
+  assert.match(ui,/selectedApplications\.clear\(\);applications=\[\];applicationCursor=null;renderApplications\(\);showEnrollmentView\("applications"\)/);
+  assert.match(ui,/run=requestVersions\.applications\+1/);
+  assert.match(ui,/finally\{if\(run===requestVersions\.applications\)\{applicationBusy=false;renderApplications\(\);\}\}/);
+});
+
+
+test("cohort page review scopes preview, prevents stale replay and keeps subsequent pages explicit",()=>{
+  const ui=readFileSync(new URL("../js/school-admin/enrollment.mjs",import.meta.url),"utf8");
+  const html=readFileSync(new URL("../school-enrollment.html",import.meta.url),"utf8");
+  assert.match(html,/id="en-cohort-next"[^>]*hidden disabled/);
+  assert.match(ui,/result\.paginated!==true/);
+  assert.match(ui,/result\.items\.length>30/);
+  assert.match(ui,/preview\?\.registrationId!==item\.registrationId/);
+  assert.match(ui,/cohortPreview\.attempted=true;setSaving\(true\)/);
+  assert.match(ui,/cohortLoading\|\|!cohortPreview\|\|cohortPreview\.attempted/);
+  assert.match(ui,/Continue without applying the ready students on this page/);
+  assert.match(ui,/loadRegistrations\(\{preserveCohort:true\}\)/);
+  assert.match(ui,/failed or unconfirmed/);
+  assert.match(ui,/row\.programId===sourceProgram/);
+});
+
+
+test("cohort apply binds the reviewed scope and validates the exact progression receipt before marking success",()=>{
+  const ui=readFileSync(new URL("../js/school-admin/enrollment.mjs",import.meta.url),"utf8");
+  const block=ui.slice(ui.indexOf('get("en-cohort-apply").addEventListener'),ui.indexOf("function automaticOfferings"));
+  assert.match(block,/lease=picker\.scope\.lease\(\)/);
+  assert.match(block,/picker\.scope\.assertLease\(lease\)/);
+  assert.match(block,/receipt\?\.registrationId!==row\.item\.registrationId/);
+  assert.match(block,/receipt\.targetRegistrationId!==/);
+  assert.match(block,/receipt\.revision!==row\.payload\.expectedRevision\+1/);
+  assert.match(ui,/Review student file/);
+});
+
+
+test("reverse identity coverage counts orphan and conflicting references without counting people",()=>{
+  const {summarizeDirectoryReferenceCoverage:coverage}=require("../functions/school-enrollment.js");
+  const scope={schoolId:"school",yearId:"year"};
+  const row={...scope,personId:"learner"};
+  const people=new Map([["learner",{schoolId:"school",kind:"student"}],["staff",{schoolId:"school",kind:"staff"}],["foreign",{schoolId:"other",kind:"student"}]]);
+  assert.deepEqual(coverage([row,row,{...row,personId:"missing"},{...row,personId:null},{...row,personId:"staff"},{...row,personId:"foreign"},{...row,schoolId:"other"},{...row,yearId:"other"}],people,scope),{records:8,matched:2,missingPerson:1,invalidPersonReference:1,wrongPersonKind:1,scopeConflict:3});
+});
+test("annual reverse identity callable is school scoped and returns aggregates only",async()=>{
+  const h=placementServiceFixture();
+  h.rows.set(h.root+"student_registrations/orphan",{schoolId:"review-school",yearId:"year",personId:"missingPrivatePerson"});
+  h.rows.set(h.root+"enrollments/foreignReference",{schoolId:"review-school",yearId:"year",personId:"foreignPrivatePerson"});
+  h.rows.set(h.root+"people/foreignPrivatePerson",{schoolId:"foreign",kind:"student",displayName:"Foreign private name"});
+  let result=await h.call("annual_directory_reference_coverage");
+  assert.equal(result.state,"reviewed");assert.equal(result.registrations.matched,1);assert.equal(result.registrations.missingPerson,1);
+  assert.equal(result.enrollments.scopeConflict,1);assert.equal(result.officialPopulationVerified,false);
+  for(const secret of ["missingPrivatePerson","foreignPrivatePerson","Foreign private name","foreignReference"])assert.equal(JSON.stringify(result).includes(secret),false);
+  await assert.rejects(h.call("annual_directory_reference_coverage",{},"teacher"),e=>e.code==="permission-denied");
+  await assert.rejects(h.call("annual_directory_reference_coverage",{},"platform"),e=>e.code==="permission-denied");
+  for(let i=0;i<5000;i++)h.rows.set(h.root+"people/extra"+i,{schoolId:"review-school",kind:"student"});
+  result=await h.call("annual_directory_reference_coverage");assert.equal(result.state,"directory_limit");assert.equal(result.registrations,null);assert.equal(result.enrollments,null);
 });
