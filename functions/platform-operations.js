@@ -7,7 +7,7 @@ const {deriveInsights,readJobs}=require("./platform-operations-insights.js");
 const {runCompiler}=require("./studio-compiler-relay.js");
 const {readMonitoring,updateMonitoring}=require("./platform-operations-monitor.js");
 const {readDirectoryMetrics}=require("./platform-directory-metrics.js");
-const {readPlatformAudit,readPrivilegedAccess,readSecurityEvents,inspectAccount,readContinuityReview,readMonitoringHistory,previewMonitoringRollback,readIntegrationReview,readCapacityReview,readBudgetReview,readInstitutionResources,readResourceTrends,readDeploymentReadiness}=require("./platform-governance-read.js");
+const {readPlatformAudit,readPrivilegedAccess,readSecurityEvents,inspectAccount,readContinuityReview,readMonitoringHistory,previewMonitoringRollback,readIntegrationReview,readCapacityReview,readBudgetReview,readInstitutionResources,readResourceTrends,readDeploymentReadiness,readInstitutionOversight}=require("./platform-governance-read.js");
 const INCIDENTS="platform_operations_incidents";
 // Ordinary access is still audited by action, actor, scope and time. A typed note is reserved for consequential changes.
 const ROUTINE_PURPOSE="Routine platform operations review";
@@ -187,6 +187,16 @@ function createPlatformOperationsService({db,auth,diagnostics,FieldValue,fetcher
        if(!schoolReview&&input.reviewSchoolId!==undefined)fail("invalid-argument","This review is platform-wide.");
        const result=schoolReview?await readInstitutionResources(db,{reviewSchoolId:input.reviewSchoolId,now:at}):action==="governance_trends"?await readResourceTrends(cloudMetrics,at):await readDeploymentReadiness(db,at);
        await db.collection("platform_operations_audit").add(audit({action:action+"_viewed",uid,schoolId:result.schoolId||"",reason}));
+       return result;
+     }
+     case "governance_school_readiness":
+     case "governance_school_health":
+     case "governance_school_modules":
+     case "governance_school_comparison":{
+       if(input.schoolId||input.platformViewSchool||input.platformAssistMode||input.platformTestMode)fail("invalid-argument","Exit the school workspace before reviewing platform governance.");
+       const reason=required(input.reason,"Investigation reason",12,300),action=input.action;
+       const result=await readInstitutionOversight(db,{reviewSchoolId:input.reviewSchoolId,comparisonSchoolId:input.comparisonSchoolId,mode:action.slice("governance_school_".length),now:now()});
+       await db.collection("platform_operations_audit").add(audit({action:action+"_viewed",uid,schoolId:result.schoolId,resourceId:result.comparisonSchoolId||"",reason}));
        return result;
      }
      case "directory_metrics":{
