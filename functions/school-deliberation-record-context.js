@@ -27,11 +27,11 @@ function releaseMatches(head,grade,binding,scope,personId,header=null,receipt=nu
  }
  return Boolean(head&&grade&&head.schoolId===scope.schoolId&&head.offeringId===binding.offeringId&&head.revision===binding.revision&&head.releasedRevision===binding.revision&&!head.academicRecordReview&&head.officialRecording?.finalizationRevision===binding.revision&&head.officialRecording?.schoolId===scope.schoolId&&head.officialRecording?.offeringId===binding.offeringId&&head.officialRecording?.sourceDigest===head.sourceDigest&&head.sourceDigest===binding.sourceDigest&&grade.schoolId===scope.schoolId&&grade.personId===personId&&grade.offeringId===binding.offeringId&&grade.subjectId===binding.subjectId&&grade.yearId===scope.yearId&&grade.termId===scope.termId&&grade.sectionId===scope.sectionId&&grade.finalizationRevision===binding.revision&&grade.sourceDigest===head.sourceDigest&&grade.status==="finalized"&&Number.isInteger(grade.finalGrade)&&grade.finalGrade>=0&&grade.finalGrade<=100);
 }
-async function readDeliberationRecordContext({db,ctx,personId,registrations,environment=process.env}){
+async function readDeliberationRecordContext({db,ctx,personId,registrations,environment=process.env,tx=null}){
  if(environment.ADMINERVA_ENABLE_DELIBERATION!=="true"||ctx.platformOverride||!ctx.roles?.includes("registrar"))return [];
  const prefix="schools/"+ctx.schoolId+"/";
  if(!id(personId)||!Array.isArray(registrations)||registrations.length>100)deny("invalid-argument","Select the exact student registration history.");
- return db.runTransaction(async tx=>{
+ const readContext=async tx=>{
   const get=async p=>(await tx.get(db.doc(prefix+p))).data(),school=(await tx.get(db.doc("platform_schools/"+ctx.schoolId))).data(),member=await get("memberships/"+ctx.uid);
   if(!["active","pilot"].includes(school?.state)||member?.schoolId!==ctx.schoolId||member.status!=="active"||!member.roles?.includes("registrar")||!id(member.personId))deny("permission-denied","Actual Registrar access required.");
   const staff=await get("people/"+member.personId),student=await get("people/"+personId);
@@ -47,7 +47,7 @@ async function readDeliberationRecordContext({db,ctx,personId,registrations,envi
    const base={registrationId,...scope,sessionId};
    if(session.state!=="closed"||!positive(session.closedRevision)){rows.push({...base,state:"session_not_closed"});continue;}
    const closure=await get(path+"/closures/"+session.closedRevision),binding=closedBinding(closure,scope,personId,registrationId,sessionId,session.closedRevision);
-   if(!binding){rows.push({...base,state:"closed_evidence_unavailable"});continue;}
+   if(!binding||typeof session.evidenceDigest!=="string"||!session.evidenceDigest||session.evidenceDigest!==closure.evidenceDigest){rows.push({...base,state:"closed_evidence_unavailable"});continue;}
    const review=await get(path+"/student_reviews/"+personId+"/revisions/"+binding.reviewRevision);
    if(!review||Object.keys(scope).some(k=>review[k]!==scope[k])||review.sessionId!==sessionId||review.personId!==personId||review.revision!==binding.reviewRevision||review.contextDigest!==binding.contextDigest||review.evidenceDigest!==closure.evidenceDigest||review.conductRevision!==binding.conductRevision){rows.push({...base,state:"closed_evidence_unavailable"});continue;}
    const matches=await Promise.all(binding.gradeBindings.map(async g=>{const [head,grade,header]=await Promise.all([get("class_record_finalizations/"+g.offeringId),get("class_record_period_grades/"+hash(g.offeringId,personId)+"/revisions/"+g.revision),get("class_record_finalizations/"+g.offeringId+"/revisions/"+g.revision)]);const receipt=head?.officialRecording?.origin==="approved_grade_correction"?await get("class_record_finalizations/"+g.offeringId+"/corrected_releases/"+g.revision):null;return releaseMatches(head,grade,g,scope,personId,header,receipt)&&header?.schoolId===scope.schoolId&&header.offeringId===g.offeringId&&header.revision===g.revision&&header.sourceDigest===g.sourceDigest&&header.status==="finalized"&&["yearId","termId","sectionId"].every(k=>header[k]===scope[k])&&header.subjectId===g.subjectId&&Array.isArray(header.personIds)&&header.personIds.filter(id=>id===personId).length===1&&releasedComputationEvidenceMatches(header,grade,head)&&head.officialRecording?.computationEvidenceDigest===header.computationEvidence?.digest;}));
@@ -86,9 +86,12 @@ async function readDeliberationRecordContext({db,ctx,personId,registrations,envi
      else awardDecision={state:decision.state,awardName:decision.awardName,policyRevision:decision.policyRevision,revision:decision.revision,issued:false};
     }
    }
-   rows.push({...base,state:"closed_review_context",closedRevision:session.closedRevision,reviewRevision:review.revision,attendance,attendanceThrough:closure.attendanceContext?.through||null,attendanceCoverage:closure.attendanceContext?.coverage||null,conduct,academicAwardCandidate:review.awardReview==="academic_eligibility_confirmed"?review.awardName||null:null,awardDecision,officialForm:false});
+   rows.push({...base,state:"closed_review_context",closedRevision:session.closedRevision,reviewRevision:review.revision,attendance,attendanceThrough:closure.attendanceContext?.through||null,attendanceCoverage:closure.attendanceContext?.coverage||null,attendanceEvidenceState:"historical_closed_review",conduct,academicAwardCandidate:review.awardReview==="academic_eligibility_confirmed"?review.awardName||null:null,awardDecision,officialForm:false});
   }
   return rows;
- });
+ };
+ // A caller preparing or recording an academic packet can reuse its exact
+ // transaction snapshot rather than opening an independent evidence read.
+ return tx?readContext(tx):db.runTransaction(readContext,{readOnly:true});
 }
 module.exports={closedBinding,releaseMatches,readDeliberationRecordContext};
