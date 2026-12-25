@@ -64,7 +64,7 @@ function sessionTransition(row,action,now,reason){
   deny("failed-precondition","The session state or review window does not permit this operation.");
 }
 function writable(row,now){return row?.state==="open"&&now>=row.opensAt&&now<row.closesAt;}
-async function deliberationOperation({db,ctx,prefix,input,officialRecordingMatches,gradeSubmissionEvidenceMatches,environment=process.env}){
+async function deliberationOperation({db,ctx,prefix,input,officialRecordingMatches,gradeSubmissionEvidenceMatches,recordedApprovalReleaseMatches,gradeApprovalStages,environment=process.env}){
   if(ctx.platformOverride)deny("permission-denied","Actual school authority required.");
   if(!actions.has(input.action))deny("invalid-argument","Unknown deliberation operation.");
   if(environment.ADMINERVA_ENABLE_DELIBERATION!=="true")deny("failed-precondition","Deliberation rollout is not enabled.");
@@ -235,13 +235,23 @@ async function deliberationOperation({db,ctx,prefix,input,officialRecordingMatch
       const enrollmentByPerson=new Map(enrolled.map(x=>[x.personId,x]));
       const expected=[...people.values()].filter(p=>o.rosterMode!=="selective"||enrollmentByPerson.has(p.personId));
       if(!["section","selective"].includes(o.rosterMode))deny("failed-precondition","Class roster mode must be reviewed before deliberation.");
-      const verified=head&&officialRecordingMatches(head,ctx.schoolId,offeringId)&&!head.academicRecordReview&&positive(head.revision)&&same({...head,programId:o.programId})&&head.subjectId===o.subjectId;
+      const verified=head&&officialRecordingMatches(head,ctx.schoolId,offeringId)&&!head.academicRecordReview&&positive(head.revision)&&same(head)&&head.subjectId===o.subjectId;
       let grades=[];
       if(verified){
         const header=await get("class_record_finalizations/"+offeringId+"/revisions/"+head.revision);
         if(!Array.isArray(header?.personIds)||header.personIds.length>100||header.personIds.some(p=>!id(p)))deny("data-loss","Official revision roster requires reconciliation.");
         const receipt=await get("academic_grade_submissions/"+head.officialRecording.submissionId);
         if(receipt?.schoolId!==ctx.schoolId||receipt.offeringId!==offeringId||!same(receipt)||receipt.subjectId!==o.subjectId||receipt.state!=="officially_recorded"||receipt.finalizationRevision!==head.revision||receipt.sourceDigest!==head.sourceDigest||receipt.officialRecording?.recordedByPersonId!==head.officialRecording.recordedByPersonId)deny("data-loss","Official recording receipt requires reconciliation.");
+        if(typeof receipt.approval?.requiresShsCoordinator!=="boolean"||typeof recordedApprovalReleaseMatches!=="function"||typeof gradeApprovalStages!=="function")
+          deny("data-loss","Official approval history requires reconciliation.");
+        const submissionPath="academic_grade_submissions/"+head.officialRecording.submissionId,
+          stages=gradeApprovalStages(receipt.approval.requiresShsCoordinator);
+        const [decisions,recordingEvent]=await Promise.all([
+          Promise.all(stages.map((_,i)=>get(submissionPath+"/decisions/"+String(i+2)))),
+          get(submissionPath+"/decisions/"+String(stages.length+2))
+        ]);
+        if(!recordedApprovalReleaseMatches({head,submission:receipt,decisions,recordingEvent,schoolId:ctx.schoolId,offeringId}))
+          deny("data-loss","Official grade approval and recording evidence requires reconciliation before deliberation.");
         grades=await Promise.all(header.personIds.map(p=>get("class_record_period_grades/"+hash(offeringId,p)+"/revisions/"+head.revision)));
         if(!gradeSubmissionEvidenceMatches({schoolId:ctx.schoolId,offeringId,offering:o,revision:head.revision,sheetRevision:head.sheetRevision,sourceDigest:head.sourceDigest,head,header,grades}))deny("data-loss","Official grade evidence requires reconciliation.");
         bindings.push({offeringId,revision:head.revision,sourceDigest:head.sourceDigest});
