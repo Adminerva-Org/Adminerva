@@ -36,7 +36,7 @@ export function operationsAttention(data={}){
   if(freshness!=="recent")gaps.push(freshness==="stale"?"service probe is over 24 hours old":"service probe time unverified");
   if(services.some(row=>!["healthy","degraded","unavailable"].includes(row.state)))gaps.push("some dependencies lack a verdict");
  }
- if(!jobs?.length||jobs.some(row=>["not_observed","unavailable"].includes(row.status)))gaps.push("incomplete scheduled-job receipts");
+ if(!jobs?.length||jobs.some(row=>["not_observed","unavailable","unverified"].includes(row.status)||row.historyState==="partial"))gaps.push("incomplete scheduled-job receipts");
  if(gaps.length)push("unknown","Coverage needs review",gaps.join(" · ")+".","opc-coverage");
  return {rows,headline:rows.some(row=>row.kind==="failure")?"Recorded issues need attention":rows.some(row=>row.kind==="attention")?"Review operational signals":gaps.length?"Status incomplete":"No flagged issues in loaded evidence",gaps};
 }
@@ -67,6 +67,7 @@ export function jobReliabilityEvidence(job,at){
  const invalid={state:"unverified",returned:0,failed:0,skipped:0,observed:0,firstAt:null,lastAt:null};
  if(!job||!Array.isArray(job.history)||job.history.length>10||!validAt(at,at))return invalid;
  if(job.status==="unavailable")return {...invalid,state:"unavailable"};
+ if(job.status==="unverified"||job.historyState==="partial")return invalid;
  const seen=new Set();let returned=0,failed=0,skipped=0,firstAt=null,lastAt=null;
  for(const row of job.history){
   if(!validAt(row?.startedAt,at)||!validAt(row?.finishedAt,at)||row.finishedAt<row.startedAt||!Number.isSafeInteger(row.durationMs)||row.durationMs!==row.finishedAt-row.startedAt||seen.has(row.startedAt)||!["returned","failed","skipped"].includes(row.status))return invalid;
