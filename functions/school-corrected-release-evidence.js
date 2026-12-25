@@ -56,9 +56,10 @@ function correctedReleaseMatches({head,header,grade,receipt,scope}){
 // into a current academic outcome merely because the grade is released.
 function correctedClosureMatches({receipt,scope,session,closure,personId,registrationId}){
  try{
-   const d=receipt?.deliberation;
+   if(!receipt||!scope||!text(personId)||!text(registrationId))return false;
+   const d=receipt.deliberation;
    if(!d&&!session)return true;
-   if(!receipt||!scope||!session||!closure||!text(personId)||!text(registrationId))return false;
+   if(!session||!closure)return false;
    const sessionId=createHash("sha256").update(JSON.stringify([scope.yearId,scope.programId,scope.termId,scope.sectionId])).digest("hex");
    if(!["schoolId","yearId","programId","termId","sectionId"].every(k=>scope[k]===receipt[k]&&session[k]===scope[k]&&closure[k]===scope[k])||
       session.sessionId!==sessionId||closure.sessionId!==sessionId||session.state!=="closed"||!positive(session.closedRevision)||session.closedRevision!==closure.revision||
@@ -70,4 +71,20 @@ function correctedClosureMatches({receipt,scope,session,closure,personId,registr
    return matches.length===1&&matches[0].subjectId===receipt.subjectId&&matches[0].revision===receipt.revision&&matches[0].sourceDigest===receipt.sourceDigest;
  }catch{return false;}
 }
-module.exports={buildCorrectedReleaseReceipt,correctedReleaseMatches,correctedClosureMatches,gradeDigest,receiptDigest};
+async function readCorrectedAcademicRelease({get,head,header,grade,scope,personId,registrationId}){
+ const receipt=await get("class_record_finalizations/"+scope.offeringId+"/corrected_releases/"+head.revision);
+ if(!correctedReleaseMatches({head,header,grade,receipt,scope})||grade.personId!==personId)return null;
+ const sessionId=createHash("sha256").update(JSON.stringify([scope.yearId,scope.programId,scope.termId,scope.sectionId])).digest("hex"),path="academic_deliberations/"+sessionId;
+ const session=await get(path);
+ const closure=positive(session?.closedRevision)?await get(path+"/closures/"+session.closedRevision):null;
+ if(!correctedClosureMatches({receipt,scope,session,closure,personId,registrationId}))return null;
+ if(session){
+  const b=closure.studentBindings.find(row=>row.personId===personId&&row.registrationId===registrationId);
+  const review=await get(path+"/student_reviews/"+personId+"/revisions/"+b.reviewRevision);
+  if(!review||!["schoolId","yearId","programId","termId","sectionId"].every(k=>review[k]===scope[k])||
+     review.sessionId!==sessionId||review.personId!==personId||review.revision!==b.reviewRevision||
+     review.evidenceDigest!==closure.evidenceDigest||review.contextDigest!==b.contextDigest)return null;
+ }
+ return {releaseDigest:receipt.digest,closureRevision:closure?.revision??null};
+}
+module.exports={buildCorrectedReleaseReceipt,correctedReleaseMatches,correctedClosureMatches,readCorrectedAcademicRelease,gradeDigest,receiptDigest};
