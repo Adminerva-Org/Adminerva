@@ -1,4 +1,4 @@
-import {weeklyResourceComparison} from "./platform-operations-visuals.mjs?v=20261225-resource-review1";
+import {weeklyResourceComparison,budgetConsumption} from "./platform-operations-visuals.mjs?v=20261225-resource-review2";
 import {platformWorkspaceAdmitted} from "./platform-operations-attention.mjs?v=20261225-usability1";
 import {app,auth} from "./firebase-core.js?v=1.3.0";
 import {onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
@@ -96,7 +96,7 @@ function renderResources(result){
  if(view==="integrations"||view==="dependencies"){
   if(result?.coverage!=="registered_integration_evidence"||!Array.isArray(result.services)||!result.configuration)throw Error("Integration evidence unavailable");
   row("Recorded service checks",[human(result.sourceState)+" · "+human(result.freshness)+" · "+time(result.probeAt),"Historical observations only. Public status is not service-specific connectivity."]).append(link("Open existing Operations Center checks","platform-operations.html?view=details#opc-health"));
-  if(view==="integrations")for(const [key,label] of [["infrastructure","Cloud Monitoring"],["billing","Billing view"],["presence","Live presence"]])row(label,[human(result.configuration[key]),"Configuration alone does not verify access or availability."]);
+  if(view==="integrations")for(const [key,label,target] of [["infrastructure","Cloud Monitoring","platform-operations.html?view=details#opc-cloud-metrics"],["billing","Billing view","platform-operations.html?view=details#opc-billing-metrics"],["presence","Live presence",null]]){const card=row(label,[human(result.configuration[key]),"Configuration alone does not verify access or availability."]);if(target)card.append(link("Review existing access evidence",target));}
   for(const service of result.services)row(service.label+" · "+human(service.state),[service.context,human(service.category)+(service.latencyMs===null?"":" · "+number(service.latencyMs)+" ms recorded")]);
   $("pg-coverage").textContent="Fixed service catalog; live topology, credentials and provider access are not verified.";
  }else if(view==="capacity"){
@@ -110,6 +110,13 @@ function renderResources(result){
  }else{
   if(result?.coverage!=="project_month_to_date_reported_cost"||!Array.isArray(result.totals)||!result.applicationLimits)throw Error("Budget evidence unavailable");
   row("Month-to-date reported usage cost",[human(result.state)+" · "+result.monthStart+" to "+result.endExclusive+" (exclusive, UTC)",result.expectedDays+" completed days · configured budget: "+(result.budgetPHP===null?"Not recorded":"PHP "+number(result.budgetPHP)),human(result.comparison)+(result.reportedBudgetPercent===null?"":" · "+number(result.reportedBudgetPercent)+"% of budget")]).append(link("Open existing billing charts","platform-operations.html?view=details#opc-billing-metrics"));
+  const comparison=budgetConsumption(result),budgetCard=row("Configured budget comparison",[]);
+  if(comparison.state==="not_comparable")budgetCard.append(el("p","Not comparable. Complete reported PHP coverage and a valid configured budget are required."));
+  else{
+   budgetCard.append(el("p",number(comparison.percent)+"% of configured budget · "+(comparison.state==="net_credit"?"Net credit reported":comparison.state==="at_or_above"?"At or above budget reference":"Below budget reference")));
+   if(comparison.state!=="net_credit"){const track=el("div");track.className="pg-weekly-track";track.setAttribute("aria-hidden","true");const bar=el("span");bar.style.width=comparison.width+"%";track.append(bar);budgetCard.append(track);}
+   budgetCard.append(el("p",(comparison.difference<0?"Amount above reference: PHP ":"Difference to reference: PHP ")+number(Math.abs(comparison.difference))+". Not remaining funds, forecast or a spending limit."));
+  }
   for(const total of result.totals)row(total.currency+" "+number(total.net)+" net reported",["Gross "+number(total.gross)+" · signed credits "+number(total.credits),total.days+" / "+result.expectedDays+" days reported"]);
   const limits=result.applicationLimits;row("Known application limits",["Diagnostic events per account per day: "+limits.diagnosticDailyLimit,"Configured attachment-size options: "+limits.attachmentSizeOptionsBytes.map(x=>number(x/1048576)+" MiB").join(", "),"Attachment retention options (days): "+limits.attachmentRetentionOptionsDays.join(", ")]);
   $("pg-coverage").textContent="A budget comparison requires all completed days in PHP; not a final invoice, enforced spending cap, provider quota or tenant entitlement.";
