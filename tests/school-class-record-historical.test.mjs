@@ -1056,3 +1056,18 @@ test("recorded grade release replays the complete independent approval chain, re
  assert.equal(recordedApprovalReleaseMatches({...args,head:unlockedHead,submission:{...unlockedSubmission,approval:{...approval,submissionFreezeEnabled:false}}}),true);
  assert.equal(recordedApprovalReleaseMatches({...args,submission:{...submission,approval:{...approval,submissionFreezeEnabled:false}}}),false);
 });
+
+
+test("formal correction preserves unique roster identities before and after recomputation",()=>{
+ const {sameCorrectionRoster,planManualCorrection,planEncodingCorrection}=require("../functions/school-grade-corrections.js");
+ const {computePeriodSnapshot}=require("../functions/school-class-record.js");
+ const args=manualCorrectionFixture(computePeriodSnapshot),before=args.grades;
+ assert.equal(sameCorrectionRoster(before,[...before].reverse(),"a"),true);
+ for(const rows of [[before[0],before[0]],[before[0]],[before[0],{...before[1],personId:"foreign"}],[before[0],null]])assert.equal(sameCorrectionRoster(before,rows,"a"),false);
+ assert.equal(sameCorrectionRoster(before,before,"missing"),false);
+ assert.throws(()=>planManualCorrection({...args,snapshot:{...args.snapshot,grades:[before[0],before[0]]}}),/Original official evidence/);
+ const valid=planManualCorrection(args);
+ assert.throws(()=>planManualCorrection({...args,computePeriodSnapshot:()=>({...valid.snapshot,grades:[valid.snapshot.grades[0],valid.snapshot.grades[0]]})}),/requested final grade/);
+ assert.throws(()=>planManualCorrection({...args,computePeriodSnapshot:()=>({...valid.snapshot,grades:valid.snapshot.grades.map(g=>g.personId==="b"?{...g,finalGrade:71}:g)})}),/another student's grade/);
+ assert.equal(planEncodingCorrection({snapshot:args.snapshot,header:{sourceDigest:args.snapshot.sourceDigest,revision:1},grades:[before[0],before[0]],personId:"a",proposedFinalGrade:80}),null);
+});
