@@ -147,7 +147,7 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
   const leave=event=>{retired=true;if(event.persisted)mark();cleanup();};
   for(const event of events)document.addEventListener(event,retire,true);
   window.addEventListener("pagehide",leave,{once:true});
-  void import("./startup-brand.mjs?v=20261225-signature2").then(({mountStartupBrand})=>{
+  void import("./startup-brand.mjs?v=20261225-signature3").then(({mountStartupBrand})=>{
     cleanup();if(!retired)mountStartupBrand();
   }).catch(()=>{cleanup();mark();});
 })();
