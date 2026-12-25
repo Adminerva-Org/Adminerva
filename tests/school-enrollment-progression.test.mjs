@@ -82,7 +82,8 @@ test("cohort progression reuses individual preview and audited progression trans
   assert.match(frontend,/perform\("preview_progression",payload\)/);
   assert.match(frontend,/perform\("progress_registration",\{\.\.\.row\.payload,reason\}\)/);
   assert.match(frontend,/Each registration will be committed and audited independently/);
-  assert.match(frontend,/exceeds 60 active registrations/);
+  assert.match(frontend,/paginated:true/);
+  assert.match(frontend,/Apply|apply/);
 });
 
 test("cohort preview is invalidated when canonical registrations refresh",()=>{
@@ -110,9 +111,11 @@ test("advance returning admission is consumed by grade-gated progression instead
 });
 
 
-test("registration browsing is paginated while progression reads the complete selected cohort",()=>{
+test("registration browsing and progression use bounded pages with a fail-closed legacy client limit",()=>{
   assert.match(source,/if\(input.action==="list_progression_cohort"\)/);
-  assert.match(source,/where\("status","==","active"\)\.limit\(61\)/);
+  assert.match(source,/base\.limit\(61\)/);
+  assert.match(source,/base\.orderBy\(FieldPath\.documentId\(\)\)\.limit\(pageSize\+1\)/);
+  assert.match(source,/nextCursor:snap\.size>pageSize\?page\.at\(-1\)\.id:null/);
   assert.match(source,/if\(input.action==="list_legacy_candidates"\)/);
   assert.match(source,/liveEnrollments\.size===101/);
   assert.match(source,/Active legacy enrollments changed after preview/);
@@ -221,7 +224,7 @@ function placementServiceFixture(){
     [root+"directory_audit/registered"]:{schoolId:"review-school",personId,registrationId,...placement,action:"student_registered_and_enrolled",createdAt:100}
   }));
   let sequence=0,beforeTransaction=null;
-  const snapshot=path=>({id:path.split("/").at(-1),exists:rows.has(path),data:()=>rows.get(path)});
+  const snapshot=path=>({id:path.split("/").at(-1),ref:doc(path),exists:rows.has(path),data:()=>rows.get(path)});
   const doc=path=>({path,id:path.split("/").at(-1),get:async()=>snapshot(path)});
   const collection=(path,filters=[],cap=Infinity,cursor=null)=>({
     doc:(id)=>doc(path+"/"+(id||"audit-"+(++sequence))),
@@ -626,4 +629,247 @@ test("school population review surfaces class-reference exceptions without discl
   h.rows.set(h.root+"enrollments/foreignClass",{schoolId:"other",personId:"learner",yearId:"year"});
   result=await h.call("historical_school_population_review",{date:"2020-06-10"});
   assert.deepEqual(result.items.find(item=>item.personId==="learner").enrollmentCoverage,{state:"scope_conflict"});
+});
+
+
+test("enrollment review fails closed on school, person and academic-coordinate conflicts",()=>{
+  const {assertReviewOwnership}=require("../functions/school-enrollment.js");
+  const row={schoolId:"school",personId:"student",status:"active",yearId:"year",termId:"term",sectionId:"section"};
+  const snap=(...rows)=>({docs:rows.map(value=>({data:()=>value}))});
+  assert.doesNotThrow(()=>assertReviewOwnership(snap(row),"school",{personId:"student",status:"active"}));
+  for(const bad of [{schoolId:"other"},{personId:"other"},{status:"ended"},{yearId:"other"},{termId:"other"},{sectionId:"other"}]){
+    const {schoolId,...expected}=row;
+    assert.throws(()=>assertReviewOwnership(snap(row,{...row,...bad}),schoolId,expected),/ownership or academic scope could not be verified/);
+  }
+  const candidate=source.slice(source.indexOf('if(input.action==="student_candidate")'),source.indexOf("async function readStudentHistory"));
+  assert.match(candidate,/assertReviewOwnership\(registrations,ctx\.schoolId,\{personId,status:"active"\}\)/);
+  assert.match(candidate,/assertReviewOwnership\(enrollments,ctx\.schoolId,\{personId,status:"active"\}\)/);
+  const progression=source.slice(source.indexOf("async function reviewProgression"),source.indexOf('if(input.action==="registrar_overview")'));
+  assert.match(progression,/assertReviewOwnership\(enrollmentSnap/);
+  assert.match(progression,/assertReviewOwnership\(offeringSnap/);
+  assert.match(progression,/assertReviewOwnership\(termSnap/);
+  assert.match(progression,/assertReviewOwnership\(targetOfferingSnap/);
+});
+
+test("returning handoff reviews misplaced linked classes and dashboard queue resets old pages",()=>{
+  const ui=readFileSync(new URL("../js/school-admin/enrollment.mjs",import.meta.url),"utf8");
+  assert.match(ui,/row\.registrationId===reg\.registrationId&&row\.yearId===reg\.yearId&&row\.termId===reg\.termId&&row\.sectionId===reg\.sectionId/);
+  assert.match(ui,/selectedApplications\.clear\(\);applications=\[\];applicationCursor=null;renderApplications\(\);showEnrollmentView\("applications"\)/);
+  assert.match(ui,/run=requestVersions\.applications\+1/);
+  assert.match(ui,/finally\{if\(run===requestVersions\.applications\)\{applicationBusy=false;renderApplications\(\);\}\}/);
+});
+
+
+test("cohort page review scopes preview, prevents stale replay and keeps subsequent pages explicit",()=>{
+  const ui=readFileSync(new URL("../js/school-admin/enrollment.mjs",import.meta.url),"utf8");
+  const html=readFileSync(new URL("../school-enrollment.html",import.meta.url),"utf8");
+  assert.match(html,/id="en-cohort-next"[^>]*hidden disabled/);
+  assert.match(ui,/result\.paginated!==true/);
+  assert.match(ui,/result\.items\.length>30/);
+  assert.match(ui,/preview\?\.registrationId!==item\.registrationId/);
+  assert.match(ui,/cohortPreview\.attempted=true;setSaving\(true\)/);
+  assert.match(ui,/cohortLoading\|\|!cohortPreview\|\|cohortPreview\.attempted/);
+  assert.match(ui,/Continue without applying the ready students on this page/);
+  assert.match(ui,/loadRegistrations\(\{preserveCohort:true\}\)/);
+  assert.match(ui,/failed or unconfirmed/);
+  assert.match(ui,/row\.programId===sourceProgram/);
+});
+
+
+test("cohort apply binds the reviewed scope and validates the exact progression receipt before marking success",()=>{
+  const ui=readFileSync(new URL("../js/school-admin/enrollment.mjs",import.meta.url),"utf8");
+  const block=ui.slice(ui.indexOf('get("en-cohort-apply").addEventListener'),ui.indexOf("function automaticOfferings"));
+  assert.match(block,/lease=picker\.scope\.lease\(\)/);
+  assert.match(block,/picker\.scope\.assertLease\(lease\)/);
+  assert.match(block,/receipt\?\.registrationId!==row\.item\.registrationId/);
+  assert.match(block,/receipt\.targetRegistrationId!==/);
+  assert.match(block,/receipt\.revision!==row\.payload\.expectedRevision\+1/);
+  assert.match(ui,/Review student file/);
+});
+
+
+test("reverse identity coverage counts orphan and conflicting references without counting people",()=>{
+  const {summarizeDirectoryReferenceCoverage:coverage}=require("../functions/school-enrollment.js");
+  const scope={schoolId:"school",yearId:"year"};
+  const row={...scope,personId:"learner"};
+  const people=new Map([["learner",{schoolId:"school",kind:"student"}],["staff",{schoolId:"school",kind:"staff"}],["foreign",{schoolId:"other",kind:"student"}]]);
+  assert.deepEqual(coverage([row,row,{...row,personId:"missing"},{...row,personId:null},{...row,personId:"staff"},{...row,personId:"foreign"},{...row,schoolId:"other"},{...row,yearId:"other"}],people,scope),{records:8,matched:2,missingPerson:1,invalidPersonReference:1,wrongPersonKind:1,scopeConflict:3});
+});
+test("annual reverse identity callable is school scoped and returns aggregates only",async()=>{
+  const h=placementServiceFixture();
+  h.rows.set(h.root+"student_registrations/orphan",{schoolId:"review-school",yearId:"year",personId:"missingPrivatePerson"});
+  h.rows.set(h.root+"enrollments/foreignReference",{schoolId:"review-school",yearId:"year",personId:"foreignPrivatePerson"});
+  h.rows.set(h.root+"people/foreignPrivatePerson",{schoolId:"foreign",kind:"student",displayName:"Foreign private name"});
+  let result=await h.call("annual_directory_reference_coverage");
+  assert.equal(result.state,"reviewed");assert.equal(result.registrations.matched,1);assert.equal(result.registrations.missingPerson,1);
+  assert.equal(result.enrollments.scopeConflict,1);assert.equal(result.officialPopulationVerified,false);
+  for(const secret of ["missingPrivatePerson","foreignPrivatePerson","Foreign private name","foreignReference"])assert.equal(JSON.stringify(result).includes(secret),false);
+  await assert.rejects(h.call("annual_directory_reference_coverage",{},"teacher"),e=>e.code==="permission-denied");
+  await assert.rejects(h.call("annual_directory_reference_coverage",{},"platform"),e=>e.code==="permission-denied");
+  for(let i=0;i<5000;i++)h.rows.set(h.root+"people/extra"+i,{schoolId:"review-school",kind:"student"});
+  result=await h.call("annual_directory_reference_coverage");assert.equal(result.state,"directory_limit");assert.equal(result.registrations,null);assert.equal(result.enrollments,null);
+});
+
+
+test("section return review requires exact unchanged registration, roster and audited move revisions",()=>{
+ const {sectionReturnEvidence}=require("../functions/school-enrollment.js");
+ const scope={schoolId:"s",personId:"p",yearId:"y",termId:"t",programId:"pr",sectionId:"a",sourceSectionId:"b",registrationId:"current",targetRegistrationId:"prior"};
+ const source={revision:1,gradeLevel:"9"},prior={schoolId:"s",personId:"p",yearId:"y",termId:"t",programId:"pr",sectionId:"a",gradeLevel:"9",status:"ended",endReasonType:"section_change",replacedByRegistrationId:"current",revision:2,sectionMoveEndedRevision:2,courseCount:1};
+ const audit={...scope,action:"student_registration_section_changed",registrationId:"current",previousRegistrationId:"prior",fromSectionId:"a",toSectionId:"b",sourceEndedRevision:2,targetRegistrationRevision:1};
+ const doc=(id,row)=>({id,data:()=>row});
+ const course=doc("class",{subjectId:"subject"}),enrollment={schoolId:"s",personId:"p",yearId:"y",termId:"t",programId:"pr",sectionId:"a",registrationId:"prior",offeringId:"class",subjectId:"subject",status:"ended",endReasonType:"section_change",endedByRegistrationId:"prior",replacedByRegistrationId:"current",revision:2,sectionMoveEndedRevision:2};
+ const canonicalId=createHash("sha256").update(JSON.stringify(["p","class"])).digest("hex");
+ const args={...scope,source,prior,audits:[audit],targets:[course],enrollments:[doc(canonicalId,enrollment)]};
+ assert.deepEqual(sectionReturnEvidence(args),[]);
+ for(const change of [{prior:{...prior,revision:3}},{source:{...source,revision:2}},{audits:[]},{audits:[audit,audit]},{enrollments:[]},{enrollments:[doc(canonicalId,{...enrollment,registrationId:"other"})]}])assert.ok(sectionReturnEvidence({...args,...change}).length>0);
+});
+
+
+test("paired section return preserves both registration intervals and original creation lineage",()=>{
+  const {registrationMovementReview,validateEffectivePlacementDates}=require("../functions/school-enrollment.js");
+  const registrations=[record("a",{revision:3,status:"active"}),record("b",{sectionId:"new",createdAt:200,revision:2,status:"ended",previousRegistrationId:"a",endReasonType:"section_change",replacedByRegistrationId:"a"})];
+  const events=[event("a","student_registered_and_enrolled",100),event("b","student_registration_section_changed",200,{previousRegistrationId:"a",fromSectionId:"section",toSectionId:"new",sourceEndedRevision:2,targetRegistrationRevision:1}),event("a","student_registration_section_changed",300,{previousRegistrationId:"b",fromSectionId:"new",toSectionId:"section",sourceEndedRevision:2,targetRegistrationRevision:3,returnedToPreviousSection:true,reversesAuditId:"b200"})];
+  const placementReview=recordedPlacementReview(registrations,events),history={complete:true,registrations,events,placementReview};
+  assert.equal(placementReview.consistentCount,2);
+  assert.deepEqual(placementReview.registrations[0].intervals,[{recordedFrom:100,recordedUntil:200},{recordedFrom:300,recordedUntil:null}]);
+  assert.deepEqual(placementReview.registrations[1].intervals,[{recordedFrom:200,recordedUntil:300}]);
+  assert.deepEqual(registrationMovementReview(history,null,"a","2026-07-30").events.map(x=>x.type),["registration_opened","section_change_out","section_return_in"]);
+  assert.deepEqual(registrationMovementReview(history,null,"b","2026-07-30").events.map(x=>x.type),["section_change_in","section_return_out"]);
+  const entries=[{registrationId:"a",intervals:[{firstDate:"2026-06-01",lastDate:"2026-06-10"},{firstDate:"2026-06-21",lastDate:null}]},{registrationId:"b",intervals:[{firstDate:"2026-06-11",lastDate:"2026-06-20"}]}];
+  assert.deepEqual(validateEffectivePlacementDates({records:placementReview.registrations,entries,startDate:"2026-06-01",endDate:"2026-08-31",today:"2026-07-30"}),entries);
+  const oldReview={current:true,records:[{registrationId:"a",revision:2,prior:{intervals:[entries[0].intervals[0]]}}]};
+  assert.equal(registrationMovementReview(history,oldReview,"a","2026-07-30").state,"effective_dates_required");
+  const currentReview={current:true,records:entries.map((entry,i)=>({registrationId:entry.registrationId,revision:registrations[i].revision,prior:{intervals:entry.intervals}}))};
+  assert.equal(registrationMovementReview(history,currentReview,"a","2026-07-30").events.at(-1).enrollmentDate,"2026-06-21");
+  assert.throws(()=>validateEffectivePlacementDates({records:placementReview.registrations,entries:[entries[0],{...entries[1],intervals:[{firstDate:"2026-06-10",lastDate:"2026-06-20"}]}],startDate:"2026-06-01",endDate:"2026-08-31",today:"2026-07-30"}),/overlap/);
+  for(const change of [{reversesAuditId:"wrong"},{targetRegistrationRevision:2},{sourceEndedRevision:3},{returnedToPreviousSection:false},{fromSectionId:"other"}]){
+    const broken=recordedPlacementReview(registrations,[...events.slice(0,2),{...events[2],...change}]);
+    assert.equal(broken.consistentCount,0);
+  }
+});
+
+test("section-return working report distinguishes returns from ordinary transfers",async()=>{
+ const {movementLabels}=await import("../js/school-admin/register-working-report.mjs");
+ const labels=movementLabels({state:"effective_dates_required",events:[{type:"section_return_in",recordedAt:300},{type:"section_return_out",recordedAt:300}]});
+ assert.match(labels[0],/Section return in/);assert.match(labels[1],/Section return out/);
+});
+
+
+function sectionReturnFixture(){
+ const h=placementServiceFixture(),root=h.root,schoolId="review-school",personId="learner";
+ const key=(...parts)=>createHash("sha256").update(JSON.stringify(parts)).digest("hex");
+ const from=key(personId,"year","term","section"),to=key(personId,"year","term","new");
+ const row=(sectionId)=>({schoolId,yearId:"year",termId:"term",programId:"program",sectionId});
+ h.rows.delete(root+"student_registrations/"+h.registrationId);
+ h.rows.set(root+"directory_audit/registered",{...row("section"),personId,registrationId:from,action:"student_registered_and_enrolled",createdAt:100});
+ h.rows.set(root+"directory_audit/move",{schoolId,personId,registrationId:to,previousRegistrationId:from,yearId:"year",termId:"term",programId:"program",fromSectionId:"section",toSectionId:"new",action:"student_registration_section_changed",sourceEndedRevision:2,targetRegistrationRevision:1,createdAt:200});
+ h.rows.set(root+"student_registrations/"+from,{...row("section"),personId,gradeLevel:"9",status:"ended",revision:2,sectionMoveEndedRevision:2,endReasonType:"section_change",replacedByRegistrationId:to,courseCount:1,createdAt:100,endedAt:200});
+ h.rows.set(root+"student_registrations/"+to,{...row("new"),personId,gradeLevel:"9",status:"active",revision:1,previousRegistrationId:from,courseCount:1,createdAt:200});
+ h.rows.set(root+"student_registration_slots/"+key(personId,"year","term"),{...row("new"),personId,registrationId:to,status:"active",revision:2});
+ for(const id of ["section","new"])h.rows.set(root+"sections/"+id,{schoolId,programId:"program",gradeLevel:"9",status:"active"});
+ h.rows.set(root+"people/"+personId,{schoolId,kind:"student",status:"active",displayName:"Fixture student"});
+ h.rows.set(root+"academic_years/year",{...h.rows.get(root+"academic_years/year"),status:"active"});
+ h.rows.set(root+"terms/term",{...h.rows.get(root+"terms/term"),status:"active"});
+ h.rows.set(root+"academic_programs/program",{schoolId,status:"active"});
+ for(const [sectionId,offeringId] of [["section","class-a"],["new","class-b"]]){
+   h.rows.set(root+"course_offerings/"+offeringId,{...row(sectionId),status:"active",rosterMode:"section",subjectId:"math"});
+   const original=sectionId==="section";
+   h.rows.set(root+"enrollments/"+key(personId,offeringId),{...row(sectionId),personId,offeringId,subjectId:"math",registrationId:original?from:to,status:original?"ended":"active",revision:original?2:1,...(original?{endReasonType:"section_change",endedByRegistrationId:from,replacedByRegistrationId:to,sectionMoveEndedRevision:2}:{})});
+ }
+ const payload={registrationId:to,expectedRevision:1,sectionId:"section",targetOfferingIds:["class-a"],reason:"Approved correction of section placement"};
+ return {...h,from,to,payload,key,personId,schoolId};
+}
+test("controlled return preview is non-mutating and apply restores exact relationship IDs with paired audit",async()=>{
+ const h=sectionReturnFixture(),before=JSON.stringify([...h.rows]);
+ const review=await h.call("review_section_return",h.payload);
+ assert.equal(review.canApply,true,JSON.stringify(review.blockers));assert.match(review.returnToken,/^[a-f0-9]{64}$/);
+ assert.equal(JSON.stringify([...h.rows]),before);
+ const receipt=await h.call("apply_section_return",{...h.payload,returnToken:review.returnToken});
+ assert.equal(receipt.registrationId,h.from);assert.equal(receipt.restoredCourses,1);assert.equal(receipt.revision,3);
+ const old=h.rows.get(h.root+"student_registrations/"+h.from),current=h.rows.get(h.root+"student_registrations/"+h.to);
+ assert.equal(old.status,"active");assert.equal(old.createdAt,100);assert.equal(old.revision,3);
+ assert.equal(current.status,"ended");assert.equal(current.previousRegistrationId,h.from);
+ const restored=h.rows.get(h.root+"enrollments/"+h.key(h.personId,"class-a"));
+ assert.equal(restored.status,"active");assert.equal(restored.registrationId,h.from);assert.equal(restored.revision,3);
+ assert.equal(h.rows.get(h.root+"enrollments/"+h.key(h.personId,"class-b")).status,"ended");
+ const audit=[...h.rows.values()].find(row=>row.returnedToPreviousSection===true);
+ assert.equal(audit.reversesAuditId,"move");assert.equal(audit.targetRegistrationRevision,3);
+ await assert.rejects(h.call("apply_section_return",{...h.payload,returnToken:review.returnToken}),/active registration/);
+});
+test("return blocks detected academic evidence, stale review and unauthorized mutation",async()=>{
+ for(const collection of ["student_grades","assessment_submissions","studio_submissions","github_evidence","class_record_scores","class_record_cell_states"]){
+   const h=sectionReturnFixture();
+   h.rows.set(h.root+collection+"/evidence",{schoolId:h.schoolId,personId:h.personId,offeringId:"class-a",privatePayload:"retain"});
+   const before=JSON.stringify([...h.rows]),review=await h.call("review_section_return",h.payload);
+   assert.equal(review.canApply,false,collection);assert.equal(review.returnToken,null);assert.equal(JSON.stringify([...h.rows]),before);
+   await assert.rejects(h.call("apply_section_return",{...h.payload,returnToken:"a".repeat(64)}),/reconciliation/);
+   assert.equal(JSON.stringify([...h.rows]),before);
+ }
+ const h=sectionReturnFixture(),review=await h.call("review_section_return",h.payload);
+ for(const uid of ["teacher","platform"])await assert.rejects(h.call("apply_section_return",{...h.payload,returnToken:review.returnToken},uid),e=>e.code==="permission-denied");
+ h.rows.set(h.root+"course_offerings/class-a",{...h.rows.get(h.root+"course_offerings/class-a"),revision:2});
+ const before=JSON.stringify([...h.rows]);
+ await assert.rejects(h.call("apply_section_return",{...h.payload,returnToken:review.returnToken}),/changed/);
+ assert.equal(JSON.stringify([...h.rows]),before);
+});
+
+
+test("reviewed fresh-destination move uses canonical transaction and blocks stale evidence",async()=>{
+ const setup=()=>{
+  const h=sectionReturnFixture(),root=h.root,schoolId=h.schoolId;
+  h.rows.set(root+"sections/third",{schoolId,programId:"program",gradeLevel:"9",status:"active"});
+  h.rows.set(root+"course_offerings/class-c",{schoolId,yearId:"year",termId:"term",programId:"program",sectionId:"third",status:"active",rosterMode:"section",subjectId:"math"});
+  return {...h,payload:{...h.payload,sectionId:"third",targetOfferingIds:["class-c"]}};
+ };
+ const h=setup(),before=JSON.stringify([...h.rows]),review=await h.call("review_section_move",h.payload);
+ assert.equal(review.canApply,true,JSON.stringify(review.blockers));assert.match(review.moveToken,/^[a-f0-9]{64}$/);
+ assert.equal(JSON.stringify([...h.rows]),before);
+ for(const uid of ["teacher","platform"])await assert.rejects(h.call("apply_reviewed_section_move",{...h.payload,moveToken:review.moveToken},uid),e=>e.code==="permission-denied");
+ assert.equal(JSON.stringify([...h.rows]),before);
+ const receipt=await h.call("apply_reviewed_section_move",{...h.payload,moveToken:review.moveToken});
+ assert.equal(receipt.previousRegistrationId,h.to);assert.equal(receipt.registrationId,review.targetRegistrationId);
+ assert.equal(receipt.schoolId,h.schoolId);assert.equal(receipt.sectionId,"third");
+ assert.equal(h.rows.get(h.root+"student_registrations/"+h.to).status,"ended");
+ assert.equal(h.rows.get(h.root+"student_registrations/"+h.from).createdAt,100);
+ assert.equal(h.rows.get(h.root+"enrollments/"+h.key(h.personId,"class-c")).registrationId,receipt.registrationId);
+ const stale=setup(),checked=await stale.call("review_section_move",stale.payload);
+ stale.rows.set(stale.root+"class_record_scores/new-score",{schoolId:stale.schoolId,personId:stale.personId,offeringId:"class-b"});
+ const retained=JSON.stringify([...stale.rows]);
+ await assert.rejects(stale.call("apply_reviewed_section_move",{...stale.payload,moveToken:checked.moveToken}),/reconciliation/);
+ assert.equal(JSON.stringify([...stale.rows]),retained);
+ const blocked=setup();blocked.rows.set(blocked.root+"assessment_submissions/example",{schoolId:blocked.schoolId,personId:blocked.personId,offeringId:"class-c"});
+ assert.equal((await blocked.call("review_section_move",blocked.payload)).canApply,false);
+ const prior=sectionReturnFixture();await assert.rejects(prior.call("review_section_move",prior.payload),/ended registration history/);
+});
+
+
+test("progression cannot consume a pending correction, unverified official revision or inactive exact calculation",()=>{
+ const {progressionReleaseCurrent}=require("../functions/school-enrollment.js");
+ const head={schoolId:"s",releasedRevision:2};
+ assert.equal(progressionReleaseCurrent(head,"s","o",2),true);
+ for(const change of [{academicRecordReview:{state:"pending_review"}},{academicRecordReview:null},{gradeComputation:"exact_table_v1"},{officialRecording:null},{schoolId:"other"},{releasedRevision:1}])assert.equal(progressionReleaseCurrent({...head,...change},"s","o",2),false);
+ const submissionId=createHash("sha256").update(JSON.stringify(["o",2])).digest("hex");
+ const governed={...head,offeringId:"o",revision:2,sourceDigest:"digest",officialRecording:{schoolId:"s",offeringId:"o",finalizationRevision:2,sourceDigest:"digest",submissionId}};
+ assert.equal(progressionReleaseCurrent(governed,"s","o",2),true);
+ for(const changed of [{...governed,revision:3},{...governed,officialRecording:{...governed.officialRecording,origin:"approved_grade_correction"}},{...governed,officialRecording:{...governed.officialRecording,submissionId:"wrong"}},{...governed,officialRecording:{...governed.officialRecording,sourceDigest:"wrong"}}])assert.equal(progressionReleaseCurrent(changed,"s","o",2),false);
+});
+
+
+test("progression requires verified correction evidence matching the released pointer",()=>{
+ const {progressionReleaseCurrent}=require("../functions/school-enrollment.js");
+ const submissionId=createHash("sha256").update(JSON.stringify(["o",2])).digest("hex"),digest="a".repeat(64);
+ const head={schoolId:"s",offeringId:"o",revision:2,releasedRevision:2,sourceDigest:"digest",correctedReleaseDigest:digest,officialRecording:{schoolId:"s",offeringId:"o",finalizationRevision:2,sourceDigest:"digest",submissionId,origin:"approved_grade_correction"}};
+ assert.equal(progressionReleaseCurrent(head,"s","o",2),false);
+ assert.equal(progressionReleaseCurrent(head,"s","o",2,{releaseDigest:"other"}),false);
+ assert.equal(progressionReleaseCurrent(head,"s","o",2,{releaseDigest:digest,closureRevision:8}),true);
+ assert.equal(progressionReleaseCurrent({...head,academicRecordReview:null},"s","o",2,{releaseDigest:digest,closureRevision:8}),false);
+});
+
+
+test("progression cannot consume a frozen grade without official recording",()=>{
+ const {progressionReleaseCurrent}=require("../functions/school-enrollment.js");
+ const head={schoolId:"s",releasedRevision:2};
+ assert.equal(progressionReleaseCurrent(head,"s","o",2),true);
+ assert.equal(progressionReleaseCurrent({...head,submissionFreeze:{state:"locked"}},"s","o",2),false);
+ assert.equal(progressionReleaseCurrent({...head,submissionFreeze:null},"s","o",2),false);
 });
