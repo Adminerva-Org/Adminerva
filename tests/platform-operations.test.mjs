@@ -657,7 +657,7 @@ test("incident ownership is explicit, revision-fenced and audited without changi
  const args={incidentId:id,revision:1,ownershipAction:"claim"};
  await assert.rejects(api(request("change_incident_ownership",args,"teacher")),/System Administrator/);
  await assert.rejects(api(request("change_incident_ownership",{...args,assignedUid:"second"})),/self-claim or release/);
- await assert.rejects(api(request("change_incident_ownership",{...args,platformViewSchool:"school-a"})),/platform incident workspace/);
+ await assert.rejects(api(request("change_incident_ownership",{...args,platformViewSchool:"school-a"})),/Exit the school workspace/);
  let result=await api(request("change_incident_ownership",args));assert.deepEqual(result.incident.ownership,{state:"assigned",uid:"owner"});assert.equal(result.incident.revision,2);assert.equal(result.incident.status,"open");
  await assert.rejects(api(request("change_incident_ownership",args,"second")),/Incident changed/);
  await assert.rejects(api(request("change_incident_ownership",{...args,revision:2},"second")),/already has an owner/);
