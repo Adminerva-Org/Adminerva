@@ -585,8 +585,11 @@ const initializeNavigation = () => {
   import("./announcement-ticker.mjs?v=20261208-comms7").then(module=>module.mountAnnouncementTicker(root)).catch(()=>{});
   if (utilitiesMounted) return;
   utilitiesMounted = true;
+  // Utility peers coordinate in the shell even when Help is unavailable.
+  root.addEventListener("toggle",event=>{if(event.target.tagName==="DETAILS"&&event.target.open)document.dispatchEvent(new CustomEvent("adminerva-menu-open",{detail:"navigation"}));},true);
+  document.addEventListener("adminerva-menu-open",event=>{if(event.detail!=="navigation")root.querySelectorAll("details[open]").forEach(details=>details.open=false);});
   const reportButton = root.querySelector('button[title="Report Issue"]');
-  if (reportButton) import("./information-menu.mjs?v=1.4.0")
+  if (reportButton) import("./information-menu.mjs?v=20261225-utility1")
     .then(module => {
       module.mountInformationMenu(reportButton, root);
       // The shared support page has data-module="global" for both roles.
@@ -604,7 +607,7 @@ const initializeNavigation = () => {
     const mountPoint = document.createElement("div");
     mountPoint.id = "adminerva-notifications";
     reportButton.parentNode.insertBefore(mountPoint, reportButton);
-    import("./notifications.mjs?v=86454229896b").then(module => module.mountNotificationCenter())
+    import("./notifications.mjs?v=20261225-utility1").then(module => module.mountNotificationCenter())
       .catch(error => console.warn("Notification center unavailable:", error));
   }
   import("./account-context-switcher.mjs?v=ec25eaca176e")
