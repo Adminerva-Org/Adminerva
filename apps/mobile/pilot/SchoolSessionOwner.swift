@@ -520,7 +520,7 @@ private final class SchoolSessionOwner: NSObject, WKNavigationDelegate, WKUIDele
         let normalized = UIGraphicsImageRenderer(size: size, format: format).image { _ in
             image.draw(in: CGRect(origin: .zero, size: size))
         }
-        for quality: CGFloat in [0.85, 0.65, 0.45] {
+        for quality in [CGFloat(0.85), CGFloat(0.65), CGFloat(0.45)] {
             if let data = normalized.jpegData(compressionQuality: quality),
                !data.isEmpty, data.count <= 2 * 1024 * 1024, Self.validFile(data, format: "jpg") {
                 finishFile("selected", data: data.base64EncodedString()); return
