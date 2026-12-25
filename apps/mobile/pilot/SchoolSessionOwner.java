@@ -917,12 +917,12 @@ final class SchoolSessionOwner {
     void close(String state) { close(state, "session-ended"); }
     private void close(String state, String reason) {
         ++generation;
+        passwordAttempt = false;
+        finishPasswordProgress();
         protectSession = false; sessionLocked = false; backgroundSince = -1L;
         if (resumeBiometric != null) { android.os.CancellationSignal old = resumeBiometric; resumeBiometric = null; old.cancel(); }
         if (resumeCloseDialog != null) { android.app.AlertDialog old = resumeCloseDialog; resumeCloseDialog = null; old.dismiss(); }
         if (resumeLockDialog != null) { android.app.AlertDialog old = resumeLockDialog; resumeLockDialog = null; old.dismiss(); }
-        passwordAttempt = false;
-        finishPasswordProgress();
         if (passwordDialog != null) { android.app.AlertDialog old = passwordDialog; passwordDialog = null; old.dismiss(); }
         ++zipRequest; zipPending = false; backPending = false;
         clearZipDestination();
