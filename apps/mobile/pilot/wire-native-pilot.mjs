@@ -1,5 +1,5 @@
 /** Called after npm install and cap add in the isolated pilot directory. */
-import {readFileSync,writeFileSync,copyFileSync} from "node:fs";
+import {readFileSync,writeFileSync,copyFileSync,mkdirSync} from "node:fs";
 import {createPublicKey} from "node:crypto";
 import path from "node:path";
 import {fileURLToPath} from "node:url";
@@ -41,6 +41,34 @@ import androidx.activity.result.contract.ActivityResultContracts;
 import com.getcapacitor.BridgeActivity;
 public class MainActivity extends BridgeActivity {
  private java.util.function.Consumer<Uri> studioZipResult;
+ private java.util.function.Consumer<java.io.File> cameraResult;
+ private java.io.File cameraFile;
+ private final ActivityResultLauncher<Uri> admissionCameraLauncher = registerForActivityResult(new ActivityResultContracts.TakePicture(), success -> {
+  java.util.function.Consumer<java.io.File> callback = cameraResult; cameraResult = null;
+  java.io.File file = cameraFile; cameraFile = null;
+  if(callback != null && Boolean.TRUE.equals(success) && file != null) callback.accept(file);
+  else {
+   if(file != null) file.delete();
+   if(callback != null) callback.accept(null);
+  }
+ });
+ boolean admissionCameraAvailable() {
+  return SchoolPilotBuild.ENABLED && getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_CAMERA_ANY);
+ }
+ boolean captureAdmissionPhoto(java.util.function.Consumer<java.io.File> callback) {
+  if(!admissionCameraAvailable() || studioZipResult != null || cameraResult != null || isFinishing() || isDestroyed()) return false;
+  try {
+   java.io.File directory = new java.io.File(getCacheDir(), "admission-camera-v1");
+   if(!directory.isDirectory() && !directory.mkdirs()) return false;
+   cameraFile = java.io.File.createTempFile("capture-", ".jpg", directory);
+   Uri destination = androidx.core.content.FileProvider.getUriForFile(this, getPackageName()+".admissioncamera", cameraFile);
+   cameraResult = callback;
+   admissionCameraLauncher.launch(destination); return true;
+  } catch(Exception failure) {
+   if(cameraFile != null) cameraFile.delete();
+   cameraFile = null; cameraResult = null; return false;
+  }
+ }
  private final ActivityResultLauncher<String> studioZipLauncher = registerForActivityResult(new ActivityResultContracts.GetContent(), uri -> {
   java.util.function.Consumer<Uri> callback = studioZipResult; studioZipResult = null;
   if(callback != null) callback.accept(uri);
@@ -59,27 +87,38 @@ public class MainActivity extends BridgeActivity {
   java.util.function.Consumer<Uri> callback = studioZipResult; studioZipResult = null;
   if(callback != null) callback.accept(uri);
  }
- @Override public void onCreate(Bundle state) { registerPlugin(PilotHostPlugin.class); super.onCreate(state); }
+ @Override public void onCreate(Bundle state) {
+  registerPlugin(PilotHostPlugin.class); super.onCreate(state);
+  // Abandoned captures belong only to this dedicated private cache directory.
+  java.io.File[] abandoned = new java.io.File(getCacheDir(), "admission-camera-v1").listFiles();
+  if(abandoned != null) for(java.io.File file : abandoned) if(file.isFile() && file.getName().matches("capture-[A-Za-z0-9_-]+[.]jpg")) file.delete();
+ }
+ @Override protected void onDestroy() {
+  cameraResult = null;
+  if(cameraFile != null) cameraFile.delete();
+  cameraFile = null;
+  super.onDestroy();
+ }
  boolean pickStudioZip(java.util.function.Consumer<Uri> callback) {
-  if(!SchoolPilotBuild.ENABLED || studioZipResult != null || isFinishing() || isDestroyed()) return false;
+  if(!SchoolPilotBuild.ENABLED || studioZipResult != null || cameraResult != null || isFinishing() || isDestroyed()) return false;
   studioZipResult = callback;
   try { studioZipLauncher.launch("application/zip"); return true; }
   catch(Exception failure) { studioZipResult = null; return false; }
  }
  boolean pickAdmissionDocument(java.util.function.Consumer<Uri> callback) {
-  if(!SchoolPilotBuild.ENABLED || studioZipResult != null || isFinishing() || isDestroyed()) return false;
+  if(!SchoolPilotBuild.ENABLED || studioZipResult != null || cameraResult != null || isFinishing() || isDestroyed()) return false;
   studioZipResult = callback;
   try { admissionDocumentLauncher.launch(new String[]{"application/pdf","image/jpeg","image/png"}); return true; }
   catch(Exception failure) { studioZipResult = null; return false; }
  }
  boolean saveStudioZip(String name, java.util.function.Consumer<Uri> callback) {
-  if(!SchoolPilotBuild.ENABLED || studioZipResult != null || isFinishing() || isDestroyed()) return false;
+  if(!SchoolPilotBuild.ENABLED || studioZipResult != null || cameraResult != null || isFinishing() || isDestroyed()) return false;
   studioZipResult = callback;
   try { studioZipSaveLauncher.launch(name); return true; }
   catch(Exception failure) { studioZipResult = null; return false; }
  }
  boolean saveSchoolDocument(String name, String format, java.util.function.Consumer<Uri> callback) {
-  if(!SchoolPilotBuild.ENABLED || studioZipResult != null || isFinishing() || isDestroyed()) return false;
+  if(!SchoolPilotBuild.ENABLED || studioZipResult != null || cameraResult != null || isFinishing() || isDestroyed()) return false;
   ActivityResultLauncher<String> launcher;
   switch(format) {
    case "csv": launcher = schoolCsvLauncher; break;
@@ -117,7 +156,12 @@ public class MainActivity extends BridgeActivity {
   for(const name of ["android.permission.POST_NOTIFICATIONS","android.permission.USE_BIOMETRIC"]){
    if(!permissions.includes(name))permissions=replaceOne(permissions,/<\/manifest>/,'<uses-permission android:name="'+name+'" />\n</manifest>');
   }
+  permissions=replaceOne(permissions,/<\/application>/,'<provider android:name=".AdmissionPhotoProvider" android:authorities="'+cfg.appId+'.admissioncamera" android:exported="false" android:grantUriPermissions="true"><meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/adminerva_admission_camera_paths" /></provider>\n</application>');
   writeFileSync(manifest,permissions);
+  const xmlDir=path.join(root,"android/app/src/main/res/xml");
+  mkdirSync(xmlDir,{recursive:true});
+  writeFileSync(path.join(xmlDir,"adminerva_admission_camera_paths.xml"),'<paths xmlns:android="http://schemas.android.com/apk/res/android"><cache-path name="admission_camera" path="admission-camera-v1/" /></paths>\n');
+  writeFileSync(path.join(dir,"AdmissionPhotoProvider.java"),"package "+cfg.appId+";\npublic final class AdmissionPhotoProvider extends androidx.core.content.FileProvider {}\n");
  }
  if(spki){
   const manifest=path.join(root,"android/app/src/main/AndroidManifest.xml");
