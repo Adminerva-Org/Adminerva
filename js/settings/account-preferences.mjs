@@ -4,6 +4,7 @@ import {
   getPushPreferences,savePushPreferences,getDevicePushState,
   enableDevicePush,disableDevicePush,syncDevicePush,sendTestPush
 } from "../core/push-notifications.mjs?v=1.4.0";
+import {describeMobileSettings} from "../core/app-compatibility.mjs";
 import {resolveStaffRole} from "../core/staff-session.mjs?v=1.3.10";
 import {mountCollectionPreferences} from "./collection-preferences.mjs?v=20261128-privacy-1";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
@@ -36,6 +37,18 @@ if(root){
             <input type="checkbox" data-reduce-motion>
           </label>
         </div>
+      </section>
+
+      <section class="av-settings-card" data-mobile-app-info hidden>
+        <h3>Mobile app &amp; device</h3>
+        <p class="av-settings-muted" data-mobile-app-version></p>
+        <dl class="av-mobile-device-details mt-3">
+          <div><dt>Launcher badge</dt><dd data-mobile-badge></dd></div>
+          <div><dt>Background push</dt><dd>Not enabled in this build</dd></div>
+          <div><dt>Biometric sign-in</dt><dd>Not available in this build</dd></div>
+          <div><dt>Direct camera capture</dt><dd>Not available in this build</dd></div>
+        </dl>
+        <p class="av-settings-muted mt-2">To change launcher badge permissions, save your work and use the app's sign-in screen device settings. File selection is available only in supported workflows; permissions and school access are checked separately.</p>
       </section>
 
       <section class="av-settings-card">
@@ -124,7 +137,17 @@ if(root){
   const disablePush=root.querySelector("[data-disable-push]");
   const pushStatus=root.querySelector("[data-push-status]");
   let owner="",muted=new Set(),authVersion=0,savingPreferences=false,pushTurn=0;
+  function refreshMobileInfo(){
+    const panel=root.querySelector("[data-mobile-app-info]");
+    const info=owner===auth.currentUser?.uid?describeMobileSettings(window.adminervaClient,owner):null;
+    panel.hidden=!info;
+    panel.querySelector("[data-mobile-app-version]").textContent=info?info.platform+" · "+info.version+" · "+info.channel:"";
+    panel.querySelector("[data-mobile-badge]").textContent=info?.badge||"";
+  }
   renderNotificationChoices();
+  window.addEventListener("adminerva-native-workspace-foreground",refreshMobileInfo);
+  window.addEventListener("pageshow",refreshMobileInfo);
+  document.addEventListener("adminerva:context-changed",refreshMobileInfo);
   document.addEventListener("adminerva:settings-role-context",event=>{
     settingsRole={...settingsRole,...(event.detail||{})};
     renderNotificationChoices();
@@ -194,6 +217,8 @@ if(root){
 
   onAuthStateChanged(auth,user=>{
     owner=user?.uid||"";const version=++authVersion;
+    refreshMobileInfo();
+    pushStatus.textContent="";
     root.querySelector("button[type=submit]").disabled=!owner;
     try{const saved=JSON.parse(localStorage.getItem("Adminerva_notif_preferences_"+owner)||"[]");muted=new Set(Array.isArray(saved)?saved:[]);}catch{muted=new Set();}
     for(const input of options.querySelectorAll("input"))input.checked=!muted.has(input.value);
@@ -214,31 +239,34 @@ if(root){
 
   enablePush?.addEventListener("click",async()=>{
     if(!owner||auth.currentUser?.uid!==owner)return;
-    const uid=owner;setPushBusy(true);pushStatus.textContent="Requesting permission…";
+    const uid=owner,version=authVersion;const current=()=>version===authVersion&&owner===uid&&auth.currentUser?.uid===uid;
+    setPushBusy(true);pushStatus.textContent="Requesting permission…";
     try{
       // The shared registration service updates account preferences only after
       // a successful registration. A denied or unsupported device must not
       // enable delivery on another previously connected device.
       const result=await enableDevicePush({requestPermission:true});
-      if(auth.currentUser?.uid===uid)pushStatus.textContent=result?.enabled?"Enabled on this device.":"Device notifications were not enabled.";
-    }catch(error){pushStatus.textContent=error.message;}
-    finally{if(auth.currentUser?.uid===uid){setPushBusy(false);void refreshPush();}}
+      if(current())pushStatus.textContent=result?.enabled?"Enabled on this device.":"Device notifications were not enabled.";
+    }catch(error){if(current())pushStatus.textContent=error.message;}
+    finally{if(current()){setPushBusy(false);void refreshPush();}}
   });
   testPush?.addEventListener("click",async()=>{
     if(!owner||auth.currentUser?.uid!==owner)return;
-    const uid=owner;setPushBusy(true);pushStatus.textContent="Sending test ping…";
+    const uid=owner,version=authVersion;const current=()=>version===authVersion&&owner===uid&&auth.currentUser?.uid===uid;
+    setPushBusy(true);pushStatus.textContent="Sending test ping…";
     try{
       const result=await sendTestPush();
-      pushStatus.textContent="Test ping sent · closes in about 15 seconds.";
-    }catch(error){pushStatus.textContent="Test ping failed: "+error.message;}
-    finally{if(auth.currentUser?.uid===uid)setPushBusy(false);}
+      if(current())pushStatus.textContent="Test ping sent · closes in about 15 seconds.";
+    }catch(error){if(current())pushStatus.textContent="Test ping failed: "+error.message;}
+    finally{if(current())setPushBusy(false);}
   });
   disablePush?.addEventListener("click",async()=>{
     if(!owner||auth.currentUser?.uid!==owner)return;
-    const uid=owner;setPushBusy(true);pushStatus.textContent="Disabling…";
-    try{await disableDevicePush();pushStatus.textContent="Disabled on this device.";}
-    catch(error){pushStatus.textContent="Unable to disable this device: "+error.message;}
-    finally{if(auth.currentUser?.uid===uid){setPushBusy(false);void refreshPush();}}
+    const uid=owner,version=authVersion;const current=()=>version===authVersion&&owner===uid&&auth.currentUser?.uid===uid;
+    setPushBusy(true);pushStatus.textContent="Disabling…";
+    try{await disableDevicePush();if(current())pushStatus.textContent="Disabled on this device.";}
+    catch(error){if(current())pushStatus.textContent="Unable to disable this device: "+error.message;}
+    finally{if(current()){setPushBusy(false);void refreshPush();}}
   });
 
   root.querySelector("form").addEventListener("submit",async event=>{
