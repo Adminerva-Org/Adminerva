@@ -911,3 +911,27 @@ test("legacy and malformed resolution evidence remain distinct from structured o
  docs.set(path,{...docs.get(path),resolutionReview:{causeState:"identified",causeNote:"Recorded operator observation.",verification:"manual_check",verificationNote:"Recorded check returned.",revision:1,at:200}});
  r=await api(request("incident_history",{incidentId:"legacy"}));assert.equal(r.resolutionReview.state,"unverified");
 });
+
+
+test("preventive follow-up has independent revision and survives incident reopening",async()=>{
+ const {api,docs,advance}=fixture();
+ const result=await api(request("create_incident",{title:"Recovery follow-up",description:"Review preventive evidence after recovery.",severity:"high"}));
+ const id=result.incident.id,path="platform_operations_incidents/"+id,plan={incidentId:id,revision:2,preventionRevision:0,preventionAction:"plan",confirm:true,note:"Review retry handling and document a safer recovery procedure."};
+ await assert.rejects(api(request("change_preventive_action",{...plan,revision:1})),/after resolution/);
+ await api(request("change_incident",{incidentId:id,revision:1,transition:"resolve",note:"Operator recorded mitigation and closure."}));
+ await assert.rejects(api(request("change_preventive_action",plan,"teacher")),/System Administrator/);
+ await assert.rejects(api(request("change_preventive_action",{...plan,targetUid:"other"})),/assigned owner only/);
+ await assert.rejects(api(request("change_preventive_action",{...plan,confirm:false})),/Confirm/);
+ advance(1000);
+ let response=await api(request("change_preventive_action",plan));
+ assert.equal(response.prevention.state,"pending");assert.equal(response.prevention.revision,1);assert.equal(docs.get(path).revision,2);
+ await assert.rejects(api(request("change_preventive_action",plan)),/Preventive action changed/);
+ await assert.rejects(api(request("change_preventive_action",{...plan,preventionRevision:1})),/outstanding action/);
+ const overview=await api(request("overview"));assert.equal(overview.incidents.find(x=>x.id===id).preventiveState,"pending");assert.doesNotMatch(JSON.stringify(overview.incidents),/safer recovery procedure/);
+ advance(1000);await api(request("change_incident",{incidentId:id,revision:2,transition:"reopen",note:"Observed another instance of this issue."}));
+ const history=await api(request("incident_history",{incidentId:id}));assert.equal(history.prevention.state,"pending");assert.equal(history.prevention.resolutionRevision,2);
+ const complete={...plan,preventionAction:"complete",revision:3,preventionRevision:1,note:"Reviewed the retry procedure; operator completion recorded."};
+ advance(1000);response=await api(request("change_preventive_action",complete));assert.equal(response.prevention.state,"completed");assert.equal(docs.get(path).revision,3);assert.equal(docs.get(path).status,"open");
+ await assert.rejects(api(request("change_preventive_action",complete)),/Preventive action changed/);
+ const final=await api(request("incident_history",{incidentId:id}));assert.equal(final.prevention.completionNote,complete.note);assert.equal(final.history.filter(x=>x.transition==="prevention_planned").length,1);assert.equal(final.history.filter(x=>x.transition==="prevention_completed").length,1);
+});
