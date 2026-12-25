@@ -22,4 +22,11 @@ function nativePushProofMessage(platform,nonce){
  if(!envelope)return null;
  return {...envelope,data:{adminervaKind:"device_proof",protocol:"1",nonce}};
 }
-module.exports={browserPushEligible,nativeInboxSignal,nativePushProofMessage};
+function nativePushEligible(data,uid,now=Date.now()){
+ return Boolean(data?.ownerUid===uid&&["native-android","native-ios"].includes(data.transport)&&
+  data.transport==="native-"+data.platform&&data.enabled===true&&data.consent===true&&
+  data.state==="verified-active"&&Number.isSafeInteger(data.expiresAtMs)&&data.expiresAtMs>now&&
+  Number.isSafeInteger(data.authEpoch)&&data.authEpoch>0&&typeof data.token==="string"&&
+  data.token.length>20&&data.token.length<=4096);
+}
+module.exports={browserPushEligible,nativeInboxSignal,nativePushProofMessage,nativePushEligible};
