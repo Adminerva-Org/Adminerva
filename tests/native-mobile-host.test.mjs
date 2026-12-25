@@ -852,3 +852,29 @@ test("Android generated activity keeps public lifecycle override visibility",()=
  assert.match(wire,/@Override public void onDestroy\(\)/);
  assert.doesNotMatch(wire,/@Override protected void onDestroy\(\)/);
 });
+
+
+test("Android FCM connection probe exists only in debug school build and never enables school push",()=>{
+ const read=name=>readFileSync(new URL("../apps/mobile/pilot/"+name,import.meta.url),"utf8");
+ const wire=read("wire-native-pilot.mjs"),probe=read("NativePushProbe.debug.java"),plugin=read("PilotHostPlugin.java"),entry=read("school-entry.mjs");
+ assert.match(wire,/variant==="debug"&&channel==="school-android"/);
+ assert.match(wire,/debugImplementation "com.google.firebase:firebase-messaging:25.0.1"/);
+ assert.match(wire,/firebase_messaging_auto_init_enabled" android:value="false"/);
+ assert.match(wire,/firebase_analytics_collection_enabled" android:value="false"/);
+ assert.match(wire,/static boolean supported\(android.app.Activity a\)\{return false;\}/);
+ assert.match(probe,/BUSY.compareAndSet\(false, true\)/);
+ assert.match(probe,/setPositiveButton\(cleanupOnly \? "Clean up" : "Run test"/);
+ assert.match(probe,/if \(!options.equals\(app.getOptions\(\)\)\)/);
+ assert.match(probe,/messaging.setAutoInitEnabled\(false\)/);
+ assert.match(probe,/putBoolean\(PENDING, true\).commit\(\)/);
+ assert.match(probe,/messaging.getToken\(\).addOnCompleteListener/);
+ assert.match(probe,/messaging.deleteToken\(\).addOnCompleteListener/);
+ assert.match(probe,/if \(cleanupOnly\) \{ cleanup.accept\(false\); return; \}/);
+ assert.match(probe,/ui.postDelayed\(timeout, 30000\)/);
+ assert.doesNotMatch(probe,/setAutoInitEnabled\(true\)|FirebaseAuth|httpsCallable|register_native_push|subscribeToTopic|Log\./);
+ assert.match(plugin,/NativePushProbe.start\(getActivity\(\),state->/);
+ assert.match(plugin,/NativePushProbe.busy\(\)/);
+ assert.match(entry,/info.nativePushConnectionTest===true/);
+ assert.match(entry,/await host.testNativePushConnection\(\)/);
+ assert.match(entry,/Background alerts remain disabled/);
+});
