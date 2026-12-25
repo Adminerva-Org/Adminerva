@@ -151,7 +151,7 @@ function isSchoolLogin(raw){
 function returnToGuest({switchAccount=false}={}){
  if(!activeWindow||activeWindow.isDestroyed())return;
  const old=activeWindow;
- createWindow({switchOnReady:switchAccount});
+ createWindow({switchOnReady:switchAccount,startupBranding:false});
  old.hide();
  old.close();
 }
@@ -339,7 +339,7 @@ function setupMenu(){
   {label:"View",submenu:DEV_SIGNIN?[{role:"reload"},{role:"toggleDevTools"}]:[{role:"reload"}]}
  ]));
 }
-function createWindow({accountUid=null,initialUrl=START_URL,switchOnReady=false}={}){
+function createWindow({accountUid=null,initialUrl=START_URL,switchOnReady=false,startupBranding=!accountUid}={}){
  const partition=AUTH_SIGNIN&&accountUid?
   schoolUserPartition(accountUid):PUBLIC_PARTITION;
  const win=new BrowserWindow({
@@ -348,7 +348,8 @@ function createWindow({accountUid=null,initialUrl=START_URL,switchOnReady=false}
    preload:path.join(__dirname,AUTH_SIGNIN?"preload-auth-dev.cjs":"preload.cjs"),
    devTools:!PILOT_SIGNIN,
    // Read-only display metadata from the installed package, never a permission grant.
-   additionalArguments:AUTH_SIGNIN?["--adminerva-shell-version="+app.getVersion()]:[],
+   additionalArguments:[...(AUTH_SIGNIN?["--adminerva-shell-version="+app.getVersion()]:[]),
+    ...(startupBranding?[]:["--adminerva-suppress-startup-brand"])],
    partition,
    sandbox:true,contextIsolation:true,nodeIntegration:false,
    webSecurity:true,allowRunningInsecureContent:false,webviewTag:false

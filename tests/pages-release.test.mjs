@@ -22,8 +22,8 @@ test("release verification waits for the requested manifest version, then proves
   let manifests=0;const app=fixture(path=>path==="site-release.json"&&++manifests===1?new Response(JSON.stringify({version:"0.0.0"})):null);
   const proof=await checkPagesRelease(app.options);
   assert.equal(proof.version,version);assert.equal(proof.manifestAttempts,2);assert.equal(app.elapsed,10000);
-  assert.equal(proof.files.filter(file=>file.matchesCheckout).length,81);
-  for(const path of ["assets/immersive/guide.webp","assets/adminerva-brand-badge-192.png","assets/ui/bell.svg","assets/ui/settings.svg","css/home-layout.css","css/first-paint.css","css/experience-mode.css","js/core/experience-mode.mjs","css/playground-workspace.css","js/core/workspace-experience-preference.mjs"])assert.ok(proof.files.some(file=>file.path===path&&file.matchesCheckout));assert.equal(proof.files.filter(file=>file.contentMarkers).length,20);
+  assert.equal(proof.files.filter(file=>file.matchesCheckout).length,83);
+  for(const path of ["assets/adminerva-startup.mp4","js/core/startup-brand.mjs","assets/immersive/guide.webp","assets/adminerva-brand-badge-192.png","assets/ui/bell.svg","assets/ui/settings.svg","css/home-layout.css","css/first-paint.css","css/experience-mode.css","js/core/experience-mode.mjs","css/playground-workspace.css","js/core/workspace-experience-preference.mjs"])assert.ok(proof.files.some(file=>file.path===path&&file.matchesCheckout));assert.equal(proof.files.filter(file=>file.contentMarkers).length,20);
   for(const path of ["owner-schools.html","platform-operations.html","platform-logs.html","system-users.html","admin-analytics.html","agency-headquarters.html","patch-notes.html","platform-governance.html"])assert.ok(proof.files.some(file=>file.path===path&&file.contentMarkers&&file.matchesCheckout));
   for(const path of ["js/core/platform-operations.mjs","js/core/platform-operations-visuals.mjs","js/core/platform-operations-attention.mjs","css/platform-operations.css","js/core/platform-logs.mjs","css/platform-logs.css","js/core/platform-users.mjs","js/core/owner-school-registry.mjs","css/platform-admin-workflow.css","js/analytics/admin-analytics.mjs","js/analytics/platform-pilot-research.mjs","js/core/agency-headquarters.mjs","css/agency-headquarters.css","js/core/patch-notes.mjs","js/core/navigation-ia.mjs","js/core/session-destination-v4-pilot.mjs","js/core/auth-guard-v4-pilot.js","site-release.json"])assert.ok(proof.files.some(file=>file.path===path&&file.matchesCheckout));
   assert.ok(proof.files.filter(file=>file.sha256).every(file=>/^[a-f0-9]{64}$/.test(file.sha256)));
@@ -36,6 +36,11 @@ test("missing deployed pages and altered assets fail instead of reporting a succ
   assert.equal(missing.logs.some(log=>log.event==="pages_release_verified"),false);
   const mismatch=fixture(path=>path==="css/adminerva-ui.css"?new Response("old cached CSS"):null);
   await assert.rejects(checkPagesRelease(mismatch.options),/adminerva-ui\.css SHA-256 differs/);
+  for(const path of ["assets/adminerva-startup.mp4","js/core/startup-brand.mjs"]){
+    const stale=fixture(p=>p===path?new Response("stale startup asset"):null);
+    await assert.rejects(checkPagesRelease(stale.options),/SHA-256 differs/);
+    assert.equal(stale.logs.some(log=>log.event==="pages_release_verified"),false);
+  }
   const staleOperations=fixture(path=>path==="js/core/platform-operations.mjs"?new Response("old Operations Center script"):null);
   await assert.rejects(checkPagesRelease(staleOperations.options),/platform-operations\.mjs SHA-256 differs/);
   assert.equal(staleOperations.logs.some(log=>log.event==="pages_release_verified"),false);

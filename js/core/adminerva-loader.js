@@ -131,6 +131,27 @@ const startLegacyLoaderBridge=()=>{
 };
 if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",startLegacyLoaderBridge,{once:true});else startLegacyLoaderBridge();
 
+// Branding is optional and must never appear after ordinary work has begun.
+(() => {
+  if(typeof location==="undefined" || ["android","ios"].includes(window.adminervaClient?.kind))return;
+  const key="adminerva.signature-startup.v1";
+  const mark=()=>{try{sessionStorage.setItem(key,"1");}catch{}};
+  const entry=["","index.html","login.html","teacher-home.html","student-home.html","guest-home.html","school-admin.html","platform-operations.html"].includes(location.pathname.split("/").pop());
+  // Deep links start a session without an intro; returning Home must not replay it.
+  if(!entry||(window.adminervaClient?.kind==="desktop"&&window.adminervaClient?.startupBranding===false)){mark();return;}
+  try{if(sessionStorage.getItem(key)==="1")return;}catch{return;}
+  let retired=false;
+  const events=["pointerdown","keydown","focusin"];
+  const retire=()=>{retired=true;mark();cleanup();};
+  const cleanup=()=>{for(const event of events)document.removeEventListener(event,retire,true);window.removeEventListener("pagehide",leave);};
+  const leave=event=>{retired=true;if(event.persisted)mark();cleanup();};
+  for(const event of events)document.addEventListener(event,retire,true);
+  window.addEventListener("pagehide",leave,{once:true});
+  void import("./startup-brand.mjs?v=20261225-signature5").then(({mountStartupBrand})=>{
+    cleanup();if(!retired)mountStartupBrand();
+  }).catch(()=>{cleanup();mark();});
+})();
+
 // Authenticated workspaces already have the structural first-paint skeleton.
 // Do not show a second opening toast while their decorative assets finish.
 // Page opening is not a tracked operation. Access checks and actual tasks register their own jobs.

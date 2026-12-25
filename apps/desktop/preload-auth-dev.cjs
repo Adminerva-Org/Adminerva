@@ -6,6 +6,7 @@ const versions=process.argv.filter(arg=>arg.startsWith("--adminerva-shell-versio
 const version=versions.length===1?versions[0].slice("--adminerva-shell-version=".length):"";
 const descriptor=Object.freeze({
  kind:"desktop",
+ startupBranding:!process.argv.includes("--adminerva-suppress-startup-brand"),
  channel:"restricted-pilot",
  protocol:1,
  shellVersion:/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(version)?version:null,
