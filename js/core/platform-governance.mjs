@@ -159,9 +159,32 @@ function renderMaintenancePanel(host,plan=null){
   host.append(el("p",human(plan.component)+" · "+time(plan.startAt)+" to "+time(plan.endAt)),el("p",plan.summary||""),el("p","Author: "+(plan.authorUid||"not recorded")+(plan.reviewerUid?" · Independent reviewer: "+plan.reviewerUid:"")));
   if(plan.checks)for(const [id,label] of Object.entries(maintenanceLabels))host.append(el("strong",label),el("p",plan.checks[id]||"Not recorded"));
   if(plan.state==="planning_approved")host.append(el("p","Recorded planning review at "+time(plan.reviewedAt)+" · "+plan.activeObserved+" active incidents checked; no urgent cases observed in the bounded active-state queries. This is historical evidence, not current clearance."));
+  host.append(el("h4","Recorded institutional communications"),el("p","Reports entered by administrators only. Neither delivery nor institutional acknowledgement is independently verified."));
+  for(const n of plan.notices||[])host.append(el("p",n.schoolId+" · "+human(n.state)+" · "+time(n.at)+" · "+n.reference));
+  if(!plan.notices?.length)host.append(el("p","No communication evidence recorded."));
+  if(plan.readiness){host.append(el("h4","Independent readiness observations"),el("p",time(plan.readiness.at)+" · live school activity not verified."));for(const [id,label] of Object.entries(maintenanceLabels)){const a=plan.readiness.areas[id];host.append(el("strong",label+" · "+human(a.state)),el("p",a.note));}}
+  if(plan.closeout)host.append(el("h4","Post-window review"),el("p",human(plan.closeout.outcome)+" · "+human(plan.closeout.recovery)+" · "+time(plan.closeout.at)),el("p",plan.closeout.note),el("p","Follow-up: "+plan.closeout.followup),el("p","Recovery is not independently verified."));
  }
  const field=(label,tag,type)=>{const l=el("label",label),f=el(tag);if(type)f.type=type;l.append(f);host.append(l);return f;};
  const change=(planAction,fields={})=>run("change_maintenance_plan",{planAction,revision:plan.revision,confirm:true,...fields});
+ const choices=(label,values)=>{const f=field(label,"select");for(const v of values){const o=el("option",human(v));o.value=v;f.append(o);}return f;};
+ if(["submitted","planning_approved"].includes(plan.state)&&!plan.expired&&Date.now()<plan.startAt){
+  host.append(el("h4","Record external communication evidence"));
+  const school=field("Exact registered institution ID","input","text");school.maxLength=64;
+  const notice=choices("Reported communication stage",["prepared","reported_sent","reported_acknowledged"]);
+  const reference=field("Evidence reference or limitation (no private content)","textarea");reference.maxLength=500;reference.rows=2;
+  actionButton("Record communication evidence",()=>void change("record_notice",{noticeSchoolId:school.value.trim(),noticeState:notice.value,reference:reference.value.trim()}));
+  if(plan.state==="planning_approved"&&plan.authorUid!==owner){
+   host.append(el("h4","Record independent pre-window observations"),el("p","No status confirms active work is safe to interrupt."));
+   const areas={};for(const [id,label] of Object.entries(maintenanceLabels)){const state=choices(label,["not_verified","limitations","operator_reviewed"]),note=field("Observation or limitation","textarea");note.maxLength=500;note.rows=2;areas[id]={state,note};}
+   actionButton("Record readiness observations",()=>void change("record_readiness",{areas:Object.fromEntries(Object.entries(areas).map(([k,v])=>[k,{state:v.state.value,note:v.note.value.trim()}]))}));
+  }
+ }
+ if(plan.state==="planning_approved"&&plan.expired&&!plan.closeout){
+  host.append(el("h4","Record post-window review"),el("p","The platform did not execute this plan. Record what was reported externally, including unknown or not performed."));
+  const outcome=choices("Reported outcome",["unknown","not_performed","reported_performed"]),recovery=choices("Recovery observation",["not_verified","not_applicable","operator_check_reported"]),note=field("Observed result or limitation","textarea"),followup=field("Remaining follow-up","textarea");note.maxLength=500;followup.maxLength=500;
+  actionButton("Record post-window review",()=>void change("record_closeout",{outcome:outcome.value,recovery:recovery.value,note:note.value.trim(),followup:followup.value.trim()}));
+ }
  if(plan.state==="not_recorded"||plan.state==="cancelled"||plan.expired){
   const component=field("Planning component","select");for(const id of ["frontend","backend","platform_infrastructure"]){const o=el("option",human(id));o.value=id;component.append(o);}
   const start=field("Proposed start (UTC)","input","datetime-local"),end=field("Proposed end (UTC)","input","datetime-local"),summary=field("Maintenance purpose and proposed scope","textarea");summary.maxLength=500;summary.rows=3;
