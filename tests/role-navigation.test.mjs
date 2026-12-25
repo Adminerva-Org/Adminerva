@@ -554,3 +554,12 @@ test("institution data governance routes are platform-only",()=>{
   assert.notEqual(nav("platform-governance.html","?view="+view,"",{isSchoolAdmin:true}).activeWorkspaceId,"platform-governance");
  }
 });
+
+
+test("compliance and operations reviews retain platform governance authority",()=>{
+ for(const view of ["compliance","jobs","rollout","support"]){
+  assert.equal(nav("platform-governance.html","?view="+view,"",{isPlatformOwner:true}).activeWorkspaceId,"platform-governance");
+  assert.notEqual(nav("platform-governance.html","?view="+view,"",{isSchoolAdmin:true}).activeWorkspaceId,"platform-governance");
+ }
+ assert.equal(nav("platform-governance.html","?view=support&workspace=platform-support","",{isPlatformOwner:true}).activeWorkspaceId,"platform-support");
+});
