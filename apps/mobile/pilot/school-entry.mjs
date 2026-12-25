@@ -53,17 +53,52 @@ async function main(){
   }
  });
  if(kind==="android"&&info.passwordSignInSupported===true){
+  const remember=document.querySelector("#pilot-persistent-enroll"),rememberOption=document.querySelector("#pilot-persistent-option");
+  const resumeButton=document.querySelector("#pilot-persistent-signin"),forgetButton=document.querySelector("#pilot-persistent-forget"),resumeStatus=document.querySelector("#pilot-persistent-status");
+  let persistentAvailable=false,persistentTurn=0;
+  const refreshPersistent=async()=>{
+   const turn=++persistentTurn;
+   if(!info.persistentResumeSupported)return;
+   try{
+    const state=await host.persistentResumeStatus();
+    if(turn!==persistentTurn)return;
+    persistentAvailable=state?.available===true;
+    rememberOption.hidden=!persistentAvailable||state?.saved===true;
+    resumeButton.hidden=!persistentAvailable||state?.saved!==true;
+    forgetButton.hidden=state?.saved!==true;
+    if(!persistentAvailable&&state?.saved===true)resumeStatus.textContent="Biometric sign-in is unavailable. You can forget this device key or use ordinary sign-in.";
+   }catch{if(turn===persistentTurn){persistentAvailable=false;rememberOption.hidden=true;resumeButton.hidden=true;}}
+  };
   const passwordButton=document.createElement("button"),status=document.createElement("p");
   passwordButton.type="button";passwordButton.textContent="Sign in with email and password";
   passwordButton.style.cssText="display:block;width:100%;min-height:44px;margin-top:1rem";
   status.setAttribute("role","status");status.setAttribute("aria-live","polite");
   root.prepend(passwordButton,status);
   const idle=()=>["idle","canceled","expired","unavailable","error"].includes(mounted.controller.getStatus().state);
+  resumeButton.addEventListener("click",async()=>{
+   if(!persistentAvailable||root.inert||!idle())return;
+   ++persistentTurn;passwordBusy=true;syncShell();resumeButton.disabled=true;forgetButton.disabled=true;
+   resumeStatus.textContent="Checking saved device access…";
+   try{
+    const result=await host.resumePersistentSession();
+    resumeStatus.textContent=result?.state==="authorized"?"Account connected.":"Biometric sign-in did not finish. Retry or use ordinary sign-in.";
+   }catch{resumeStatus.textContent="Biometric sign-in unavailable. Use ordinary sign-in.";}
+   finally{passwordBusy=false;syncShell();resumeButton.disabled=false;forgetButton.disabled=false;}
+  });
+  forgetButton.addEventListener("click",async()=>{
+   if(root.inert||!idle())return;
+   ++persistentTurn;biometricBusy=true;syncShell();forgetButton.disabled=true;
+   try{
+    if((await host.forgetPersistentResume())?.forgotten===true)resumeStatus.textContent="Saved device sign-in removed.";
+   }catch{resumeStatus.textContent="Unable to remove saved device sign-in. Retry.";}
+   finally{biometricBusy=false;syncShell();forgetButton.disabled=false;await refreshPersistent();}
+  });
+  void refreshPersistent();
   passwordButton.addEventListener("click",async()=>{
    if(passwordBusy||root.inert||!idle()){status.textContent="Finish or cancel the current sign-in first.";return;}
    passwordBusy=true;syncShell();status.textContent="Opening secure Android sign-in…";
    try{
-    const result=await host.signInWithPassword({protectSession:protectSession()});
+    const result=await host.signInWithPassword({protectSession:protectSession(),rememberDevice:persistentAvailable&&remember.checked&&!rememberOption.hidden});
     const messages={
      authorized:"Account connected.",
      canceled:"Sign-in canceled. You can try again.",
@@ -87,7 +122,7 @@ async function main(){
    }catch{status.textContent="School sign-in could not finish. Try again.";}
    finally{passwordBusy=false;syncShell();}
   });
-  await host.addListener("privateSessionEnded",()=>{protectControl.checked=false;status.textContent="School session closed. Sign in again with the same account to recover saved work.";});
+  await host.addListener("privateSessionEnded",()=>{protectControl.checked=false;remember.checked=false;status.textContent="School session closed. Sign in again with the same account to recover saved work.";void refreshPersistent();});
  }
  if(typeof info.version==="string"&&/^\d+\.\d+\.\d+$/.test(info.version)){
   const version=document.createElement("p");version.className="mobile-school-build";version.textContent=(kind==="android"?"Android":"iOS")+" · v"+info.version;notice.before(version);
