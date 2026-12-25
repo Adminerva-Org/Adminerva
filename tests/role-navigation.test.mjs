@@ -538,3 +538,11 @@ test("institution resource and lifecycle reviews are platform governance only",(
   assert.notEqual(nav("platform-governance.html","?view="+view,"",{isSchoolAdmin:true}).activeWorkspaceId,"platform-governance");
  }
 });
+
+
+test("institutional oversight views are admitted only in platform governance",()=>{
+ for(const view of ["scorecard","health","modules","comparison"]){
+  assert.equal(nav("platform-governance.html","?view="+view,"",{isPlatformOwner:true}).activeWorkspaceId,"platform-governance");
+  assert.notEqual(nav("platform-governance.html","?view="+view,"",{isSchoolAdmin:true}).activeWorkspaceId,"platform-governance");
+ }
+});
