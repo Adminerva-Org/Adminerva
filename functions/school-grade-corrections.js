@@ -2,6 +2,7 @@
 // One correction case per official student/offering revision. The separately
 // gated application supports verified manual-score and final-grade encoding corrections.
 const {FieldValue,FieldPath}=require("firebase-admin/firestore");
+const {buildCorrectedReleaseReceipt,correctedReleaseMatches}=require("./school-corrected-release-evidence.js");
 const {createHash}=require("node:crypto");
 const {rowKey,checkId}=require("./school-academics.js");
 const {TenantAccessError}=require("./tenant-access.js");
@@ -226,7 +227,8 @@ async function correctionOperation({db,ctx,input,prefix,officialRecordingMatches
       tx.get(db.doc(prefix+"course_offerings/"+offeringId)),tx.get(finalRef),tx.get(finalRef.collection("revisions").doc(String(officialRevision))),
       tx.get(db.doc(prefix+"class_record_period_grades/"+hash(offeringId,personId)+"/revisions/"+officialRevision)),tx.get(ref)]);
     const offering=offeringDoc.data(),head=headDoc.data(),header=headerDoc.data(),grade=gradeDoc.data(),row=caseDoc.data();
-    if(input.action==="review_corrected_grade_release"){
+    if(["review_corrected_grade_release","release_corrected_grade"].includes(input.action)){
+      const release=input.action==="release_corrected_grade";
       if(!member.roles?.includes("registrar"))deny("permission-denied","Actual Registrar membership required.");
       if(!offering||offering.schoolId!==ctx.schoolId||!caseScopeMatches(row,ctx.schoolId,offeringId,personId,officialRevision,offering)||row.state!=="applied"||
          !officialRecordingMatches(head,ctx.schoolId,offeringId)||head.gradeComputation==="exact_table_v1"||head.revision!==row.appliedRevision||head.academicRecordReview?.caseId!==caseId||
@@ -266,13 +268,45 @@ async function correctionOperation({db,ctx,input,prefix,officialRecordingMatches
          snapshot.grades.some(g=>!after.some(old=>old.personId===g.personId&&gradeValueKey(old)===gradeValueKey(g))))deny("failed-precondition","Corrected computation evidence changed.");
       const session=sessionDoc.data();
       if(session&&(!scopeKeys.filter(k=>k!=="subjectId").every(k=>session[k]===offering[k])||session.schoolId!==ctx.schoolId||!["scheduled","open","closed"].includes(session.state)))deny("data-loss","Deliberation ownership requires reconciliation.");
-      const blockers=["Corrected-revision release and downstream academic-record consumers are not yet enabled."];
-      if(session?.state==="closed")blockers.push("The affected deliberation must be reopened by its designated leader before a new academic outcome is reviewed.");
-      else if(session?.state==="open")blockers.push("The open deliberation requires a complete corrected evidence review before closure.");
-      else if(session?.state==="scheduled")blockers.push("The scheduled deliberation has not reviewed the corrected evidence.");
+      const blockers=[],sessionId=hash(offering.yearId,offering.programId,offering.termId,offering.sectionId);
+      const policy=(await tx.get(db.doc(prefix+"academic_grade_approval_policies/"+hash(offering.programId,offering.termId)))).data();
+      if(process.env.ADMINERVA_ENABLE_CORRECTED_GRADE_RELEASE!=="true"||!applicationEnabled(policy,originalReceipt))
+        blockers.push("Corrected grade release rollout is disabled.");
+      if(!validApprovalPolicy(policy,ctx.schoolId,offering.programId,offering.termId)||policy.revision!==row.policyRevision||
+         policy.requiresShsCoordinator!==row.requiresShsCoordinator)blockers.push("Current approval policy requires reconciliation.");
+      if(member.personId===row.requesterPersonId||member.personId!==row.appliedByPersonId)blockers.push("The authorized applying Registrar must complete release review.");
+      if(offering.status!=="active")blockers.push("The class is no longer active.");
+      if(Object.hasOwn(head,"correctedReleaseDigest"))blockers.push("Existing corrected release marker requires reconciliation.");
+      if(session){
+        if(session.sessionId!==sessionId||!Number.isSafeInteger(session.revision)||session.revision<1)deny("data-loss","Deliberation identity requires reconciliation.");
+        if(session.state==="closed")blockers.push("The affected deliberation must first be reopened by its designated leader.");
+        else if(session.closedRevision!=null){
+          const reopened=await tx.get(db.collection(prefix+"academic_deliberations/"+sessionId+"/events").where("action","==","academic_deliberation_reopened_for_correction").limit(101));
+          const matches=reopened.docs.map(d=>d.data()).filter(e=>e.schoolId===ctx.schoolId&&e.sessionId===sessionId&&scopeKeys.filter(k=>k!=="subjectId").every(k=>e[k]===offering[k])&&e.previousClosedRevision===session.closedRevision&&e.previousEvidenceDigest===session.evidenceDigest&&Number.isSafeInteger(e.revision)&&e.revision>session.closedRevision&&e.revision<=session.revision&&Array.isArray(e.correctionHolds)&&e.correctionHolds.some(h=>h.caseId===caseId&&h.personId===personId&&h.offeringId===offeringId&&h.previousRevision===officialRevision&&h.replacementRevision===revision));
+          if(session.state!=="open"||reopened.size>=101||matches.length!==1)blockers.push("Exact correction-driven reopening evidence is required.");
+        }
+      }
+      const deliberation=session?{sessionId,revision:session.revision,state:session.state,previousClosedRevision:session.closedRevision??null}:null;
+      const releaseReceipt=buildCorrectedReleaseReceipt({row,head,header:replacement,grades:after,actorPersonId:member.personId,actorUid:ctx.uid,deliberation});
+      const receiptRef=finalRef.collection("corrected_releases").doc(String(revision)),existing=await tx.get(receiptRef);
+      if(existing.exists)blockers.push("An immutable corrected release receipt already exists.");
+      const {academicRecordReview:hold,...releasedHead}=head;
+      const candidate={...releasedHead,releasedRevision:revision,correctedReleaseDigest:releaseReceipt.digest};
+      if(after.some(g=>!correctedReleaseMatches({head:candidate,header:replacement,grade:g,receipt:releaseReceipt,scope:{schoolId:ctx.schoolId,offeringId,...Object.fromEntries(scopeKeys.map(k=>[k,offering[k]]))}})))
+        blockers.push("Corrected release receipt failed exact revision or roster verification.");
+      if(release){
+        const reason=typeof input.reason==="string"?input.reason.trim():"";
+        if(blockers.length||input.confirmReviewed!==true||input.expectedReleaseDigest!==releaseReceipt.digest||reason.length<8||reason.length>500)
+          deny("failed-precondition","Review the current corrected release basis and document authorization before release.");
+        const now=FieldValue.serverTimestamp();
+        tx.create(receiptRef,{...releaseReceipt,releasedAt:now});
+        tx.update(finalRef,{releasedRevision:revision,releasedAt:now,releasedByUid:ctx.uid,correctedReleaseDigest:releaseReceipt.digest,academicRecordReview:FieldValue.delete(),updatedAt:now});
+        tx.create(db.collection(prefix+"class_record_audit").doc(),{schoolId:ctx.schoolId,offeringId,...Object.fromEntries(scopeKeys.map(k=>[k,offering[k]])),action:"academic_corrected_grade_released",caseId,personId,actorUid:ctx.uid,actorPersonId:member.personId,previousReleasedRevision:releaseReceipt.previousReleasedRevision,releasedRevision:revision,sourceDigest:releaseReceipt.sourceDigest,releaseDigest:releaseReceipt.digest,reason,createdAt:now});
+        return {schoolId:ctx.schoolId,offeringId,personId,caseId,releasedRevision:revision,releaseDigest:releaseReceipt.digest,state:"released"};
+      }
       return {schoolId:ctx.schoolId,offeringId,personId,caseId,officialRevision,appliedRevision:revision,originalFinalGrade:row.originalFinalGrade,correctedFinalGrade:row.proposedFinalGrade,
         releasedRevision:head.releasedRevision??0,studentCount:after.length,deliberationState:session?.state||"none",
-        deliberationRevision:session?.revision??null,previousClosedRevision:session?.closedRevision??null,releaseBlockers:blockers,state:"verified_pending_reconciliation",canRelease:false};
+        deliberationRevision:session?.revision??null,previousClosedRevision:session?.closedRevision??null,releaseBlockers:blockers,state:"verified_pending_reconciliation",canRelease:!blockers.length,releaseDigest:blockers.length?null:releaseReceipt.digest};
     }
     if(offering?.schoolId!==ctx.schoolId||!scopeKeys.every(k=>id(offering[k]))||!officialRecordingMatches(head,ctx.schoolId,offeringId)||head.revision!==officialRevision)
       deny("failed-precondition","Current official grade revision is unavailable.");
