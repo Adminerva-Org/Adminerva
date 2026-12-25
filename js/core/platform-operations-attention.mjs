@@ -62,14 +62,30 @@ export function incidentRecurrence(row,at){
  if(!validAt(createdAt,at)||!validAt(cycleOpenedAt,at)||!validAt(updatedAt,at)||cycleOpenedAt<createdAt||cycleOpenedAt>updatedAt)return "unknown";
  return cycleOpenedAt>createdAt?"reopened_cycle":"initial_cycle";
 }
+// Bounded historical scheduler receipts, never inferred uptime or a delivery SLA.
+export function jobReliabilityEvidence(job,at){
+ const invalid={state:"unverified",returned:0,failed:0,skipped:0,observed:0,firstAt:null,lastAt:null};
+ if(!job||!Array.isArray(job.history)||job.history.length>10||!validAt(at,at))return invalid;
+ if(job.status==="unavailable")return {...invalid,state:"unavailable"};
+ const seen=new Set();let returned=0,failed=0,skipped=0,firstAt=null,lastAt=null;
+ for(const row of job.history){
+  if(!validAt(row?.startedAt,at)||!validAt(row?.finishedAt,at)||row.finishedAt<row.startedAt||!Number.isSafeInteger(row.durationMs)||row.durationMs!==row.finishedAt-row.startedAt||seen.has(row.startedAt)||!["returned","failed","skipped"].includes(row.status))return invalid;
+  seen.add(row.startedAt);if(row.status==="returned")returned++;else if(row.status==="failed")failed++;else skipped++;
+  firstAt=firstAt===null?row.startedAt:Math.min(firstAt,row.startedAt);lastAt=lastAt===null?row.finishedAt:Math.max(lastAt,row.finishedAt);
+ }
+ return {state:seen.size?"recorded":"not_recorded",returned,failed,skipped,observed:seen.size,firstAt,lastAt};
+}
 export function operationsWorklist(data={},windowHours=24){
  const attention=operationsAttention(data),available=name=>data.sources?.[name]==="available",at=validAt(data.generatedAt,data.generatedAt)?data.generatedAt:null;
  const raw=available("incidents")&&Array.isArray(data.incidents)?data.incidents:null,records=raw?.slice(0,50)||[],seen=new Set(),followups=[];
  let invalid=0,resolved=0,reopened=0,recurrenceUnknown=0,resolutionRecorded=0,resolutionNotVerified=0,resolutionUnknown=0,handoverRecorded=0,handoverUnknown=0,serviceUnknown=0;
- const serviceGroups=new Map();
+ const serviceGroups=new Map(),preventionQueue=[];let preventionCompleted=0,preventionUnknown=0;
  for(const item of records){
   if(!safeId(item?.id)||seen.has(item.id)||!validAt(item.updatedAt,at)||![...activeStates,"resolved"].includes(item.status)||!Object.hasOwn(rank,item.severity)){invalid++;continue;}
   seen.add(item.id);
+  if(item.preventiveState==="pending")preventionQueue.push({id:item.id,status:item.status,severity:item.severity,updatedAt:item.updatedAt});
+  else if(item.preventiveState==="completed")preventionCompleted++;
+  else if(item.preventiveState!=="not_recorded")preventionUnknown++;
   const recurrence=incidentRecurrence(item,at);
   if(recurrence==="reopened_cycle")reopened++;else if(recurrence==="unknown")recurrenceUnknown++;
   if(item.serviceRegistered===true&&/^[a-z0-9_]{1,50}$/.test(item.serviceId||"")){const group=serviceGroups.get(item.serviceId)||{serviceId:item.serviceId,total:0,active:0,reopened:0};group.total++;if(item.status!=="resolved")group.active++;if(recurrence==="reopened_cycle")group.reopened++;serviceGroups.set(item.serviceId,group);}else serviceUnknown++;
@@ -89,6 +105,7 @@ export function operationsWorklist(data={},windowHours=24){
  if(impact&&[events,failures,warnings].some(v=>v===null))gaps.push("diagnostic counts incomplete");
  const health=available("health")&&Array.isArray(data.health?.services)?data.health.services:null;
  const jobs=available("jobs")&&Array.isArray(data.jobs)?data.jobs:null;
+ const jobHistory=jobs?.map(j=>({name:j.name,...jobReliabilityEvidence(j,at)}))??null;
  const snapshot={
   observedAt:at,windowHours:[24,168,720].includes(windowHours)?windowHours:null,
   incidentCoverage:raw===null?"unavailable":invalid||data.incidentsTruncated||raw.length>50?"partial":"loaded",
@@ -96,6 +113,8 @@ export function operationsWorklist(data={},windowHours=24){
   urgent:raw===null?null:followups.filter(x=>x.kind==="failure").length,unassignedUrgent:raw===null?null:followups.filter(x=>x.kind==="failure"&&x.ownership.state==="unassigned").length,invalidIncidents:raw===null?null:invalid,
   reviewDue:raw===null?null:followups.filter(x=>x.reviewAge.state==="review_due").length,ageUnknown:raw===null?null:followups.filter(x=>x.reviewAge.state==="unknown").length,assigned:raw===null?null:followups.filter(x=>x.ownership.state==="assigned").length,unassigned:raw===null?null:followups.filter(x=>x.ownership.state==="unassigned").length,ownershipUnknown:raw===null?null:followups.filter(x=>x.ownership.state==="unknown").length,
   reopened:raw===null?null:reopened,recurrenceUnknown:raw===null?null:recurrenceUnknown,resolutionRecorded:raw===null?null:resolutionRecorded,resolutionNotVerified:raw===null?null:resolutionNotVerified,resolutionUnknown:raw===null?null:resolutionUnknown,handoverRecorded:raw===null?null:handoverRecorded,handoverUnknown:raw===null?null:handoverUnknown,serviceUnknown:raw===null?null:serviceUnknown,serviceGroups:raw===null?null:[...serviceGroups.values()].sort((a,b)=>b.active-a.active||b.total-a.total||a.serviceId.localeCompare(b.serviceId)),
+  preventionPending:raw===null?null:preventionQueue.length,preventionCompleted:raw===null?null:preventionCompleted,preventionUnknown:raw===null?null:preventionUnknown,
+  jobHistory,jobHistoryFailures:jobHistory?jobHistory.reduce((sum,j)=>sum+(j.state==="recorded"?j.failed:0),0):null,jobHistoryUnknown:jobHistory?jobHistory.filter(j=>j.state!=="recorded").length:null,
   events,failures,warnings,diagnosticsCapped:impact?impact.truncated===true:null,
   probeFreshness:probeFreshness(data.health,at),serviceChecks:health?.length??null,
   jobsObserved:jobs?jobs.filter(j=>["running","returned","failed","skipped"].includes(j.status)&&validAt(j.startedAt,at)).length:null,
@@ -103,8 +122,10 @@ export function operationsWorklist(data={},windowHours=24){
   monitoringRevision:available("monitoring")&&Number.isSafeInteger(data.monitoring?.policy?.revision)&&data.monitoring.policy.revision>=0?data.monitoring.policy.revision:null,
   gaps:[...new Set(gaps)]
  };
+ const risks=[{label:"Urgent incidents",count:snapshot.urgent},{label:"Review targets due",count:snapshot.reviewDue},{label:"Urgent incidents without owner",count:snapshot.unassignedUrgent},{label:"Pending preventive actions",count:snapshot.preventionPending},{label:"Resolution evidence missing or unverified",count:snapshot.resolutionUnknown},{label:"Failed job receipts in bounded histories",count:snapshot.jobHistoryFailures}];
+ preventionQueue.sort((a,b)=>rank[a.severity]-rank[b.severity]||b.updatedAt-a.updatedAt);
  const kinds=[...alerts,...followups].map(x=>x.kind);
- return {headline:kinds.includes("failure")?"Recorded issues need attention":kinds.includes("attention")?"Review operational signals":snapshot.gaps.length?"Status incomplete":"No flagged issues in loaded evidence",alerts,followups,gaps:snapshot.gaps,snapshot};
+ return {headline:kinds.includes("failure")?"Recorded issues need attention":kinds.includes("attention")?"Review operational signals":snapshot.gaps.length?"Status incomplete":"No flagged issues in loaded evidence",alerts,followups,preventionQueue,risks,gaps:snapshot.gaps,snapshot};
 }
 export function executiveOperationsReport(snapshot){
  if(!snapshot||!Number.isFinite(snapshot.observedAt)||!snapshot.windowHours)return null;
@@ -117,6 +138,8 @@ export function executiveOperationsReport(snapshot){
   "Continuity: "+n(snapshot.reopened)+" cases in reopened cycles; "+n(snapshot.recurrenceUnknown)+" recurrence unknown; "+n(snapshot.handoverRecorded)+" active cases with recorded handover; "+n(snapshot.handoverUnknown)+" handover state unknown.",
   "Resolution evidence: "+n(snapshot.resolutionRecorded)+" structured; "+n(snapshot.resolutionNotVerified)+" explicitly not verified; "+n(snapshot.resolutionUnknown)+" missing or unverified structure. Operator-reported observations, not independent verification.",
   "Service association: "+n(snapshot.serviceGroups?.length)+" registered services represented; "+n(snapshot.serviceUnknown)+" cases without verified service association. Not a service failure rate.",
+  "Prevention: "+n(snapshot.preventionPending)+" pending; "+n(snapshot.preventionCompleted)+" completion recorded; "+n(snapshot.preventionUnknown)+" unknown.",
+  "Historical scheduled-job receipts: "+n(snapshot.jobHistoryFailures)+" recorded failures; "+n(snapshot.jobHistoryUnknown)+" job histories missing/unverified. Not uptime.",
   "Diagnostic sample: "+n(snapshot.events)+" events; "+n(snapshot.failures)+" failures; "+n(snapshot.warnings)+" warnings"+(snapshot.diagnosticsCapped?" (capped sample)":"")+".",
   "Service probe: "+snapshot.probeFreshness+"; "+n(snapshot.serviceChecks)+" recorded service checks.",
   "Scheduled jobs: "+n(snapshot.jobsObserved)+"/"+n(snapshot.jobsRegistered)+" observed; "+n(snapshot.jobsAttention)+" flagged receipts.",
