@@ -1126,3 +1126,46 @@ test("job receipt ownership fences equal-clock and superseded completions withou
  assert.deepEqual(docs.get(path),before);
  clock=1007;const regressed=start();await regressed.waiting;clock=1006;regressed.resolve(7);assert.equal(await regressed.running,7);assert.equal(docs.get(path).status,"running");
 });
+
+
+test("Operations and Governance share allowlisted job receipt evidence and bounded recovery observations",async()=>{
+ const {readJobs,readJobReceipts}=require("../functions/platform-operations-insights.js");
+ const name="platformDiagnosticRetention",path="platform_operations/job_"+name;
+ const docs=new Map(),db={doc:path=>({get:async()=>({exists:docs.has(path),data:()=>docs.get(path)})})};
+ const failed={startedAt:100,finishedAt:200,status:"failed",durationMs:100,privatePayload:"secret raw output"};
+ const returned={startedAt:300,finishedAt:400,status:"returned",durationMs:100};
+ docs.set(path,{...returned,name,consecutiveFailures:0,invocationId:"private invocation",history:[returned,failed]});
+ const [overview,governance]=await Promise.all([readJobs(db,1000),readJobReceipts(db,1000)]);
+ const op=overview.find(x=>x.name===name),gov=governance.find(x=>x.name===name);
+ assert.deepEqual(op.history,gov.history);
+ assert.equal(op.recoveryState,"return_after_failure_observed");assert.equal(op.returnedAfterFailureAt,400);assert.equal(op.lastFailureAt,200);
+ assert.doesNotMatch(JSON.stringify([op,gov]),/secret raw output|private invocation/);
+ docs.set(path,{...docs.get(path),history:[returned,failed,failed]});
+ const partial=(await readJobs(db,1000)).find(x=>x.name===name);assert.equal(partial.historyState,"partial");assert.equal(partial.recoveryState,"unknown");
+ docs.set(path,{...docs.get(path),durationMs:999});
+ const bad=(await readJobs(db,1000)).find(x=>x.name===name);assert.equal(bad.status,"unverified");assert.equal(bad.consecutiveFailures,null);assert.equal(bad.stale,null);
+ docs.set(path,{...failed,name,history:[failed],consecutiveFailures:1});
+ assert.equal((await readJobs(db,1000)).find(x=>x.name===name).recoveryState,"no_later_return_observed");
+});
+test("malformed monitoring policy does not authorize a scan or revision-zero overwrite",async()=>{
+ const {readMonitoring}=require("../functions/platform-operations-monitor.js");
+ const path="platform_operations/monitoring_policy",docs=new Map();let calls=0;
+ const ref=path=>({path,get:async()=>({data:()=>docs.get(path)})});
+ const db={doc:ref,runTransaction:async fn=>fn({get:r=>r.get(),set:(r,v)=>docs.set(r.path,v),create:()=>{throw Error("unexpected write");}})};
+ const valid={revision:1,automatedChecks:true,automaticIncidents:false,dailyDigest:false};
+ for(const invalid of [{...valid,revision:"1"},{...valid,revision:Number.MAX_SAFE_INTEGER},{...valid,automatedChecks:false,automaticIncidents:true},{...valid,cooldownMinutes:0},{...valid,dailyDigest:"true"}]){
+  docs.set(path,invalid);
+  assert.equal((await readMonitoring(db)).policy,null);
+  assert.equal((await runMonitoring({db,diagnostics:{operationalSample:async()=>{calls++;}},now:()=>1000})).skipped,true);
+  await assert.rejects(updateMonitoring({db,uid:"owner",input:{revision:0,automatedChecks:true,automaticIncidents:false,dailyDigest:false},purpose:REASON}),/changed/);
+  assert.deepEqual(docs.get(path),invalid);
+ }
+ assert.equal(calls,0);
+ docs.delete(path);assert.equal((await readMonitoring(db)).policy.revision,0);
+});
+test("new receipt integrity deployment step is recognized as exact deployment evidence",async()=>{
+ const {inspectDeploymentSteps}=require("../functions/platform-operations-deployments.js");
+ const run={kind:"backend",runId:19,runAttempt:2,sha:"a".repeat(40)};
+ const result=await inspectDeploymentSteps({run,fetcher:async()=>({ok:true,json:async()=>({total_count:1,jobs:[{run_id:19,run_attempt:2,head_sha:run.sha,steps:[{name:"Deploy scheduled receipt integrity consumers",status:"completed",conclusion:"success"}]}]})})});
+ assert.equal(result.state,"deployment_step_succeeded");
+});
