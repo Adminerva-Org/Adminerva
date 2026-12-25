@@ -103,7 +103,15 @@ function normalizeRegistrarProfile(input){
     province:optional(input.province,100),postalCode:optional(input.postalCode,20),
     country:optional(input.country,80),previousSchool:optional(input.previousSchool,180)};
 }
-function studentReadinessIssues({person,profile,claim,numberMatches,registrations,guardians,schoolId,personId}){
+function readinessOwnedRows(snapshot,schoolId,personId,ownerField){
+  return snapshot.docs.map(doc=>{
+    const row=doc.data();
+    if(row.schoolId!==schoolId||row[ownerField]!==personId)
+      deny("data-loss","Student record history ownership could not be verified.");
+    return row;
+  });
+}
+function studentReadinessIssues({person,profile,claim,numberMatches,registrations,guardians,schoolId,personId,guardianPartial=false}){
   const issues=[],add=(code,level,view,label)=>issues.push({code,level,view,label});
   if(!person.displayName||!person.birthDate)add("identity_incomplete","review","identity","Legal name or birth date is missing.");
   if(!person.studentNumber)add("student_number_missing","review","identity","Student number is not recorded.");
@@ -118,8 +126,8 @@ function studentReadinessIssues({person,profile,claim,numberMatches,registration
   const active=registrations.filter(row=>row.status==="active"),periods=new Set();
   for(const row of active){const key=JSON.stringify([row.yearId,row.termId]);if(periods.has(key)){add("duplicate_active_placement","conflict","registrations","More than one active registration exists in the same period.");break;}periods.add(key);}
   const live=guardians.filter(row=>row.status==="active"),primary=live.filter(row=>row.isPrimary===true);
-  if(!live.length)add("guardian_missing","review","guardians","No active guardian relationship is recorded.");
-  else if(primary.length!==1)add("guardian_primary_review",primary.length>1?"conflict":"review","guardians","Review the primary guardian designation.");
+  if(!live.length&&!guardianPartial)add("guardian_missing","review","guardians","No active guardian relationship is recorded.");
+  else if(primary.length>1||(!guardianPartial&&live.length&&primary.length===0))add("guardian_primary_review",primary.length>1?"conflict":"review","guardians","Review the primary guardian designation.");
   return issues;
 }
 function requestTypeLabel(type){
@@ -171,21 +179,23 @@ function createSchoolStudentRecordsService({db}){
     if(CREDENTIAL_ACTIONS.has(input.action))return registrarCredentialAction({db,ctx,input,requireMembership:requireRegistrarMembership,student});
     if(EXTERNAL_ACADEMIC_ACTIONS.has(input.action))return externalAcademicAction({db,ctx,input,requireMembership:requireRegistrarMembership,student});
     if(input.action==="student_record_readiness"){
-      await requireRegistrarMembership(ref=>ref.get());
-      const personId=id(input.personId,"Person ID"),a=await student(personId),person=a.data;
+      return db.runTransaction(async tx=>{
+      const read=ref=>tx.get(ref);
+      await requireRegistrarMembership(read);
+      const personId=id(input.personId,"Person ID"),a=await student(personId,read),person=a.data;
       const [profileDoc,regSnap,guardianSnap,numberSnap,emailSnap]=await Promise.all([
-        db.doc(root+"student_registrar_profiles/"+personId).get(),
-        db.collection(root+"student_registrations").where("personId","==",personId).limit(101).get(),
-        db.collection(root+"guardian_relationships").where("studentPersonId","==",personId).limit(51).get(),
-        person.studentNumber?db.collection(root+"people").where("studentNumber","==",person.studentNumber).limit(3).get():Promise.resolve({docs:[]}),
-        person.activationEmailHash?db.collection(root+"people").where("activationEmailHash","==",person.activationEmailHash).limit(3).get():Promise.resolve({docs:[]})
+        read(db.doc(root+"student_registrar_profiles/"+personId)),
+        read(db.collection(root+"student_registrations").where("personId","==",personId).limit(101)),
+        read(db.collection(root+"guardian_relationships").where("studentPersonId","==",personId).limit(51)),
+        person.studentNumber?read(db.collection(root+"people").where("studentNumber","==",person.studentNumber).limit(3)):Promise.resolve({docs:[]}),
+        person.activationEmailHash?read(db.collection(root+"people").where("activationEmailHash","==",person.activationEmailHash).limit(3)):Promise.resolve({docs:[]})
       ]);
       if(profileDoc.exists&&(profileDoc.data().schoolId!==ctx.schoolId||profileDoc.data().personId!==personId))deny("data-loss","Student profile ownership mismatch.");
-      const profile=profileDoc.exists?profileDoc.data():null,claimDoc=profile?.lrn&&/^\d{12}$/.test(profile.lrn)?await db.doc(root+"student_lrn_claims/"+key("lrn",profile.lrn)).get():null;
-      const registrations=regSnap.docs.filter(doc=>doc.data().schoolId===ctx.schoolId&&doc.data().personId===personId).map(doc=>doc.data()),
-        guardians=guardianSnap.docs.filter(doc=>doc.data().schoolId===ctx.schoolId&&doc.data().studentPersonId===personId).map(doc=>doc.data()),
+      const profile=profileDoc.exists?profileDoc.data():null,claimDoc=profile?.lrn&&/^\d{12}$/.test(profile.lrn)?await read(db.doc(root+"student_lrn_claims/"+key("lrn",profile.lrn))):null;
+      const registrations=readinessOwnedRows(regSnap,ctx.schoolId,personId,"personId"),
+        guardians=readinessOwnedRows(guardianSnap,ctx.schoolId,personId,"studentPersonId"),
         numberMatches=numberSnap.docs.filter(doc=>doc.data().schoolId===ctx.schoolId&&doc.data().kind==="student"&&!(doc.data().status==="archived"&&!doc.data().authUid&&doc.data().mergedIntoPersonId===personId)).length;
-      const issues=studentReadinessIssues({person,profile,claim:claimDoc?.exists?claimDoc.data():null,numberMatches,registrations,guardians,schoolId:ctx.schoolId,personId});
+      const issues=studentReadinessIssues({person,profile,claim:claimDoc?.exists?claimDoc.data():null,numberMatches,registrations,guardians,schoolId:ctx.schoolId,personId,guardianPartial:guardianSnap.size===51});
       const candidates=new Map();
       for(const [snapshot,match] of [[numberSnap,"Student number"],[emailSnap,"Activation identity"]])for(const doc of snapshot.docs){
         const row=doc.data();if(doc.id===personId||row.schoolId!==ctx.schoolId||row.kind!=="student")continue;
@@ -196,6 +206,7 @@ function createSchoolStudentRecordsService({db}){
       if(partial)issues.push({code:"bounded_history",level:"review",view:"registrations",label:"Some history exceeds readiness scan limits. Review the paginated records."});
       return {personId,asOf:Date.now(),partial,issues,identityCandidates:[...candidates.values()],registrationCount:registrations.length,guardianCount:guardians.length,
         academicEvidenceChecked:false};
+      },{readOnly:true});
     }
     if(input.action==="preview_missing_lrn"){
       if(ctx.platformOverride)deny("permission-denied","Actual school Registrar access is required.");
@@ -743,6 +754,6 @@ function createSchoolStudentRecordsService({db}){
     deny("invalid-argument","Unknown Student Records operation.");
   };
 }
-module.exports={
+module.exports={readinessOwnedRows,
   createSchoolStudentRecordsService,REQUEST_TYPES,REQUEST_TRANSITIONS,requestTypeLabel,normalizeLrn,normalizeRegistrarProfile,studentReadinessIssues,normalizeLegalNameReview,legalNameReviewCurrent,legalNameIdentityBasis
 };
