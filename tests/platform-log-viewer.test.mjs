@@ -515,3 +515,21 @@ test("dashboard incident review metrics are local filters and reminder administr
  assert.match(metric,/incidentCoverage==="partial"/);assert.match(metric,/renderWorklist\(\)/);
  assert.doesNotMatch(metric,/await |call\(/);
 });
+
+
+test("weekly resource charts compare same metric and reject missing or invalid windows",async()=>{
+ const {weeklyResourceComparison}=await import("../js/core/platform-operations-visuals.mjs");
+ const m={state:"available",previousDays:7,recentDays:7,previous:20,recent:30};
+ assert.deepEqual(weeklyResourceComparison(m),{state:"comparable",previous:20,recent:30,previousWidth:20/30*100,recentWidth:100,changePercent:50});
+ assert.equal(weeklyResourceComparison({...m,previous:0}).changePercent,null);
+ assert.equal(weeklyResourceComparison({...m,previous:0,recent:0}).previousWidth,0);
+ for(const change of [{previousDays:6},{recentDays:0},{recent:null},{previous:-1},{recent:Infinity},{state:"partial"}])assert.equal(weeklyResourceComparison({...m,...change}).state,"not_comparable");
+});
+test("governance handoffs reach exact resource and readiness sections",()=>{
+ const page=read("platform-governance.html"),ops=read("platform-operations.html"),source=read("js/core/platform-governance.mjs");
+ assert.match(page,/id="pg-workspace-links"/);assert.match(page,/platform-operations.html#opc-acceptance-guide/);
+ assert.match(page,/\.pg-tool-picker a\[hidden\]/);assert.match(page,/\.pg-controls\{display:grid;grid-template-columns:minmax\(0,1fr\)\}/);
+ assert.match(source,/platform-operations.html\?view=details#opc-cloud-metrics/);assert.match(source,/platform-operations.html\?view=details#opc-billing-metrics/);
+ assert.match(ops,/platform-governance.html\?view=deployments/);assert.match(ops,/platform-governance.html\?view=trends/);
+ assert.match(source,/execution remains disabled/);
+});
