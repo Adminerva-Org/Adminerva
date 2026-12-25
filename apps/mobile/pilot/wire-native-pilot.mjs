@@ -1,5 +1,5 @@
 /** Called after npm install and cap add in the isolated pilot directory. */
-import {readFileSync,writeFileSync,copyFileSync,mkdirSync} from "node:fs";
+import {readFileSync,writeFileSync,copyFileSync,mkdirSync,existsSync} from "node:fs";
 import {createPublicKey} from "node:crypto";
 import path from "node:path";
 import {fileURLToPath} from "node:url";
@@ -155,7 +155,14 @@ public class MainActivity extends BridgeActivity {
  }
  if(channel==="school-android"){
   const debugDir=path.join(root,"android/app/src/debug");
-  writeFileSync(path.join(debugDir,"AndroidManifest.xml"),'<manifest xmlns:android="http://schemas.android.com/apk/res/android"><application><meta-data android:name="firebase_messaging_auto_init_enabled" android:value="false" /><meta-data android:name="firebase_analytics_collection_enabled" android:value="false" /><meta-data android:name="firebase_messaging_notification_delegation_enabled" android:value="false" /></application></manifest>\n');
+  const debugManifest=path.join(debugDir,"AndroidManifest.xml");
+  const metadata='<meta-data android:name="firebase_messaging_auto_init_enabled" android:value="false" /><meta-data android:name="firebase_analytics_collection_enabled" android:value="false" /><meta-data android:name="firebase_messaging_notification_delegation_enabled" android:value="false" />';
+  let debugXml=existsSync(debugManifest)?readFileSync(debugManifest,"utf8"):'<manifest xmlns:android="http://schemas.android.com/apk/res/android"></manifest>\n';
+  if(/firebase_messaging_auto_init_enabled|firebase_analytics_collection_enabled|firebase_messaging_notification_delegation_enabled/.test(debugXml))throw Error("Unexpected existing debug messaging settings");
+  if(/<\/application>/.test(debugXml))debugXml=replaceOne(debugXml,/<\/application>/,metadata+"</application>");
+  else if(/<application\b/.test(debugXml))throw Error("Unexpected debug application manifest template");
+  else debugXml=replaceOne(debugXml,/<\/manifest>/,"<application>"+metadata+"</application></manifest>");
+  writeFileSync(debugManifest,debugXml);
  }
  if(production&&(process.env.ANDROID_PILOT_UPDATE_PUBLIC_KEY||process.env.ANDROID_PILOT_CERT_SHA256))throw Error("Pilot updater is not supported in production Android");
  const key=school?process.env.ANDROID_PILOT_UPDATE_PUBLIC_KEY||"":"";
