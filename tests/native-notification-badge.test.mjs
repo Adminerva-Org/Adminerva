@@ -92,3 +92,20 @@ test("in-app notification links reject duplicate scope selectors including encod
   assert.equal(captureNotificationRoute(target,context).target,"issues.html");
  }
 });
+
+
+test("native push status and explicit controls fail before browser registration side effects",()=>{
+ const source=readFileSync("js/core/push-notifications.mjs","utf8");
+ const state=source.slice(source.indexOf("export async function getDevicePushState"),source.indexOf("export async function enableDevicePush"));
+ assert.ok(state.indexOf('reason:"native-push-not-configured"')>=0);
+ assert.ok(state.indexOf('reason:"native-push-not-configured"')<state.indexOf("await loadPushConfig()"));
+ const enable=source.slice(source.indexOf("export async function enableDevicePush"),source.indexOf("async function currentDeviceId"));
+ assert.ok(enable.indexOf("Background push is not enabled")<enable.indexOf("setDeviceOptOut(uid,false)"));
+ const disable=source.slice(source.indexOf("export async function disableDevicePush"),source.indexOf("export async function sendTestPush"));
+ assert.ok(disable.indexOf("Background push is not enabled")<disable.indexOf("setDeviceOptOut(uid,true)"));
+ const settings=readFileSync("js/settings/account-preferences.mjs","utf8");
+ assert.ok(settings.includes('state.reason==="native-push-not-configured"'));
+ const click=settings.slice(settings.indexOf('enablePush?.addEventListener("click"'),settings.indexOf('testPush?.addEventListener("click"'));
+ assert.doesNotMatch(click,/savePushPreferences\(/);
+ assert.ok(click.includes("result?.enabled"));
+});
