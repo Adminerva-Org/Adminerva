@@ -362,7 +362,7 @@ export function buildNavigationIA(ctx){
         live("runtime-lab","Runtime Lab","platform-runtime-lab.html","Platform-only local and browser Java compatibility tests."),
         live("agency-headquarters","AI Agency Headquarters","agency-headquarters.html","Supervised development tasks, manual provider handoffs and executive decisions."),
         live("platform-logs","User Action & System Logs","platform-logs.html","Platform-only read-only log viewing with normal, warning and failure flags across user accounts."),
-        needs("platform-monitoring","Maintenance & Research","admin-analytics.html","Explicit legacy maintenance, retention, monitoring assignments and research aggregates; current health is in Operations Center."),
+        needs("platform-monitoring","Legacy Maintenance & Research","admin-analytics.html","Explicit historical maintenance, retention, monitoring assignments and research only. Use Operations Center for ordinary monitoring."),
         live("updates","Updates & Releases","patch-notes.html","Published source-controlled release history. Release entries are reviewed through repository release authority rather than edited as CRUD records.")
       ])
     ]),
