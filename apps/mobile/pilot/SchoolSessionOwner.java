@@ -877,7 +877,11 @@ final class SchoolSessionOwner {
         };
         ui.postDelayed(expiry, 120000);
         boolean opened = ((MainActivity)activity).captureAdmissionPhoto(file -> {
-            if (!zipWriteCurrent(attempt, epoch, request)) { if (file != null) file.delete(); return; }
+            if (!zipWriteCurrent(attempt, epoch, request)) {
+                if (file != null) file.delete();
+                if (generation == attempt && zipRequest == request) { ui.removeCallbacks(expiry); zipPending = false; }
+                return;
+            }
             if (file == null || !admissionPickContext(owner, attempt, epoch)) {
                 if (file != null) file.delete();
                 ui.removeCallbacks(expiry); zipPending = false;
@@ -890,7 +894,7 @@ final class SchoolSessionOwner {
                     try { encoded = normalizeAdmissionPhoto(file, attempt, epoch, request); }
                     finally { file.delete(); }
                     ui.post(() -> {
-                        if (!zipWriteCurrent(attempt, epoch, request)) return;
+                        if (generation != attempt || zipRequest != request) return;
                         ui.removeCallbacks(expiry); zipPending = false;
                         if (admissionPickContext(owner, attempt, epoch))
                             replyZip(reply, id, encoded == null ? "invalid" : "selected", encoded);
