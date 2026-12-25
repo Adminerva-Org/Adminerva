@@ -59,6 +59,38 @@
   // Public lookup reference only, not a signing key or a session token.
   api.resumeCredentialId=config.resumeCredential;
  }
+ if(!atBootstrap&&config.kind==="android"&&config.channel==="restricted-pilot"&&config.nativePush==="true"){
+  const push=window.AdminervaNativePushTransport;
+  if(typeof push?.postMessage==="function"){
+   let pushId=0,pushQueue=Promise.resolve();
+   function exchangePush(action,uid,bearer=""){
+    if(closed||uid!==config.uid||(action!=="status"&&(typeof bearer!=="string"||bearer.length<32||bearer.length>16384)))return Promise.resolve({state:"unavailable"});
+    const id=String(++pushId);
+    const run=()=>new Promise(resolve=>{
+     let done=false;
+     const finish=state=>{
+      if(done)return;done=true;clearTimeout(timer);push.onmessage=null;
+      resolve({state:closed?"unavailable":state});
+     };
+     const timer=setTimeout(()=>finish("cleanup-pending"),160000);
+     push.onmessage=event=>{
+      try{
+       const result=JSON.parse(event.data);
+       if(result?.id===id)finish(["active","off","unavailable","cleanup-pending","permission-required","canceled","not-enabled","proof-timeout"].includes(result.state)?result.state:"unavailable");
+      }catch{}
+     };
+     try{push.postMessage(JSON.stringify({action,uid,id,...(action==="status"?{}:{bearer})}));}
+     catch{finish("unavailable");}
+    });
+    const task=pushQueue.then(run,run);pushQueue=task.catch(()=>{});return task;
+   }
+   if(["settings.html","student-settings.html","school-student-settings.html"].includes(page)){
+    api.getNativePushStatus=uid=>exchangePush("status",uid);
+    api.enableNativePush=(uid,bearer)=>exchangePush("enable",uid,bearer);
+   }
+   api.disableNativePush=(uid,bearer)=>exchangePush("disable",uid,bearer);
+  }
+ }
  // Narrow native picker, independent of credential/revocation message queue.
  // No filenames, paths or URI grants are returned to the renderer.
  const studioFiles=page==="student-playground.html"&&config.zipPicker==="true";
