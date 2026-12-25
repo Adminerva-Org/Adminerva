@@ -755,7 +755,7 @@ test("biometric verification is an explicit local diagnostic, never school admis
 test("Android resume lock is optional, local, and bound to the existing admitted view",()=>{
  const read=name=>readFileSync(new URL("../apps/mobile/pilot/"+name,import.meta.url),"utf8");
  const owner=read("SchoolSessionOwner.java"),entry=read("school-entry.mjs"),page=read("school-index.html");
- const lock=owner.slice(owner.indexOf("private boolean resumeLockCurrent"),owner.indexOf("void signInWithPassword"));
+ const lock=owner.slice(owner.indexOf("private boolean resumeLockCurrent"),owner.indexOf("private JSONObject deviceResumeRequest"));
  assert.match(owner,/LOCK_AFTER_MS = 60000L/);
  assert.match(owner,/elapsedRealtime\(\) - backgroundSince >= LOCK_AFTER_MS\) sessionLocked = true/);
  assert.match(owner,/if \(sessionLocked\) \{ showResumeLock\(\); return; \}/);
@@ -894,7 +894,7 @@ test("persistent Android biometric sign-in uses a per-use Keystore signature and
  assert.match(owner,/NativeDeviceKey.sign\(authenticated,saved,nonce\)/);
  assert.match(owner,/deviceResumeRequest\("redeem_native_resume",saved.id,fields,null\)/);
  assert.match(owner,/!saved.uid.equals\(uid\)/);
- assert.match(owner,/if\(active\)NativeDeviceKey.forget\(activity\)/);
+ assert.match(owner,/if\(active\)\{NativeDeviceKey.forget\(activity\);NativePushSession.retire/);
  assert.match(owner,/NativeDeviceKey.remember\(activity,pendingDeviceKey,pendingDeviceUid,pendingDeviceExpiry\)/);
  assert.match(plugin,/schoolSession\(\).resumePersistentSession\(call\)/);
  assert.match(entry,/state\?\.available===true/);
