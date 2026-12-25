@@ -1,5 +1,5 @@
 import {visualMetrics,scheduledJobMetrics} from "./platform-operations-visuals.mjs?v=20261225-receipts2";
-import {operationsWorklist,executiveOperationsReport,probeFreshness,normalizeOperationsPreferences,filterIncidentFollowups,platformWorkspaceAdmitted,acceptanceReceiptValid,platformScopedRequest,readinessObservation,readinessReportRows,readinessReport} from "./platform-operations-attention.mjs?v=20261225-receipts2";
+import {operationsWorklist,executiveOperationsReport,probeFreshness,normalizeOperationsPreferences,filterIncidentFollowups,platformWorkspaceAdmitted,acceptanceReceiptValid,platformScopedRequest,readinessObservation,readinessReportRows,readinessReport} from "./platform-operations-attention.mjs?v=20261225-retention1";
 import {app,auth} from "./firebase-core.js?v=1.3.0";
 import {onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
@@ -84,7 +84,15 @@ function renderJobs(data){
  el.append(node("strong",row.name+" · "+row.status),node("p","Started "+when(row.startedAt)+" · finished "+when(row.finishedAt)+" · "+(row.durationMs==null?"—":row.durationMs+" ms")+(row.stale?" · stale receipt":"")+(row.prolonged?" · prolonged run":"")+" · "+(row.consecutiveFailures??"Unknown")+" consecutive observed failures"));if(row.historyState==="partial")el.append(node("p","History incomplete or inconsistent; no recovery verdict.","opc-muted"));
  if(row.recoveryState==="return_after_failure_observed")el.append(node("p","A later returned receipt was observed at "+when(row.returnedAfterFailureAt)+". Not proof of downstream recovery.","opc-muted"));
  if(row.recoveryState==="no_later_return_observed")el.append(node("p","No later returned receipt in this bounded history.","opc-muted"));
- if(row.history?.length){const details=node("details");details.append(node("summary","Recent runs"));for(const run of row.history)details.append(node("p",when(run.finishedAt)+" · "+run.status+" · "+run.durationMs+" ms"));el.append(details);}jobs.append(el);}
+ if(row.name==="platformDiagnosticRetention"){
+  const retention=row.retentionSummary;
+  if(row.retentionState==="recorded"&&retention){
+   el.append(node("p","Retention pass: "+retention.deleted+" deleted / "+retention.candidatesExamined+" candidates · "+retention.accountsScanned+" accounts scanned"),
+    node("p",retention.changedOrMissing+" changed or missing · "+retention.unverified+" unverified · "+(retention.truncated?"More work or coverage limitations remain":"Pass reached the observed end")+(retention.checkpointConflict?" · checkpoint conflict":""),"opc-muted"),
+    node("p","Bounded pass only. Does not certify that every expired record was deleted or quantify storage savings.","opc-muted"));
+  }else el.append(node("p","Cleanup counts "+(row.retentionState==="unverified"?"unverified":"not recorded for the latest invocation")+".","opc-muted"));
+ }
+ if(row.history?.length){const details=node("details");details.append(node("summary","Recent runs"));for(const run of row.history)details.append(node("p",when(run.finishedAt)+" · "+run.status+" · "+run.durationMs+" ms"+(row.name==="platformDiagnosticRetention"&&run.retentionState==="recorded"&&run.retentionSummary?" · "+run.retentionSummary.deleted+" deleted; "+(run.retentionSummary.truncated?"bounded/incomplete pass":"observed end"):"")));el.append(details);}jobs.append(el);}
  if(!jobs.childElementCount)empty(jobs,"No job monitoring response.");
 }
 function renderMonitoring(m){
