@@ -820,3 +820,50 @@ test("exact reminder evidence separates read marker from owner acknowledgement a
  await assert.rejects(api(request("acknowledge_incident_reminder",args,"second")),/Incident changed/);
  await assert.rejects(api(request("acknowledge_incident_reminder",{...args,revision:2},"second")),/No verified reminder/);
 });
+
+
+test("incident cycle clock survives ownership and lifecycle progress and restarts only at reopening",async()=>{
+ const {api,docs,advance}=fixture();
+ let result=await api(request("create_incident",{title:"Cycle timing test",description:"Verify open cycle and preserved history.",severity:"critical"}));
+ const id=result.incident.id,path="platform_operations_incidents/"+id;
+ assert.equal(result.incident.cycleOpenedAt,1000000);
+ advance(3600000);
+ result=await api(request("change_incident_ownership",{incidentId:id,revision:1,ownershipAction:"claim"}));
+ assert.equal(result.incident.cycleOpenedAt,1000000);
+ result=await api(request("change_incident",{incidentId:id,revision:2,transition:"acknowledge"}));assert.equal(result.incident.cycleOpenedAt,1000000);
+ result=await api(request("change_incident",{incidentId:id,revision:3,transition:"resolve",note:"Reviewed evidence and resolved."}));assert.equal(result.incident.cycleOpenedAt,1000000);
+ advance(60000);
+ result=await api(request("change_incident",{incidentId:id,revision:4,transition:"reopen",note:"Confirmed recurrence of incident."}));assert.equal(result.incident.cycleOpenedAt,4660000);assert.equal(result.incident.createdAt,1000000);
+ assert.equal(docs.get(path).cycleOpenedAt,4660000);
+ assert.ok((await api(request("incident_history",{incidentId:id}))).history.some(x=>x.transition==="created"));
+});
+test("aggregate reminder effectiveness uses only bounded current revision receipts and no identities",async()=>{
+ const {api,docs,documentReads,advance}=fixture();
+ const root="platform_operations_incidents/";
+ const base={status:"open",severity:"high",revision:1,updatedAt:900000,assignedUid:"owner"};
+ docs.set(root+"sent",{...base,title:"Private evidence title"});
+ docs.set(root+"unassigned",{...base,assignedUid:null});
+ docs.set(root+"resolved",{...base,status:"resolved"});
+ docs.set(root+"unsent",{...base});
+ docs.set(root+"unknown",{...base,assignedUid:{"bad":true}});
+ docs.set(root+"invalid",{...base,updatedAt:99999999999});
+ await assert.rejects(api(request("reminder_effectiveness",{},"teacher")),/System Administrator/);
+ await assert.rejects(api(request("reminder_effectiveness",{schoolId:"school-a"})),/assigned owner only/);
+ await api(request("update_escalation_preference",{enabled:true,revision:0,confirm:true}));
+ await api(request("queue_incident_reminder",{incidentId:"sent",revision:1,confirm:true}));
+ const inbox=[...docs.keys()].find(k=>k.startsWith("notifications/owner/items/"));
+ advance(1000);docs.set(inbox,{...docs.get(inbox),readAt:1001000});
+ let result=await api(request("reminder_effectiveness"));assert.equal(result.scanned,6);
+ assert.deepEqual(result.counts,{active:4,resolved:1,unverified:1,assigned:2,unassigned:1,ownershipUnknown:1,urgentUnassigned:1});
+ assert.equal(result.reminders.read_marker_recorded,1);assert.equal(result.reminders.not_queued,1);assert.equal(result.reminders.not_applicable,2);
+ assert.equal(result.explicitAcknowledgements,0);assert.equal(result.deviceDeliveryVerified,false);
+ await api(request("acknowledge_incident_reminder",{incidentId:"sent",revision:1,confirm:true}));
+ result=await api(request("reminder_effectiveness"));assert.equal(result.explicitAcknowledgements,1);assert.equal(result.verifiedInboxItems,1);
+ assert.doesNotMatch(JSON.stringify(result),/Private evidence title|notifications\/owner|platform_reminder_|"sent"/);
+ docs.set(root+"sent",{...docs.get(root+"sent"),revision:2});
+ result=await api(request("reminder_effectiveness"));assert.equal(result.explicitAcknowledgements,0);assert.equal(result.reminders.not_queued,2);
+ for(let i=0;i<60;i++)docs.set(root+"case-"+i,{...base});
+ const start=documentReads.length;result=await api(request("reminder_effectiveness"));assert.equal(result.scanned,50);assert.equal(result.truncated,true);
+ assert.ok(documentReads.slice(start).filter(p=>p.includes("/history/reminder")||p.startsWith("notifications/")).length<=150);
+ assert.ok([...docs.values()].some(v=>v.action==="incident_reminder_effectiveness_viewed"));
+});
