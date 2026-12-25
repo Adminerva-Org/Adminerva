@@ -60,7 +60,7 @@
         <div class="flex justify-between items-start gap-2 flex-wrap"><h2 class="text-lg font-extrabold">Registrar overview</h2><button id="en-overview-refresh" type="button" class="en-btn secondary">Refresh</button></div>
         <p id="en-overview-status" class="en-muted mt-2" aria-live="polite"></p>
         <div id="en-overview-tasks" class="grid sm:grid-cols-2 lg:grid-cols-3 gap-2 mt-3"></div>
-        <div class="flex gap-2 flex-wrap mt-4"><button id="en-overview-new" type="button" class="en-btn">New application</button><a id="en-overview-students" class="en-btn secondary" href="school-student-records.html">Student files</a></div>
+        <div class="flex gap-2 flex-wrap mt-4"><button id="en-overview-new" type="button" class="en-btn">New application</button><a id="en-overview-students" class="en-btn secondary" href="school-student-records.html">Student files</a><button id="en-overview-progression" type="button" class="en-btn secondary">Year-end progression</button></div>
       </section>
       <section id="en-register" class="en-card" hidden>
         <div class="flex items-start justify-between gap-3 flex-wrap">
@@ -70,6 +70,11 @@
           </div>
           <button id="en-clear-application" class="en-btn secondary" type="button" hidden>Clear loaded student</button>
         </div>
+        <section id="en-returning-applications" class="en-summary mt-3" hidden>
+          <strong>Existing applications</strong>
+          <p id="en-returning-application-status" class="en-muted mt-1" role="status"></p>
+          <div id="en-returning-application-list" class="en-list mt-2"></div>
+        </section>
         <form id="en-register-form" class="grid gap-3 mt-4">
           <input name="applicationId" type="hidden">
           <input name="personId" type="hidden">
@@ -145,6 +150,7 @@
           </div>
 
           <div id="en-course-preview" class="en-summary en-muted">Choose the academic placement to see how many active subject offerings will be enrolled.</div>
+          <div class="en-summary"><button id="en-register-capacity-check" type="button" class="en-btn secondary" disabled>Check destination capacity</button><p id="en-register-capacity-status" class="en-muted mt-2" role="status" aria-live="polite"></p></div>
           <button id="en-register-button" class="en-btn" type="submit">Save application</button>
         </form>
       </section>
@@ -198,6 +204,7 @@
             </label>
           </div>
           <div class="flex flex-wrap gap-2 items-center mt-3"><button id="en-registrations-more" class="en-btn secondary" type="button" hidden>Load more</button><span id="en-registrations-count" class="en-muted" aria-live="polite"></span></div>
+          <div class="flex flex-wrap gap-2 mt-2"><button id="en-move-batch-open" type="button" class="en-btn secondary" disabled>Review transfers (0)</button><button id="en-move-batch-clear" type="button" class="en-btn secondary" disabled>Clear selected transfers</button></div>
           <div id="en-registration-list" class="en-list mt-3" role="list" aria-live="polite"></div>
         </section>
 
@@ -259,8 +266,9 @@
               <textarea name="reason" class="en-input mt-1" rows="2" minlength="12" maxlength="500" required placeholder="Record the institutional basis for this cohort decision."></textarea>
             </label>
             <div class="flex flex-wrap gap-2 mt-4">
-              <button id="en-cohort-preview" class="en-btn" type="button">Preview cohort</button>
-              <button id="en-cohort-apply" class="en-btn" type="button" disabled>Apply ready students</button>
+              <button id="en-cohort-preview" class="en-btn" type="button">Start / restart review</button>
+              <button id="en-cohort-apply" class="en-btn" type="button" disabled>Apply ready on page</button>
+              <button id="en-cohort-next" class="en-btn secondary" type="button" hidden disabled>Next review page</button>
             </div>
           </form>
           <p id="en-cohort-status" class="en-notice mt-4" role="status" aria-live="polite">Choose a source cohort and decision.</p>
@@ -301,8 +309,11 @@
       <div class="grid gap-2 mt-3">
         <label class="text-sm font-bold">Program<select id="en-bulk-program" class="en-input mt-1" required></select></label>
         <label class="text-sm font-bold">Period<select id="en-bulk-term" class="en-input mt-1" required></select></label>
-        <label class="text-sm font-bold">Section<select id="en-bulk-section" class="en-input mt-1" required></select></label>
+        <label class="text-sm font-bold">Section for all (optional)<select id="en-bulk-section" class="en-input mt-1"></select></label>
+        <div class="flex flex-wrap gap-2"><button id="en-bulk-fill" type="button" class="en-btn secondary" disabled>Assign all to selected section</button><button id="en-bulk-capacity" type="button" class="en-btn secondary" disabled>Compare capacities</button><button id="en-bulk-suggest" type="button" class="en-btn secondary" disabled>Suggest distribution</button></div>
       </div>
+      <h3 class="font-bold mt-3">Section comparison</h3><div id="en-bulk-comparison" class="en-list"></div>
+      <h3 class="font-bold mt-3">Review individual destinations</h3><div id="en-bulk-plan" class="en-list"></div>
       <p id="en-bulk-status" class="en-muted mt-2" role="status" aria-live="polite"></p>
       <div id="en-bulk-results" class="en-list"></div>
       <button id="en-bulk-apply" class="en-btn mt-3" type="submit">Enroll selected</button>
@@ -389,6 +400,15 @@
     </form>
   </dialog>
 
+  <dialog id="en-move-batch-dialog" class="en-dialog" aria-labelledby="en-move-batch-title">
+    <div class="en-card"><div class="flex justify-between gap-2"><h2 id="en-move-batch-title" class="text-lg font-extrabold">Reviewed section transfers</h2><button id="en-move-batch-close" type="button" class="en-btn secondary">Close</button></div>
+      <p class="en-muted mt-2">Up to 10 active students from one academic period and grade. Previous section returns and evidence-bearing moves require individual review.</p>
+      <label class="block text-sm font-bold mt-3">Institutional reason<textarea id="en-move-batch-reason" class="en-input mt-1" minlength="12" maxlength="500"></textarea></label>
+      <div id="en-move-batch-plan" class="en-list mt-3"></div><button id="en-move-batch-review" type="button" class="en-btn secondary mt-2" disabled>Review each transfer</button>
+      <h3 class="font-bold mt-3">Projected population (ready moves)</h3><div id="en-move-batch-comparison" class="en-list"></div>
+      <p id="en-move-batch-status" class="en-muted mt-2" role="status" aria-live="polite"></p><button id="en-move-batch-apply" type="button" class="en-btn mt-2" disabled>Apply reviewed transfers</button>
+    </div>
+  </dialog>
   <dialog id="en-registration-change-dialog" class="en-dialog" aria-labelledby="en-registration-change-title">
     <form id="en-registration-change-form" class="en-card" method="dialog">
       <div class="flex items-start justify-between gap-3">
@@ -405,6 +425,9 @@
           <select name="sectionId" class="en-input mt-1"></select>
         </label>
         <p id="en-registration-change-preview" class="en-muted mt-2">Choose a new section to preview its automatic class roster.</p>
+        <button id="en-move-capacity-check" type="button" class="en-btn secondary mt-2" disabled>Check destination capacity</button><p id="en-move-capacity-status" class="en-muted mt-2" role="status" aria-live="polite"></p>
+        <div class="flex flex-wrap gap-2 mt-2"><button id="en-section-return-review" type="button" class="en-btn secondary">Review previous section history</button><button id="en-section-return-apply" type="button" class="en-btn" hidden>Confirm reviewed return</button></div>
+        <p id="en-section-return-status" class="en-muted mt-2" role="status" aria-live="polite"></p>
       </section>
       <section id="en-registration-end-type" class="en-summary mt-4" hidden>
         <label class="text-sm font-bold">Registration end type
@@ -525,7 +548,7 @@
 <script src="js/core/adminerva-loader.js"></script>
 <script defer src="js/core/adminerva-nav.js"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js"></script>
-<script type="module" src="js/school-admin/enrollment.mjs?v=20261208-native-population-review1"></script>
+<script type="module" src="js/school-admin/enrollment.mjs?v=20261225-reviewed-moves1"></script>
 <script type="module" src="js/school-admin/workflow-shell.mjs?v=42df1f790572"></script>
 <section id="en-register-print-report" aria-hidden="true"></section>
 </body>
