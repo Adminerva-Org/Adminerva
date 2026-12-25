@@ -63,6 +63,12 @@ final class SchoolSessionOwner {
     private Dialog dialog;
     private boolean active, disposed, locked;
     private boolean foreground;
+    // Local privacy lock for this admitted view only. Never a Firebase credential.
+    private boolean protectSession, sessionLocked;
+    private long backgroundSince = -1L;
+    private android.app.AlertDialog resumeLockDialog;
+    private android.os.CancellationSignal resumeBiometric;
+    private static final long LOCK_AFTER_MS = 60000L;
     private Runnable deadline;
 
     SchoolSessionOwner(Activity activity, boolean foreground, java.util.function.Consumer<String> onEnded) {
@@ -74,6 +80,14 @@ final class SchoolSessionOwner {
             && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT);
     }
     boolean isBusy() { return locked || pending != null || view != null || PASSWORD_WORK_PENDING.get(); }
+    static boolean biometricAvailable(Activity activity) {
+        if (android.os.Build.VERSION.SDK_INT < 30) return false;
+        try {
+            android.hardware.biometrics.BiometricManager manager = activity.getSystemService(android.hardware.biometrics.BiometricManager.class);
+            return manager != null && manager.canAuthenticate(android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG)
+                == android.hardware.biometrics.BiometricManager.BIOMETRIC_SUCCESS;
+        } catch (Exception failure) { return false; }
+    }
     // Best-effort lifecycle hints; never reload or confer school authority.
     void setForeground(boolean visible) {
         if (foreground == visible) return;
@@ -82,13 +96,86 @@ final class SchoolSessionOwner {
         if (view == null) return;
         if (!visible) {
             if (active && grant != null && grant.isConfirmed()) {
+                if (protectSession && backgroundSince < 0) backgroundSince = android.os.SystemClock.elapsedRealtime();
                 view.evaluateJavascript("window.dispatchEvent(new Event('adminerva-native-workspace-background'))", null);
             }
             view.setVisibility(View.INVISIBLE);
         } else if (active && grant != null && grant.isConfirmed() && grant.allowsWorkspace(view.getUrl())) {
+            if (protectSession && backgroundSince >= 0 &&
+                android.os.SystemClock.elapsedRealtime() - backgroundSince >= LOCK_AFTER_MS) sessionLocked = true;
+            backgroundSince = -1L;
+            if (sessionLocked) { showResumeLock(); return; }
             view.setVisibility(View.VISIBLE);
             view.evaluateJavascript("window.dispatchEvent(new Event('adminerva-native-workspace-foreground'))", null);
         }
+    }
+    private boolean resumeLockCurrent(long attempt, WebView owner) {
+        return generation == attempt && owner != null && owner == view && active && foreground &&
+            sessionLocked && grant != null && grant.isConfirmed() && grant.allowsWorkspace(owner.getUrl());
+    }
+    private void showResumeLock() {
+        if (!resumeLockCurrent(generation, view)) return;
+        view.setVisibility(View.INVISIBLE);
+        if (resumeLockDialog != null) return;
+        final long attempt = generation;
+        final WebView owner = view;
+        resumeLockDialog = new android.app.AlertDialog.Builder(activity)
+            .setTitle("Workspace locked")
+            .setMessage("Verify your device to return to this open Adminerva session. Your account and school permissions are unchanged.")
+            .setPositiveButton("Verify device", null)
+            .setNegativeButton("Return to sign-in", null)
+            .setCancelable(false).create();
+        resumeLockDialog.show();
+        resumeLockDialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener(button -> verifyResumeLock(attempt, owner));
+        resumeLockDialog.getButton(android.app.AlertDialog.BUTTON_NEGATIVE).setOnClickListener(button -> {
+            if (!resumeLockCurrent(attempt, owner) || resumeBiometric != null) return;
+            new android.app.AlertDialog.Builder(activity).setTitle("Close open workspace?")
+                .setMessage("Unsaved work may be lost. You will need to sign in again.")
+                .setNegativeButton("Keep locked", null)
+                .setPositiveButton("Close workspace", (d,w) -> {
+                    if (resumeLockCurrent(attempt, owner)) close("unavailable", "recovery-required");
+                }).show();
+        });
+    }
+    private void verifyResumeLock(long attempt, WebView owner) {
+        if (!resumeLockCurrent(attempt, owner) || resumeBiometric != null || resumeLockDialog == null) return;
+        if (!biometricAvailable(activity)) {
+            resumeLockDialog.setMessage("Device biometrics are unavailable. Retry when available or return to sign-in.");
+            return;
+        }
+        final android.os.CancellationSignal signal = new android.os.CancellationSignal();
+        resumeBiometric = signal;
+        resumeLockDialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setEnabled(false);
+        final java.util.function.Consumer<Boolean> finish = success -> {
+            if (resumeBiometric != signal) return;
+            resumeBiometric = null; signal.cancel();
+            if (!resumeLockCurrent(attempt, owner)) {
+                if (resumeLockDialog != null) resumeLockDialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setEnabled(true);
+                return;
+            }
+            if (!success) {
+                resumeLockDialog.setMessage("Verification was not completed. Retry or return to sign-in.");
+                resumeLockDialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setEnabled(true);
+                return;
+            }
+            sessionLocked = false;
+            backgroundSince = -1L;
+            android.app.AlertDialog old = resumeLockDialog; resumeLockDialog = null; old.dismiss();
+            owner.setVisibility(View.VISIBLE);
+            owner.evaluateJavascript("window.dispatchEvent(new Event('adminerva-native-workspace-foreground'))", null);
+        };
+        ui.postDelayed(() -> finish.accept(false), 30000);
+        try {
+            new android.hardware.biometrics.BiometricPrompt.Builder(activity)
+                .setTitle("Unlock Adminerva workspace")
+                .setSubtitle("Local device verification; school access remains separately authorized")
+                .setAllowedAuthenticators(android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG)
+                .setNegativeButton("Cancel", activity.getMainExecutor(), (d,w) -> finish.accept(false))
+                .build().authenticate(signal, activity.getMainExecutor(), new android.hardware.biometrics.BiometricPrompt.AuthenticationCallback() {
+                    @Override public void onAuthenticationSucceeded(android.hardware.biometrics.BiometricPrompt.AuthenticationResult result) { finish.accept(true); }
+                    @Override public void onAuthenticationError(int code, CharSequence message) { finish.accept(false); }
+                });
+        } catch (Exception failure) { finish.accept(false); }
     }
     /** Passwords are collected by Android, not the Capacitor renderer. Firebase
      * handles password verification; Adminerva receives a Firebase ID token only.
@@ -99,6 +186,8 @@ final class SchoolSessionOwner {
         if (disposed || !foreground || !SchoolPilotBuild.ENABLED || !supported() || isBusy()) {
             resolve(call, "unavailable", false); return;
         }
+        protectSession = Boolean.TRUE.equals(call.getBoolean("protectSession", false));
+        if (protectSession && !biometricAvailable(activity)) { resolve(call, "unavailable", false); return; }
         pending = call; passwordAttempt = true;
         final long attempt = ++generation;
         android.widget.LinearLayout fields = new android.widget.LinearLayout(activity);
@@ -348,6 +437,8 @@ final class SchoolSessionOwner {
         if (flow == null || verifier == null || !flow.matches("[A-Za-z0-9_-]{43}") || !verifier.matches("[A-Za-z0-9_-]{43}")) {
             call.reject("Invalid authorization reference"); return;
         }
+        protectSession = Boolean.TRUE.equals(call.getBoolean("protectSession", false));
+        if (protectSession && !biometricAvailable(activity)) { resolve(call, "unavailable", false); return; }
         pending = call;
         final long attempt = ++generation;
         network.execute(() -> {
@@ -459,10 +550,13 @@ final class SchoolSessionOwner {
                         if (content != null && content.getChildCount() > 1) content.removeViewAt(1);
                     }
                     if (foreground) view.setVisibility(View.VISIBLE);
+                    else if (protectSession) backgroundSince = android.os.SystemClock.elapsedRealtime();
                     view.evaluateJavascript("window.dispatchEvent(new Event('adminerva-native-workspace-visible'))",null);
                     PluginCall call = pending; pending = null;
                     if (call != null) resolve(call, "authorized", true);
-                } else if (foreground && view.getVisibility() != View.VISIBLE) {
+                } else if (foreground && sessionLocked) {
+                    showResumeLock();
+                } else if (foreground && !sessionLocked && view.getVisibility() != View.VISIBLE) {
                     // Resume can precede an allowed page's load completion.
                     // Reveal only this validated current workspace; never reload it.
                     view.setVisibility(View.VISIBLE);
@@ -520,7 +614,7 @@ final class SchoolSessionOwner {
     }
     private boolean workspaceBackCurrent(WebView owner, long attempt, long epoch) {
         return owner != null && owner == view && generation == attempt && documentEpoch == epoch &&
-            active && foreground && grant != null && grant.isConfirmed() && grant.allowsWorkspace(owner.getUrl());
+            active && foreground && !sessionLocked && grant != null && grant.isConfirmed() && grant.allowsWorkspace(owner.getUrl());
     }
     // Explicit public documentation links only. Never pass school URLs, tokens,
     // query strings or fragments from the UID-bound WebView to another app.
@@ -816,6 +910,9 @@ final class SchoolSessionOwner {
     void close(String state) { close(state, "session-ended"); }
     private void close(String state, String reason) {
         ++generation;
+        protectSession = false; sessionLocked = false; backgroundSince = -1L;
+        if (resumeBiometric != null) { android.os.CancellationSignal old = resumeBiometric; resumeBiometric = null; old.cancel(); }
+        if (resumeLockDialog != null) { android.app.AlertDialog old = resumeLockDialog; resumeLockDialog = null; old.dismiss(); }
         passwordAttempt = false;
         finishPasswordProgress();
         if (passwordDialog != null) { android.app.AlertDialog old = passwordDialog; passwordDialog = null; old.dismiss(); }
