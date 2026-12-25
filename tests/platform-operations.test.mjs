@@ -14,6 +14,7 @@ function fixture({unavailableSource="",cloudMetrics,billingMetrics,identityLooku
  runTransaction:async cb=>cb({get:async r=>r.path?snap(r.path):r.get(),create:(r,v)=>{assert.equal(docs.has(r.path),false);docs.set(r.path,v);},update:(r,v)=>docs.set(r.path,{...docs.get(r.path),...v}),set:(r,v)=>docs.set(r.path,v)})};
  const reads=[];
  const diagnostics={service:async req=>{reads.push(req);if(req.data.action===unavailableSource)throw Error("Temporary diagnostic read failure");if(req.data.action==="global_impact")return {windowHours:24,eventsSampled:7,truncated:true,clusters:[{key:PATTERN,module:"studio",action:"api_failed",errorCode:"unavailable",severity:"failure",observedAccounts:3,observedEvents:5,firstAt:100,lastAt:200}]};return {eventsSampled:7};}};
+ diagnostics.overviewSample=(req,input)=>Promise.allSettled(["global_impact","global_trends"].map(action=>diagnostics.service({...req,data:{...input,action}})));
  const auth={listUsers:async()=>({users:[]}),getUsers:identityLookup|| (async ids=>({users:ids.map(({uid})=>({uid,disabled:false,emailVerified:true,email:"private@example.test"})),notFound:[]}))};
  const fetcher=async url=>({ok:true,json:async()=>url.includes("google")?[]:{status:{indicator:"none"}}});
  const api=createPlatformOperationsService({db,auth,diagnostics,FieldValue:{serverTimestamp:()=>clock},fetcher,now:()=>clock,cloudMetrics,billingMetrics});
