@@ -54,6 +54,11 @@
    }).catch(error=>{closePromise=null;throw error;});
    return closePromise;
   }};
+ if(!atBootstrap&&config.kind==="android"&&config.channel==="restricted-pilot"&&
+    typeof config.resumeCredential==="string"&&/^[A-Za-z0-9_-]{43}$/.test(config.resumeCredential)){
+  // Public lookup reference only, not a signing key or a session token.
+  api.resumeCredentialId=config.resumeCredential;
+ }
  // Narrow native picker, independent of credential/revocation message queue.
  // No filenames, paths or URI grants are returned to the renderer.
  const studioFiles=page==="student-playground.html"&&config.zipPicker==="true";
