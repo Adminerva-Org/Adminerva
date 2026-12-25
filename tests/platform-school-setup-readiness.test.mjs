@@ -321,6 +321,23 @@ test("student staging validates official registrations and retains a suspended c
   ["academic_programs/program",{name:"Division"}],["sections/section",{name:"Section A",programId:"program"}],["subjects/subject",{name:"Mathematics"}]])
   rows.set(prefix+path,{schoolId,status:"active",...row});
  const own=await demoAdmissionReceipt({db,auth,request:preview});
+ const listRequest={...probe,data:{...probe.data,classroom:{action:"list",offeringId:"course",expectedCheckRevision:3}}};
+ await assert.rejects(demoAdmissionReceipt({db,auth,request:listRequest}),/not authorized/);
+ // Re-open with explicit classroom testing permission.
+ await service({...request,data:{action:"set_demo_admission_check",schoolId,mode:"pause",expectedSchoolRevision:2,expectedCheckRevision:3,reason:"Pause before classroom testing."}});
+ await service({...request,data:{action:"set_demo_admission_check",schoolId,mode:"open",targetUid,expectedSchoolRevision:2,
+  expectedCheckRevision:4,confirmSyntheticOnly:true,allowOwnClasses:true,allowDemoClassroom:true,reason:"Enable student classroom reading."}});
+ listRequest.data.classroom.expectedCheckRevision=5;
+ const post={schoolId,offeringId:"course",status:"active",authorRole:"teacher",kind:"material",title:"Lesson",body:"Synthetic text",authorName:"Demo teacher",authorUid:"teacher-private",linkUrl:"https://example.test/private"};
+ rows.set(prefix+"classroom_posts/visible",post);
+ rows.set(prefix+"classroom_posts/other",{...post,offeringId:"other-course"});
+ rows.set(prefix+"classroom_posts/archived",{...post,status:"archived"});
+ rows.set(prefix+"classroom_posts/student",{...post,authorRole:"student"});
+ const feed=await demoAdmissionReceipt({db,auth,request:listRequest});
+ assert.deepEqual(feed.classroom.posts,[{postId:"visible",kind:"material",title:"Lesson",body:"Synthetic text",authorName:"Demo teacher",createdAt:null,pinned:false}]);
+ assert.equal(feed.classroom.canPublish,false);
+ await assert.rejects(demoAdmissionReceipt({db,auth,request:{...listRequest,data:{...listRequest.data,classroom:{...listRequest.data.classroom,offeringId:"other-course"}}}}),/not authorized/);
+ await assert.rejects(demoAdmissionReceipt({db,auth,request:{...listRequest,data:{...listRequest.data,classroom:{...listRequest.data.classroom,action:"publish",operationId:"12345678-1234-1234-1234-123456789abc",kind:"material",title:"No",body:"No"}}}}),/Only an assigned/);
  assert.deepEqual(own.classPreview,{readOnly:true,classes:[{offeringId:"course",year:"School year",period:"Term 1",division:"Division",section:"Section A",subject:"Mathematics"}]});
  const scheduledPreview={...preview,data:{...preview.data,includeOwnSchedule:true}};
  const schedulePath=prefix+"class_schedules/course",schedule={...course,offeringId:"course",revision:1,
@@ -545,7 +562,7 @@ test("staff staging consumes only an exact current reservation and keeps members
  assert.equal(rows.get("platform_users/"+uid+"/memberships/"+schoolId).status,"suspended");
  await assert.rejects(getSchoolContext({db,request:request({},uid,email),schoolId,allowDraftAdmin:true}),/reserved/);
  const {demoAdmissionReceipt}=require("../functions/tenant-access.js");
- const check={action:"set_demo_admission_check",schoolId,mode:"open",targetUid:uid,expectedSchoolRevision:2,expectedCheckRevision:0,confirmSyntheticOnly:true,allowOwnClasses:true,reason:"Verify exact staged demo login."};
+ const check={action:"set_demo_admission_check",schoolId,mode:"open",targetUid:uid,expectedSchoolRevision:2,expectedCheckRevision:0,confirmSyntheticOnly:true,allowOwnClasses:true,allowDemoClassroom:true,reason:"Verify exact staged demo login."};
  const probe=request({schoolId,demoAdmissionCheck:true},uid,email);
  await assert.rejects(demoAdmissionReceipt({db,auth,request:probe}),/No current/);
  const opened=await service(request(check));assert.equal(opened.status,"open");assert.equal(opened.accessEnabled,false);
@@ -564,10 +581,22 @@ test("staff staging consumes only an exact current reservation and keeps members
  const timetableRequest=request({schoolId,demoAdmissionCheck:true,includeOwnClasses:true,includeOwnSchedule:true},uid,email);
  rows.set(prefix+"class_schedules/course",{...course,offeringId:"course",meetings:[{day:"fri",startTime:"07:30",endTime:"08:30",room:"Laboratory"}]});
  assert.deepEqual((await demoAdmissionReceipt({db,auth,request:timetableRequest})).classPreview.classes[0].schedule,{state:"scheduled",meetings:[{day:"fri",startTime:"07:30",endTime:"08:30",room:"Laboratory"}]});
+ const classroomRequest=input=>request({schoolId,demoAdmissionCheck:true,classroom:{offeringId:"course",expectedCheckRevision:1,...input}},uid,email);
+ const publication={action:"publish",kind:"announcement",title:"Synthetic announcement",body:"Text for this class",operationId:"12345678-1234-1234-1234-123456789abc"};
+ const saved=await demoAdmissionReceipt({db,auth,request:classroomRequest(publication)});
+ assert.equal(saved.classroom.publication.status,"active");assert.equal(saved.classroom.publication.alreadyPublished,false);
+ const postPath=prefix+"classroom_posts/"+saved.classroom.publication.postId;
+ assert.equal(rows.get(postPath).authorUid,uid);assert.equal(rows.get(postPath).authorPersonId,personId);assert.equal(rows.get(postPath).offeringId,"course");
+ assert.equal((await demoAdmissionReceipt({db,auth,request:classroomRequest(publication)})).classroom.publication.alreadyPublished,true);
+ await assert.rejects(demoAdmissionReceipt({db,auth,request:classroomRequest({...publication,body:"Different"})}),/already been used/);
+ await assert.rejects(demoAdmissionReceipt({db,auth,request:classroomRequest({...publication,offeringId:"other-course"})}),/not authorized/);
+ assert.equal((await demoAdmissionReceipt({db,auth,request:classroomRequest({action:"list"})})).classroom.posts[0].title,"Synthetic announcement");
+ assert.equal([...rows.values()].filter(row=>row.action==="demo_classroom_text_published").length,1);
  const grantPath=prefix+"staff_assignments/own",grant=rows.get(grantPath);
  rows.set(grantPath,{...grant,status:"ended"});
  assert.deepEqual((await demoAdmissionReceipt({db,auth,request:ownPreview})).classPreview.classes,[]);
  assert.deepEqual((await demoAdmissionReceipt({db,auth,request:timetableRequest})).classPreview.classes,[]);
+ await assert.rejects(demoAdmissionReceipt({db,auth,request:classroomRequest(publication)}),/not authorized/);
  rows.set(grantPath,{...grant,schoolId:"other-school"});
  await assert.rejects(demoAdmissionReceipt({db,auth,request:ownPreview}),/Class relationships/);
  rows.set(grantPath,grant);
@@ -587,6 +616,7 @@ test("staff staging consumes only an exact current reservation and keeps members
  const paused=await service(request({...check,mode:"pause",expectedCheckRevision:1}));assert.equal(paused.status,"paused");
  await assert.rejects(demoAdmissionReceipt({db,auth,request:ownPreview}),/No current/);
  await assert.rejects(demoAdmissionReceipt({db,auth,request:timetableRequest}),/No current/);
+ await assert.rejects(demoAdmissionReceipt({db,auth,request:classroomRequest(publication)}),/No current/);
  await assert.rejects(demoAdmissionReceipt({db,auth,request:probe}),/No current/);
  // Group verification: seed a second independently bound synthetic identity
  // using the same canonical staged records, then exercise the owner transaction.
@@ -628,7 +658,8 @@ test("staff staging consumes only an exact current reservation and keeps members
  const ongoing={...batch,expectedCheckRevision:5,durationMinutes:0,persistent:true,confirmPersistent:true};
  await assert.rejects(service(request({...ongoing,confirmPersistent:false})),/Explicitly confirm/);
  await assert.rejects(service(request({...ongoing,persistent:false})),/duration/);
- await assert.rejects(service(request({...ongoing,allowOwnClasses:false})),/Explicitly confirm/);
+ await assert.rejects(service(request({...ongoing,allowOwnClasses:false})),/Classroom testing requires explicit own-class access/);
+ await assert.rejects(service(request({...ongoing,allowOwnClasses:false,allowDemoClassroom:false})),/Explicitly confirm/);
  const enabled=await service(request(ongoing));
  assert.equal(enabled.persistent,true);assert.equal(enabled.expiresAt,0);assert.equal(enabled.accountCount,2);
  const later=Date.now()+24*60*60000;
@@ -638,10 +669,14 @@ test("staff staging consumes only an exact current reservation and keeps members
  await assert.rejects(getSchoolContext({db,request:probe,schoolId,roles:["teacher"]}),/reserved/);
  await assert.rejects(service(request({...ongoing,expectedCheckRevision:6})),/Pause the current/);
  const ongoingRemoval=await service(request({...baseCheck,mode:"revoke",targetUid:uid2,expectedCheckRevision:6}));
- assert.equal(ongoingRemoval.persistent,true);assert.equal(ongoingRemoval.accountCount,1);
+ assert.equal(ongoingRemoval.persistent,true);assert.equal(ongoingRemoval.accountCount,1);assert.equal(ongoingRemoval.allowDemoClassroom,true);
+ const currentClassroom=classroomRequest({action:"list",expectedCheckRevision:7});
+ assert.equal((await demoAdmissionReceipt({db,auth,request:currentClassroom})).classroom.canPublish,true);
+ await assert.rejects(demoAdmissionReceipt({db,auth,request:classroomRequest({action:"list",expectedCheckRevision:6})}),/not authorized/);
  await assert.rejects(demoAdmissionReceipt({db,auth,request:second,now:later}),/No current/);
  const pausedOngoing=await service(request({...baseCheck,mode:"pause",expectedCheckRevision:7}));
- assert.equal(pausedOngoing.persistent,false);assert.equal(pausedOngoing.accountCount,0);
+ assert.equal(pausedOngoing.persistent,false);assert.equal(pausedOngoing.accountCount,0);assert.equal(pausedOngoing.allowDemoClassroom,false);
+ await assert.rejects(demoAdmissionReceipt({db,auth,request:currentClassroom}),/No current/);
  await assert.rejects(demoAdmissionReceipt({db,auth,request:probe,now:later}),/No current/);
  await service(request({...ongoing,targetUids:[uid],expectedCheckRevision:8}));
  const users=createPlatformUserService({db,auth}),retire={action:"retire_demo_reservation",uid,schoolId,expectedRevision:2,confirmKeepRestricted:true,confirmPreserveSchoolRecords:true,reason:"Quarantine incorrect staged synthetic identity."};

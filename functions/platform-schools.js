@@ -797,6 +797,8 @@ function createPlatformSchoolService({db,auth=getAuth()}) {
         targets=input.targetUids===undefined?[input.targetUid]:input.targetUids;
         duration=input.durationMinutes===undefined?15:input.durationMinutes;
         persistent=input.persistent===true;
+        if(input.allowDemoClassroom===true&&input.allowOwnClasses!==true)
+          fail("invalid-argument","Classroom testing requires explicit own-class access.");
         if(persistent&&(duration!==0||input.confirmPersistent!==true||input.allowOwnClasses!==true))
           fail("invalid-argument","Explicitly confirm persistent restricted class access.");
         if(!Array.isArray(targets)||targets.length<1||targets.length>DEMO_WINDOW_MAX_ACCOUNTS||
@@ -834,7 +836,7 @@ function createPlatformSchoolService({db,auth=getAuth()}) {
             fail("failed-precondition","Duplicate school person bindings require individual review.");
           if(input.allowOwnClasses===true&&bindings.some(row=>!["teacher","student"].includes(row.role)))
             fail("failed-precondition","Class preview requires staged teachers or students only.");
-          gate={bindings,status:"open",revision,schoolRevision:school.revision,durationMinutes:duration,persistent,expiresAt:persistent?0:Date.now()+duration*60000,allowOwnClasses:input.allowOwnClasses===true};
+          gate={bindings,status:"open",revision,schoolRevision:school.revision,durationMinutes:duration,persistent,expiresAt:persistent?0:Date.now()+duration*60000,allowOwnClasses:input.allowOwnClasses===true,allowDemoClassroom:input.allowDemoClassroom===true};
           affected=targets;
         }else{
           if(previous?.status!=="open")fail("failed-precondition","No open verification window to change.");
@@ -846,10 +848,10 @@ function createPlatformSchoolService({db,auth=getAuth()}) {
               fail("failed-precondition","The selected account or window changed. Reload the review.");
             const remaining=bindings.filter(row=>row.uid!==targetUid);
             gate={bindings:remaining,status:remaining.length?"open":"paused",revision,schoolRevision:school.revision,durationMinutes:remaining.length?duration:15,
-              persistent:remaining.length>0&&persistent,expiresAt:remaining.length?previous.expiresAt:0,allowOwnClasses:remaining.length>0&&previous.allowOwnClasses===true};
+              persistent:remaining.length>0&&persistent,expiresAt:remaining.length?previous.expiresAt:0,allowOwnClasses:remaining.length>0&&previous.allowOwnClasses===true,allowDemoClassroom:remaining.length>0&&previous.allowDemoClassroom===true};
             affected=[targetUid];
           }else{
-            gate={bindings:[],status:"paused",revision,schoolRevision:school.revision,durationMinutes:15,persistent:false,expiresAt:0,allowOwnClasses:false};
+            gate={bindings:[],status:"paused",revision,schoolRevision:school.revision,durationMinutes:15,persistent:false,expiresAt:0,allowOwnClasses:false,allowDemoClassroom:false};
             affected=bindings.map(row=>row.uid);
           }
         }
@@ -857,9 +859,9 @@ function createPlatformSchoolService({db,auth=getAuth()}) {
         tx.update(schoolRef,{demoAdmissionCheck:{...gate,changedAt:at,changedByUid:uid}});
         tx.create(auditRef,{schoolId,actorUid:uid,...(affected.length===1?{targetUid:affected[0]}:{}),targetUids:affected,
           action:opening?"demo_admission_check_opened":revoking?"demo_admission_check_account_revoked":"demo_admission_check_paused",
-          reason,revision,durationMinutes:duration,persistent,allowOwnClasses:gate.allowOwnClasses===true,createdAt:at});
+          reason,revision,durationMinutes:duration,persistent,allowOwnClasses:gate.allowOwnClasses===true,allowDemoClassroom:gate.allowDemoClassroom===true,createdAt:at});
         return {schoolId,schoolRevision:school.revision,checkRevision:revision,status:gate.status,expiresAt:gate.expiresAt,
-          accountCount:gate.bindings.length,durationMinutes:gate.durationMinutes,persistent:gate.persistent===true,allowOwnClasses:gate.allowOwnClasses===true,accessEnabled:false};
+          accountCount:gate.bindings.length,durationMinutes:gate.durationMinutes,persistent:gate.persistent===true,allowOwnClasses:gate.allowOwnClasses===true,allowDemoClassroom:gate.allowDemoClassroom===true,accessEnabled:false};
       });
     }
     if(action==="get_demo_onboarding_review"){
@@ -875,7 +877,7 @@ function createPlatformSchoolService({db,auth=getAuth()}) {
       const gate=current.data().demoAdmissionCheck;
       return {...result,schoolRevision:data.revision,setupChecks:setup?.checks||null,
         admissionCheck:{status:demoWindowIsOpen(gate)?"open":gate?.status==="open"?"expired":"paused",
-          revision:gate?.revision??0,expiresAt:gate?.expiresAt??0,persistent:gate?.persistent===true,allowOwnClasses:gate?.allowOwnClasses===true,
+          revision:gate?.revision??0,expiresAt:gate?.expiresAt??0,persistent:gate?.persistent===true,allowOwnClasses:gate?.allowOwnClasses===true,allowDemoClassroom:gate?.allowDemoClassroom===true,
           durationMinutes:demoWindowDuration(gate),accounts:demoWindowIsOpen(gate)?demoWindowBindings(gate).map(({uid,role})=>({uid,role})):[]}};
     }
     if(action==="get_setup_status"){

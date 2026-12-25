@@ -347,6 +347,7 @@ async function loadDemoOnboardingReview(){
     const active=gate?.status==="open",accounts=Array.isArray(gate?.accounts)?gate.accounts:[],candidates=Array.isArray(result.verificationCandidates)?result.verificationCandidates:[];
     const candidateNames=new Map(candidates.map(row=>[row.uid,row.displayName+" · "+row.role]));
     gateStatus.textContent=active?"Restricted access is open for "+accounts.length+" account(s) "+(gate.persistent===true?"until paused by an administrator.":"until "+new Date(gate.expiresAt).toLocaleString()+"."):"No current verification window. Ordinary school access remains blocked.";host.append(gateStatus);
+    if(active&&gate.allowDemoClassroom===true){const hint=document.createElement("p");hint.textContent="Classroom testing enabled: selected teachers may publish text announcements/materials and enrolled students may read them.";host.append(hint);}
     if(gate&&Number.isSafeInteger(gate.revision)&&["open","paused","expired"].includes(gate.status)){
       const form=document.createElement("form");form.style.cssText="display:grid;gap:.65rem;max-width:34rem";
       const reason=document.createElement("input");reason.className="own-field";reason.placeholder="Verification or revocation reason";reason.setAttribute("aria-label","Verification reason");reason.required=true;reason.minLength=12;reason.maxLength=500;
@@ -354,6 +355,8 @@ async function loadDemoOnboardingReview(){
       const removal=document.createElement("select");removal.className="own-field";removal.setAttribute("aria-label","Remove an account or pause everyone");
       const duration=document.createElement("select");duration.className="own-field";duration.setAttribute("aria-label","Verification session duration");
       const previewLabel=document.createElement("label"),preview=document.createElement("input");preview.type="checkbox";
+      const classroomLabel=document.createElement("label"),classroom=document.createElement("input");classroom.type="checkbox";
+      classroomLabel.append(classroom,document.createTextNode(" Allow Classroom testing: teacher text publishing and student reading (synthetic content only)"));
       const makeOption=(value,label)=>{const option=document.createElement("option");option.value=value;option.textContent=label;return option;};
       if(active){
         const summary=document.createElement("p");summary.textContent="Remove one account without unlinking its records, or pause everyone. Removed accounts must be selected in a new session to return.";form.append(summary);
@@ -377,7 +380,7 @@ async function loadDemoOnboardingReview(){
         duration.append(makeOption("0","Until paused — restricted class access"));
         const policyHelp=document.createElement("p");policyHelp.textContent="Until paused keeps selected synthetic accounts authorized for read-only classes and timetables. Every request is revalidated. Normal school access remains blocked.";form.append(policyHelp);
         previewLabel.append(preview,document.createTextNode(" Allow read-only own-class preview (teachers/students only; no rosters or grades)"));
-        form.append(fieldset,selectionStatus,duration,previewLabel);
+        form.append(fieldset,selectionStatus,duration,previewLabel,classroomLabel);
       }
       const submit=document.createElement("button");submit.type="submit";submit.className="own-button";submit.textContent=active?"Apply access restriction":"Open verification session";submit.disabled=!active&&!candidates.length;
       const link=document.createElement("a");link.href="join-school.html?mode=demo-check&schoolId="+encodeURIComponent(schoolId);link.textContent="Open demo sign-in verification page";
@@ -385,23 +388,24 @@ async function loadDemoOnboardingReview(){
       form.addEventListener("submit",async event=>{
         event.preventDefault();if(!current()||!currentWorkspace(gateWorkspace)||busy||submit.disabled||!actor||auth.currentUser?.uid!==actor)return;
         const mode=active?(removal.value?"revoke":"pause"):"open",opening=mode==="open",allowOwnClasses=opening&&preview.checked;
-        const targets=selectedInputs.filter(input=>input.checked).map(input=>input.value),persistent=opening&&duration.value==="0";
+        const targets=selectedInputs.filter(input=>input.checked).map(input=>input.value),persistent=opening&&duration.value==="0",allowDemoClassroom=opening&&classroom.checked;
+        if(allowDemoClassroom&&!allowOwnClasses){gateStatus.textContent="Classroom testing requires own-class access.";return;}
         if(persistent&&!allowOwnClasses){gateStatus.textContent="Until paused requires explicit read-only class preview permission.";return;}
         if(opening&&(targets.length<1||targets.length>24)){gateStatus.textContent="Select 1–24 staged accounts.";return;}
         if(allowOwnClasses&&candidates.some(row=>targets.includes(row.uid)&&row.role==="registrar")){
           gateStatus.textContent="Class preview supports teachers and students only. Remove Registrar accounts or turn off class preview.";return;
         }
-        if(!confirm(opening?(persistent?"Open persistent restricted access until paused for ":"Open a "+duration.value+"-minute session for ")+targets.length+" exact synthetic accounts? "+(allowOwnClasses?"Own-class preview is enabled. ":"")+"Normal school access remains blocked.":mode==="revoke"?"Remove this account from the current session without unlinking its school records?":"Pause all accounts in this session immediately?"))return;
+        if(!confirm(opening?(persistent?"Open persistent restricted access until paused for ":"Open a "+duration.value+"-minute session for ")+targets.length+" exact synthetic accounts? "+(allowOwnClasses?"Own-class preview is enabled. ":"")+(allowDemoClassroom?"Selected teachers may publish synthetic classroom text; students may read it. ":"")+"Normal school access remains blocked.":mode==="revoke"?"Remove this account from the current session without unlinking its school records?":"Pause all accounts in this session immediately?"))return;
         for(const field of form.elements)field.disabled=true;
         try{
           const receipt=await execute("set_demo_admission_check",{schoolId,mode,
-            ...(opening?{targetUids:targets,durationMinutes:Number(duration.value),persistent,confirmPersistent:persistent,confirmSyntheticOnly:true,allowOwnClasses}:mode==="revoke"?{targetUid:removal.value}:{}),
+            ...(opening?{targetUids:targets,durationMinutes:Number(duration.value),persistent,confirmPersistent:persistent,confirmSyntheticOnly:true,allowOwnClasses,allowDemoClassroom}:mode==="revoke"?{targetUid:removal.value}:{}),
             expectedSchoolRevision:result.schoolRevision,expectedCheckRevision:gate.revision,reason:reason.value});
           if(!current()||!currentWorkspace(gateWorkspace)||auth.currentUser?.uid!==actor)return;
           const remaining=opening?targets.length:mode==="revoke"?accounts.length-1:0;
           if(receipt.schoolId!==schoolId||receipt.schoolRevision!==result.schoolRevision||receipt.checkRevision!==gate.revision+1||
              receipt.status!==(remaining?"open":"paused")||receipt.accountCount!==remaining||receipt.accessEnabled!==false||
-             (opening&&(receipt.allowOwnClasses!==allowOwnClasses||receipt.durationMinutes!==Number(duration.value)||Boolean(receipt.persistent)!==persistent)))throw Error("Session change could not be verified.");
+             (opening&&(receipt.allowOwnClasses!==allowOwnClasses||Boolean(receipt.allowDemoClassroom)!==allowDemoClassroom||receipt.durationMinutes!==Number(duration.value)||Boolean(receipt.persistent)!==persistent)))throw Error("Session change could not be verified.");
           gateStatus.textContent="Session "+receipt.status+" · "+remaining+" account(s). Reload prepared accounts before another change.";
         }catch(error){if(current()&&currentWorkspace(gateWorkspace)&&auth.currentUser?.uid===actor)gateStatus.textContent=(error?.message||"Outcome unconfirmed.")+" Reload prepared accounts before retrying.";}
       });
