@@ -1,7 +1,7 @@
 import {platformWorkspaceAdmitted,platformScopedRequest} from "./platform-operations-attention.mjs?v=20261225-resilience1";
 import {app,auth} from "./firebase-core.js?v=1.3.0";
 import {demoMailbox,matchesDemoMailbox} from "./demo-account-discovery.mjs?v=20261225-demo-directory1";
-import {createDemoVaultControls} from "./demo-credential-vault.mjs?v=20261225-demo-vault1";
+import {createDemoVaultControls} from "./demo-credential-vault.mjs?v=20261225-demo-vault2";
 import {sendPasswordResetEmail,onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 
