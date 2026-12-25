@@ -120,6 +120,28 @@
     </div>
 
     <div id="pu-detail-account" class="grid sm:grid-cols-2 gap-3 mt-4"></div>
+    <section id="pu-vault" class="mt-5 rounded-xl border border-slate-200 p-4" hidden>
+      <h3 class="font-extrabold">Demo password vault</h3>
+      <p class="text-xs text-slate-600 mt-1">Private saved copies for verified synthetic demo accounts only. Firebase cannot retrieve an existing password. Use the recovery controls below first if needed.</p>
+      <p id="pu-vault-status" class="text-sm text-slate-600 mt-2" role="status" aria-live="polite"></p>
+      <button id="pu-vault-check" class="pu-btn mt-3" type="button" disabled>Check vault status</button>
+      <div class="grid sm:grid-cols-[minmax(0,1fr)_auto] gap-2 items-end mt-3">
+        <label class="text-sm font-bold min-w-0">Current demo password
+          <input id="pu-vault-password" class="pu-input mt-1" type="password" autocomplete="off" spellcheck="false" autocapitalize="off" maxlength="1024" disabled>
+        </label>
+        <button id="pu-vault-save" class="pu-btn primary" type="button" disabled>Save password</button>
+      </div>
+      <div class="flex flex-wrap gap-2 mt-3">
+        <button id="pu-vault-reveal" class="pu-btn" type="button" disabled>Reveal password</button>
+        <button id="pu-vault-forget" class="pu-btn warn" type="button" disabled>Remove saved copy</button>
+      </div>
+      <div class="flex flex-wrap gap-2 mt-2">
+        <input id="pu-vault-revealed" class="pu-input" type="text" aria-label="Temporarily revealed demo password" autocomplete="off" spellcheck="false" autocapitalize="off" readonly hidden>
+        <button id="pu-vault-hide" class="pu-btn" type="button" hidden>Hide password</button>
+        <button id="pu-vault-copy" class="pu-btn" type="button" hidden>Copy password</button>
+      </div>
+    </section>
+
 
     <section class="mt-5 rounded-xl border border-slate-200 p-4">
       <h3 class="font-extrabold">Login account lifecycle</h3>
@@ -223,6 +245,6 @@
 <script src="js/core/adminerva-loader.js?v=42df1f790572"></script>
 <script defer src="js/core/adminerva-nav.js?v=42df1f790572"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=42df1f790572"></script>
-<script type="module" src="js/core/platform-users.mjs?v=20261225-demo-directory1"></script>
+<script type="module" src="js/core/platform-users.mjs?v=20261225-demo-vault1"></script>
 </body>
 </html>

@@ -295,6 +295,20 @@ const {createPlatformSchoolService}=require("./platform-schools.js");
 exports.platformSchools=onCall(callOptions,safeCallable(createPlatformSchoolService({db}),{allowPlatformSchoolWrites:true}));
 const {createPlatformUserService}=require("./platform-users.js");
 exports.platformUsers=onCall(callOptions,safeCallable(createPlatformUserService({db,auth:getAuth()}),{diagnosticsService:"platformUsers"}));
+// Secret-bearing requests must not enter the general diagnostic wrapper.
+// Provision this secret before merging/deploying the vault release.
+const demoVaultKey=defineSecret("ADMINERVA_DEMO_VAULT_KEY");
+const {createDemoCredentialVault,parseDemoVaultKey}=require("./demo-credential-vault.js");
+const demoCredentialVault=createDemoCredentialVault({db,auth:getAuth(),FieldValue,resolveKey:()=>parseDemoVaultKey(demoVaultKey.value())});
+exports.platformDemoCredentials=onCall({...callOptions,secrets:[demoVaultKey],maxInstances:1,concurrency:5},async request=>{
+  try{return await demoCredentialVault(request);}
+  catch(error){
+    if(error?.name==="TenantAccessError"&&["unauthenticated","permission-denied","invalid-argument","failed-precondition","not-found","unavailable"].includes(error.code))
+      throw new HttpsError(error.code,error.message);
+    // Never log request data, raw exceptions or secret values.
+    throw new HttpsError("unavailable","The demo credential operation could not finish. Check the saved status before retrying.");
+  }
+});
 // Platform-only timeline reads; individual users may append bounded, code-free diagnostics.
 exports.platformAccountDiagnostics=onCall(callOptions,safeCallable(platformAccountDiagnostics.service));
 const {createPlatformOperationsService}=require("./platform-operations.js");
