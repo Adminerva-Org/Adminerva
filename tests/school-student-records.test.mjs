@@ -265,3 +265,39 @@ test("profile updates preserve omitted legal-name reviews and require a current 
   assert.match(recordsUi,/if\(legalNameDirty\)profile.legalNameReview=/);
   assert.match(recordsUi,/result.schoolId!==schoolId\|\|result.personId!==personId/);
 });
+
+
+test("readiness history rejects mismatched school and person ownership without exposing row details",()=>{
+  const {readinessOwnedRows}=require("../functions/school-student-records.js");
+  const row={schoolId:"school",personId:"student",status:"active"};
+  const snapshot=(...rows)=>({docs:rows.map(value=>({data:()=>value}))});
+  assert.deepEqual(readinessOwnedRows(snapshot(row),"school","student","personId"),[row]);
+  assert.throws(()=>readinessOwnedRows(snapshot(row,{...row,schoolId:"other"}),"school","student","personId"),/ownership could not be verified/);
+  assert.throws(()=>readinessOwnedRows(snapshot({...row,personId:"other"}),"school","student","personId"),/ownership could not be verified/);
+  assert.throws(()=>readinessOwnedRows(snapshot({schoolId:"school",studentPersonId:"other"}),"school","student","studentPersonId"),/ownership could not be verified/);
+});
+
+test("bounded guardian review does not infer missing relationships or missing primary",()=>{
+  const {studentReadinessIssues}=require("../functions/school-student-records.js");
+  const scope={schoolId:"school",personId:"student",person:{},registrations:[],guardians:[],guardianPartial:true};
+  const codes=overrides=>studentReadinessIssues({...scope,...overrides}).map(issue=>issue.code);
+  assert.ok(!codes({}).includes("guardian_missing"));
+  assert.ok(!codes({guardians:[{status:"active"}]}).includes("guardian_primary_review"));
+  assert.ok(codes({guardianPartial:false}).includes("guardian_missing"));
+  assert.ok(codes({guardianPartial:false,guardians:[{status:"active"}]}).includes("guardian_primary_review"));
+  assert.ok(codes({guardians:[{status:"active",isPrimary:true},{status:"active",isPrimary:true}]}).includes("guardian_primary_review"));
+  const block=service.slice(service.indexOf('if(input.action==="student_record_readiness")'),service.indexOf('if(input.action==="preview_missing_lrn")'));
+  assert.match(block,/db\.runTransaction/);assert.match(block,/requireRegistrarMembership\(read\)/);assert.match(block,/readOnly:true/);
+});
+
+
+test("record review distinguishes incomplete scans from clearance and discards failed or previous student state",()=>{
+  const review=recordsUi.slice(recordsUi.indexOf("async function loadReadiness()"),recordsUi.indexOf('get("sr-readiness-refresh").addEventListener'));
+  assert.match(review,/readinessData=null;host\.replaceChildren/);
+  assert.match(review,/data\?\.personId!==personId/);
+  assert.match(review,/INCOMPLETE scan/);
+  assert.match(review,/not academic or document issuance clearance/);
+  assert.match(review,/Number\(b\.level==="conflict"\)-Number\(a\.level==="conflict"\)/);
+  const open=recordsUi.slice(recordsUi.indexOf("async function openStudent("),recordsUi.indexOf("function openGuardian("));
+  assert.match(open,/fileHost\.hidden=true;current=null/);
+});
