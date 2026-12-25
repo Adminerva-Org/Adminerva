@@ -4,9 +4,9 @@ export const ENTRY_PAGES = new Set(["", "index.html", "login.html", "teacher-hom
   "student-home.html", "guest-home.html", "school-admin.html", "platform-operations.html"]);
 export function shouldPlayStartup({page="",mobileShell=false,clientKind="",seen=false,
   navigationType="",reducedMotion=false,saveData=false,slowConnection=false,offline=false,
-  hidden=false,embedded=false}={}) {
+  hidden=false,embedded=false,interacted=false,late=false}={}) {
   return !seen && navigationType!=="reload" && navigationType!=="back_forward" &&
-    !reducedMotion && !hidden && !embedded &&
+    !reducedMotion && !hidden && !embedded && !interacted && !late &&
     (mobileShell || (ENTRY_PAGES.has(page) && !["android","ios"].includes(clientKind) &&
       !saveData && !slowConnection && !offline));
 }
@@ -23,10 +23,13 @@ export function mountStartupBrand(win=window,doc=document) {
   const mark=()=>{try{storage.setItem(STARTUP_KEY,"1");}catch{}};
   const nav=win.performance?.getEntriesByType?.("navigation")?.[0]?.type;
   const connection=win.navigator.connection;
+  const interacted=win.navigator.userActivation?.hasBeenActive===true ||
+    Boolean(doc.activeElement && doc.activeElement!==doc.body && doc.activeElement!==doc.documentElement);
+  const late=(win.performance?.now?.() ?? 0)>1500;
   if(!shouldPlayStartup({page,mobileShell,clientKind,seen,navigationType:nav,
     reducedMotion:motion.matches,saveData:connection?.saveData===true,
     slowConnection:["slow-2g","2g"].includes(connection?.effectiveType),
-    offline:win.navigator.onLine===false,hidden:doc.hidden,embedded:win.top!==win.self})) {
+    offline:win.navigator.onLine===false,hidden:doc.hidden,embedded:win.top!==win.self,interacted,late})) {
     mark(); return; // The existing static brand stays visible.
   }
   // Keep the ordinary page and every readiness/auth check running underneath.
@@ -35,7 +38,7 @@ export function mountStartupBrand(win=window,doc=document) {
   overlay.id="av-signature-startup";
   overlay.inert=true;
   overlay.setAttribute("aria-hidden","true");
-  overlay.style.cssText="position:fixed;inset:0;z-index:10040;display:grid;place-items:center;background:#061323;opacity:0;pointer-events:none;overflow:hidden";
+  overlay.style.cssText="position:fixed;inset:0;z-index:10060;display:grid;place-items:center;background:#061323;opacity:0;pointer-events:none;overflow:hidden";
   const video=doc.createElement("video");
   video.muted=true;video.defaultMuted=true;video.playsInline=true;video.preload="auto";
   video.setAttribute("muted","");video.setAttribute("playsinline","");
@@ -58,9 +61,11 @@ export function mountStartupBrand(win=window,doc=document) {
     doc.removeEventListener("keydown",keyboard,true);
     doc.removeEventListener("focusin",focus,true);
     motion.removeEventListener?.("change",motionChanged);
-    video.pause();video.removeAttribute("src");video.load();overlay.remove();
+    overlay.remove();
+    // Failure in a media implementation must never leave the page covered.
+    try{video.pause();video.removeAttribute("src");video.load();}catch{}
   }
-  const leave=()=>finish(visible);
+  const leave=event=>finish(visible||event.persisted===true);
   const visibility=()=>{if(doc.hidden)finish();};
   const interact=()=>{if(!visible)finish();};
   const keyboard=()=>finish();
@@ -75,19 +80,22 @@ export function mountStartupBrand(win=window,doc=document) {
   overlay.addEventListener("click",()=>finish());
   video.addEventListener("playing",()=>{
     if(done||visible)return;
-    if(doc.hidden||motion.matches){finish();return;}
+    if(doc.hidden||motion.matches||win.navigator.userActivation?.hasBeenActive===true||
+       (doc.activeElement && doc.activeElement!==doc.body && doc.activeElement!==doc.documentElement)){finish();return;}
     visible=true;mark();win.clearTimeout(startTimer);
     overlay.inert=false;overlay.removeAttribute("aria-hidden");
     overlay.style.opacity="1";overlay.style.pointerEvents="auto";
   });
   video.addEventListener("ended",()=>finish());
   video.addEventListener("error",()=>finish());
+  video.addEventListener("waiting",()=>{if(visible)finish();});
   // Never hold the interface for a late or stalled video.
   startTimer=win.setTimeout(()=>finish(),1200);
   hardTimer=win.setTimeout(()=>finish(),5500);
   video.src=new URL("../../assets/adminerva-startup.mp4",import.meta.url).href;
   try{Promise.resolve(video.play()).catch(()=>finish());}catch{finish();}
 }
-if(typeof window!=="undefined"&&typeof document!=="undefined") {
+// Web loader owns invocation after its early interaction guard; local mobile shell invokes directly.
+if(typeof window!=="undefined"&&typeof document!=="undefined"&&document.body?.classList.contains("mobile-school-shell")) {
   try{mountStartupBrand();}catch{} // Optional branding must never stop the application.
 }
