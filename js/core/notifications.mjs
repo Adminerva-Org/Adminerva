@@ -6,7 +6,7 @@ import { app, auth, db } from "./firebase-core.js?v=1.3.0";
 import {notificationTarget,previewDestination,captureNotificationRoute,notificationRouteCurrent,savedNotificationTarget} from "./notification-routing.mjs?v=20261225-reminder1";
 import {publishNativeUnreadBadge} from "./native-notification-badge.mjs";
 import {notificationVisible,unreadNotificationCount} from "./notification-visibility.mjs?v=1.4.19";
-import {historyDocId,historyRecord,mergeNotificationHistory,NOTIFICATION_HISTORY_LIMIT} from "./notification-history.mjs?v=9a4190bbd334";
+import {historyDocId,historyRecord,mergeNotificationHistory,NOTIFICATION_HISTORY_LIMIT} from "./notification-history.mjs?v=20261225-reminder1";
 import {loadPublicReleases,releaseNotifications} from "./patch-history.mjs?v=1.4.19";
 import {announcementNotificationRows,isInstitutionalKey} from "./announcement-notification-feed.mjs?v=20261207-comms5";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
