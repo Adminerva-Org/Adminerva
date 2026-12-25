@@ -392,3 +392,41 @@ test("vault discards a backgrounded reveal and prevents duplicate requests until
   if(previousConfirm===undefined)delete globalThis.confirm;else globalThis.confirm=previousConfirm;
  }
 });
+
+
+test("vault explains operator denial separately from target eligibility denial",async()=>{
+ const {createDemoVaultControls}=await import("../js/core/demo-credential-vault.mjs");
+ const previousDocument=globalThis.document,previousWindow=globalThis.window;
+ const controls=new Map(),el=id=>{if(!controls.has(id))controls.set(id,{value:"",hidden:false,disabled:false,textContent:"",addEventListener(type,fn){this[type]=fn;}});return controls.get(id);};
+ globalThis.document={hidden:false,addEventListener(){}};
+ globalThis.window={addEventListener(){}};
+ let deny="status";
+ const calls=[];
+ try{
+  const vault=createDemoVaultControls({el,isCurrent:()=>true,isBusy:()=>false,call:async data=>{
+   calls.push(data.action);
+   if(data.action===deny)throw {code:"functions/permission-denied",message:"Internal evidence must not be displayed"};
+   return {data:{targetUid:"demo-id",revision:0,saved:false}};
+  }});
+  const configure=operatorGrant=>vault.configure({target:{uid:"demo-id"},visible:true,operatorGrant,memberships:[{schoolId:"demo-vault",schoolState:"draft",productionAuthorized:false,status:"active",roles:["school_admin"]}]});
+  configure("none");
+  assert.match(el("pu-vault-status").textContent,/Your platform access is recognized/);
+  el("pu-vault-check").click();await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(calls,["status"]);
+  assert.match(el("pu-vault-status").textContent,/Your platform access is recognized, but the vault requires an explicit active Platform Administrator grant/);
+  configure("active");
+  assert.match(el("pu-vault-status").textContent,/Your directory record shows an explicit active Platform Administrator grant/);
+  el("pu-vault-check").click();await new Promise(resolve=>setImmediate(resolve));
+  assert.match(el("pu-vault-status").textContent,/but the vault denied this session/);
+  assert.equal(el("pu-vault-save").disabled,true);
+  deny="check";el("pu-vault-check").click();await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(calls,["status","status","status","check"]);
+  assert.match(el("pu-vault-status").textContent,/This login could not be verified as exclusive/);
+  assert.doesNotMatch(el("pu-vault-status").textContent,/Internal evidence/);
+  assert.equal(el("pu-vault-save").disabled,true);
+  vault.reset();
+ }finally{
+  if(previousDocument===undefined)delete globalThis.document;else globalThis.document=previousDocument;
+  if(previousWindow===undefined)delete globalThis.window;else globalThis.window=previousWindow;
+ }
+});

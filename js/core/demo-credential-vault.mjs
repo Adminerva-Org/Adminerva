@@ -3,7 +3,7 @@ export function createDemoVaultControls({el,call,isCurrent,isBusy}){
   const section=el("pu-vault"),status=el("pu-vault-status"),field=el("pu-vault-password"),
     output=el("pu-vault-revealed"),check=el("pu-vault-check"),save=el("pu-vault-save"),
     reveal=el("pu-vault-reveal"),forget=el("pu-vault-forget"),hide=el("pu-vault-hide"),copy=el("pu-vault-copy");
-  let epoch=0,account=null,scope=null,receipt=null,pending=false,hideTimer=null;
+  let epoch=0,account=null,scope=null,receipt=null,pending=false,hideTimer=null,operatorGrantStatus="unknown";
   const inFlight=new Set();
   function clearSecret(){
     clearTimeout(hideTimer);hideTimer=null;field.value="";output.value="";output.hidden=true;
@@ -18,20 +18,25 @@ export function createDemoVaultControls({el,call,isCurrent,isBusy}){
     forget.disabled=blocked||receipt?.saved!==true;
   }
   function reset(){
-    epoch++;account=null;scope=null;receipt=null;pending=false;clearSecret();
+    epoch++;account=null;scope=null;receipt=null;pending=false;operatorGrantStatus="unknown";clearSecret();
     section.hidden=true;status.textContent="";render();
   }
-  function configure({target,memberships,testAccount,visible}){
+  function configure({target,memberships,testAccount,visible,operatorGrant}){
     reset();
     if(!visible||!target?.uid||!isCurrent())return;
     account=target;
+    operatorGrantStatus=["active","none","archived"].includes(operatorGrant)?operatorGrant:"unknown";
     const drafts=(memberships||[]).filter(row=>row.status==="active"&&row.schoolState==="draft"&&row.productionAuthorized===false&&
       row.roles?.length===1&&row.roles[0]==="school_admin");
     if(testAccount?.status==="demo_reserved"&&testAccount.demoStaged===true&&testAccount.demoSchoolId)
       scope={schoolId:testAccount.demoSchoolId,role:"staged"};
     else if(drafts.length===1)scope={schoolId:drafts[0].schoolId,role:"school_admin"};
     section.hidden=false;
-    status.textContent="Check saved status and demo-only eligibility. Sign in again if your System Administrator session is older than five minutes.";
+    const grantHint=operatorGrantStatus==="active"?"Your directory record shows an explicit active Platform Administrator grant.":
+      operatorGrantStatus==="none"?"Your platform access is recognized, but your directory record has no explicit Platform Administrator grant. The vault requires one.":
+      operatorGrantStatus==="archived"?"Your directory record shows retired Platform Administrator authority. Vault access requires an active grant.":
+      "Your explicit Platform Administrator grant has not been confirmed in the loaded directory.";
+    status.textContent=grantHint+" Check saved status and demo-only eligibility. Sign in again if your session is older than five minutes.";
     render();
   }
   function invalidate(){
@@ -39,11 +44,14 @@ export function createDemoVaultControls({el,call,isCurrent,isBusy}){
     if(account)status.textContent="Recheck saved status before continuing.";
     render();
   }
-  const message=error=>{
+  const message=(error,phase)=>{
     switch(error?.code){
       case "functions/unauthenticated":return "Sign in again with your verified System Administrator account.";
-      case "functions/permission-denied":return "Explicit administrator authority or exclusive demo-school eligibility could not be verified.";
-      case "functions/failed-precondition":return "Sign in again or check the saved status. If the demo binding changed, remove the stale saved copy before saving again.";
+      case "functions/permission-denied":
+        return phase==="status"?(operatorGrantStatus==="active"?"Your directory record shows an explicit active grant, but the vault denied this session. Sign in again and retry; if denial persists, review server authority evidence.":operatorGrantStatus==="none"||operatorGrantStatus==="archived"?"Your platform access is recognized, but the vault requires an explicit active Platform Administrator grant. Review your own grant through the existing authority workflow; do not grant platform authority to the demo login.":"The vault could not confirm your explicit active Platform Administrator grant or current session. Verify your own account and sign in again.") :
+          phase==="check"?"This login could not be verified as exclusive to a designated, never-activated demo school. Review its School memberships and demo preparation; do not change production roles to bypass this check.":
+          "Vault authorization or demo eligibility changed. Recheck saved status before continuing.";
+      case "functions/failed-precondition":return phase==="status"?"Sign in again as System Administrator and check within five minutes. If the issue persists, saved vault metadata requires review.":"Sign in again or check the saved status. If the demo binding changed, remove the stale saved copy before saving again.";
       case "functions/not-found":return "No saved credential or vault service is available. Check status again.";
       case "functions/invalid-argument":return "The operation was not accepted. Check the selected account and password length.";
       default:return "Vault unavailable or outcome unconfirmed. Check saved status before retrying.";
@@ -68,7 +76,7 @@ export function createDemoVaultControls({el,call,isCurrent,isBusy}){
             if(checked?.targetUid!==targetUid||checked.schoolId!==scope.schoolId||checked.eligible!==true||
               checked.revision!==receipt.revision||checked.saved!==receipt.saved)throw Error("Invalid eligibility");
             receipt.eligible=true;
-          }catch(error){if(still())status.textContent=message(error)+(receipt.saved?" You may remove the saved copy.":"");return;}
+          }catch(error){if(still())status.textContent=message(error,"check")+(receipt.saved?" You may remove the saved copy.":"");return;}
         }
       }else if(action==="save"||action==="reveal"){
         if(!scope||result.schoolId!==scope.schoolId||result.saved!==true||
@@ -86,7 +94,7 @@ export function createDemoVaultControls({el,call,isCurrent,isBusy}){
       status.textContent=action==="reveal"?"Saved password revealed for 30 seconds. It is a manual copy, not verified against Firebase.":
         receipt.eligible?(receipt.saved?"Saved copy available. Reveal only on a private device.":"No saved password. Set or recover the login password first, then save a copy here."):
         receipt.saved?"A saved copy exists. Demo eligibility is not confirmed; removal only.":scope?"No saved copy. Check eligibility before saving.":"No eligible demo school membership is shown for this login. Review its school memberships before saving.";
-    }catch(error){if(still()){receipt=null;clearSecret();status.textContent=message(error);}}
+    }catch(error){if(still()){receipt=null;clearSecret();status.textContent=message(error,action);}}
     finally{
       inFlight.delete(targetUid);
       if(still())pending=false;
