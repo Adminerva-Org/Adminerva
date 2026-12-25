@@ -2,7 +2,7 @@ import {app,auth} from "../core/firebase-core.js?v=1.3.0";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs";
 import {buildTabularXlsx} from "../core/tabular-xlsx.mjs?v=20261207-1";
-import {captureSchoolDocumentExport,admissionDocumentBlob,saveSchoolDocument,schoolDocumentStatus,readAdmissionUpload,chooseAdmissionUpload,admissionPickerAvailable,admissionImagePreview} from "../core/native-document-export.mjs?v=20261225-mobile-file-review1";
+import {captureSchoolDocumentExport,admissionDocumentBlob,saveSchoolDocument,schoolDocumentStatus,readAdmissionUpload,chooseAdmissionUpload,admissionPickerAvailable,admissionCameraAvailable,admissionImagePreview} from "../core/native-document-export.mjs?v=20261225-mobile-camera1";
 import {rosterReviewLabel,preparationLabel,attendanceComparisonLabel,movementLabels,appendCandidatePage,attachReverseReview,reverseReviewLabel,registerWorkingRows} from "./register-working-report.mjs?v=20261207-3";
 
 const get=id=>document.getElementById(id);
@@ -1248,6 +1248,9 @@ function syncAdmissionPicker(){
   get("en-documents-native-unavailable").hidden=!native||available;
   get("en-documents-native-select").disabled=saving||admissionPicking||!ready||!available;
   get("en-documents-native-select").textContent=selected?"Replace file":"Choose file";
+  const camera=native&&admissionCameraAvailable(auth.currentUser?.uid);
+  get("en-documents-native-camera").hidden=!camera;
+  get("en-documents-native-camera").disabled=saving||admissionPicking||!ready||!camera;
   get("en-documents-native-remove").hidden=!selected;
   get("en-documents-native-remove").disabled=saving||admissionPicking;
   get("en-documents-upload").disabled=saving||admissionPicking||(native&&(!available||!selected));
@@ -1322,14 +1325,15 @@ get("en-documents-native-remove").addEventListener("click",()=>{
   get("en-documents-status").textContent="Selection removed. No file uploaded.";
   get("en-documents-native-select").focus();
 });
-get("en-documents-native-select").addEventListener("click",async()=>{
-  if(saving||admissionPicking||!documentReview||!get("en-documents-requirement").value||!admissionPickerAvailable(auth.currentUser?.uid))return;
+async function pickNativeAdmission(camera=false){
+  if(saving||admissionPicking||!documentReview||!get("en-documents-requirement").value||
+     !(camera?admissionCameraAvailable(auth.currentUser?.uid):admissionPickerAvailable(auth.currentUser?.uid)))return;
   clearAdmissionSelection();const run=admissionPickRun;
   let receipt;
   try{
     receipt=admissionSelectionScope();admissionPicking=true;syncAdmissionPicker();
-    get("en-documents-status").textContent="Choose a document…";
-    const payload=await chooseAdmissionUpload(receipt);
+    get("en-documents-status").textContent=camera?"Photograph the document…":"Choose a document…";
+    const payload=await chooseAdmissionUpload(receipt,{camera});
     if(!receipt.stillCurrent())return;
     if(!payload){get("en-documents-status").textContent="Selection canceled.";return;}
     selectedAdmission={receipt,payload};showAdmissionPreview(selectedAdmission);
@@ -1338,7 +1342,9 @@ get("en-documents-native-select").addEventListener("click",async()=>{
     get("en-documents-status").textContent="File selected. Upload to store it in the school's admission record.";
   }catch(error){if(!receipt||receipt.stillCurrent())get("en-documents-status").textContent=error?.message||"File selection failed.";}
   finally{if(run===admissionPickRun){admissionPicking=false;syncAdmissionPicker();}}
-});
+}
+get("en-documents-native-select").addEventListener("click",()=>void pickNativeAdmission());
+get("en-documents-native-camera").addEventListener("click",()=>void pickNativeAdmission(true));
 get("en-documents-form").addEventListener("submit",event=>{
   event.preventDefault();
   if(saving||admissionPicking||!documentReview)return;
