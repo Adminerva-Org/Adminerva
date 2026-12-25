@@ -674,7 +674,11 @@ test("interrupted Android password work cannot replay or overlap across Activity
  const close=owner.slice(owner.indexOf("private void close(String state, String reason)"));
  assert.match(close,/\+\+generation;\s*passwordAttempt = false;\s*finishPasswordProgress\(\)/);
  assert.doesNotMatch(close,/PASSWORD_WORK_PENDING\.set\(false\)/);
- assert.match(owner,/if \(disposed \|\| generation != attempt \|\| pending != call \|\| !foreground\) return;/);
+ // A retired password attempt must also dispose of any staged Keystore key.
+ const passwordFlow=owner.slice(owner.indexOf("void signInWithPassword"),owner.indexOf("private void showPasswordProgress"));
+ assert.match(passwordFlow,/if \(disposed \|\| generation != attempt \|\| pending != call \|\| !foreground\) \{\s*if\(staged!=null\)NativeDeviceKey.removeKey\(staged.id\);\s*return;\s*\}/);
+ assert.ok(passwordFlow.indexOf("NativeDeviceKey.removeKey(staged.id)")<passwordFlow.indexOf("pendingDeviceKey=staged"));
+ assert.ok(passwordFlow.indexOf("pendingDeviceKey=staged")<passwordFlow.indexOf("open(attempt, uid, token)"));
  assert.match(entry,/root.inert=passwordBusy\|\|updateBusy\|\|biometricBusy\|\|updateBlocked/);
  assert.match(entry,/if\(generation!==refreshGeneration\)return/);
  assert.match(entry,/if\(running\|\|passwordBusy\|\|biometricBusy\|\|!idle\(\)\)/);
