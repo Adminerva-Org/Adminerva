@@ -1036,3 +1036,23 @@ test("canonical published Gradebook projection preserves a real zero and rejects
  }
  assert.equal(projectPublishedSchoolGrades([row,{...row,revision:2}],scope).length,0);
 });
+
+
+test("recorded grade release replays the complete independent approval chain, recording event and configured lock",()=>{
+ const {recordedApprovalReleaseMatches}=require("../functions/school-class-record.js");
+ const scope={schoolId:"school",offeringId:"class",yearId:"year",termId:"term",programId:"program",sectionId:"section",subjectId:"subject"};
+ const submissionId=require("node:crypto").createHash("sha256").update(JSON.stringify(["class",2])).digest("hex"),sourceDigest="digest";
+ const recording={schoolId:"school",offeringId:"class",submissionId,finalizationRevision:2,sourceDigest,policyRevision:1,recordedByPersonId:"registrar",recordedByUid:"registrar-uid"};
+ const lock={schoolId:"school",offeringId:"class",submissionId,finalizationRevision:2,sourceDigest,subjectAssignmentRevision:1,schemeId:"scheme",schemeRevision:1,state:"locked"};
+ const head={...scope,revision:2,sheetRevision:3,studentCount:1,sourceDigest,officialRecording:recording,submissionFreeze:lock};
+ const approval={requiresShsCoordinator:false,policyRevision:1,stageIndex:3,reviewers:["sac","principal","registrar"],officialRecordingEnabled:true,submissionFreezeEnabled:true};
+ const submission={...scope,revision:5,finalizationRevision:2,sheetRevision:3,studentCount:1,teacherPersonId:"teacher",sourceDigest,state:"officially_recorded",approval,officialRecording:recording,submissionFreeze:lock};
+ const decisions=approval.reviewers.map((stage,i)=>({...scope,submissionId,finalizationRevision:2,sourceDigest,policyRevision:1,revision:i+2,stage,decision:"approve",actorAuthority:stage,actorPersonId:stage,previousState:"submitted_for_review",state:i===2?"approval_chain_complete":"submitted_for_review"}));
+ const recordingEvent={...scope,...recording,action:"academic_final_grades_officially_recorded",revision:5,actorAuthority:"registrar",actorUid:"registrar-uid",actorPersonId:"registrar",studentCount:1};
+ const args={head,submission,decisions,recordingEvent,schoolId:"school",offeringId:"class"};
+ assert.equal(recordedApprovalReleaseMatches(args),true);
+ for(const change of [{decisions:decisions.slice(1)},{decisions:[{...decisions[0],actorPersonId:"other"},...decisions.slice(1)]},{recordingEvent:{...recordingEvent,programId:"other"}},{recordingEvent:{...recordingEvent,actorUid:"other"}},{recordingEvent:{...recordingEvent,studentCount:2}},{submission:{...submission,studentCount:2}},{submission:{...submission,officialRecording:{...recording,recordedByUid:"other"}}},{head:{...head,submissionFreeze:{...lock,state:"returned"}}},{head:{...head,submissionFreeze:null}},{submission:{...submission,submissionFreeze:{...lock,schemeRevision:2}}},{schoolId:"other"}])assert.equal(recordedApprovalReleaseMatches({...args,...change}),false);
+ const {submissionFreeze:unused,...unlockedHead}=head,{submissionFreeze:unused2,...unlockedSubmission}=submission;
+ assert.equal(recordedApprovalReleaseMatches({...args,head:unlockedHead,submission:{...unlockedSubmission,approval:{...approval,submissionFreezeEnabled:false}}}),true);
+ assert.equal(recordedApprovalReleaseMatches({...args,submission:{...submission,approval:{...approval,submissionFreezeEnabled:false}}}),false);
+});
