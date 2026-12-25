@@ -1,5 +1,5 @@
 "use strict";
-const {activeRoles,checkedSchoolId,TenantAccessError}=require("./tenant-access.js");
+const {activeRoles,checkedSchoolId,TenantAccessError,isDemoIdentityReservation}=require("./tenant-access.js");
 const SOURCES=["platform_audit","platform_operations_audit"];
 const LIMIT=100;
 const identifier=v=>typeof v==="string"&&/^[A-Za-z0-9_.:-]{1,128}$/.test(v)?v:null;
@@ -27,7 +27,20 @@ async function readPrivilegedAccess(db,auth){
  const expected=new Set(ids);for(const u of result.users){if(!expected.has(u?.uid)||identities.has(u.uid)||typeof u.disabled!=="boolean"||typeof u.emailVerified!=="boolean")throw Error("Identity response incomplete");identities.set(u.uid,u);}
  for(const item of result.notFound){if(!expected.has(item?.uid)||identities.has(item.uid)||missing.has(item.uid))throw Error("Identity response incomplete");missing.add(item.uid);}
  if(identities.size+missing.size!==expected.size)throw Error("Identity response incomplete");}}catch{identityState="unavailable";}
- return {capped:snap.docs.length>LIMIT,identityState,grants:grants.map(g=>{const user=identities.get(g.uid);return {...g,identity:identityState==="unavailable"?"unavailable":!user?(missing.has(g.uid)?"not_found":"unknown"):user.disabled?"disabled":user.emailVerified?"enabled_verified":"enabled_unverified"};}),coverage:"explicit_platform_grants_only"};
+ const rows=grants.map(g=>{const user=identities.get(g.uid);return {...g,identity:identityState==="unavailable"?"unavailable":!user?(missing.has(g.uid)?"not_found":"unknown"):user.disabled?"disabled":user.emailVerified?"enabled_verified":"enabled_unverified",demoState:"not_checked"};});
+ // Only candidates with an active explicit grant and verified identity need
+ // designation reads. Bound to the existing sample, no directory-wide scans.
+ const candidates=rows.filter(g=>g.role==="platform_admin"&&g.status==="active"&&g.identity==="enabled_verified");
+ for(let i=0;i<candidates.length;i+=10)await Promise.all(candidates.slice(i,i+10).map(async g=>{
+  if(!g.uid||[".",".."].includes(g.uid)||/^__.*__$/.test(g.uid)){g.demoState="unavailable";return;}
+  try{const doc=await db.doc("platform_test_accounts/"+g.uid).get();g.demoState=doc.exists&&isDemoIdentityReservation(doc.data())?"reserved":"not_reserved";}
+  catch{g.demoState="unavailable";}
+ }));
+ const eligible=candidates.filter(g=>g.demoState==="not_reserved").length,reserved=candidates.filter(g=>g.demoState==="reserved").length;
+ const uncertain=rows.filter(g=>!g.uid||g.role==="unknown"||g.status==="unknown"||(g.role==="platform_admin"&&g.status==="active"&&["unavailable","unknown"].includes(g.identity))).length+candidates.filter(g=>g.demoState==="unavailable").length;
+ const capped=snap.docs.length>LIMIT,complete=!capped&&identityState==="available"&&uncertain===0;
+ const continuity={state:!complete?"incomplete":eligible===0?"no_candidate_observed":eligible===1?"single_candidate_observed":"multiple_candidates_observed",eligible,reserved,uncertain,complete,recoveryVerified:false,effectiveAccessVerified:false};
+ return {capped,identityState,grants:rows,coverage:"explicit_platform_grants_only",continuity};
 }
 // Only documented administrative security actions; never infer authentication failures.
 const SECURITY_ACTIONS=new Map([
@@ -292,6 +305,15 @@ function projectReleaseRecovery(runs,receipt,sourceState,stale){
  });
  return {...empty,state:stale?"historical":"recorded",components};
 }
+function releaseSourceComparison(recovery){
+ const empty={state:"unverified",frontendSha:null,backendSha:null,compatibilityVerified:false,runtimeVerified:false};
+ if(recovery?.state!=="recorded")return {...empty,state:recovery?.state==="historical"?"historical":"unverified"};
+ const components=recovery.components;
+ if(!Array.isArray(components)||components.length!==2)return empty;
+ const frontend=components.find(x=>x.kind==="frontend"),backend=components.find(x=>x.kind==="backend");
+ if(![frontend,backend].every(x=>x?.priorState!=="ambiguous_order"&&x?.latest?.evidence==="deployment_step_succeeded"))return empty;
+ return {...empty,state:frontend.latest.sha===backend.latest.sha?"same_recorded_source":"different_recorded_sources",frontendSha:frontend.latest.sha,backendSha:backend.latest.sha};
+}
 async function readDeploymentReadiness(db,now){
  const [receipt,policy]=await Promise.all([db.doc("platform_operations/latest_monitoring").get(),db.doc("platform_operations/monitoring_policy").get()]);
  const d=receipt.exists?receipt.data():null,observed=d?.deployments,at=time(observed?.observedAt);
@@ -313,7 +335,8 @@ async function readDeploymentReadiness(db,now){
  ].map(([id,label,detail])=>({id,label,detail,state:"not_verified"}));
  const sourceState=!receipt.exists?"not_recorded":!valid?"unverified":runs.length!==observed.runs.length?"partial":"observed",stale=valid?now-at>=86400000:null;
  runs.sort((a,b)=>b.completedAt-a.completedAt);
- return {coverage:"recorded_workflow_and_maintenance_prerequisites",sourceState,observedAt:valid?at:null,stale,runs,monitoring,requirements,releaseRecovery:projectReleaseRecovery(runs,d,sourceState,stale),runtimeVerified:false,activeWorkVerified:false,maintenanceExecutable:false};
+ const releaseRecovery=projectReleaseRecovery(runs,d,sourceState,stale);
+ return {coverage:"recorded_workflow_and_maintenance_prerequisites",sourceState,observedAt:valid?at:null,stale,runs,monitoring,requirements,releaseRecovery,sourceComparison:releaseSourceComparison(releaseRecovery),runtimeVerified:false,activeWorkVerified:false,maintenanceExecutable:false};
 }
 // Read exact, explicitly selected school registry metadata; never return raw school or person documents.
 async function institutionRegistry(db,schoolId){
