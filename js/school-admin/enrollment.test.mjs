@@ -377,3 +377,25 @@ test("opening an accepted application cancels a pending returning-student select
   assert.equal(await pending,false);
   assert.equal(h.form.elements.applicationId.value,"app-new");
 });
+
+
+test("returning student application review prevents duplicate year submission and opens the exact existing application",async()=>{
+  const h=harness(),loading=h.context.loadStudentCandidate("person-7",{scroll:false});
+  const existing={applicationId:"existing-app",reference:"EXISTING",yearId:"new-year",status:"submitted"};
+  h.requests[0].resolve({schoolId:"manila-cathedral-school",person:{personId:"person-7",displayName:"Returning"},activeRegistrations:[],openApplications:[existing]});
+  assert.equal(await loading,true);assert.equal(h.get("en-returning-applications").hidden,false);
+  h.form.elements.yearId.value="new-year";h.context.updateCoursePreview();
+  assert.equal(h.get("en-register-button").disabled,true);h.form.dispatch("submit");assert.equal(h.requests.length,1);
+  const opening=h.context.openReturningApplication("person-7",existing);
+  assert.equal(h.requests[1].payload.applicationId,"existing-app");
+  h.requests[1].resolve({items:[{...existing,personId:"person-7",displayName:"Returning",requirements:[],applicationType:"returning"}]});
+  await opening;assert.equal(h.form.elements.personId.value,"");assert.equal(h.get("en-application-search").value,"EXISTING");assert.equal(h.get("en-applications").hidden,false);
+});
+
+test("linked returning application response must match the reviewed student",async()=>{
+  const h=harness(),loading=h.context.loadStudentCandidate("person-7",{scroll:false});
+  const existing={applicationId:"existing-app",reference:"EXISTING",yearId:"new-year",status:"submitted"};
+  h.requests[0].resolve({schoolId:"manila-cathedral-school",person:{personId:"person-7",displayName:"Returning"},activeRegistrations:[],openApplications:[existing]});await loading;
+  const opening=h.context.openReturningApplication("person-7",existing);h.requests[1].resolve({items:[{...existing,personId:"other"}]});await opening;
+  assert.equal(h.form.elements.personId.value,"person-7");assert.match(h.get("en-status").textContent,/could not be verified/);
+});
