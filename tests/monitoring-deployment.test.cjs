@@ -111,7 +111,7 @@ test("Class TV workflow keeps manual rollback and changed-path releases scoped",
     assert.equal(select({event:"push",paths:["functions/demo-credential-vault.js","firestore.rules"]}).output,broad);
     assert.match(workflow,/Deploy demo credential vault only\n[^\n]+scope == 'demo_vault'\n[^\n]+--only functions:platformDemoCredentials --non-interactive/);
     assert.match(workflow,/Verify vault runtime binding and anonymous denial/);
-    assert.match(workflow,/\$code" == 401/);
+    assert.match(workflow,/if \[\[ "\$code" != 401 \]\]; then\n[^\n]+\n\s+exit 1\n\s+fi\n\s+jq -e/);
     assert.equal(select({event:"workflow_dispatch",manual:"true"}).output,narrow);
     const wrongBranch = select({event:"workflow_dispatch",manual:"true",ref:"refs/heads/feat/adminerva-tv"});
     assert.equal(wrongBranch.status,1);
@@ -233,5 +233,33 @@ esac
     assert.notEqual(run([{role:"roles/run.invoker",members:["allUsers"]}]).status,0);
     assert.deepEqual(run([],{metadata:{annotations:{"run.googleapis.com/invoker-iam-disabled":"true"}}}),{status:1,writes:""});
     assert.deepEqual(run([],{},"unexpected@example.invalid"),{status:1,writes:""});
+  }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
+
+
+test("vault deployment probe fails closed for every unexpected HTTP status or error body", {skip:process.platform === "win32"},()=>{
+  const fs=require("node:fs"),os=require("node:os"),path=require("node:path"),{spawnSync}=require("node:child_process");
+  const workflow=fs.readFileSync(path.resolve(__dirname,"../.github/workflows/firebase-deploy.yml"),"utf8");
+  const marker=workflow.indexOf("      - name: Verify vault runtime binding and anonymous denial\n");
+  const start=workflow.indexOf("        run: |\n",marker)+"        run: |\n".length;
+  const end=workflow.indexOf("\n      - name:",start);
+  assert.ok(marker>=0&&end>start);
+  const script=workflow.slice(start,end).split("\n").map(line=>line.slice(10)).join("\n");
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),"adminerva-vault-probe-"));
+  try{
+    const executable=(name,content)=>fs.writeFileSync(path.join(dir,name),content,{mode:0o755});
+    executable("gcloud",'#!/bin/sh\nif [ "$1" = auth ]; then exit 0; fi\nif [ "$3" = platformUsers ]; then echo fixture@fixture.iam.gserviceaccount.com; else echo "{}"; fi\n');
+    executable("jq",'#!/bin/sh\ncase "$*" in *UNAUTHENTICATED*) [ "$FIXTURE_BODY" = valid ];; *) cat >/dev/null; [ "$FIXTURE_BINDING" = valid ];; esac\n');
+    executable("curl",'#!/bin/sh\nwhile [ "$#" -gt 0 ]; do if [ "$1" = --output ]; then shift; echo "{}" > "$1"; fi; shift; done\nprintf "%s" "$FIXTURE_CODE"\n');
+    const run=(code,body="valid",binding="valid")=>spawnSync("bash",["-c",script],{encoding:"utf8",env:{...process.env,
+      PATH:dir+path.delimiter+process.env.PATH,GOOGLE_APPLICATION_CREDENTIALS:"fixture",FIXTURE_CODE:String(code),FIXTURE_BODY:body,FIXTURE_BINDING:binding}});
+    assert.equal(run(401).status,0);
+    for(const code of [200,403,404,429,500]){
+      const result=run(code);
+      assert.equal(result.status,1,String(code));
+      assert.doesNotMatch(result.stdout,/unauthenticated denial verified/);
+    }
+    assert.notEqual(run(401,"invalid").status,0);
+    assert.notEqual(run(401,"valid","invalid").status,0);
   }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
