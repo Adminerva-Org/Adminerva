@@ -269,7 +269,7 @@ service cloud.firestore {
       // expensive legacy administrator lookup. This preserves authority while
       // keeping large evidence validations inside Firestore's expression budget.
       allow read, write: if !serverOwned(collection) && !monitoringCollection(collection) &&
-        !personalCollection(collection) && collection != "assessment_evidence" &&
+        !personalCollection(collection) && collection != "push_devices" && collection != "assessment_evidence" &&
         collection != "commit_reclaims" && collection != "student_grades" &&
         collection != "assessments" && collection != "assessment_private" &&
         !(collection in ["practice_profiles","practice_scores","practice_boards","practice_rankings",
@@ -1638,7 +1638,8 @@ service cloud.firestore {
       function existingBrowserDevice() {
         return !resource.data.keys().hasAny(["transport"]);
       }
-      // Native records are server-owned and cannot be converted into legacy
+      // Excluded from the administrator wildcard as well. Native records
+      // are server-owned and cannot be converted into legacy
       // browser registrations (which carry detailed push message content).
       allow read: if signedIn() && existingBrowserDevice() && resource.data.ownerUid == request.auth.uid;
       allow create: if signedIn() && validPushDevice();
