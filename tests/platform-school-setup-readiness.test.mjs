@@ -561,7 +561,42 @@ test("staff staging consumes only an exact current reservation and keeps members
  const paused=await service(request({...check,mode:"pause",expectedCheckRevision:1}));assert.equal(paused.status,"paused");
  await assert.rejects(demoAdmissionReceipt({db,auth,request:ownPreview}),/No current/);
  await assert.rejects(demoAdmissionReceipt({db,auth,request:probe}),/No current/);
- await service(request({...check,expectedCheckRevision:2}));
+ // Group verification: seed a second independently bound synthetic identity
+ // using the same canonical staged records, then exercise the owner transaction.
+ const uid2="demo-login-two",person2="p2",email2="demo+teacher2@example.test";
+ const invite2=createHash("sha256").update("teacher\0"+email2).digest("hex").slice(0,48);
+ const account2={...account,uid:uid2,email:email2};
+ const r1=rows.get(testPath),m1=rows.get(prefix+"memberships/"+uid),i1=rows.get("platform_users/"+uid+"/memberships/"+schoolId),p1=rows.get(prefix+"people/"+personId),v1=rows.get(invitePath);
+ rows.set("platform_test_accounts/"+uid2,{...r1,uid:uid2,personId:person2,emailHash:rosterEmailHash(email2),invitationId:invite2});
+ rows.set(prefix+"memberships/"+uid2,{...m1,personId:person2,demoPreparation:{...m1.demoPreparation,personId:person2,invitationId:invite2}});
+ rows.set("platform_users/"+uid2+"/memberships/"+schoolId,{...i1,demoPreparation:{...i1.demoPreparation,personId:person2,invitationId:invite2}});
+ rows.set(prefix+"people/"+person2,{...p1,authUid:uid2});
+ rows.set(prefix+"invitations/"+invite2,{...v1,personId:person2,email:email2,stagedUid:uid2,
+  demoAdmissionReview:{...v1.demoAdmissionReview,uid:uid2,personId:person2}});
+ const {targetUid,...baseCheck}=check;
+ const batch={...baseCheck,targetUids:[uid,uid2],durationMinutes:60,expectedCheckRevision:2};
+ const schoolPath="platform_schools/"+schoolId;
+ const prior=rows.get(schoolPath).demoAdmissionCheck;
+ await assert.rejects(service(request({...batch,targetUids:[uid,uid]})),/distinct/);
+ await assert.rejects(service(request({...batch,durationMinutes:30})),/duration/);
+ await assert.rejects(service(request({...batch,targetUids:Array.from({length:25},(_,i)=>"user-"+i)})),/1–24/);
+ auth.getUser=async target=>target===uid2?{...account2,disabled:true}:account;
+ await assert.rejects(service(request(batch)),/enabled verified/);
+ assert.deepEqual(rows.get(schoolPath).demoAdmissionCheck,prior);
+ auth.getUser=async target=>target===uid2?account2:account;
+ const openedBatch=await service(request(batch));
+ assert.equal(openedBatch.accountCount,2);assert.equal(openedBatch.durationMinutes,60);
+ const second=request({schoolId,demoAdmissionCheck:true},uid2,email2);
+ assert.equal((await demoAdmissionReceipt({db,auth,request:probe})).role,"teacher");
+ assert.equal((await demoAdmissionReceipt({db,auth,request:second})).role,"teacher");
+ await assert.rejects(getSchoolContext({db,request:second,schoolId,roles:["teacher"]}),/reserved/);
+ const unchangedSecond=JSON.stringify(rows.get(prefix+"memberships/"+uid2));
+ const removed=await service(request({...baseCheck,mode:"revoke",targetUid:uid2,expectedCheckRevision:3}));
+ assert.equal(removed.status,"open");assert.equal(removed.accountCount,1);assert.equal(removed.expiresAt,openedBatch.expiresAt);
+ assert.equal(JSON.stringify(rows.get(prefix+"memberships/"+uid2)),unchangedSecond);
+ await assert.rejects(demoAdmissionReceipt({db,auth,request:second}),/No current/);
+ assert.equal((await demoAdmissionReceipt({db,auth,request:probe})).status,"verified");
+ await assert.rejects(service(request({...baseCheck,mode:"revoke",targetUid:uid2,expectedCheckRevision:3})),/changed/);
  const users=createPlatformUserService({db,auth}),retire={action:"retire_demo_reservation",uid,schoolId,expectedRevision:2,confirmKeepRestricted:true,confirmPreserveSchoolRecords:true,reason:"Quarantine incorrect staged synthetic identity."};
  const memberPath=prefix+"memberships/"+uid,indexPath="platform_users/"+uid+"/memberships/"+schoolId,personPath=prefix+"people/"+personId;
  const before=[memberPath,indexPath,personPath,invitePath].map(path=>[path,JSON.stringify(rows.get(path))]);

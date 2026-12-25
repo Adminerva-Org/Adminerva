@@ -14,9 +14,10 @@ const school=params.get("schoolId"),invitation=params.get("invitationId");
 const rosterMode=params.get("mode")==="roster"&&school==="manila-cathedral-school";
 const demoMode=params.get("mode")==="demo-check";
 const previewHost=document.getElementById("join-demo-classes");
-let previewEpoch=0,expiryTimer=null;
+let previewEpoch=0,expiryTimer=null,reviewTimer=null;
 function clearPreview(){
   ++previewEpoch;if(expiryTimer!==null)clearTimeout(expiryTimer);expiryTimer=null;
+  if(reviewTimer!==null)clearTimeout(reviewTimer);reviewTimer=null;
   if(previewHost){previewHost.replaceChildren();previewHost.hidden=true;}
 }
 if(demoMode){
@@ -46,7 +47,7 @@ if(rosterMode){
 if(demoMode){
   title.textContent="Verify demo school sign-in";
   intro.textContent="Use the exact verified synthetic login prepared by your System Administrator. This checks the current identity binding only.";
-  help.textContent="Your administrator must open a current 15-minute verification window. If explicitly enabled, you can view your own assigned classes or enrollments. Normal school access, rosters and grades remain unavailable.";
+  help.textContent="Your administrator must include your account in a current verification session. If explicitly enabled, you can view your own assigned classes or enrollments. Normal school access, rosters and grades remain unavailable.";
   document.getElementById("join-invite-field").hidden=true;form.elements.invitationId.required=false;
   submit.textContent="Verify my demo sign-in";
 }
@@ -99,6 +100,21 @@ form.addEventListener("submit",async event=>{
         const check=document.createElement("button");check.type="button";check.className="join-button";check.textContent="View my classes";
         previewHost.hidden=false;previewHost.append(check);
         expiryTimer=setTimeout(()=>{clearPreview();status.textContent="Verification window expired. Ask your administrator to reopen it.";},Math.max(0,data.validUntil-Date.now()));
+        // A displayed preview is not authority. While it is visible, check
+        // the same receipt at most once a minute; pause/removal changes the
+        // revision and hides the view. All explicit reads recheck on server.
+        const review=async()=>{
+          if(!current())return;
+          try{
+            const latest=(await demoAction({demoAdmissionCheck:true,schoolId})).data;
+            if(!current())return;
+            if(latest.schoolId!==schoolId||latest.role!==data.role||latest.status!=="verified"||latest.accessEnabled!==false||
+               latest.classPreviewAllowed!==true||latest.checkRevision!==data.checkRevision||latest.validUntil!==data.validUntil||latest.validUntil<=Date.now())
+              throw Error("Verification session changed.");
+            reviewTimer=setTimeout(review,60000);
+          }catch(error){if(current()){clearPreview();status.textContent="Verification session changed or is unavailable. Verify again before viewing classes.";}}
+        };
+        reviewTimer=setTimeout(review,60000);
         check.addEventListener("click",async()=>{
           if(!current()||check.disabled)return;
           check.disabled=true;
