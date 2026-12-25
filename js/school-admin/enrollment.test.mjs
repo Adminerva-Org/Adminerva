@@ -12,6 +12,7 @@ function harness(){
     addEventListener(type,callback){(this.listeners[type]??=[]).push(callback);}
     dispatch(type){for(const callback of this.listeners[type]||[])callback({preventDefault(){},currentTarget:this,target:this});}
     setAttribute(){}
+    removeAttribute(){}
     scrollIntoView(){}
     focus(){}
     select(){}
@@ -50,7 +51,8 @@ function harness(){
     app:{},auth:{currentUser:{uid:"admin"}},getFunctions:()=>({}),
     httpsCallable:()=>payload=>new Promise((resolve,reject)=>requests.push({payload,resolve:data=>resolve({data}),reject})),
     createTenantSchoolPicker:options=>{pickerOptions=options;return {scope};},
-    document:{getElementById:get,createElement:()=>new Element(),querySelectorAll:()=>[actionButton]},
+    document:{getElementById:get,createElement:()=>new Element(),querySelectorAll:()=>[actionButton],addEventListener(){}},
+    admissionPickerAvailable:()=>false,admissionCameraAvailable:()=>false,
     location:{href:"https://example.test/school-enrollment.html"},URL,
     window:{addEventListener(){},adminervaClient:undefined},
     Option:class extends Element{constructor(label,value){super();this.textContent=label;this.value=value;}},
