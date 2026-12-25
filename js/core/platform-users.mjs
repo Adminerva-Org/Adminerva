@@ -146,6 +146,12 @@ function renderTestControls(){
   const state=el("pu-test-state"),toggle=el("pu-test-toggle"),grant=el("pu-test-grant"),
     select=el("pu-test-school"),note=el("pu-test-school-note");
   if(!state||!toggle||!grant||!select||!note)return;
+  select.disabled=busy;
+  if(currentTestAccount?.status==="demo_reserved"){
+    state.textContent="Demo-only reservation · "+(currentTestAccount.demoSchoolId||"review required")+" · No ordinary school access";
+    toggle.textContent="Demo-only reservation";toggle.disabled=true;grant.disabled=true;select.disabled=true;
+    note.textContent="This login is reserved for one demonstration tenant. It cannot be converted to a mobile test student or granted ordinary school access here.";return;
+  }
   state.textContent=active
     ?"Test student designation active · revision "+(currentTestAccount.revision||1)
     :"Not designated as a test student";
