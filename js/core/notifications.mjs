@@ -3,7 +3,7 @@ import {staffRole} from "./staff-role.mjs?v=1.3.0";
 import {resolveStaffRole} from "./staff-session.mjs?v=1.3.0";
 /** Shared navigation, account access, reporting and release infrastructure: notifications. */
 import { app, auth, db } from "./firebase-core.js?v=1.3.0";
-import {notificationTarget,previewDestination,captureNotificationRoute,notificationRouteCurrent,savedNotificationTarget} from "./notification-routing.mjs?v=dabf957293fd";
+import {notificationTarget,previewDestination,captureNotificationRoute,notificationRouteCurrent,savedNotificationTarget} from "./notification-routing.mjs?v=20261225-reminder1";
 import {publishNativeUnreadBadge} from "./native-notification-badge.mjs";
 import {notificationVisible,unreadNotificationCount} from "./notification-visibility.mjs?v=1.4.19";
 import {historyDocId,historyRecord,mergeNotificationHistory,NOTIFICATION_HISTORY_LIMIT} from "./notification-history.mjs?v=9a4190bbd334";
@@ -20,7 +20,9 @@ const isAdmin = () => staffRole(state.user)==="admin";
 const isTeacher = () => staffRole(state.user)==="teacher";
 const verifiedRole = () => isAdmin() ? "admin" : isTeacher() ? "teacher" : "student";
 // Report alerts are authorization-filtered before reaching the visible inbox.
+function platformReminderVisible(){return Boolean(roleReady&&state.user?.uid===auth.currentUser?.uid&&auth.currentUser?.emailVerified&&platformWorkspaceAdmitted(el("adminerva-nav")?.dataset,auth.currentUser.uid));}
 function visibleForRole(item) {
+  if(item?.type==="platform_incident")return platformReminderVisible();
   const match = String(item.target||"").match(/^issues[.]html[?]issue=([^&#]+)/);
   const id = item.sourceId || (match ? match[1] : "");
   const issue = state.issues.find(x=>x.id===id);
@@ -133,7 +135,7 @@ function render(){
   const status=el("av-alert-status"),statusText=state.errors.size?"Some notification sources are unavailable. Available results are shown.":visible.length?visible.length+" notification"+(visible.length===1?"":"s"):"";
   if(status&&status.textContent!==statusText)status.textContent=statusText;
   if(!visible.length){list.append(make("p","p-4 text-sm text-slate-600",state.errors.size?"No available notifications match this view.":"No notifications to display."));restoreFocus();return;}
-  const typeLabels={submission:"Submission",grade:"Grade",assessment:"Assessment",grading:"Review",issue:"Report",reclaim:"Attribution",release:"Update",announcement:"Announcement"};
+  const typeLabels={submission:"Submission",grade:"Grade",assessment:"Assessment",grading:"Review",issue:"Report",reclaim:"Attribution",release:"Update",announcement:"Announcement",platform_incident:"Operations"};
   for(const n of visible){
     const wrapper=make("article","av-notification-item border-b border-slate-100 px-3 py-2.5");
     if(unread(n))wrapper.dataset.unread="true";
@@ -150,6 +152,7 @@ function render(){
     link.append(heading);
     if(n.body)link.append(make("p","text-xs leading-5 text-slate-600 break-words mt-0.5 av-notification-body",n.body));
     link.addEventListener("click",async event=>{
+      if(n.type==="platform_incident"&&!platformReminderVisible()){event.preventDefault();render();return;}
       if(n.liveAnnouncement&&!liveAnnouncementItems().some(item=>item.key===n.key)){event.preventDefault();render();void refreshAnnouncements({force:true});return;}
       if(!notificationRouteCurrent(receipt,routeContext())){event.preventDefault();return;}
       const request=++openRequest;
@@ -158,7 +161,7 @@ function render(){
       void markRead(n);
       if(!n.liveAnnouncement)await Promise.race([remember(n,Boolean(n.pinned)),new Promise(resolve=>setTimeout(resolve,1300))]);
       if(n.liveAnnouncement&&!liveAnnouncementItems().some(item=>item.key===n.key))return;
-      if(request===openRequest&&notificationRouteCurrent(receipt,routeContext()))window.location.assign(receipt.target);
+      if(request===openRequest&&notificationRouteCurrent(receipt,routeContext())&&(n.type!=="platform_incident"||platformReminderVisible()))window.location.assign(receipt.target);
     });
     const meta=make("div","flex items-center gap-2 mt-1.5 min-w-0");
     meta.append(make("span","av-notification-type",typeLabels[n.type]||"Notice"));
