@@ -102,7 +102,7 @@ test("wide-screen compact workspace retains canonical log controls and responsiv
   assert.match(css,/\.pl-analysis-drawer>summary/);
   assert.match(css,/\.pl-filter-bar\{display:flex;flex-direction:column/);
   assert.match(page,/css\/platform-logs\.css\?v=20261213-investigation2/);
-  assert.match(page,/js\/core\/platform-logs\.mjs\?v=20261213-activity5/);
+  assert.match(page,/js\/core\/platform-logs\.mjs\?v=20261225-resilience2/);
   assert.doesNotMatch(viewer,/setDoc|updateDoc|deleteDoc/);
 });
 
@@ -381,4 +381,26 @@ test("operations overview avoids hidden detailed rendering and preserves special
  assert.match(page,/href="admin-analytics.html#pilot-research"/);
  assert.match(page,/id="opc-acceptance-guide"/);
  assert.match(read("admin-analytics.html"),/This page retains the existing specialized legacy maintenance and research workflows/);
+});
+
+
+test("scoped platform requests fail closed before invocation and discard late responses",async()=>{
+ const {platformScopedRequest}=await import("../js/core/platform-operations-attention.mjs");
+ let epoch=1,admitted=false,calls=0,denials=0;
+ const scope={capture:()=>epoch,isCurrent:turn=>admitted&&turn===epoch,onDenied:()=>denials++};
+ const invoke=async fields=>{calls++;return fields;};
+ await assert.rejects(platformScopedRequest(invoke,{action:"list_all"},scope),/Verified platform workspace required/);assert.equal(calls,0);
+ admitted=true;assert.deepEqual(await platformScopedRequest(invoke,{action:"list_all"},scope),{action:"list_all"});assert.equal(calls,1);
+ let resolve;const pending=platformScopedRequest(()=>new Promise(r=>resolve=r),{},scope);epoch++;resolve({privateLink:"old-account"});await assert.rejects(pending,/Workspace changed/);
+ const denied=Object.assign(Error("denied"),{code:"functions/permission-denied"});
+ let reject;const late=platformScopedRequest(()=>new Promise((r,j)=>reject=j),{},scope);epoch++;reject(denied);await assert.rejects(late,/Workspace changed/);assert.equal(denials,0);
+ await assert.rejects(platformScopedRequest(async()=>{throw denied;},{},scope),/denied/);assert.equal(denials,1);
+});
+test("platform users and logs share admission and clear sensitive views; uncertain changes require review",()=>{
+ const users=read("js/core/platform-users.mjs"),logs=read("js/core/platform-logs.mjs"),ops=read("js/core/platform-operations.mjs"),gov=read("js/core/platform-governance.mjs");
+ for(const source of [users,logs,ops,gov]){assert.match(source,/platformWorkspaceAdmitted/);assert.match(source,/adminerva:role-ready/);}
+ for(const source of [users,logs])assert.match(source,/platformScopedRequest/);
+ assert.match(users,/\+\+workspaceEpoch;\+\+listRun;\+\+detailRun/);assert.match(users,/pu-reset-link","pu-create-link/);assert.match(users,/creationNeedsRefresh=true/);assert.match(users,/if\(!current\(turn\)\)return;\s*await sendPasswordResetEmail/);
+ assert.match(logs,/\$\("pl-live-console"\)\.replaceChildren\(\)/);assert.match(logs,/state\.byUid\.has\(state\.selectedUid\)/);assert.match(logs,/system-users\.html#"\+new URLSearchParams\(\{account:state.selectedUid\}\)/);
+ assert.match(read("platform-logs.html"),/id="pl-retry-directory"/);assert.match(ops,/clear\(\);\s*status\(e\?\.code==="functions\/failed-precondition"/);assert.match(ops,/Operation confirmed by backend, but refresh failed/);
 });
