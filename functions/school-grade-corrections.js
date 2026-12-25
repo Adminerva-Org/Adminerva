@@ -266,8 +266,13 @@ async function correctionOperation({db,ctx,input,prefix,officialRecordingMatches
          snapshot.grades.some(g=>!after.some(old=>old.personId===g.personId&&gradeValueKey(old)===gradeValueKey(g))))deny("failed-precondition","Corrected computation evidence changed.");
       const session=sessionDoc.data();
       if(session&&(!scopeKeys.filter(k=>k!=="subjectId").every(k=>session[k]===offering[k])||session.schoolId!==ctx.schoolId||!["scheduled","open","closed"].includes(session.state)))deny("data-loss","Deliberation ownership requires reconciliation.");
+      const blockers=["Corrected-revision release and downstream academic-record consumers are not yet enabled."];
+      if(session?.state==="closed")blockers.push("The affected deliberation must be reopened by its designated leader before a new academic outcome is reviewed.");
+      else if(session?.state==="open")blockers.push("The open deliberation requires a complete corrected evidence review before closure.");
+      else if(session?.state==="scheduled")blockers.push("The scheduled deliberation has not reviewed the corrected evidence.");
       return {schoolId:ctx.schoolId,offeringId,personId,caseId,officialRevision,appliedRevision:revision,originalFinalGrade:row.originalFinalGrade,correctedFinalGrade:row.proposedFinalGrade,
-        releasedRevision:head.releasedRevision??0,studentCount:after.length,deliberationState:session?.state||"none",state:"verified_pending_reconciliation",canRelease:false};
+        releasedRevision:head.releasedRevision??0,studentCount:after.length,deliberationState:session?.state||"none",
+        deliberationRevision:session?.revision??null,previousClosedRevision:session?.closedRevision??null,releaseBlockers:blockers,state:"verified_pending_reconciliation",canRelease:false};
     }
     if(offering?.schoolId!==ctx.schoolId||!scopeKeys.every(k=>id(offering[k]))||!officialRecordingMatches(head,ctx.schoolId,offeringId)||head.revision!==officialRevision)
       deny("failed-precondition","Current official grade revision is unavailable.");
