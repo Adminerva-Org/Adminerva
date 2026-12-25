@@ -20,8 +20,8 @@ async function main(){
  const host=registerPlugin("AdminervaPilotHost"),app=registerPlugin("App");
  const info=await host.capabilities();
  if(info?.platform!==kind||info.protocol!==1||info.privateSessionReady!==true)throw Error("Unsupported device");
- let passwordBusy=false, updateBusy=false, updateBlocked=kind==="android"&&info.pilotUpdateEnabled===true;
- const syncShell=()=>{root.inert=passwordBusy||updateBusy||updateBlocked;};
+ let passwordBusy=false, updateBusy=false, biometricBusy=false, updateBlocked=kind==="android"&&info.pilotUpdateEnabled===true;
+ const syncShell=()=>{root.inert=passwordBusy||updateBusy||biometricBusy||updateBlocked;};
  syncShell();
  const mounted=await mountMobileSignIn(root,{
   kind,app,isOnline:()=>navigator.onLine!==false,
@@ -104,11 +104,27 @@ async function main(){
    finally{badge.disabled=false;}
   });
  }
+ if(info.biometricTestReady===true){
+  const button=document.querySelector("#pilot-biometric-test"),status=document.querySelector("#pilot-biometric-status");
+  button.hidden=false;
+  status.textContent="Optional device verification test. You must still sign in to your Adminerva account.";
+  button.addEventListener("click",async()=>{
+   if(root.inert||!["idle","canceled","expired","unavailable","error"].includes(mounted.controller.getStatus().state)){
+    status.textContent="Finish or cancel sign-in first.";return;
+   }
+   biometricBusy=true;button.disabled=true;syncShell();
+   try{
+    const result=await host.testDeviceBiometrics();
+    status.textContent=result?.state==="verified"?"Device verification passed. Adminerva sign-in is still required.":"Device verification was not completed. Use ordinary sign-in.";
+   }catch{status.textContent="Device verification unavailable. Use ordinary sign-in.";}
+   finally{biometricBusy=false;button.disabled=false;syncShell();}
+  });
+ }
  if(kind==="ios"&&info.testFlightEnabled===true){
   const button=document.querySelector("#pilot-update"),status=document.querySelector("#pilot-update-status");
   button.hidden=false;button.textContent="TestFlight updates";
   button.addEventListener("click",async()=>{
-   if(!["idle","canceled","expired","unavailable","error"].includes(mounted.controller.getStatus().state)){
+   if(root.inert||!["idle","canceled","expired","unavailable","error"].includes(mounted.controller.getStatus().state)){
     status.textContent="Finish or cancel sign-in before updating.";return;
    }
    button.disabled=true;root.inert=true;
@@ -134,7 +150,7 @@ async function main(){
   }
   button.hidden=false;
   async function act(action){
-   if(running||passwordBusy||!idle()){status.textContent="Finish or cancel sign-in before updating.";return;}
+   if(running||passwordBusy||biometricBusy||!idle()){status.textContent="Finish or cancel sign-in before updating.";return;}
    ++refreshGeneration;running=true;updateBusy=true;syncShell();button.disabled=true;cancel.hidden=true;
    status.textContent="Checking update…";
    try{
