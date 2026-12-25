@@ -207,15 +207,18 @@ async function readBudgetReview(db,billingMetrics,now){
  return {...base,state:rows.every(x=>x.days===expectedDays)?"reported":"partial",totals:rows,comparison:comparable?(php.net>=budget?"reported_at_or_above_budget":"reported_below_budget"):"not_comparable",reportedBudgetPercent:Number.isFinite(percent)?percent:null};
 }
 // School-specific metadata only; use the canonical media list validation without reading image bytes.
+function projectFilePolicy(schoolId,s,policySnap){
+ const {POLICY_SCHEMA,MAX_BYTES,RETENTION_DAYS}=require("./school-file-policy.js"),p=policySnap.exists?policySnap.data():null;
+  const valid=Boolean(p&&p.schema===POLICY_SCHEMA&&p.schoolId===schoolId&&Number.isSafeInteger(p.revision)&&p.revision>0&&typeof p.enabled==="boolean"&&typeof p.supportAttachmentsEnabled==="boolean"&&(p.enabled||!p.supportAttachmentsEnabled)&&MAX_BYTES.has(p.maxBytes)&&RETENTION_DAYS.has(p.retentionDays));
+  return {state:!policySnap.exists?"not_recorded":valid?"recorded":"invalid",registryAgreement:valid&&typeof s.storageEnabled==="boolean"?(s.storageEnabled===(p.enabled&&p.supportAttachmentsEnabled)?"agrees":"review_required"):"unknown",enabled:valid?p.enabled:null,supportAttachmentsEnabled:valid?p.supportAttachmentsEnabled:null,maxBytes:valid?p.maxBytes:null,retentionDays:valid?p.retentionDays:null,revision:valid?p.revision:null};
+}
 async function readInstitutionResources(db,{reviewSchoolId,now}){
  const schoolId=checkedSchoolId(reviewSchoolId),{manageSchoolDisplayMedia,MAX_ASSETS,MAX_BYTES:MEDIA_BYTES}=require("./school-display-media.js");
- const {POLICY_SCHEMA,MAX_BYTES,RETENTION_DAYS}=require("./school-file-policy.js");
  return db.runTransaction(async tx=>{
   const [school,policySnap]=await Promise.all([tx.get(db.doc("platform_schools/"+schoolId)),tx.get(db.doc("schools/"+schoolId+"/private_config/file_policy"))]);
   if(!school.exists)throw new TenantAccessError("not-found","School is not registered.");
-  const s=school.data()||{},p=policySnap.exists?policySnap.data():null;
-  const valid=Boolean(p&&p.schema===POLICY_SCHEMA&&p.schoolId===schoolId&&Number.isSafeInteger(p.revision)&&p.revision>0&&typeof p.enabled==="boolean"&&typeof p.supportAttachmentsEnabled==="boolean"&&(p.enabled||!p.supportAttachmentsEnabled)&&MAX_BYTES.has(p.maxBytes)&&RETENTION_DAYS.has(p.retentionDays));
-  const filePolicy={state:!policySnap.exists?"not_recorded":valid?"recorded":"invalid",registryAgreement:valid&&typeof s.storageEnabled==="boolean"?(s.storageEnabled===(p.enabled&&p.supportAttachmentsEnabled)?"agrees":"review_required"):"unknown",enabled:valid?p.enabled:null,supportAttachmentsEnabled:valid?p.supportAttachmentsEnabled:null,maxBytes:valid?p.maxBytes:null,retentionDays:valid?p.retentionDays:null,revision:valid?p.revision:null};
+  const s=school.data()||{};
+  const filePolicy=projectFilePolicy(schoolId,s,policySnap);
   let media={state:"not_recorded",revision:null,registeredAssets:null,registeredBytes:null,retiredAssets:null,reviewedAssets:null,draftAssets:null,assetLimit:MAX_ASSETS,perAssetBytes:MEDIA_BYTES};
   try{
    const manifest=await manageSchoolDisplayMedia({db,tx,schoolId,input:{action:"display_media_list"}});
@@ -328,4 +331,81 @@ async function readInstitutionOversight(db,{reviewSchoolId,comparisonSchoolId,mo
  const setup=await institutionSetup(db,registry);
  return {...base,institution:{registry,setup},...(mode==="health"?{incidents:await schoolIncidentCoverage(db,schoolId),coverageNote:"Explicitly school-tagged incidents only; global incidents, uptime and unresolved unrecorded problems are not measured."}:{})};
 }
-module.exports={readPlatformAudit,readPrivilegedAccess,readSecurityEvents,inspectAccount,readContinuityReview,readMonitoringHistory,previewMonitoringRollback,readIntegrationReview,readCapacityReview,readBudgetReview,readInstitutionResources,readResourceTrends,readDeploymentReadiness,readInstitutionOversight};
+// Fixed labels only; no person IDs, names, emails, account links or raw issue text.
+const DIRECTORY_TYPES=Object.freeze({
+ duplicate_auth_person_link:["identity","Account linked to multiple people"],
+ inactive_person_active_membership:["identity","Inactive person with active membership"],
+ student_access_missing:["identity","Student membership mismatch"],
+ membership_person_mismatch:["identity","Membership and person mismatch"],
+ student_role_person_kind_mismatch:["identity","Student role and person kind mismatch"],
+ teacher_role_person_kind_mismatch:["identity","Teacher role and person kind mismatch"],
+ registrar_role_person_kind_mismatch:["identity","Registrar role and person kind mismatch"],
+ student_teacher_role_conflict:["identity","Conflicting student and staff roles"],
+ active_membership_without_role:["identity","Active membership without role"],
+ student_account_unlinked:["identity","Student account unlinked"],
+ staff_account_unlinked:["identity","Staff account unlinked (may be intentional)"],
+ invitation_inactive_person:["identity","Invitation targets missing or inactive person"],
+ expired_invitation:["identity","Expired pending invitation"],
+ inactive_person_active_assignment:["relationships","Inactive person with teaching assignment"],
+ inactive_person_active_adviser_assignment:["relationships","Inactive person with adviser assignment"],
+ inactive_person_active_enrollment:["relationships","Inactive person with enrollment"],
+ inactive_person_active_registration:["relationships","Inactive person with registration"],
+ student_no_enrollment:["relationships","Student placement needs review"],
+ teacher_no_assignment:["relationships","Teacher without assignment"],
+ enrollment_dependency:["relationships","Enrollment dependency"],
+ assignment_dependency:["relationships","Teaching assignment dependency"],
+ adviser_dependency:["relationships","Adviser assignment dependency"],
+ registration_dependency:["relationships","Registration dependency"],
+ duplicate_period_registration:["relationships","Multiple active period registrations"],
+ enrollment_scope_mismatch:["relationships","Enrollment and offering scope mismatch"],
+ duplicate_active_class_enrollment:["relationships","Duplicate active class enrollment"],
+ selective_registration_link:["relationships","Selective enrollment registration link"],
+ enrollment_registration_mismatch:["relationships","Enrollment registration mismatch"],
+ automatic_class_without_registration:["relationships","Automatic class without official registration"],
+ conflicting_compatibility_sections:["relationships","Conflicting compatibility sections"],
+ student_registration_without_classes:["relationships","Registration without automatic classes"]
+});
+async function readDirectoryGovernance(db,request,{reviewSchoolId,mode,now}){
+ const registry=await institutionRegistry(db,reviewSchoolId),schoolId=registry.schoolId;
+ const base={schoolId,mode,registry,coverage:"canonical_directory_aggregate",observedAt:now,findings:[],counts:null,unclassified:null,repairExecutable:false,identityProviderVerified:false};
+ if(registry.tenantPurpose==="demo"||!["active","pilot","draft"].includes(registry.state))return {...base,state:"excluded_lifecycle"};
+ try{
+  const {createPeopleDirectoryService}=require("./people-directory.js");
+  const report=await createPeopleDirectoryService({db,platformSummaryOnly:true})({auth:request.auth,data:{schoolId,action:"reconcile_directory"}});
+  const validCount=n=>Number.isSafeInteger(n)&&n>=0,counts=report?.counts;
+  if(report?.schoolId!==schoolId||!["canonical","compatibility"].includes(report.enrollmentMode)||!Array.isArray(report.findings)||!counts||!["integrity","attention","review","total"].every(k=>validCount(counts[k]))||counts.integrity+counts.attention+counts.review!==counts.total)throw new TenantAccessError("failed-precondition","Directory evidence invalid.");
+  const findings=[],seen=new Set(),sums={integrity:0,attention:0,review:0};let unclassified=0;
+  for(const item of report.findings){
+   const key=item?.type+"|"+item?.severity;
+   if(typeof item?.type!=="string"||!Object.hasOwn(sums,item.severity)||!validCount(item.count)||!item.count||seen.has(key))throw new TenantAccessError("failed-precondition","Directory evidence invalid.");
+   seen.add(key);sums[item.severity]+=item.count;
+   if(!Object.hasOwn(DIRECTORY_TYPES,item.type)){unclassified+=item.count;continue;}
+   const [category,label]=DIRECTORY_TYPES[item.type];
+   if(mode==="integrity"||category==="identity")findings.push({category,label,severity:item.severity,count:item.count});
+  }
+  if(Object.keys(sums).some(k=>sums[k]!==counts[k]))throw new TenantAccessError("failed-precondition","Directory counts do not reconcile.");
+  return {...base,state:unclassified?"review_required":"recorded",counts:{integrity:counts.integrity,attention:counts.attention,review:counts.review,total:counts.total},findings,unclassified,enrollmentMode:report.enrollmentMode};
+ }catch(e){if(e?.code==="permission-denied"||e?.code==="unauthenticated")throw e;return {...base,state:e?.code==="resource-exhausted"?"bounded_review_exceeded":e?.code==="failed-precondition"?"scope_or_evidence_review_required":"unavailable"};}
+}
+async function readPolicyGovernance(db,{reviewSchoolId,mode,now}){
+ const schoolId=checkedSchoolId(reviewSchoolId),{evaluateCutoverDecisionRecord}=require("./school-cutover-policy.js");
+ const result=await db.runTransaction(async tx=>{
+  const [school,decision,policy]=await Promise.all([tx.get(db.doc("platform_schools/"+schoolId)),tx.get(db.doc("platform_schools/"+schoolId+"/private_config/cutover_decisions")),tx.get(db.doc("schools/"+schoolId+"/private_config/file_policy"))]);
+  if(!school.exists)throw new TenantAccessError("not-found","School is not registered.");
+  const s=school.data()||{},d=decision.exists?decision.data():null,evaluation=evaluateCutoverDecisionRecord(d,{schoolId,firstAdminUid:s.firstAdminUid||null});
+  const bound=Boolean(d&&d.schoolId===schoolId&&d.firstAdminUid&&d.firstAdminUid===s.firstAdminUid&&!evaluation.missing.includes("decision_record"));
+  const status=key=>!decision.exists?"not_recorded":!bound?"binding_unverified":evaluation.missing.includes(key)?"review_required":"recorded";
+  const decisions={state:!decision.exists?"not_recorded":!bound?"binding_unverified":evaluation.ok?"recorded":"review_required",privacyReference:status("privacyPolicyReference"),authorityReference:status("institutionalAuthorityReference"),retentionReference:status("retentionPolicyReference"),backupReference:status("backupPolicyReference"),dataSteward:status("dataStewardRole"),firstAdminAcknowledgement:status("firstAdminAcknowledged"),configurationReview:status("schoolAdminConfigurationReviewed"),retentionMode:bound&&!evaluation.missing.includes("retentionMode")?d.retentionMode:null,aiPermission:bound&&!evaluation.missing.includes("aiPermission")?d.aiPermission:null,repositoryPermission:bound&&!evaluation.missing.includes("repositoryPermission")?d.repositoryPermission:null};
+  const attestations=Object.fromEntries(["institutionalDataAuthority","provenanceVerified","privacyPolicyApproved","calendarConfigured"].map(key=>[key,typeof s.readiness?.[key]==="boolean"?s.readiness[key]:null]));
+  return {schoolId,mode,coverage:"school_recorded_policy_metadata",observedAt:now,tenantPurpose:s.tenantPurpose==="demo"?"demo":"not_designated_demo",decisions,attestations,filePolicy:projectFilePolicy(schoolId,s,policy),legalComplianceVerified:false,policyChanged:false,deletionExecuted:false};
+ });
+ if(mode!=="retention")return result;
+ let job={state:"unavailable",startedAt:null,finishedAt:null,stale:null};
+ try{
+  const snap=await db.doc("platform_operations/job_schoolFileRetentionCleanup").get(),d=snap.exists?snap.data():null;
+  const started=time(d?.startedAt),finished=time(d?.finishedAt),valid=started!==null&&started<=now&&["running","returned","failed","skipped"].includes(d?.status)&&d.name==="schoolFileRetentionCleanup"&&(d.status==="running"?d.finishedAt==null:finished!==null&&finished>=started&&finished<=now);
+  job=!snap.exists?{state:"not_recorded",startedAt:null,finishedAt:null,stale:null}:valid?{state:d.status,startedAt:started,finishedAt:finished,stale:now-started>(2*360+15)*60000}:{state:"invalid",startedAt:null,finishedAt:null,stale:null};
+ }catch{/* Keep unavailable distinct from absent. */}
+ return {...result,job,cleanupCoverage:"global_scheduler_receipt_only",schoolDeletionVerified:false,legalHoldVerified:false};
+}
+module.exports={readPlatformAudit,readPrivilegedAccess,readSecurityEvents,inspectAccount,readContinuityReview,readMonitoringHistory,previewMonitoringRollback,readIntegrationReview,readCapacityReview,readBudgetReview,readInstitutionResources,readResourceTrends,readDeploymentReadiness,readInstitutionOversight,readDirectoryGovernance,readPolicyGovernance};
