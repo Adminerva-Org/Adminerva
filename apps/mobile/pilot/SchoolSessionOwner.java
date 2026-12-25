@@ -142,7 +142,7 @@ final class SchoolSessionOwner {
                 .setMessage("Unsaved work may be lost. You will need to sign in again.")
                 .setNegativeButton("Keep locked", null)
                 .setPositiveButton("Close workspace", (d,w) -> {
-                    if (resumeLockCurrent(attempt, owner)) { NativeDeviceKey.forget(activity); close("unavailable", "recovery-required"); }
+                    if (resumeLockCurrent(attempt, owner)) { NativeDeviceKey.forget(activity); NativePushSession.retire(activity.getApplicationContext()); close("unavailable", "recovery-required"); }
                 }).create();
             resumeCloseDialog.setOnDismissListener(d -> resumeCloseDialog = null);
             resumeCloseDialog.show();
@@ -646,7 +646,7 @@ final class SchoolSessionOwner {
         grant = new MobileGrantBridge(view, ORIGIN, BOOTSTRAP, uid, token, 60000, () -> {
             if (generation == attempt) {
                 // Explicit sign-out or account revocation retires the saved key.
-                if(active)NativeDeviceKey.forget(activity);
+                if(active){NativeDeviceKey.forget(activity);NativePushSession.retire(activity.getApplicationContext());}
                 close(passwordAttempt && !active ? "workspace-unavailable" : "unavailable");
             }
         });
@@ -654,6 +654,10 @@ final class SchoolSessionOwner {
         config.put("kind", "android"); config.put("channel", "restricted-pilot"); config.put("version", SchoolPilotBuild.VERSION);
         grant.attachBadge(count -> generation==attempt && active && MobileUnreadBadge.set(activity,count));
         config.put("badge", "true");
+        if(NativePushSession.supported(activity)){
+            config.put("nativePush","true");
+            attachNativePush(view,attempt,uid);
+        }
         NativeDeviceKey.Saved savedDevice=NativeDeviceKey.saved(activity);
         if(pendingDeviceKey!=null&&uid.equals(pendingDeviceUid))config.put("resumeCredential",pendingDeviceKey.id);
         else if(savedDevice!=null&&uid.equals(savedDevice.uid))config.put("resumeCredential",savedDevice.id);
@@ -699,6 +703,7 @@ final class SchoolSessionOwner {
                 if (!active) {
                     active = true; passwordAttempt = false; persistentAttempt=false; ui.removeCallbacks(deadline);
                     NativeDeviceKey.forgetOtherAccount(activity,uid);
+                    NativePushSession.retireOtherAccount(activity.getApplicationContext(),uid);
                     if(pendingDeviceKey!=null){
                         boolean saved=NativeDeviceKey.remember(activity,pendingDeviceKey,pendingDeviceUid,pendingDeviceExpiry);
                         if(!saved)NativeDeviceKey.removeKey(pendingDeviceKey.id);
@@ -828,6 +833,37 @@ final class SchoolSessionOwner {
 
     // Separate origin/main-frame transport; selecting a file cannot delay sign-out.
     // Only the system document picker can supply the URI. No persistent URI grant.
+    private void attachNativePush(WebView owner,long attempt,String uid){
+        WebViewCompat.addWebMessageListener(owner,"AdminervaNativePushTransport",Collections.singleton(ORIGIN),
+            (sender,message,sourceOrigin,isMainFrame,reply)->{
+                if(sender!=owner||!isMainFrame||sourceOrigin==null||
+                   !"https".equals(sourceOrigin.getScheme())||!"adminerva-org.github.io".equals(sourceOrigin.getHost())||
+                   (sourceOrigin.getPort()!=-1&&sourceOrigin.getPort()!=443)||
+                   generation!=attempt||owner!=view||!active||!foreground||sessionLocked||
+                   grant==null||!grant.isConfirmed()||!grant.allowsWorkspace(owner.getUrl()))return;
+                final long epoch=documentEpoch;
+                String raw=message.getData();
+                if(raw==null||raw.length()>20000)return;
+                try{
+                    JSONObject request=new JSONObject(raw);
+                    String id=request.optString("id"),action=request.optString("action");
+                    if(!id.matches("[0-9]{1,12}")||!uid.equals(request.optString("uid")))return;
+                    String path=Uri.parse(owner.getUrl()).getEncodedPath();
+                    boolean settings=(PREFIX+"settings.html").equals(path)||(PREFIX+"student-settings.html").equals(path)||(PREFIX+"school-student-settings.html").equals(path);
+                    java.util.function.Consumer<String> respond=state->{
+                        if(generation!=attempt||documentEpoch!=epoch||owner!=view)return;
+                        try{reply.postMessage(new JSONObject().put("id",id).put("state",state).toString());}catch(Exception ignored){}
+                    };
+                    if("status".equals(action)&&settings){respond.accept(NativePushSession.status(activity,uid));return;}
+                    String bearer=request.optString("bearer","");
+                    if("enable".equals(action)&&settings&&!zipPending&&!backPending){
+                        NativePushSession.register(activity,uid,bearer,()->generation==attempt&&documentEpoch==epoch,respond);
+                    }else if("disable".equals(action)){
+                        NativePushSession.disable(activity.getApplicationContext(),uid,bearer,respond);
+                    }
+                }catch(Exception ignored){}
+            });
+    }
     private void attachStudioZipPicker(WebView owner, long attempt) {
         WebViewCompat.addWebMessageListener(owner, "AdminervaStudioFileTransport", Collections.singleton(ORIGIN),
             (sender, message, sourceOrigin, isMainFrame, reply) -> {
