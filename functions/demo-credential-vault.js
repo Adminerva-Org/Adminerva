@@ -1,7 +1,7 @@
 "use strict";
-// Isolated credential-storage foundation. Do not expose as a callable until
-// managed key provisioning, credential-safe transport and UI review are complete.
-const {createCipheriv,createDecipheriv,randomBytes}=require("node:crypto");
+// Credential storage uses a dedicated callable with no request diagnostics.
+// Keep the release gated until managed key provisioning and acceptance are complete.
+const {createCipheriv,createDecipheriv,randomBytes,createHash}=require("node:crypto");
 const {TenantAccessError,platformAuthority,isDraftDemoSchool,readStagedDemoBinding,checkedSchoolId}=require("./tenant-access.js");
 const {rosterEmailHash}=require("./school-roster-identity.js");
 
@@ -18,6 +18,16 @@ function keyMaterial(material){
      typeof material.id!=="string"||!/^[A-Za-z0-9_-]{1,64}$/.test(material.id))
     fail("unavailable","The demo credential vault encryption key is unavailable.");
   return material;
+}
+// Secret Manager value is an exact 32-byte base64 key; never trim or log
+// arbitrary secret material. A derived identifier detects key replacement.
+function parseDemoVaultKey(value){
+  if(typeof value!=="string"||!/^[A-Za-z0-9+/]{43}=$/.test(value))
+    fail("unavailable","The demo credential vault encryption key is unavailable.");
+  const key=Buffer.from(value,"base64");
+  if(key.length!==32||key.toString("base64")!==value)
+    fail("unavailable","The demo credential vault encryption key is unavailable.");
+  return {key,id:createHash("sha256").update(key).digest("hex").slice(0,32)};
 }
 function associatedData(binding){
   return Buffer.from(JSON.stringify(["adminerva-demo-vault-v1",binding.ownerUid,binding.targetUid,
@@ -134,7 +144,7 @@ function createDemoCredentialVault({db,auth,FieldValue,resolveKey,clock=Date.now
     const target=needsBinding?await liveUser(auth,targetUid):null;
     const schoolId=needsBinding?checkedSchoolId(input.schoolId):null;
     let material=null;
-    if(action==="save"||action==="reveal"){
+    if(needsBinding){
       try{material=keyMaterial(await resolveKey());}
       catch{fail("unavailable","The demo credential vault encryption key is unavailable.");}
     }
@@ -189,4 +199,4 @@ function createDemoCredentialVault({db,auth,FieldValue,resolveKey,clock=Date.now
     });
   };
 }
-module.exports={encryptDemoPassword,decryptDemoPassword,requireRecentAuth,readDemoAdminBinding,createDemoCredentialVault};
+module.exports={parseDemoVaultKey,encryptDemoPassword,decryptDemoPassword,requireRecentAuth,readDemoAdminBinding,createDemoCredentialVault};
