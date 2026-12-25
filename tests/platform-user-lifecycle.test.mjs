@@ -188,3 +188,18 @@ test("account pagination is presentation-only after full directory authorization
  for(const id of ["pu-stat-total","pu-stat-enabled","pu-stat-disabled","pu-stat-unverified","pu-stat-admins","pu-page-back","pu-page-forward"])
   assert.match(page,new RegExp('id="'+id+'"'));
 });
+
+test("demo mailbox discovery matches only the exact Gmail address and its nonempty plus aliases",async()=>{
+ const {demoMailbox,matchesDemoMailbox}=await import("../js/core/demo-account-discovery.mjs");
+ const base="demo.mailbox@gmail.com";
+ assert.equal(demoMailbox(" DEMO.MAILBOX@GMAIL.COM "),base);
+ for(const value of [base,"demo.mailbox+sa@gmail.com","DEMO.MAILBOX+T01@GMAIL.COM","demo.mailbox+student-12@gmail.com"])assert.equal(matchesDemoMailbox(value,base),true,value);
+ for(const value of ["demo.mailbox+@gmail.com","demo.mailbox2@gmail.com","other+demo.mailbox@gmail.com","demo.mailbox+sa@example.test","demo.mailbox+sa@gmail.com.evil","demo.mailbox+x@evil@gmail.com",null])assert.equal(matchesDemoMailbox(value,base),false,String(value));
+ for(const value of ["demo.mailbox+sa@gmail.com","demo.mailbox@example.test","",null])assert.equal(demoMailbox(value),"");
+ assert.equal(matchesDemoMailbox(base,""),false);
+ assert.match(client,/if\(selectedDemoMailbox&&!matchesDemoMailbox\(item\.email,selectedDemoMailbox\)\)return false/);
+ assert.match(client,/if\(!admitted\(\)\|\|busy\)return;\s*const mailbox=demoMailbox/);
+ assert.match(client,/directoryLoaded=false;directoryError=false;creationNeedsRefresh=false;selectedDemoMailbox=""/);
+ for(const id of ["pu-demo-mailbox","pu-demo-show","pu-demo-clear","pu-demo-status"])assert.match(page,new RegExp('id="'+id+'"'));
+ assert.match(page,/Matching a mailbox is discovery only/);
+});

@@ -545,3 +545,52 @@ test("budget comparison does not imply remaining funds or invent missing cost",a
  const ops=read("platform-operations.html"),gov=read("js/core/platform-governance.mjs");
  assert.match(ops,/<details id="opc-specialized-tools">[\s\S]*?href="admin-analytics.html#operations"/);assert.match(gov,/Not remaining funds, forecast or a spending limit/);assert.match(gov,/if\(reviewDenied\(e\)\|\|!admitted\(\)\)\{clear\(\)/);
 });
+
+
+test("session readiness evidence distinguishes callable, provider data and unverified production acceptance",async()=>{
+ const {readinessObservation,readinessReport,readinessReportRows}=await import("../js/core/platform-operations-attention.mjs");
+ const at=Date.parse("2026-12-25T08:00:00Z");
+ const backend={contract:"platform-operations-acceptance-v1",authoritySource:"platform_admin_grant",observedAt:at,auditRecorded:true};
+ assert.equal(readinessObservation("backend",backend).state,"contract_confirmed");
+ assert.equal(readinessObservation("backend",{...backend,auditRecorded:false}).state,"unverified");
+ assert.equal(readinessObservation("backend",{...backend,observedAt:Number.MAX_SAFE_INTEGER}).state,"unverified");
+ const sources=Object.fromEntries(["impact","trends","incidents","health","jobs","monitoring"].map(k=>[k,"available"]));
+ assert.equal(readinessObservation("overview",{sources,generatedAt:at}).state,"sources_returned");
+ assert.equal(readinessObservation("overview",{sources:{...sources,jobs:"unavailable"},generatedAt:at}).observed,5);
+ assert.equal(readinessObservation("overview",{sources:{impact:"available"},generatedAt:at}).state,"unverified");
+ const cloud={scope:"configured_project_only",state:"available",generatedAt:at,metrics:["reads","writes","deletes","requests","received","sent","cpu","memory","storage"].map(id=>({id,state:"available",points:[{value:0}]}))};
+ assert.equal(readinessObservation("infrastructure",cloud).state,"reported");
+ assert.equal(readinessObservation("infrastructure",{...cloud,metrics:cloud.metrics.slice(1)}).state,"unverified");
+ const partial={...cloud,state:"partial",metrics:cloud.metrics.map((m,i)=>i?m:{...m,state:"permission_denied",points:[]})};
+ assert.deepEqual(readinessObservation("infrastructure",partial),{state:"partial",at,observed:8,expected:9});
+ assert.equal(readinessObservation("infrastructure",{...cloud,state:"partial",metrics:cloud.metrics.map(m=>({...m,state:"permission_denied",points:[]}))}).state,"permission_denied");
+ const billing={scope:"configured_project_usage_cost",state:"reported",generatedAt:at,start:"2026-12-20",endExclusive:"2026-12-25",totals:[{currency:"PHP",days:5,net:0}]};
+ assert.equal(readinessObservation("billing",billing).state,"reported");
+ assert.equal(readinessObservation("billing",{...billing,totals:[{currency:"PHP",days:3,net:-10}]}).state,"partial");
+ assert.equal(readinessObservation("billing",{...billing,totals:[...billing.totals,...billing.totals]}).state,"unverified");
+ assert.equal(readinessObservation("billing",{scope:billing.scope,state:"not_configured"}).state,"not_configured");
+ const report=readinessReport({backend:readinessObservation("backend",{...backend,uid:"private-user"}),infrastructure:readinessObservation("infrastructure",partial),billing:readinessObservation("billing",billing)});
+ assert.match(report,/Cloud Monitoring observations: partial · 8\/9/);
+ assert.match(report,/Overview source coverage: not run/);
+ assert.match(report,/not production acceptance/);assert.doesNotMatch(report,/private-user/);
+ assert.ok(readinessReportRows({}).every(r=>r.state==="not_run"));
+});
+test("operations readiness uses existing requests and clears session evidence on scope denial",()=>{
+ const page=read("platform-operations.html"),ops=read("js/core/platform-operations.mjs");
+ assert.match(page,/id="opc-readiness-evidence"/);
+ assert.match(ops,/function clear\(\)\{ready=false;readinessEvidence=\{\}/);
+ assert.match(ops,/onDenied:\(\)=>\{\+\+epoch;busy=false;clear\(\)/);
+ assert.match(ops,/recordReadiness\("infrastructure",result\)/);
+ assert.match(ops,/recordReadiness\("billing",result\)/);
+ assert.match(ops,/report=combinedReport\(\)/);
+});
+
+test("continuity and release comparisons retain explicit verification boundaries",()=>{
+ const gov=read("js/core/platform-governance.mjs"),ops=read("platform-operations.html");
+ assert.match(gov,/Administrator access continuity/);
+ assert.match(gov,/Do not revoke your own or another grant based on this summary/);
+ assert.match(gov,/Same commits do not prove compatibility or installed runtime/);
+ assert.match(gov,/ADMINERVA_CLOUD_METRICS_ENABLED=true/);
+ assert.match(gov,/ADMINERVA_BILLING_VIEW/);
+ assert.match(ops,/review administrator access continuity/);
+});
