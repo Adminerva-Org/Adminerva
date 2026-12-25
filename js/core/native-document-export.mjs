@@ -94,7 +94,9 @@ export function admissionUploadPayload(raw,declaredType=""){
 export async function readAdmissionUpload(file,receipt){
  if(!receipt?.stillCurrent?.())return null;
  if(!(file instanceof Blob)||!file.size||file.size>2*1024*1024)throw Error("Choose a PDF, JPEG or PNG up to 2 MB.");
- const bytes=new Uint8Array(await file.arrayBuffer());
+ let bytes;
+ try{bytes=new Uint8Array(await file.arrayBuffer());}
+ catch(error){if(!receipt.stillCurrent())return null;throw error;}
  if(!receipt.stillCurrent())return null;
  return admissionUploadPayload(base64(bytes),file.type);
 }
@@ -102,7 +104,9 @@ export async function chooseAdmissionUpload(receipt,{client=globalThis.window?.a
  if(!receipt?.stillCurrent?.())return null;
  if(!["android","ios"].includes(client?.kind)||client.protocol!==1||client.accountUid!==receipt.uid||
     typeof client.pickAdmissionDocument!=="function")throw Error("Native admission file selection is unavailable in this app build. Use Adminerva in your browser.");
- const result=await client.pickAdmissionDocument();
+ let result;
+ try{result=await client.pickAdmissionDocument();}
+ catch(error){if(!receipt.stillCurrent())return null;throw error;}
  if(!receipt.stillCurrent()||result?.state==="canceled")return null;
  if(result?.state!=="selected")throw Error(result?.state==="invalid"?"Choose a PDF, JPEG or PNG up to 2 MB.":"File selection was not completed. Try again.");
  return admissionUploadPayload(result.base64);
