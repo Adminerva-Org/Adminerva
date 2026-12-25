@@ -41,12 +41,14 @@ function createNativeDeviceResume({db,Timestamp,auth,validatePassword,validateSt
   if(!Number.isSafeInteger(clock)||clock<0||!data||data.clientKind!=="android"||typeof data.credentialId!=="string"||!ID.test(data.credentialId))
    fail("invalid-argument","Invalid device sign-in reference.");
   const id=data.credentialId,ref=db.doc(root+id);
+  if(!["enroll_native_resume","begin_native_resume","redeem_native_resume","revoke_native_resume"].includes(action))fail("invalid-argument","Invalid device sign-in request.");
   const fields={enroll_native_resume:["action","clientKind","credentialId","expectedUid","publicKey"],begin_native_resume:["action","clientKind","credentialId"],redeem_native_resume:["action","clientKind","credentialId","nonce","signature"],revoke_native_resume:["action","clientKind","credentialId","expectedUid"]}[action];
   if(!fields||Object.keys(data).some(key=>!fields.includes(key)))fail("invalid-argument","Invalid device sign-in request.");
   if(action==="enroll_native_resume"){
    const uid=request.auth?.uid,token=request.auth?.token;
-   if(typeof uid!=="string"||!uid||uid!==data.expectedUid||token?.firebase?.sign_in_provider!=="password"||
-      token.email_verified!==true||typeof token.email!=="string"||!Number.isSafeInteger(token.auth_time))
+   if(typeof uid!=="string"||!uid||uid.length>128||/[\/\x00-\x1f\x7f]/.test(uid)||uid!==data.expectedUid||token?.firebase?.sign_in_provider!=="password"||
+      token.email_verified!==true||typeof token.email!=="string"||!token.email||!Number.isSafeInteger(token.auth_time)||
+      token.auth_time<=0||token.auth_time*1000>clock+30000||clock-token.auth_time*1000>300000)
     fail("unauthenticated","Recent verified password sign-in required.");
    checkedKey(data.publicKey);
    if(accountAllowed(uid)!==true||await validatePassword(request)!=="valid")fail("permission-denied","Device enrollment unavailable.");
@@ -103,7 +105,9 @@ function createNativeDeviceResume({db,Timestamp,auth,validatePassword,validateSt
    return rest;
   });
   // A signature consumes the challenge even if live access or signing fails.
-  if(!outcome||!await live(outcome))return {state:"unavailable"};
+  if(!outcome)return {state:"unavailable"};
+  const latest=await ref.get(),record=latest.exists?latest.data():null;
+  if(!record||record.uid!==outcome.uid||record.publicKey!==outcome.publicKey||record.passwordAt!==outcome.passwordAt||!await live(record))return {state:"unavailable"};
   const customToken=await auth.createCustomToken(outcome.uid,{adminerva_native_handoff:1,adminerva_native_kind:"android",adminerva_native_password:1,adminerva_native_password_at:outcome.passwordAt,adminerva_native_resume_id:id});
   return {state:"authorized",uid:outcome.uid,customToken};
  }
