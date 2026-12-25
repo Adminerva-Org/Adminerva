@@ -362,7 +362,7 @@ async function queueReminder(row){
   const result=await call("queue_incident_reminder",{incidentId:row.id,revision:row.revision,confirm:true,reason:reason.trim()});
   if(turn!==epoch||uid!==owner||!valid())return;
   if(result?.channel!=="in_app_only"||result.incidentRevision!==row.revision||!["queued","already_queued"].includes(result.state))throw Error("Reminder receipt unverified.");
-  busy=false;await refresh();if(turn===epoch&&valid())status(result.state==="queued"?"Generic in-app reminder queued. Viewing and delivery to a device are not verified.":"Reminder already queued for this revision. No duplicate created.");
+  busy=false;const refreshed=await refresh();if(turn===epoch&&valid())status((result.state==="queued"?"Generic in-app reminder queued. Viewing and delivery to a device are not verified.":"Reminder already queued for this revision. No duplicate created.")+(refreshed?"":" Overview refresh failed; reload before taking further action."));
  }catch(e){if(turn===epoch&&uid===owner&&valid()){clear();status(e?.code==="functions/failed-precondition"?"Reminder blocked: review owner eligibility, opt-in or current incident revision. Refresh before retrying.":e?.code==="functions/resource-exhausted"?"Reminder rate limited. Refresh after the 30-minute incident interval.":"Reminder not confirmed. Refresh and review history before retrying.");}}
  finally{if(turn===epoch){busy=false;updateButtons();}}
 }
