@@ -311,6 +311,7 @@ function createPeopleDirectoryService({db,platformSummaryOnly=false}) {
         await requireCurrentAdmin(tx);
         const school=await tx.get(schoolRef);
         if(!school.exists||!["draft","active","pilot"].includes(school.data().state)||
+           (platformSummaryOnly&&school.data().tenantPurpose==="demo")||
            (ctx.enrollmentMode==="canonical")!==(school.data().compatibilityMode==="v4_only"&&(school.data().provisioningMode||"standard")==="standard"))
           throw new TenantAccessError("failed-precondition","School enrollment context changed. Refresh before reviewing.");
         return Promise.all(names.map(name=>{
