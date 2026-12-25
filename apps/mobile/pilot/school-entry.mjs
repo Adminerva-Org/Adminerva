@@ -22,7 +22,7 @@ async function main(){
  if(info?.platform!==kind||info.protocol!==1||info.privateSessionReady!==true)throw Error("Unsupported device");
  let passwordBusy=false, updateBusy=false, biometricBusy=false, updateBlocked=kind==="android"&&info.pilotUpdateEnabled===true;
  const protectOption=document.querySelector("#pilot-resume-lock-option"),protectControl=document.querySelector("#pilot-resume-lock");
- const resumeSupported=kind==="android"&&info.biometricResumeSupported===true;
+ const resumeSupported=info.biometricResumeSupported===true;
  protectOption.hidden=!resumeSupported;
  const protectSession=()=>resumeSupported&&protectControl.checked;
  const syncShell=()=>{root.inert=passwordBusy||updateBusy||biometricBusy||updateBlocked;protectControl.disabled=root.inert;};
@@ -48,7 +48,7 @@ async function main(){
    if((await host.cancelSchoolAdmission())?.closed!==true)throw Error("Workspace cleanup incomplete");
   },
   observeSessionEnded:async callback=>{
-   const listener=await host.addListener("privateSessionEnded",callback);
+   const listener=await host.addListener("privateSessionEnded",event=>{protectControl.checked=false;callback(event);});
    return ()=>listener.remove();
   }
  });
@@ -89,8 +89,8 @@ async function main(){
   });
   await host.addListener("privateSessionEnded",()=>{protectControl.checked=false;status.textContent="School session closed. Sign in again with the same account to recover saved work.";});
  }
- if(kind==="android"&&typeof info.version==="string"&&/^\d+\.\d+\.\d+$/.test(info.version)){
-  const version=document.createElement("p");version.className="mobile-school-build";version.textContent="Android · v"+info.version;notice.before(version);
+ if(typeof info.version==="string"&&/^\d+\.\d+\.\d+$/.test(info.version)){
+  const version=document.createElement("p");version.className="mobile-school-build";version.textContent=(kind==="android"?"Android":"iOS")+" · v"+info.version;notice.before(version);
  }
  notice.textContent=kind==="android"?"Sign in with your Adminerva account. Access is subject to your school's availability.":"Restricted school pilot. Only approved test accounts may sign in.";
  if(info.nativeBadgeSupported===true){
