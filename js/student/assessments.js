@@ -3,7 +3,7 @@ import {loadPublishedGrades} from "./published-grades.mjs?v=1.3.0";
 import { app, db, auth } from "../core/firebase-core.js?v=1.3.0";
 import { cleanGradeFeedback } from "../core/feedback-format.mjs?v=1.3.0";
 import {asDate,assessmentStatus,assessmentTargetDetails} from "./assessment-state.mjs?v=1.3.0";
-import {ensureStudentAccessProjection} from "./student-access.mjs?v=c3bb509c32b8";
+import {ensureStudentAccessProjection} from "./student-access.mjs?v=7ff11e07b2d1";
 import {
   collection,
   getDocs,
