@@ -146,17 +146,22 @@ public class MainActivity extends BridgeActivity {
  // Only the debug school-pilot variant can compile the FCM connection probe.
  // Release, engineering and production variants use the inert class below.
  const probeStub="package "+cfg.appId+";\nfinal class NativePushProbe { static boolean supported(android.app.Activity a){return false;} static boolean busy(){return false;} static void start(android.app.Activity a,java.util.function.Consumer<String> reply){reply.accept(\"unavailable\");} }\n";
+ const pushStub="package "+cfg.appId+";\nfinal class NativePushSession { static boolean supported(android.content.Context c){return false;} static boolean busy(){return false;} static boolean probeAllowed(android.content.Context c){return true;} static String status(android.content.Context c,String u){return \"off\";} static void register(android.app.Activity a,String u,String b,java.util.function.BooleanSupplier o,java.util.function.Consumer<String> r){r.accept(\"unavailable\");} static void disable(android.content.Context c,String u,String b,java.util.function.Consumer<String> r){r.accept(\"off\");} static void retire(android.content.Context c){} static void retireOtherAccount(android.content.Context c,String u){} }\n";
  for(const variant of ["debug","release"]){
   const variantDir=path.join(root,"android/app/src",variant,"java",...cfg.appId.split("."));
   mkdirSync(variantDir,{recursive:true});
   const probe=variant==="debug"&&channel==="school-android"
    ?readFileSync(path.join(here,"NativePushProbe.debug.java"),"utf8").replace("package io.adminerva.mobilepilot;","package "+cfg.appId+";"):probeStub;
   writeFileSync(path.join(variantDir,"NativePushProbe.java"),probe);
+  const actual=variant==="debug"&&channel==="school-android";
+  writeFileSync(path.join(variantDir,"NativePushSession.java"),actual
+   ?readFileSync(path.join(here,"NativePushSession.debug.java"),"utf8").replace("package io.adminerva.mobilepilot;","package "+cfg.appId+";"):pushStub);
+  if(actual)writeFileSync(path.join(variantDir,"NativePushReceiver.java"),readFileSync(path.join(here,"NativePushReceiver.debug.java"),"utf8").replace("package io.adminerva.mobilepilot;","package "+cfg.appId+";"));
  }
  if(channel==="school-android"){
   const debugDir=path.join(root,"android/app/src/debug");
   const debugManifest=path.join(debugDir,"AndroidManifest.xml");
-  const metadata='<meta-data android:name="firebase_messaging_auto_init_enabled" android:value="false" /><meta-data android:name="firebase_analytics_collection_enabled" android:value="false" /><meta-data android:name="firebase_messaging_notification_delegation_enabled" android:value="false" />';
+  const metadata='<meta-data android:name="firebase_messaging_auto_init_enabled" android:value="false" /><meta-data android:name="firebase_analytics_collection_enabled" android:value="false" /><meta-data android:name="firebase_messaging_notification_delegation_enabled" android:value="false" /><service android:name=".NativePushReceiver" android:exported="false"><intent-filter><action android:name="com.google.firebase.MESSAGING_EVENT" /></intent-filter></service>';
   let debugXml=existsSync(debugManifest)?readFileSync(debugManifest,"utf8"):'<manifest xmlns:android="http://schemas.android.com/apk/res/android"></manifest>\n';
   if(/firebase_messaging_auto_init_enabled|firebase_analytics_collection_enabled|firebase_messaging_notification_delegation_enabled/.test(debugXml))throw Error("Unexpected existing debug messaging settings");
   if(/<\/application>/.test(debugXml))debugXml=replaceOne(debugXml,/<\/application>/,metadata+"</application>");
