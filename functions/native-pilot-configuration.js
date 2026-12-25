@@ -27,7 +27,10 @@ function nativePilotConfiguration(env=process.env,{db}={}){
  const passwordEnabled=env.ADMINERVA_NATIVE_ANDROID_PASSWORD_ENABLED==="true"&&Buffer.byteLength(secret,"utf8")>=32&&((accounts.size>0&&platforms.has("android"))||releaseAndroid||ownerPasswordPilot||schoolPasswordRollout);
  async function accountAllowed(uid,kind){
   if(typeof uid!=="string"||!uid||uid.length>128||/[\/\x00-\x1f\x7f]/.test(uid))return false;
-  if(db?.doc&&isDemoIdentityReservation((await db.doc("platform_test_accounts/"+uid).get()).data()))return false;
+  if(db?.doc){
+   const designation=await db.doc("platform_test_accounts/"+uid).get();
+   if(designation.exists&&isDemoIdentityReservation(designation.data()))return false;
+  }
   if(kind==="android"&&releaseAndroid){
    // Existing canonical school and membership records only; no platform-admin
    // synthetic override and no email-domain inference. A login grants no role.
