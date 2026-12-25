@@ -143,6 +143,20 @@ public class MainActivity extends BridgeActivity {
   const source=readFileSync(path.join(here,file),"utf8").replace("package io.adminerva.mobilepilot;","package "+cfg.appId+";");
   writeFileSync(path.join(dir,file),source);
  }
+ // Only the debug school-pilot variant can compile the FCM connection probe.
+ // Release, engineering and production variants use the inert class below.
+ const probeStub="package "+cfg.appId+";\nfinal class NativePushProbe { static boolean supported(android.app.Activity a){return false;} static boolean busy(){return false;} static void start(android.app.Activity a,java.util.function.Consumer<String> reply){reply.accept(\"unavailable\");} }\n";
+ for(const variant of ["debug","release"]){
+  const variantDir=path.join(root,"android/app/src",variant,"java",...cfg.appId.split("."));
+  mkdirSync(variantDir,{recursive:true});
+  const probe=variant==="debug"&&channel==="school-android"
+   ?readFileSync(path.join(here,"NativePushProbe.debug.java"),"utf8").replace("package io.adminerva.mobilepilot;","package "+cfg.appId+";"):probeStub;
+  writeFileSync(path.join(variantDir,"NativePushProbe.java"),probe);
+ }
+ if(channel==="school-android"){
+  const debugDir=path.join(root,"android/app/src/debug");
+  writeFileSync(path.join(debugDir,"AndroidManifest.xml"),'<manifest xmlns:android="http://schemas.android.com/apk/res/android"><application><meta-data android:name="firebase_messaging_auto_init_enabled" android:value="false" /><meta-data android:name="firebase_analytics_collection_enabled" android:value="false" /><meta-data android:name="firebase_messaging_notification_delegation_enabled" android:value="false" /></application></manifest>\n');
+ }
  if(production&&(process.env.ANDROID_PILOT_UPDATE_PUBLIC_KEY||process.env.ANDROID_PILOT_CERT_SHA256))throw Error("Pilot updater is not supported in production Android");
  const key=school?process.env.ANDROID_PILOT_UPDATE_PUBLIC_KEY||"":"";
  const publisher=school?(process.env.ANDROID_PILOT_CERT_SHA256||"").replaceAll(":","").toLowerCase():"";
@@ -179,6 +193,7 @@ public class MainActivity extends BridgeActivity {
  if(school&&!androidFirebase.clients[cfg.appId])throw Error("Missing registered Firebase Android app");
  const gradle=path.join(root,"android/app/build.gradle");
  let gradleSource=replaceOne(readFileSync(gradle,"utf8"),/^dependencies\s*\{/m,'dependencies {\n    implementation "androidx.webkit:webkit:1.14.0"\n    implementation "com.google.firebase:firebase-auth:25.0.0"');
+ if(channel==="school-android")gradleSource=replaceOne(gradleSource,/^dependencies\s*\{/m,'dependencies {\n    debugImplementation "com.google.firebase:firebase-messaging:25.0.1"');
  gradleSource=replaceOne(gradleSource,/versionCode\s+\d+/,"versionCode "+versionCode);
  gradleSource=replaceOne(gradleSource,/versionName\s+["'][^"']+["']/,'versionName "'+version+'"');
  writeFileSync(gradle,gradleSource);
