@@ -160,7 +160,11 @@ if(root){
     enablePush.classList.toggle("hidden",registered);
     testPush.classList.toggle("hidden",!registered);
     disablePush.classList.toggle("hidden",!registered);
-    if(!state.supported){
+    if(state.reason==="native-push-not-configured"){
+      enablePush.classList.add("hidden");testPush.classList.add("hidden");disablePush.classList.add("hidden");
+      enablePush.disabled=true;testPush.disabled=true;disablePush.disabled=true;
+      pushStatus.textContent="Background push is not enabled in this app build. In-app alerts remain available. Account push preferences still apply to supported connected devices.";
+    }else if(!state.supported){
       enablePush.disabled=true;
       pushStatus.textContent="Push unavailable in this browser.";
     }else if(!state.configured){
@@ -212,10 +216,11 @@ if(root){
     if(!owner||auth.currentUser?.uid!==owner)return;
     const uid=owner;setPushBusy(true);pushStatus.textContent="Requesting permission…";
     try{
-      const prefs=await getPushPreferences(uid);
-      await savePushPreferences({...prefs,enabled:true},uid);
-      await enableDevicePush({requestPermission:true});
-      pushStatus.textContent="Enabled on this device.";
+      // The shared registration service updates account preferences only after
+      // a successful registration. A denied or unsupported device must not
+      // enable delivery on another previously connected device.
+      const result=await enableDevicePush({requestPermission:true});
+      if(auth.currentUser?.uid===uid)pushStatus.textContent=result?.enabled?"Enabled on this device.":"Device notifications were not enabled.";
     }catch(error){pushStatus.textContent=error.message;}
     finally{if(auth.currentUser?.uid===uid){setPushBusy(false);void refreshPush();}}
   });
