@@ -242,7 +242,7 @@ exports.nativeClientHandoff=onCall(
  {...callOptions,cors:[...callOptions.cors,"https://localhost","capacitor://localhost"],secrets:[defineSecret("ADMINERVA_NATIVE_HANDOFF_RATE_SECRET")],maxInstances:1,concurrency:5,timeoutSeconds:20},
  safeCallable(request=>{
   const action=request?.data?.action;
-  if(["enroll_native_resume","begin_native_resume","redeem_native_resume","revoke_native_resume"].includes(action))return nativeDeviceResume.handle(request);
+  if(["native_resume_status","enroll_native_resume","begin_native_resume","redeem_native_resume","revoke_native_resume"].includes(action))return nativeDeviceResume.handle(request);
   if(["register_native_push","revoke_native_push","request_native_push_proof","confirm_native_push"].includes(action))return nativePushRegistration(request);
   return validateNativeAdmission(request);
  })
