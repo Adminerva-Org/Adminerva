@@ -189,7 +189,7 @@ test("native push registration uses canonical validation and atomic ownership, r
  await assert.rejects(service(registration),{code:"permission-denied"});
  assert.equal(rows.get(path).enabled,true);
  const index=readFileSync("functions/index.js","utf8");
- assert.match(index,/validateSession:nativeHandoffHandler/);
+ assert.match(index,/validateSession:validateNativeAdmission/);
  assert.match(index,/nativePushRegistration=createNativePushRegistration\([\s\S]{0,400}enabled:\(\)=>false/);
 });
 
