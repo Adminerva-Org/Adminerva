@@ -253,6 +253,45 @@ async function readResourceTrends(cloudMetrics,now){
  });
  return {...base,sourceState:metrics.every(r=>r.state==="available")?"available":"partial",windowEndAt:end,stale,metrics};
 }
+// Only project existing recorded release evidence. A historical successful
+// workflow is not proof that its artifact is installed or safe to restore.
+function projectReleaseRecovery(runs,receipt,sourceState,stale){
+ const empty={components:[],state:"unavailable",rollbackExecutable:false,recoveryVerified:false,causalityVerified:false};
+ if(sourceState!=="observed")return empty;
+ const raw=receipt?.deploymentLeads,validList=Array.isArray(raw)&&raw.length<=2;
+ const count=n=>Number.isSafeInteger(n)&&n>=0&&n<=800,rate=n=>Number.isFinite(n)&&n>=0&&n<=1;
+ const exact=(lead,run)=>lead?.kind===run.kind&&lead.runId===run.runId&&lead.sha===run.sha&&lead.completedAt===run.completedAt;
+ const components=["frontend","backend"].map(kind=>{
+  const ordered=runs.filter(r=>r.kind===kind),latest=ordered[0]||null;
+  if(!latest)return {kind,latest:null,prior:null,priorState:"not_observed",impact:{state:"not_observed"}};
+  const ambiguous=ordered.filter(r=>r.completedAt===latest.completedAt).length!==1;
+  const candidate=ordered.find(r=>r.completedAt<latest.completedAt&&r.sha!==latest.sha)||null;
+  const tied=candidate&&ordered.filter(r=>r.completedAt===candidate.completedAt).length!==1;
+  const prior=ambiguous||tied?null:candidate;
+  const priorState=ambiguous||tied?"ambiguous_order":prior?prior.evidence==="deployment_step_succeeded"?"historical_step_confirmed":"historical_workflow_only":"not_observed";
+  let impact={state:"not_recorded"};
+  if(ambiguous)impact={state:"ambiguous_order"};
+  else if(latest.evidence!=="deployment_step_succeeded")impact={state:"deployment_not_confirmed"};
+  else if(raw!==undefined){
+   const matches=validList?raw.filter(l=>l?.kind===kind):[];
+   const lead=matches[0];
+   impact={state:"invalid"};
+   if(validList&&matches.length===0)impact={state:"not_recorded"};
+   if(matches.length===1&&exact(lead,latest)&&count(lead.beforeSample)&&count(lead.afterSample)&&lead.beforeSample+lead.afterSample<=800){
+    const {beforeSample,afterSample,beforeRate,afterRate,state}=lead;
+    if(state==="insufficient_coverage"&&beforeRate===null&&afterRate===null)impact={state,beforeSample,afterSample,beforeRate:null,afterRate:null};
+    else if(beforeSample>=20&&afterSample>=20&&rate(beforeRate)&&rate(afterRate)){
+     const beforeFailures=beforeRate*beforeSample,afterFailures=afterRate*afterSample;
+     const validCounts=Math.abs(beforeFailures-Math.round(beforeFailures))<1e-7&&Math.abs(afterFailures-Math.round(afterFailures))<1e-7;
+     const expected=Math.round(afterFailures)>=5&&afterRate>=Math.max(.1,beforeRate*2,beforeRate+.05)?"regression_lead":"threshold_not_crossed";
+     if(validCounts&&state===expected)impact={state,beforeSample,afterSample,beforeRate,afterRate};
+    }
+   }
+  }
+  return {kind,latest,prior,priorState,impact};
+ });
+ return {...empty,state:stale?"historical":"recorded",components};
+}
 async function readDeploymentReadiness(db,now){
  const [receipt,policy]=await Promise.all([db.doc("platform_operations/latest_monitoring").get(),db.doc("platform_operations/monitoring_policy").get()]);
  const d=receipt.exists?receipt.data():null,observed=d?.deployments,at=time(observed?.observedAt);
@@ -272,7 +311,9 @@ async function readDeploymentReadiness(db,now){
  ["scope","Maintenance scope and communication","Require approved service and school scope, notice, access exceptions and expiry."],
  ["recovery","Recovery and resume","Require tested recovery, authorization and audit evidence."]
  ].map(([id,label,detail])=>({id,label,detail,state:"not_verified"}));
- return {coverage:"recorded_workflow_and_maintenance_prerequisites",sourceState:!receipt.exists?"not_recorded":!valid?"unverified":runs.length!==observed.runs.length?"partial":"observed",observedAt:valid?at:null,stale:valid?now-at>=86400000:null,runs:runs.sort((a,b)=>b.completedAt-a.completedAt),monitoring,requirements,runtimeVerified:false,activeWorkVerified:false,maintenanceExecutable:false};
+ const sourceState=!receipt.exists?"not_recorded":!valid?"unverified":runs.length!==observed.runs.length?"partial":"observed",stale=valid?now-at>=86400000:null;
+ runs.sort((a,b)=>b.completedAt-a.completedAt);
+ return {coverage:"recorded_workflow_and_maintenance_prerequisites",sourceState,observedAt:valid?at:null,stale,runs,monitoring,requirements,releaseRecovery:projectReleaseRecovery(runs,d,sourceState,stale),runtimeVerified:false,activeWorkVerified:false,maintenanceExecutable:false};
 }
 // Read exact, explicitly selected school registry metadata; never return raw school or person documents.
 async function institutionRegistry(db,schoolId){
