@@ -771,3 +771,24 @@ test("Android resume lock is optional, local, and bound to the existing admitted
  assert.match(page,/id="pilot-resume-lock" type="checkbox"/);
  assert.doesNotMatch(page,/id="pilot-resume-lock"[^>]*checked/);
 });
+
+test("iOS resume protection keeps the existing view covered until matching local biometric verification",()=>{
+ const read=name=>readFileSync(new URL("../apps/mobile/pilot/"+name,import.meta.url),"utf8");
+ const owner=read("SchoolSessionOwner.swift"),entry=read("school-entry.mjs"),plugin=read("PilotHostPlugin.swift");
+ assert.match(owner,/private static let lockAfter: TimeInterval = 60/);
+ assert.match(owner,/call.getBool\("protectSession"\) == true/);
+ assert.match(owner,/ProcessInfo.processInfo.systemUptime - since >= Self.lockAfter/);
+ assert.match(owner,/if sessionLocked \{[\s\S]*?if resumeVerified \{/);
+ assert.match(owner,/self.resumeContext === context/);
+ assert.match(owner,/self.resumeLockCurrent\(attempt, web\)/);
+ assert.match(owner,/generation == attempt, web === privateView, active, sessionLocked/);
+ assert.match(owner,/gate.confirmed, !gate.closed, let address = web.url/);
+ assert.match(owner,/didEnterBackgroundNotification/);
+ assert.match(owner,/self.resumeContext\?\.invalidate\(\); self.resumeContext = nil; self.resumeVerified = false/);
+ assert.match(owner,/if sessionLocked && action != "cancel"/);
+ assert.match(owner,/Unsaved work may be lost/);
+ assert.match(plugin,/"biometricResumeSupported": supported && self.biometricReady\(\)/);
+ assert.match(entry,/const resumeSupported=info.biometricResumeSupported===true/);
+ const lock=owner.slice(owner.indexOf("private func resumeLockCurrent"),owner.indexOf("private func resolve"));
+ assert.doesNotMatch(lock,/customToken|FirebaseAuth|redeem\(|web.load\(/);
+});
