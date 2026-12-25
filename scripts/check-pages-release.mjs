@@ -16,7 +16,7 @@ const pages=[
   ["student-home.html",['data-home-experience="student"','js/core/home-pulse.mjs','data-home-stable']],
   ["teacher-home.html",['data-home-experience="teacher"','js/core/home-pulse.mjs','data-home-stable']],
   ["school-admin.html",['data-page="overview"','id="adminOverviewStatus"','data-home-stable']],
-  ["owner-schools.html",['data-home-experience="platform"','data-home-stable','id="owner-content"','id="owner-status"']],
+  ["owner-schools.html",['data-home-experience="platform"','data-home-stable','id="owner-content"','id="owner-status"',"id=\"owner-registry-reload\""]],
   ["school-enrollment.html",['data-page="enrollment"','id="en-register-form"']],
   ["reclaim-inbox.html",['id="reclaimRefresh"','js/repo-review/reclaim-inbox.mjs']],
   ["platform-operations.html",["id=\"opc-integrations\"","id=\"opc-visuals\"","id=\"opc-billing-metrics\"","id=\"opc-action-filter\"","id=\"opc-executive-report\"","id=\"opc-acceptance\"","id=\"opc-owner-filter\""]],
