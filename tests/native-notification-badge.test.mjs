@@ -130,5 +130,57 @@ test("legacy browser push excludes native or unknown transports, including test 
  const rules=readFileSync("firestore.rules","utf8");
  const deviceRules=rules.slice(rules.indexOf("match /push_devices/"),rules.indexOf("function practiceMissionIds"));
  assert.match(deviceRules,/data.keys\(\).hasOnly\(\["ownerUid","token","enabled","platform","userAgent","updatedAt"\]\)/);
- assert.doesNotMatch(deviceRules,/"transport"/);
+ assert.match(deviceRules,/!resource.data.keys\(\).hasAny\(\["transport"\]\)/);
+ assert.match(deviceRules,/allow update: if signedIn\(\) && existingBrowserDevice\(\)/);
+});
+
+
+test("native push registration uses canonical validation and atomic ownership, rotation and revoke",async()=>{
+ const {createNativePushRegistration,LEASE_MS}=require("../functions/native-push-registration.js");
+ const rows=new Map(),writes=[];
+ const db={doc:path=>path,runTransaction:async fn=>{
+  const pending=[];
+  const result=await fn({get:async path=>({exists:rows.has(path),data:()=>rows.get(path)}),
+    set:(path,value)=>pending.push(["set",path,value]),delete:path=>pending.push(["delete",path])});
+  for(const [op,path,value] of pending){writes.push(op);if(op==="set")rows.set(path,value);else rows.delete(path);}
+  return result;
+ }};
+ const clock=1700000000000,epoch=clock/1000;
+ let validationCalls=0,verdict="valid",active=false;
+ const service=createNativePushRegistration({db,Timestamp:{fromMillis:ms=>ms},now:()=>clock,enabled:()=>active,
+  validateSession:async request=>{validationCalls++;assert.equal(request.data.action,"validate");return {state:verdict};}});
+ const token="synthetic_registration_token_"+ "a".repeat(32);
+ const auth={uid:"a",token:{adminerva_native_handoff:1,adminerva_native_kind:"android",firebase:{sign_in_provider:"custom"},email_verified:true,auth_time:epoch}};
+ const request=(action,extra={},identity=auth)=>({auth:identity,data:{action,expectedUid:identity.uid,clientKind:identity.token.adminerva_native_kind,...extra}});
+ const registration=request("register_native_push",{token,consent:true});
+ await assert.rejects(service(registration),{code:"failed-precondition"});
+ assert.equal(validationCalls,0);assert.equal(writes.length,0);
+ active=true;
+ await assert.rejects(service({...registration,auth:{...auth,token:{...auth.token,adminerva_native_handoff:0}}}),{code:"unauthenticated"});
+ verdict="revoked";await assert.rejects(service(registration),{code:"permission-denied"});verdict="valid";
+ await assert.rejects(service(request("register_native_push",{token,consent:false})),{code:"invalid-argument"});
+ await assert.rejects(service(request("register_native_push",{token,consent:true,ownerUid:"b"})),{code:"invalid-argument"});
+ assert.equal(writes.length,0);
+ const result=await service(registration),path="push_devices/"+result.deviceId;
+ assert.equal(result.state,"pending-verification");assert.equal(result.expiresAtMs,clock+LEASE_MS);
+ assert.match(result.deviceId,/^[a-f0-9]{40}$/);assert.equal(Object.hasOwn(result,"token"),false);
+ assert.equal(rows.get(path).enabled,false);assert.equal(rows.get(path).transport,"native-android");
+ const other={...auth,uid:"b"};
+ await assert.rejects(service(request("register_native_push",{token,consent:true},other)),{code:"permission-denied"});
+ await assert.rejects(service(request("revoke_native_push",{deviceId:result.deviceId},other)),{code:"permission-denied"});
+ const older={...auth,token:{...auth.token,auth_time:epoch-1}};
+ await assert.rejects(service(request("register_native_push",{token,consent:true},older)),{code:"permission-denied"});
+ const rotated=await service(request("register_native_push",{token:token+"b",consent:true,previousDeviceId:result.deviceId}));
+ assert.equal(rows.has(path),false);assert.equal(rows.size,1);
+ await assert.rejects(service(request("revoke_native_push",{deviceId:rotated.deviceId},older)),{code:"permission-denied"});
+ assert.deepEqual(await service(request("revoke_native_push",{deviceId:rotated.deviceId})),{state:"revoked"});
+ assert.deepEqual(await service(request("revoke_native_push",{deviceId:rotated.deviceId})),{state:"revoked"});
+ assert.equal(rows.size,0);
+ // Existing browser token hash must never be adopted by native registration.
+ rows.set(path,{ownerUid:"a",token,enabled:true});
+ await assert.rejects(service(registration),{code:"permission-denied"});
+ assert.equal(rows.get(path).enabled,true);
+ const index=readFileSync("functions/index.js","utf8");
+ assert.match(index,/validateSession:nativeHandoffHandler/);
+ assert.match(index,/nativePushRegistration=createNativePushRegistration\([\s\S]{0,400}enabled:\(\)=>false/);
 });
