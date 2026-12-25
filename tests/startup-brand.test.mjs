@@ -9,7 +9,7 @@ test("signature is limited to first entry and never interrupts exam or native ad
   for(const page of ENTRY_PAGES)assert.equal(shouldPlayStartup({page}),true);
   for(const page of ["student-assessments.html","assessment-studio.html","studio.html","mobile-session.html","desktop-session.html","school-student-assessments.html","native-connect.html"])
     assert.equal(shouldPlayStartup({page}),false,page);
-  for(const input of [{seen:true},{navigationType:"reload"},{navigationType:"back_forward"},{reducedMotion:true},{saveData:true},{slowConnection:true},{offline:true},{hidden:true},{embedded:true},{clientKind:"android"},{clientKind:"ios"}])
+  for(const input of [{seen:true},{navigationType:"reload"},{navigationType:"back_forward"},{reducedMotion:true},{saveData:true},{slowConnection:true},{offline:true},{hidden:true},{embedded:true},{clientKind:"android"},{clientKind:"ios"},{interacted:true},{late:true}])
     assert.equal(shouldPlayStartup({page:"index.html",...input}),false);
   assert.equal(shouldPlayStartup({mobileShell:true,page:"index.html",clientKind:"android",offline:true}),true);
   assert.equal(shouldPlayStartup({mobileShell:true,reducedMotion:true}),false);
@@ -56,7 +56,7 @@ test("overlay is invisible until playback, muted, skippable and session-scoped",
   mountStartupBrand(f.win,f.doc);assert.equal(f.overlay(),undefined);
 });
 test("failure, slow load and hidden page retire branding without blocking the application",()=>{
-  for(const cause of ["error","late","hidden","keyboard","timeout","ended"]){
+  for(const cause of ["error","late","hidden","keyboard","timeout","ended","stall","motion","media-cleanup-error"]){
     const f=fixture();mountStartupBrand(f.win,f.doc);const video=f.overlay().children[0];
     if(cause==="error")video.dispatchEvent(new Event("error"));
     if(cause==="late")f.runTimer(1200);
@@ -64,6 +64,9 @@ test("failure, slow load and hidden page retire branding without blocking the ap
     if(cause==="keyboard")f.doc.dispatchEvent(new Event("keydown"));
     if(cause==="timeout"){video.dispatchEvent(new Event("playing"));f.runTimer(5500);}
     if(cause==="ended"){video.dispatchEvent(new Event("playing"));video.dispatchEvent(new Event("ended"));}
+    if(cause==="stall"){video.dispatchEvent(new Event("playing"));video.dispatchEvent(new Event("waiting"));}
+    if(cause==="motion"){f.motion.matches=true;const e=new Event("change");Object.defineProperty(e,"matches",{value:true});f.motion.dispatchEvent(e);}
+    if(cause==="media-cleanup-error"){video.pause=()=>{throw Error("media unavailable");};video.dispatchEvent(new Event("error"));}
     assert.equal(f.overlay(),undefined,cause);assert.equal(f.timers.size,0,cause);
   }
 });
@@ -74,6 +77,20 @@ test("redirect before playback allows next entry; no replay after playback or re
   assert.equal(f.memory.get(STARTUP_KEY),"1");
   const r=fixture();r.motion.matches=true;mountStartupBrand(r.win,r.doc);assert.equal(r.overlay(),undefined);
 });
+test("never cover an already-interactive or restored page",()=>{
+  for(const setup of [
+    f=>{f.win.navigator.userActivation={hasBeenActive:true};},
+    f=>{f.doc.activeElement=f.doc.createElement("input");},
+    f=>{f.win.performance={now:()=>1501};}
+  ]){
+    const f=fixture();setup(f);mountStartupBrand(f.win,f.doc);assert.equal(f.overlay(),undefined);assert.equal(f.memory.get(STARTUP_KEY),"1");
+  }
+  const f=fixture();mountStartupBrand(f.win,f.doc);
+  const event=new Event("pagehide");Object.defineProperty(event,"persisted",{value:true});f.win.dispatchEvent(event);
+  assert.equal(f.overlay(),undefined);assert.equal(f.memory.get(STARTUP_KEY),"1");
+  const g=fixture();mountStartupBrand(g.win,g.doc);g.doc.activeElement=g.doc.createElement("input");
+  g.overlay().children[0].dispatchEvent(new Event("playing"));assert.equal(g.overlay(),undefined);
+});
 test("one reviewed silent video is used by web and staged mobile shell",()=>{
   const bytes=readFileSync(new URL("../assets/adminerva-startup.mp4",import.meta.url));
   assert.equal(bytes.length,248114);
@@ -81,4 +98,5 @@ test("one reviewed silent video is used by web and staged mobile shell",()=>{
   assert.match(read("js/core/adminerva-loader.js"),/startup-brand\.mjs/);
   assert.match(read("apps/mobile/pilot/school-index.html"),/js\/core\/startup-brand\.mjs/);
   assert.match(read("apps/mobile/pilot/prepare-native-pilot.mjs"),/www\/assets\/adminerva-startup\.mp4/);
+  assert.match(read("apps/mobile/pilot/prepare-native-pilot.mjs"),/Invalid reviewed startup animation/);
 });
