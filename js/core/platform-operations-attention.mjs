@@ -58,7 +58,7 @@ export function operationsWorklist(data={},windowHours=24){
   if(item.status==="resolved"){resolved++;continue;}
   const next={open:"Review and acknowledge",acknowledged:"Begin investigation",investigating:"Review evidence and resolution"}[item.status];
   const ownership=item.ownership?.state==="assigned"&&safeId(item.ownership.uid)?{state:"assigned",uid:item.ownership.uid}:item.ownership?.state==="unassigned"?{state:"unassigned",uid:null}:{state:"unknown",uid:null};
-  followups.push({id:item.id,status:item.status,severity:item.severity,updatedAt:item.updatedAt,ownership,next,kind:item.severity==="critical"||item.severity==="high"?"failure":"attention"});
+  followups.push({id:item.id,status:item.status,severity:item.severity,updatedAt:item.updatedAt,ownership,next:ownership.state==="unassigned"&&["critical","high"].includes(item.severity)?"Review and claim ownership":next,kind:item.severity==="critical"||item.severity==="high"?"failure":"attention"});
  }
  followups.sort((a,b)=>rank[a.severity]-rank[b.severity]||activeStates.indexOf(a.status)-activeStates.indexOf(b.status)||b.updatedAt-a.updatedAt);
  const gaps=[...attention.gaps];
@@ -74,7 +74,7 @@ export function operationsWorklist(data={},windowHours=24){
   observedAt:at,windowHours:[24,168,720].includes(windowHours)?windowHours:null,
   incidentCoverage:raw===null?"unavailable":invalid||data.incidentsTruncated||raw.length>50?"partial":"loaded",
   incidentCount:raw===null?null:records.length,active:raw===null?null:followups.length,resolved:raw===null?null:resolved,
-  urgent:raw===null?null:followups.filter(x=>x.kind==="failure").length,invalidIncidents:raw===null?null:invalid,
+  urgent:raw===null?null:followups.filter(x=>x.kind==="failure").length,unassignedUrgent:raw===null?null:followups.filter(x=>x.kind==="failure"&&x.ownership.state==="unassigned").length,invalidIncidents:raw===null?null:invalid,
   events,failures,warnings,diagnosticsCapped:impact?impact.truncated===true:null,
   probeFreshness:probeFreshness(data.health,at),serviceChecks:health?.length??null,
   jobsObserved:jobs?jobs.filter(j=>["running","returned","failed","skipped"].includes(j.status)&&validAt(j.startedAt,at)).length:null,
@@ -104,10 +104,10 @@ export function executiveOperationsReport(snapshot){
 // Presentation preferences contain only fixed enums, never case IDs or data.
 export function normalizeOperationsPreferences(value){
  const v=value&&typeof value==="object"?value:{};
- return {windowHours:[24,168,720].includes(v.windowHours)?v.windowHours:24,filter:["all","followups","alerts","coverage"].includes(v.filter)?v.filter:"all",ownership:["all","mine","unassigned"].includes(v.ownership)?v.ownership:"all"};
+ return {windowHours:[24,168,720].includes(v.windowHours)?v.windowHours:24,filter:["all","followups","alerts","coverage"].includes(v.filter)?v.filter:"all",ownership:["all","mine","unassigned","unassigned_urgent"].includes(v.ownership)?v.ownership:"all"};
 }
 export function filterIncidentFollowups(rows,scope,uid){
- return (Array.isArray(rows)?rows:[]).filter(row=>scope==="mine"?Boolean(uid&&row.ownership?.state==="assigned"&&row.ownership.uid===uid):scope==="unassigned"?row.ownership?.state==="unassigned":true);
+ return (Array.isArray(rows)?rows:[]).filter(row=>scope==="mine"?Boolean(uid&&row.ownership?.state==="assigned"&&row.ownership.uid===uid):scope==="unassigned_urgent"?row.ownership?.state==="unassigned"&&["critical","high"].includes(row.severity):scope==="unassigned"?row.ownership?.state==="unassigned":true);
 }
 export function platformWorkspaceAdmitted(dataset,uid){
  return Boolean(uid&&dataset?.verifiedAccountUid===uid&&dataset.platformAdmin==="true"&&!dataset.platformViewSchool&&dataset.platformTestMode!=="true"&&dataset.platformAssistMode!=="true");
