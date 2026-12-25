@@ -226,3 +226,14 @@ test("graduation certificate requires one exact official graduation decision",()
  assert.equal(graduationAuditMatches(args),true);
  for(const change of [{audits:[]},{audits:[audit,audit]},{audits:[{...audit,personId:"other"}]},{audits:[{...audit,fromTermId:"other"}]},{registration:{...registration,graduated:false}},{registration:{...registration,progressedToRegistrationId:"other"}}])assert.equal(graduationAuditMatches({...args,...change}),false);
 });
+
+
+test("document queue distinguishes loaded counts and verifies exact certificate context",()=>{
+ const ui=readFileSync(new URL("../js/school-admin/student-records.mjs",import.meta.url),"utf8");
+ const html=readFileSync(new URL("../school-student-records.html",import.meta.url),"utf8");
+ assert.match(html,/id="sr-queue-type"/);assert.match(html,/not school-wide totals/);
+ assert.match(ui,/data\.requestId!==certificateData\.requestId/);
+ assert.match(ui,/data\.personId!==certificateData\.personId/);
+ assert.match(ui,/data\.type!==certificateData\.type/);
+ assert.match(ui,/saving\|\|queueBusy\|\|Boolean\(queueError\)/);
+});
