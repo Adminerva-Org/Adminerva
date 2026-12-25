@@ -99,8 +99,9 @@ function createDemoCredentialVault({db,auth,FieldValue,resolveKey,clock=Date.now
       if(!grant.exists||grant.data()?.role!=="platform_admin"||grant.data()?.status!=="active"||
          (ownerDesignation.exists&&ownerDesignation.data()?.kind==="demo"))
         fail("permission-denied","Explicit System Administrator authority is required.");
-      const previous=stored.exists?stored.data():null,revision=previous?.revision??0;
-      if(!Number.isSafeInteger(revision)||revision<0||(stored.exists&&revision<1))
+      const record=stored.exists?stored.data():null,revision=record?.revision??0;
+      const previous=record?.retired===true?null:record;
+      if(!Number.isSafeInteger(revision)||revision<0||(stored.exists&&(revision<1||!record||record.retired!==true&&!record.envelope)))
         fail("failed-precondition","Saved credential metadata requires review.");
       if(action!=="status"&&input.expectedRevision!==revision)
         fail("failed-precondition","Saved credential changed. Refresh before continuing.");
@@ -116,10 +117,10 @@ function createDemoCredentialVault({db,auth,FieldValue,resolveKey,clock=Date.now
           fail("failed-precondition","Demo identity binding changed. Remove the stale saved copy before saving again.");
       }
       if(action==="status")return {targetUid,schoolId,revision,saved:Boolean(previous),passwordVerified:false};
-      if(action==="forget"&&!previous)return {targetUid,revision:0,saved:false};
+      if(action==="forget"&&!previous)return {targetUid,revision,saved:false};
       if(action==="reveal"&&!previous)fail("not-found","No password has been saved for this demo account.");
       const audit={actorUid:ownerUid,targetUid,action:"demo_credential_"+action,
-        schoolId:binding?.schoolId||previous?.binding?.schoolId||null,revision:action==="save"?revision+1:revision,
+        schoolId:binding?.schoolId||previous?.binding?.schoolId||null,revision:action==="save"||action==="forget"?revision+1:revision,
         createdAt:FieldValue.serverTimestamp()};
       let result;
       if(action==="save"){
@@ -129,8 +130,10 @@ function createDemoCredentialVault({db,auth,FieldValue,resolveKey,clock=Date.now
       }else if(action==="reveal"){
         result={targetUid,schoolId,revision,saved:true,passwordVerified:false,password:decryptDemoPassword(previous.envelope,binding,material)};
       }else{
-        tx.delete(ref);
-        result={targetUid,revision:0,saved:false};
+        // Preserve only a monotonic revision, not the encrypted credential or
+        // former school binding. Stale pre-removal save requests cannot replay.
+        tx.set(ref,{retired:true,revision:revision+1,updatedAt:FieldValue.serverTimestamp()});
+        result={targetUid,revision:revision+1,saved:false};
       }
       tx.create(db.collection("platform_audit").doc(),audit);
       return result;
