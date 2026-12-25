@@ -399,7 +399,7 @@ function createPlatformAccountDiagnostics({db,FieldValue,Timestamp,now=Date.now}
     try{return await insert(ownerUid,event,{source:"backend",service:safeServiceName+"."+safeAction});}
     catch(error){console.warn("Diagnostic server completion skipped",{code:error?.code||"unknown"});}
   }
-  function globalQuery({severity="",module="",fingerprint:pattern="",windowHours=24}={}){
+  function globalQuery({severity="",module="",fingerprint:pattern="",windowHours=24,sampledAt=now()}={}){
     if(severity&&!["normal","warning","failure"].includes(severity))
       deny("invalid-argument","Unsupported log flag filter.");
     if(module&&!MODULES.includes(module))
@@ -414,7 +414,7 @@ function createPlatformAccountDiagnostics({db,FieldValue,Timestamp,now=Date.now}
     if(module)query=query.where("module","==",module);
     // No reliance on the caller's clock. Data entered before the global index
     // was introduced remains accessible in each account's original timeline.
-    query=query.where("createdAt",">=",Timestamp.fromMillis(now()-windowHours*3600000));
+    query=query.where("createdAt",">=",Timestamp.fromMillis(sampledAt-windowHours*3600000));
     return query.orderBy("createdAt","desc");
   }
   function safeGlobalDoc(doc){
@@ -517,14 +517,13 @@ function createPlatformAccountDiagnostics({db,FieldValue,Timestamp,now=Date.now}
     const purpose=reason(input.reason);
     return readTrends(input,{authority,purpose});
   }
-  async function readTrends(input,{authority,purpose,includeQuota=false}={}){
+  async function readTrends(input,{authority,purpose,includeQuota=false,snapshot=null,sampledAt=now()}={}){
     const windowHours=input.windowHours===undefined?24:Number(input.windowHours);
     const module=input.module||"";
     // This uses the canonical, index-backed global event query. It intentionally
     // samples at most 800 newest entries; a clipped period is never reported
     // as an exact fleet-wide rate or a complete zero-activity bucket.
-    const sampledAt=now();
-    const result=await globalQuery({module,windowHours}).limit(TREND_SAMPLE_LIMIT+1).get();
+    const result=snapshot??await globalQuery({module,windowHours,sampledAt}).limit(TREND_SAMPLE_LIMIT+1).get();
     const events=result.docs.slice(0,TREND_SAMPLE_LIMIT).map(safeGlobalDoc).filter(Boolean);
     const truncated=result.size>TREND_SAMPLE_LIMIT,periodStart=sampledAt-windowHours*3600000;
     const bucketHours=windowHours===24?1:windowHours===168?6:windowHours===720?24:48;
@@ -663,9 +662,9 @@ function createPlatformAccountDiagnostics({db,FieldValue,Timestamp,now=Date.now}
     const purpose=reason(input.reason);
     return readImpact(input,{authority,purpose});
   }
-  async function readImpact(input,{authority,purpose}={}){
+  async function readImpact(input,{authority,purpose,snapshot:shared=null}={}){
     const windowHours=input.windowHours===undefined?24:Number(input.windowHours);
-    const snapshot=await globalQuery({windowHours}).limit(GLOBAL_SAMPLE_LIMIT+1).get();
+    const snapshot=shared??await globalQuery({windowHours}).limit(GLOBAL_SAMPLE_LIMIT+1).get();
     const docs=snapshot.docs.slice(0,GLOBAL_SAMPLE_LIMIT).map(safeGlobalDoc).filter(Boolean);
     const severityCounts={normal:0,warning:0,failure:0};
     const modules=new Map(),patterns=new Map(),accounts=new Set();
@@ -760,11 +759,28 @@ function createPlatformAccountDiagnostics({db,FieldValue,Timestamp,now=Date.now}
     }while(accountCursor);
     return {deleted,accountsScanned,truncated};
   }
+  // Shared snapshots stay inside this server request. Keep each projection's original
+  // limit, scope validation, truncation semantics and distinct audit write.
+  async function sharedSample(windowHours,options={}){
+    const sampledAt=now(),snapshot=await globalQuery({windowHours,sampledAt}).limit(TREND_SAMPLE_LIMIT+1).get();
+    return Promise.allSettled([
+      readImpact({windowHours},{...options,snapshot}),
+      readTrends({windowHours},{...options,snapshot,sampledAt})
+    ]);
+  }
+  async function overviewSample(request,input){
+    const authority=await platformAuthority({db,request});
+    if(!authority.platformAdmin)deny("permission-denied","Platform Administrator authority is required.");
+    const purpose=reason(input.reason),windowHours=input.windowHours??24;
+    return sharedSample(windowHours,{authority,purpose});
+  }
   async function operationalSample(){
     // Internal server aggregate reader; never exposed as a callable action.
-    const [impact,trends]=await Promise.all([readImpact({windowHours:24}),readTrends({windowHours:24},{includeQuota:true})]);
-    return {impact,trends};
+    const [impact,trends]=await sharedSample(24,{includeQuota:true});
+    if(impact.status!=="fulfilled")throw impact.reason;
+    if(trends.status!=="fulfilled")throw trends.reason;
+    return {impact:impact.value,trends:trends.value};
   }
-  return {service,writeServerFailure,recordServerProcess,recordNotificationDelivered,cleanup,operationalSample};
+  return {service,writeServerFailure,recordServerProcess,recordNotificationDelivered,cleanup,operationalSample,overviewSample};
 }
 module.exports={isCorrelatedService,clientCorrelation,studioDiagnosticReason,RETENTION_DAYS,PER_ACCOUNT_DAILY_LIMIT,checkedEvent,diagnosticSeverity,createPlatformAccountDiagnostics};
