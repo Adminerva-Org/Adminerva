@@ -140,8 +140,10 @@ jobs:
               scope=studio_submission_guards
             elif [[ "$changes" == "functions/studio-assessment-variants.js" ]]; then
               scope=legacy_studio_resubmit
-            elif [[ "$changes" == "functions/platform-operations-deployments.js" || "$changes" == "$(printf '%s\n' functions/platform-governance-read.js functions/platform-operations-deployments.js)" ]]; then
+            elif [[ "$changes" == "functions/platform-operations-monitor.js" || "$changes" == "functions/platform-operations-deployments.js" || "$changes" == "$(printf '%s\n' functions/platform-governance-read.js functions/platform-operations-deployments.js)" ]]; then
               scope=operations_deployment_evidence
+            elif [[ "$changes" == "functions/platform-operations-insights.js" || "$changes" == "$(printf '%s\n' functions/platform-operations-insights.js functions/platform-operations-monitor.js)" ]]; then
+              scope=operations_receipt_integrity
             elif [[ "$changes" == "$(printf '%s\n' functions/index.js functions/platform-operations-insights.js functions/platform-operations-monitor.js)" ]]; then
               scope=operations_scheduler_receipts
             elif [[ "$changes" == "$(printf '%s\n' functions/platform-operations-model.js functions/platform-operations-monitor.js functions/platform-operations.js)" ]]; then
@@ -303,6 +305,9 @@ jobs:
       - name: Deploy legacy Studio revision service
         if: steps.deploy_scope.outputs.scope == 'legacy_studio_resubmit'
         run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:studioAssessmentVariant --non-interactive
+      - name: Deploy scheduled receipt integrity consumers
+        if: steps.deploy_scope.outputs.scope == 'operations_receipt_integrity'
+        run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:platformOperations,functions:platformOperationsMonitoring,functions:platformDiagnosticRetention,functions:pilotResearchRetention,functions:monitoringMaintenance,functions:schoolFileRetentionCleanup,functions:scheduledAnnouncements --non-interactive
       - name: Deploy Operations Center and scheduled receipt consumers
         if: steps.deploy_scope.outputs.scope == 'operations_scheduler_receipts'
         run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:platformOperations,functions:platformOperationsMonitoring --non-interactive

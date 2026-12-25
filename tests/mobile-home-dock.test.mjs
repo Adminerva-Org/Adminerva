@@ -34,14 +34,25 @@ test("school-only native sign-in shell stages local accessible visual assets on 
    execFileSync(process.execPath,[script,output,channel]);
    const shell=readFileSync(join(output,"www/index.html"),"utf8");
    const staged=join(output,"www/school-shell.css");
-   if(channel==="engineering"){assert.equal(existsSync(staged),false);continue;}
+   if(channel==="engineering"){
+    assert.equal(existsSync(staged),false);
+    assert.equal(existsSync(join(output,"www/assets/adminerva-startup.mp4")),false);
+    assert.equal(existsSync(join(output,"www/js/core/startup-brand.mjs")),false);
+    continue;
+   }
    // A build channel never identifies the school. Both platforms and
    // production/pilot must contain only the same neutral shell assets.
    assert.deepEqual(readdirSync(join(output,"www")).sort(),[
     "adminerva-emblem.png","index.html","school-entry.mjs","school-shell.css",
-    "mobile-pairing.mjs","mobile-signin-controller.mjs","mobile-signin-view.mjs"
+    "mobile-pairing.mjs","mobile-signin-controller.mjs","mobile-signin-view.mjs","assets","js"
    ].sort());
-   for(const file of readdirSync(join(output,"www")).filter(name=>/\.(html|mjs|css)$/.test(name))){
+   assert.deepEqual(readdirSync(join(output,"www/assets")),["adminerva-startup.mp4"]);
+   assert.deepEqual(readdirSync(join(output,"www/js")),["core"]);
+   assert.deepEqual(readdirSync(join(output,"www/js/core")),["startup-brand.mjs"]);
+   assert.deepEqual(readFileSync(join(output,"www/assets/adminerva-startup.mp4")),readFileSync(new URL("../assets/adminerva-startup.mp4",import.meta.url)));
+   assert.equal(readFileSync(join(output,"www/js/core/startup-brand.mjs"),"utf8"),read("js/core/startup-brand.mjs"));
+   assert.match(shell,/src="js\/core\/startup-brand\.mjs"/);
+   for(const file of [...readdirSync(join(output,"www")).filter(name=>/\.(html|mjs|css)$/.test(name)),"js/core/startup-brand.mjs"]){
     assert.doesNotMatch(readFileSync(join(output,"www",file),"utf8"),/Manila Cathedral School|\bRCAMES\b|\bMCS\b|\bHAYO\b|\bHINGA\b/);
    }
    const config=JSON.parse(readFileSync(join(output,"capacitor.config.json"),"utf8"));
