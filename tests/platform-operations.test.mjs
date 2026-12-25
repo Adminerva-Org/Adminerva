@@ -686,3 +686,32 @@ test("authenticated acceptance check verifies authority and audit without exposi
  assert.equal(reads.length,0);
  assert.deepEqual(new Set(documentReads),new Set(["platform_admins/teacher","platform_test_accounts/teacher","platform_admins/owner","platform_test_accounts/owner"]));
 });
+
+
+test("recorded release recovery distinguishes prior workflow candidates from deployment evidence and validates correlation",async()=>{
+ const {api,docs,advance}=fixture(),path="platform_operations/latest_monitoring";
+ const latest={kind:"backend",runId:10,sha:"a".repeat(40),completedAt:800000,evidence:{state:"deployment_step_succeeded"}};
+ const prior={kind:"backend",runId:8,sha:"b".repeat(40),completedAt:600000};
+ const repeat={...latest,runId:9,completedAt:700000,evidence:{state:"recognized_steps_skipped"}};
+ const frontend={kind:"frontend",runId:11,sha:"c".repeat(40),completedAt:810000,evidence:{state:"recognized_steps_skipped"}};
+ const lead={...latest,state:"regression_lead",beforeSample:40,afterSample:40,beforeRate:.025,afterRate:.25,privatePayload:"secret diagnostic event"};
+ const receipt={status:"returned",deployments:{state:"observed",source:"successful_github_workflow",observedAt:900000,runs:[prior,repeat,frontend,latest]},deploymentLeads:[lead]};
+ docs.set(path,receipt);
+ let result=await api(request("governance_deployment_readiness")),backend=result.releaseRecovery.components.find(x=>x.kind==="backend");
+ assert.equal(backend.latest.runId,10);assert.equal(backend.prior.runId,8);assert.equal(backend.priorState,"historical_workflow_only");assert.equal(backend.impact.state,"regression_lead");assert.equal(backend.impact.afterRate,.25);assert.equal(result.releaseRecovery.rollbackExecutable,false);assert.equal(result.releaseRecovery.causalityVerified,false);assert.doesNotMatch(JSON.stringify(result),/secret diagnostic event/);
+ assert.equal(result.releaseRecovery.components.find(x=>x.kind==="frontend").impact.state,"deployment_not_confirmed");
+ for(const bad of [{...lead,sha:"d".repeat(40)},{...lead,afterRate:1.2},{...lead,beforeSample:19},{...lead,state:"threshold_not_crossed"}]){
+  docs.set(path,{...receipt,deploymentLeads:[bad]});result=await api(request("governance_deployment_readiness"));assert.equal(result.releaseRecovery.components.find(x=>x.kind==="backend").impact.state,"invalid");
+ }
+ docs.set(path,{...receipt,deploymentLeads:[{...lead,beforeSample:1,afterSample:0,beforeRate:null,afterRate:null,state:"insufficient_coverage"}]});assert.equal((await api(request("governance_deployment_readiness"))).releaseRecovery.components.find(x=>x.kind==="backend").impact.state,"insufficient_coverage");
+ docs.set(path,{...receipt,deployments:{...receipt.deployments,runs:[...receipt.deployments.runs,{...latest,runId:12,sha:"e".repeat(40)}]}});backend=(await api(request("governance_deployment_readiness"))).releaseRecovery.components.find(x=>x.kind==="backend");assert.equal(backend.priorState,"ambiguous_order");assert.equal(backend.prior,null);
+ docs.set(path,{...receipt,deployments:{...receipt.deployments,runs:[...receipt.deployments.runs,{...latest,runId:10}]}});assert.equal((await api(request("governance_deployment_readiness"))).releaseRecovery.state,"unavailable");
+ docs.set(path,receipt);advance(86400000);assert.equal((await api(request("governance_deployment_readiness"))).releaseRecovery.state,"historical");
+});
+test("new exact deployment step names are recognized without accepting arbitrary names",async()=>{
+ const run={kind:"backend",runId:19,runAttempt:1,sha:"a".repeat(40),completedAt:1000};
+ for(const name of ["Deploy shared school onboarding readiness callable","Deploy demo preparation and publication callable consumers","Deploy unreviewed arbitrary service"]){
+ const result=await inspectDeploymentSteps({run,fetcher:async()=>({ok:true,json:async()=>({total_count:1,jobs:[{run_id:19,run_attempt:1,head_sha:run.sha,steps:[{name,status:"completed",conclusion:"success"}]}]})})});
+ assert.equal(result.state,name.includes("unreviewed")?"no_recognized_steps":"deployment_step_succeeded");
+ }
+});

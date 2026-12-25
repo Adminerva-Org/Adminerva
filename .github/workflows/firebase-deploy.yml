@@ -124,7 +124,7 @@ jobs:
               scope=studio_submission_guards
             elif [[ "$changes" == "functions/studio-assessment-variants.js" ]]; then
               scope=legacy_studio_resubmit
-            elif [[ "$changes" == "functions/platform-operations-deployments.js" ]]; then
+            elif [[ "$changes" == "functions/platform-operations-deployments.js" || "$changes" == "$(printf '%s\n' functions/platform-governance-read.js functions/platform-operations-deployments.js)" ]]; then
               scope=operations_deployment_evidence
             elif [[ "$changes" == "$(printf '%s\n' functions/index.js functions/platform-operations-insights.js functions/platform-operations-monitor.js)" ]]; then
               scope=operations_scheduler_receipts
