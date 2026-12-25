@@ -1,11 +1,17 @@
+import {platformWorkspaceAdmitted} from "./platform-operations-attention.mjs?v=20261225-usability1";
 import {app,auth} from "./firebase-core.js?v=1.3.0";
-import {sendPasswordResetEmail} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
+import {sendPasswordResetEmail,onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 
 const el=id=>document.getElementById(id);
 const functions=getFunctions(app,"asia-southeast1");
-const api=httpsCallable(functions,"platformUsers");
-const schoolAccessApi=httpsCallable(functions,"peopleDirectory");
+const usersApi=httpsCallable(functions,"platformUsers");
+const peopleApi=httpsCallable(functions,"peopleDirectory");
+let workspaceOwner="",workspaceEpoch=0;
+const admitted=()=>Boolean(auth.currentUser?.emailVerified&&workspaceOwner===auth.currentUser.uid&&platformWorkspaceAdmitted(el("adminerva-nav").dataset,workspaceOwner));
+const current=turn=>turn===workspaceEpoch&&admitted();
+async function scopedCall(call,fields){const turn=workspaceEpoch;if(!current(turn))throw Error("Verified platform workspace required.");const result=await call(fields);if(!current(turn))throw Error("Workspace changed.");return result;}
+const api=fields=>scopedCall(usersApi,fields),schoolAccessApi=fields=>scopedCall(peopleApi,fields);
 const list=el("pu-list"),status=el("pu-status"),dialog=el("pu-detail"),createDialog=el("pu-create-dialog");
 let displayPage=0,directoryLoaded=false,directoryError=false;
 const displayPageSize=30;
@@ -29,7 +35,7 @@ function when(value){
 function setBusy(value,message=""){
   busy=value;
   for(const id of ["pu-refresh","pu-create","pu-consent-open","pu-save-profile","pu-reset-password","pu-platform-authority","pu-lifecycle","pu-create-submit","pu-test-toggle","pu-test-grant"]){
-    const target=el(id);if(target)target.disabled=value;
+    const target=el(id);if(target)target.disabled=value||!admitted();
   }
   if(message)status.textContent=message;
 }
@@ -86,18 +92,19 @@ function render(){
   }
 }
 async function loadAll(){
-  const run=++listRun;setBusy(true,"Loading the complete platform account directory…");directoryLoaded=false;directoryError=false;items=[];displayPage=0;render();
+  if(!admitted()||busy)return;
+  const turn=workspaceEpoch,run=++listRun;setBusy(true,"Loading the complete platform account directory…");directoryLoaded=false;directoryError=false;items=[];displayPage=0;render();
   try{
     const result=(await api({action:"list_all"})).data;
-    if(run!==listRun)return;
+    if(run!==listRun||!current(turn))return;
     if(!Array.isArray(result.items))throw new Error("Account directory response unavailable.");
     items=result.items;directoryLoaded=true;
     sortItems();render();
     status.textContent=items.length+" platform account"+(items.length===1?"":"s")+" loaded. Search and filters apply to the complete directory.";
   }catch(error){
-    if(run!==listRun)return;
+    if(run!==listRun||!current(turn))return;
     items=[];directoryLoaded=false;directoryError=true;render();status.textContent=error?.message||"The complete user directory could not be loaded.";
-  }finally{if(run===listRun)setBusy(false);}
+  }finally{if(run===listRun&&current(turn))setBusy(false);}
 }
 function detailTile(label,value){
   const box=node("div","rounded-xl border border-slate-200 bg-slate-50 p-3");
@@ -106,7 +113,7 @@ function detailTile(label,value){
 }
 
 function enterSchoolAssist({schoolId,personId,enrollmentMode}){
-  if(!schoolId||!personId)return;
+  if(!admitted()||!schoolId||!personId)return;
   try{
     sessionStorage.setItem("Adminerva_platform_view_school",schoolId);
     sessionStorage.setItem("Adminerva_platform_view_role","schooladmin");
@@ -124,10 +131,10 @@ function selectedTestSchool(){
   return testSchoolTargets?.find(item=>item.schoolId===el("pu-test-school")?.value)||null;
 }
 async function suspendTestSchoolAccess(membership){
-  if(busy||!currentAccount||!membership?.testStudentAccess||membership.status!=="active")return;
+  if(!admitted()||busy||!currentAccount||!membership?.testStudentAccess||membership.status!=="active")return;
   const reason=testStudentReason();if(!reason)return;
   if(!confirm("Suspend this test student's access to “"+membership.schoolName+"”? Historical school records and the test person will be preserved."))return;
-  const uid=currentAccount.uid;
+  const turn=workspaceEpoch,uid=currentAccount.uid;
   setBusy(true,"Suspending test student school access…");
   el("pu-test-status").textContent="Suspending the reviewed school membership through System Admin Assist…";
   try{
@@ -135,11 +142,13 @@ async function suspendTestSchoolAccess(membership){
       schoolId:membership.schoolId,action:"suspend_access",
       targetUid:uid,expectedRevision:membership.revision,reason,platformMode:"assist"
     });
+    if(!current(turn))return;
     await fetchDetail(uid);
+    if(!current(turn))return;
     el("pu-test-status").textContent="Test student access suspended for "+membership.schoolName+
       ". Historical school records were preserved.";
-  }catch(error){el("pu-test-status").textContent=error?.message||"Test student school access could not be suspended.";}
-  finally{setBusy(false);renderTestControls();}
+  }catch(error){if(current(turn))el("pu-test-status").textContent=error?.message||"Test student school access could not be suspended.";}
+  finally{if(current(turn)){setBusy(false);renderTestControls();}}
 }
 function renderTestControls(){
   const active=currentTestAccount?.active===true,account=currentAccount;
@@ -182,11 +191,14 @@ function renderTestControls(){
     Boolean(existing?.status==="active"&&(existing.roles||[]).includes("student"));
 }
 async function ensureTestSchoolTargets(){
+  const turn=workspaceEpoch;if(!current(turn))return;
   if(testSchoolTargets){renderTestControls();return testSchoolTargets;}
   try{
     const result=(await api({action:"list_test_school_targets"})).data;
+    if(!current(turn))return;
     testSchoolTargets=Array.isArray(result.schools)?result.schools:[];
   }catch(error){
+    if(!current(turn))return;
     el("pu-test-status").textContent=error?.message||"School targets could not be loaded.";
     testSchoolTargets=[];
   }
@@ -254,13 +266,15 @@ function populateDetail(result){
   el("pu-test-status").textContent="";
 }
 async function fetchDetail(uid){
+  const turn=workspaceEpoch;
   const result=(await api({action:"get",uid})).data;
+  if(!current(turn)||!dialog.open||currentAccount?.uid!==uid||result.account?.uid!==uid)throw Error("Account review changed.");
   populateDetail(result);replaceItem(result.account);render();
   return result;
 }
 async function openDetail(item){
-  if(busy)return;
-  const run=++detailRun;
+  if(!admitted()||busy)return;
+  const turn=workspaceEpoch,run=++detailRun;
   currentAccount=null;currentMemberships=[];currentTestAccount={active:false,status:"none",revision:0};
   el("pu-test-reason").value="";
   el("pu-test-status").textContent="";
@@ -272,10 +286,11 @@ async function openDetail(item){
   dialog.showModal();
   try{
     const result=(await api({action:"get",uid:item.uid})).data;
-    if(run!==detailRun||!dialog.open)return;
+    if(run!==detailRun||!dialog.open||!current(turn))return;
+    if(result.account?.uid!==item.uid)throw Error("Account review scope mismatch.");
     populateDetail(result);replaceItem(result.account);render();
   }catch(error){
-    if(run!==detailRun||!dialog.open)return;
+    if(run!==detailRun||!dialog.open||!current(turn))return;
     el("pu-detail-status").textContent=error?.message||"User details could not be loaded.";
   }
 }
@@ -297,18 +312,20 @@ function testStudentReason(){
   return value;
 }
 async function runDetailAction(action,payload,message){
-  if(busy||!currentAccount)return;
+  if(!admitted()||busy||!currentAccount)return;
   const reason=administrativeReason();if(!reason)return;
-  const uid=currentAccount.uid;
+  const turn=workspaceEpoch,uid=currentAccount.uid;
   setBusy(true,message);
   el("pu-action-status").textContent=message;
   try{
     const result=(await api({action,uid,reason,...payload})).data;
-    if(result.account){replaceItem(result.account);render();}
+    if(!current(turn)||currentAccount?.uid!==uid)return;
+    if(result.account){if(result.account.uid!==uid)throw Error("Account response scope mismatch.");replaceItem(result.account);render();}
     if(result.resetLink){
       el("pu-reset-link").value=result.resetLink;el("pu-reset-output").hidden=false;
     }
     if(action!=="reset_password")await fetchDetail(uid);
+    if(!current(turn))return;
     el("pu-action-status").textContent=
       action==="update_profile"?"Account profile updated.":
       action==="disable"?"Account disabled. Historical school records were not deleted.":
@@ -318,20 +335,21 @@ async function runDetailAction(action,payload,message){
       action==="restore_platform_admin"?"Platform Administrator authority restored.":
       "Password reset link generated. Share it only through a trusted channel.";
   }catch(error){
-    el("pu-action-status").textContent=error?.message||"The account operation could not be completed.";
+    if(current(turn))el("pu-action-status").textContent=error?.message||"The account operation could not be completed.";
   }finally{
-    setBusy(false);
+    if(current(turn)){setBusy(false);
     if(currentAccount){
       el("pu-lifecycle").disabled=busy||(!currentAccount.disabled&&currentAccount.platformAdmin);
       el("pu-platform-authority").disabled=busy||currentAccount.disabled;
       renderTestControls();
-    }
+    }}
   }
 }
 async function copyInput(input,statusTarget){
-  const value=input.value;if(!value)return;
-  try{await navigator.clipboard.writeText(value);statusTarget.textContent="Link copied to clipboard.";}
+  const turn=workspaceEpoch,value=input.value;if(!value||!current(turn))return;
+  try{await navigator.clipboard.writeText(value);if(current(turn))statusTarget.textContent="Link copied to clipboard.";}
   catch{
+    if(!current(turn))return;
     input.focus();input.select();document.execCommand("copy");
     statusTarget.textContent="Link copied to clipboard.";
   }
@@ -363,8 +381,8 @@ function consentRows(rows){
   consentResult.append(listing);
 }
 async function runConsent(apply){
- if(consentBusy||!auth.currentUser)return;
- const owner=auth.currentUser.uid,turn=++consentVersion;
+ if(consentBusy||!admitted())return;
+ const owner=auth.currentUser.uid,scope=workspaceEpoch,turn=++consentVersion;
  if(!apply){
    eligibleConsent=[];consentRowsSnapshot=[];consentConfirm.checked=false;consentApply.disabled=true;
    const tokens=[...new Set(consentInput.value.split(/[\s,;]+/).map(x=>x.trim()).filter(Boolean))];
@@ -377,23 +395,24 @@ async function runConsent(apply){
  consentBusy=true;consentInput.disabled=true;consentPreview.disabled=true;consentApply.disabled=true;consentConfirm.disabled=true;
  try{
    for(let offset=0;offset<targets.length;offset+=25){
-     if(turn!==consentVersion||auth.currentUser?.uid!==owner)return;
+     if(turn!==consentVersion||auth.currentUser?.uid!==owner||!current(scope))return;
      const result=(await api({action:apply?"initialize_activity_consent":"preview_activity_consent",uids:targets.slice(offset,offset+25),...(apply?{consentConfirmed:true}:{})})).data;
-     if(turn!==consentVersion||auth.currentUser?.uid!==owner)return;
+     if(turn!==consentVersion||auth.currentUser?.uid!==owner||!current(scope))return;
      for(const row of result.rows||[]){const index=rows.findIndex(value=>value.uid===row.uid);if(index<0)rows.push(row);else rows[index]={...rows[index],...row};}
      consentRows(rows);
    }
    consentRowsSnapshot=rows;eligibleConsent=apply?[]:rows.filter(row=>row.status==="eligible").map(row=>row.uid);
    consentConfirm.checked=false;
  }catch(error){
+   if(!current(scope)||turn!==consentVersion)return;
    eligibleConsent=[];consentRows(rows);
    consentResult.append(node("p","text-sm text-red-700","Batch stopped. Completed results above remain valid; preview again before retrying."));
  }finally{
-   consentBusy=false;consentInput.disabled=false;consentPreview.disabled=false;consentConfirm.disabled=false;
-   consentApply.disabled=!eligibleConsent.length||!consentConfirm.checked;
+   if(current(scope)&&turn===consentVersion){consentBusy=false;consentInput.disabled=false;consentPreview.disabled=false;consentConfirm.disabled=false;
+   consentApply.disabled=!eligibleConsent.length||!consentConfirm.checked;}
  }
 }
-el("pu-consent-open").addEventListener("click",()=>{if(busy||!items.length)return;consentInput.value="";invalidateConsent();consentDialog.showModal();});
+el("pu-consent-open").addEventListener("click",()=>{if(!admitted()||busy||!items.length)return;consentInput.value="";invalidateConsent();consentDialog.showModal();});
 el("pu-consent-close").addEventListener("click",()=>{if(!consentBusy)consentDialog.close();});
 consentDialog.addEventListener("cancel",event=>{if(consentBusy)event.preventDefault();else invalidateConsent();});
 consentInput.addEventListener("input",invalidateConsent);
@@ -402,16 +421,18 @@ consentConfirm.addEventListener("change",()=>{consentApply.disabled=consentBusy|
 consentApply.addEventListener("click",()=>void runConsent(true));
 
 el("pu-create").addEventListener("click",()=>{
-  if(busy)return;
+  if(!admitted()||busy)return;
   el("pu-create-form").reset();el("pu-create-submit").hidden=false;el("pu-create-output").hidden=true;el("pu-create-link").value="";el("pu-create-status").textContent="";
   createDialog.showModal();
 });
-el("pu-detail-close").addEventListener("click",()=>{++detailRun;currentAccount=null;currentMemberships=[];currentTestAccount={active:false,status:"none",revision:0};dialog.close();});
-dialog.addEventListener("cancel",()=>{++detailRun;currentAccount=null;currentMemberships=[];currentTestAccount={active:false,status:"none",revision:0};});
-el("pu-create-close").addEventListener("click",()=>createDialog.close());
+el("pu-detail-close").addEventListener("click",()=>{if(busy)return;++detailRun;currentAccount=null;currentMemberships=[];currentTestAccount={active:false,status:"none",revision:0};dialog.close();});
+dialog.addEventListener("cancel",event=>{if(busy){event.preventDefault();return;}++detailRun;currentAccount=null;currentMemberships=[];currentTestAccount={active:false,status:"none",revision:0};});
+el("pu-create-close").addEventListener("click",()=>{if(!busy)createDialog.close();});
+createDialog.addEventListener("cancel",event=>{if(busy)event.preventDefault();});
 el("pu-test-school").addEventListener("change",renderTestControls);
 el("pu-test-toggle").addEventListener("click",async()=>{
-  if(busy||!currentAccount)return;
+  if(!admitted()||busy||!currentAccount)return;
+  const turn=workspaceEpoch;
   const reason=testStudentReason();if(!reason)return;
   const action=currentTestAccount.active?"retire_test_student":"mark_test_student",uid=currentAccount.uid;
   if(!currentTestAccount.active&&!confirm("Designate this login as a TEST STUDENT? Use this only for a controlled test account. Existing school history will remain intact."))return;
@@ -420,14 +441,17 @@ el("pu-test-toggle").addEventListener("click",async()=>{
     "Checking active test school access before retiring the designation…":"Saving audited test-student designation…";
   try{
     await api({action,uid,reason});
+    if(!current(turn))return;
     await fetchDetail(uid);
+    if(!current(turn))return;
     el("pu-test-status").textContent=action==="mark_test_student"?
       "Test-student controls enabled for this login.":"Test-student designation retired.";
-  }catch(error){el("pu-test-status").textContent=error?.message||"The test-student designation could not be changed.";}
-  finally{setBusy(false);renderTestControls();}
+  }catch(error){if(current(turn))el("pu-test-status").textContent=error?.message||"The test-student designation could not be changed.";}
+  finally{if(current(turn)){setBusy(false);renderTestControls();}}
 });
 el("pu-test-grant").addEventListener("click",async()=>{
-  if(busy||!currentAccount||!currentTestAccount.active)return;
+  if(!admitted()||busy||!currentAccount||!currentTestAccount.active)return;
+  const turn=workspaceEpoch;
   const target=selectedTestSchool();
   if(!target){el("pu-test-status").textContent="Select a target school first.";el("pu-test-school").focus();return;}
   const reason=testStudentReason();if(!reason)return;
@@ -440,13 +464,15 @@ el("pu-test-grant").addEventListener("click",async()=>{
       schoolId:target.schoolId,action:"activate_test_student_access",
       targetUid:uid,reason,platformMode:"assist"
     })).data;
+    if(!current(turn))return;
     await fetchDetail(uid);
+    if(!current(turn))return;
     el("pu-test-school").value=target.schoolId;renderTestControls();
     el("pu-test-status").textContent="Student access active in "+target.name+
       ". Use Manage placement to choose or change the section.";
     if(result?.createdPerson)el("pu-test-status").textContent+=" A school-scoped test student person was created; no source-school record was moved.";
-  }catch(error){el("pu-test-status").textContent=error?.message||"Target school access could not be granted.";}
-  finally{setBusy(false);renderTestControls();}
+  }catch(error){if(current(turn))el("pu-test-status").textContent=error?.message||"Target school access could not be granted.";}
+  finally{if(current(turn)){setBusy(false);renderTestControls();}}
 });
 
 el("pu-save-profile").addEventListener("click",()=>{
@@ -473,8 +499,8 @@ el("pu-lifecycle").addEventListener("click",()=>{
 el("pu-copy-reset").addEventListener("click",()=>void copyInput(el("pu-reset-link"),el("pu-action-status")));
 el("pu-copy-create-link").addEventListener("click",()=>void copyInput(el("pu-create-link"),el("pu-create-status")));
 el("pu-create-form").addEventListener("submit",async event=>{
-  event.preventDefault();if(busy)return;
-  const displayName=el("pu-create-name").value.trim(),email=el("pu-create-email").value.trim(),
+  event.preventDefault();if(!admitted()||busy)return;
+  const turn=workspaceEpoch,displayName=el("pu-create-name").value.trim(),email=el("pu-create-email").value.trim(),
     reason=el("pu-create-reason").value.trim();
   if(displayName.length<2||!email||reason.length<12){
     el("pu-create-status").textContent="Enter a display name, valid email, and administrative reason of at least 12 characters.";return;
@@ -482,6 +508,7 @@ el("pu-create-form").addEventListener("submit",async event=>{
   setBusy(true,"Creating login account…");el("pu-create-status").textContent="Creating login account…";
   try{
     const result=(await api({action:"create",displayName,email,reason})).data;
+    if(!current(turn))return;
     replaceItem(result.account);render();
     const createdEmail=result.account?.email;
     el("pu-create-output").hidden=true;el("pu-create-link").value="";
@@ -489,29 +516,44 @@ el("pu-create-form").addEventListener("submit",async event=>{
     // committed, so a mail failure must never invite a second account creation.
     try{
       if(!createdEmail||createdEmail.toLowerCase()!==email.toLowerCase())throw Error("Account email mismatch");
+      if(!current(turn))return;
       await sendPasswordResetEmail(auth,createdEmail);
+      if(!current(turn))return;
       el("pu-create-status").textContent="Account created. Firebase accepted the password setup email request. Ask the recipient to check their inbox and spam folder; mailbox verification is still required.";
     }catch{
+      if(!current(turn))return;
       if(result.setupLink){el("pu-create-link").value=result.setupLink;el("pu-create-output").hidden=false;}
       el("pu-create-status").textContent="Account created, but email delivery could not be requested. Do not create it again. Use Forgot password with the exact address, or the private setup link if shown.";
     }
     el("pu-create-submit").hidden=true;
     status.textContent=directoryLoaded?items.length+" platform accounts loaded, including the newly created account.":"Account created. Refresh to load the complete directory.";
-  }catch(error){el("pu-create-status").textContent=error?.message||"The login account could not be created.";}
-  finally{setBusy(false);}
+  }catch(error){if(current(turn)){el("pu-create-status").textContent="Account creation not confirmed. Close this dialog and refresh the directory before retrying; the server may have committed.";el("pu-create-submit").hidden=true;}}
+  finally{if(current(turn))setBusy(false);}
 });
 
-try{
-  await auth.authStateReady();
-  if(!auth.currentUser?.emailVerified)status.textContent="Sign in with a verified System Administrator account.";
-  else {
-    const uid=new URLSearchParams(location.hash.slice(1)).get("account"),owner=auth.currentUser.uid;
-    await loadAll();
-    // Navigation hint only; exact account must be present in the authorized directory.
-    if(uid&&directoryLoaded&&auth.currentUser?.uid===owner){
-      const item=items.find(row=>row.uid===uid);
-      if(item)await openDetail(item);
-      else status.textContent="The requested account is not in the returned directory. Review the account identity before creating or restoring anything.";
-    }
-  }
-}catch(error){status.textContent=error?.message||"System Admin user directory could not be initialized.";}
+// Clear account data and private setup links immediately when the workspace changes.
+let routePending=true;
+function clearWorkspace(){
+ ++workspaceEpoch;++listRun;++detailRun;items=[];displayPage=0;directoryLoaded=false;directoryError=false;
+ currentAccount=null;currentMemberships=[];currentTestAccount={active:false,status:"none",revision:0};testSchoolTargets=null;
+ invalidateConsent();consentBusy=false;consentInput.value="";consentInput.disabled=false;consentPreview.disabled=false;consentConfirm.disabled=false;
+ for(const d of [dialog,createDialog,consentDialog])if(d.open)d.close();
+ for(const id of ["pu-detail-account","pu-memberships","pu-test-school"])el(id).replaceChildren();
+ for(const id of ["pu-detail-title","pu-detail-meta","pu-detail-status","pu-test-status","pu-action-status","pu-create-status","pu-test-state","pu-test-school-note"])el(id).textContent="";
+ for(const id of ["pu-search","pu-profile-name","pu-reason","pu-test-reason","pu-reset-link","pu-create-link"])el(id).value="";
+ el("pu-open-logs").href="platform-logs.html";el("pu-reset-output").hidden=true;el("pu-create-output").hidden=true;el("pu-create-form").reset();
+ setBusy(false);render();
+}
+async function reconcileWorkspace(){
+ const user=auth.currentUser,uid=user?.emailVerified&&platformWorkspaceAdmitted(el("adminerva-nav").dataset,user.uid)?user.uid:"";
+ if(uid&&uid===workspaceOwner)return;
+ workspaceOwner=uid;clearWorkspace();
+ if(!uid){status.textContent=user?"Waiting for verified platform workspace access…":"Sign in with a verified System Administrator account.";return;}
+ const turn=workspaceEpoch;await loadAll();
+ if(!current(turn)||!directoryLoaded||!routePending)return;
+ routePending=false;
+ const target=new URLSearchParams(location.hash.slice(1)).get("account");
+ if(target){const item=items.find(row=>row.uid===target);if(item)await openDetail(item);else status.textContent="The requested account is not in the returned directory. Review the account identity before creating or restoring anything.";}
+}
+document.addEventListener("adminerva:role-ready",()=>void reconcileWorkspace());
+onAuthStateChanged(auth,()=>{workspaceOwner="";clearWorkspace();void reconcileWorkspace();});
