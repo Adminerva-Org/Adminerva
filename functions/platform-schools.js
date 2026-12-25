@@ -6,7 +6,7 @@
 const {getAuth}=require("firebase-admin/auth");
 const {createHash}=require("node:crypto");
 const {FieldValue}=require("firebase-admin/firestore");
-const {TenantAccessError,checkedSchoolId,verifiedUid,platformAuthority,assertOrdinarySchoolIdentity,readStagedDemoBinding}=require("./tenant-access.js");
+const {TenantAccessError,checkedSchoolId,verifiedUid,platformAuthority,assertOrdinarySchoolIdentity,readStagedDemoBinding,DEMO_WINDOW_MAX_ACCOUNTS,DEMO_WINDOW_MINUTES,demoWindowBindings,demoWindowDuration}=require("./tenant-access.js");
 const {evaluateSchoolCutoverReadiness}=require("./school-cutover-readiness.js");
 const {hasEligibleRegistration}=require("./school-roster-activation.js");
 const {rosterEmailHash}=require("./school-roster-identity.js");
@@ -64,7 +64,7 @@ async function demoOnboardingReview({db,auth,schoolId,schoolData,now=Date.now()}
     if(person.kind!=="student")continue;
     studentPreparation[demoStudentPreparationState(person,registrationRows.filter(reg=>reg.personId===personId&&reg.status==="active"),schoolId,personId)]++;
   }
-  const stagedLinks=members.filter(doc=>doc.data().status==="suspended"&&doc.data().demoPreparation?.status==="staged");
+  const stagedLinks=members.filter(doc=>doc.data().status==="suspended"&&doc.data().demoPreparation?.status==="staged"),verificationCandidates=[];
   const stagedCounts={stagedStaffMemberships:0,stagedStudentMemberships:0,quarantinedStagedMemberships:0,stagedMembershipsRequiringReview:0};
   await Promise.all(stagedLinks.map(async doc=>{
     const row=doc.data(),person=activePeople.get(row.personId),role=row.roles?.length===1?row.roles[0]:null;
@@ -79,6 +79,7 @@ async function demoOnboardingReview({db,auth,schoolId,schoolData,now=Date.now()}
     if(reservation.status==="retired"){stagedCounts.quarantinedStagedMemberships++;return;}
     if(reservation.status!=="reserved"){stagedCounts.stagedMembershipsRequiringReview++;return;}
     stagedCounts[role==="student"?"stagedStudentMemberships":"stagedStaffMemberships"]++;
+    verificationCandidates.push({uid:doc.id,role,displayName:String(person.displayName||row.displayName||"Prepared account").slice(0,140)});
   }));
   const counts={staffProfiles:staff.length,studentProfiles:students.length,linkedStaff:staff.filter(row=>Boolean(row.authUid)).length,
     linkedStudents:students.filter(row=>Boolean(row.authUid)).length,studentsWithActiveRegistration:registeredStudents.size,
@@ -123,7 +124,8 @@ async function demoOnboardingReview({db,auth,schoolId,schoolData,now=Date.now()}
     for(const state of states)invitationReview[state]++;
     staffCandidateReview={reviewedWithCurrentVerifiedLogin:verifiedReviews.size};
   }
-  return {schoolId,schoolRevision:schoolData.revision,coverage:"bounded",accessEnabled:false,counts,invitationReview,staffCandidateReview,studentPreparation};
+  return {schoolId,schoolRevision:schoolData.revision,coverage:"bounded",accessEnabled:false,counts,invitationReview,staffCandidateReview,studentPreparation,
+    verificationCandidates:verificationCandidates.sort((a,b)=>a.role.localeCompare(b.role)||a.displayName.localeCompare(b.displayName)||a.uid.localeCompare(b.uid))};
 }
 
 
@@ -784,18 +786,27 @@ function createPlatformSchoolService({db,auth=getAuth()}) {
     }
     if(action==="set_demo_admission_check"){
       const expectedSchoolRevision=input.expectedSchoolRevision,expectedCheckRevision=input.expectedCheckRevision,
-        opening=input.mode==="open",reason=phrase(input.reason,12,500,"Verification window reason");
-      if(!["open","pause"].includes(input.mode)||!Number.isSafeInteger(expectedSchoolRevision)||expectedSchoolRevision<1||
+        opening=input.mode==="open",revoking=input.mode==="revoke",reason=phrase(input.reason,12,500,"Verification window reason");
+      if(!["open","pause","revoke"].includes(input.mode)||!Number.isSafeInteger(expectedSchoolRevision)||expectedSchoolRevision<1||
          !Number.isSafeInteger(expectedCheckRevision)||expectedCheckRevision<0)
         fail("invalid-argument","Review the exact school and verification window revision.");
-      let account=null,targetUid=null;
+      let targets=[],accounts=[],duration=15,targetUid=null;
       if(opening){
-        targetUid=phrase(input.targetUid,1,128,"Staged account UID");
-        if(!/^[A-Za-z0-9_-]{1,128}$/.test(targetUid)||input.confirmSyntheticOnly!==true)
-          fail("invalid-argument","Confirm the exact staged synthetic login.");
-        try{account=await auth.getUser(targetUid);}catch{fail("failed-precondition","The selected login could not be verified.");}
-        if(account?.uid!==targetUid||account.disabled||account.emailVerified!==true||!account.email)
-          fail("failed-precondition","Select an enabled verified staged login.");
+        // Single-target callers from the previous frontend are still supported.
+        if(input.targetUids!==undefined&&input.targetUid)fail("invalid-argument","Choose one exact account selection.");
+        targets=input.targetUids===undefined?[input.targetUid]:input.targetUids;
+        duration=input.durationMinutes===undefined?15:input.durationMinutes;
+        if(!Array.isArray(targets)||targets.length<1||targets.length>DEMO_WINDOW_MAX_ACCOUNTS||
+           targets.some(value=>typeof value!=="string"||!/^[A-Za-z0-9_-]{1,128}$/.test(value))||
+           new Set(targets).size!==targets.length||!DEMO_WINDOW_MINUTES.includes(duration)||input.confirmSyntheticOnly!==true)
+          fail("invalid-argument","Select 1–24 distinct staged synthetic logins and a supported verification duration.");
+        try{accounts=await Promise.all(targets.map(target=>auth.getUser(target)));}catch{fail("failed-precondition","One or more selected logins could not be verified. No window opened.");}
+        if(accounts.some((account,i)=>account?.uid!==targets[i]||account.disabled!==false||account.emailVerified!==true||!account.email))
+          fail("failed-precondition","All selected accounts must have enabled verified logins. No window opened.");
+      }else if(revoking){
+        targetUid=input.targetUid;
+        if(typeof targetUid!=="string"||!/^[A-Za-z0-9_-]{1,128}$/.test(targetUid))
+          fail("invalid-argument","Select the exact account to remove from this window.");
       }
       return db.runTransaction(async tx=>{
         const read=ref=>tx.get(ref);
@@ -809,23 +820,43 @@ function createPlatformSchoolService({db,auth=getAuth()}) {
            (previous&&(!Number.isSafeInteger(previous.revision)||!["open","paused"].includes(previous.status))))
           fail("failed-precondition","Verification window or school changed. Reload the review.");
         const now=Date.now(),revision=expectedCheckRevision+1;
-        let gate;
+        let gate,affected=[];
         if(opening){
           if(previous?.status==="open"&&previous.expiresAt>now)
             fail("failed-precondition","Pause the current verification window before opening another.");
-          const binding=await readStagedDemoBinding({db,read,schoolId,school,uid:targetUid,email:account.email});
-          if(input.allowOwnClasses===true&&!["teacher","student"].includes(binding.role))
-            fail("failed-precondition","Class preview requires a staged teacher or student.");
-          gate={...binding,status:"open",revision,schoolRevision:school.revision,expiresAt:now+900000,allowOwnClasses:input.allowOwnClasses===true};
+          // All bindings are revalidated in the same transaction; a single
+          // inconsistent identity prevents the entire group from opening.
+          const bindings=await Promise.all(accounts.map((account,i)=>readStagedDemoBinding({db,read,schoolId,school,uid:targets[i],email:account.email})));
+          if(new Set(bindings.map(row=>row.personId)).size!==bindings.length)
+            fail("failed-precondition","Duplicate school person bindings require individual review.");
+          if(input.allowOwnClasses===true&&bindings.some(row=>!["teacher","student"].includes(row.role)))
+            fail("failed-precondition","Class preview requires staged teachers or students only.");
+          gate={bindings,status:"open",revision,schoolRevision:school.revision,durationMinutes:duration,expiresAt:Date.now()+duration*60000,allowOwnClasses:input.allowOwnClasses===true};
+          affected=targets;
         }else{
-          if(previous?.status!=="open")fail("failed-precondition","No open verification window to pause.");
-          gate={...previous,status:"paused",revision,expiresAt:0};
+          if(previous?.status!=="open")fail("failed-precondition","No open verification window to change.");
+          const bindings=demoWindowBindings(previous).map(({uid,personId,role,reservationRevision,membershipRevision,indexRevision,personRevision})=>
+            ({uid,personId,role,reservationRevision,membershipRevision,indexRevision,personRevision}));
+          duration=demoWindowDuration(previous);
+          if(revoking){
+            if(previous.expiresAt<=now||previous.schoolRevision!==school.revision||!bindings.some(row=>row.uid===targetUid))
+              fail("failed-precondition","The selected account or window changed. Reload the review.");
+            const remaining=bindings.filter(row=>row.uid!==targetUid);
+            gate={bindings:remaining,status:remaining.length?"open":"paused",revision,schoolRevision:school.revision,durationMinutes:duration,
+              expiresAt:remaining.length?previous.expiresAt:0,allowOwnClasses:previous.allowOwnClasses===true};
+            affected=[targetUid];
+          }else{
+            gate={bindings:[],status:"paused",revision,schoolRevision:school.revision,durationMinutes:duration,expiresAt:0,allowOwnClasses:false};
+            affected=bindings.map(row=>row.uid);
+          }
         }
         const at=FieldValue.serverTimestamp();
         tx.update(schoolRef,{demoAdmissionCheck:{...gate,changedAt:at,changedByUid:uid}});
-        tx.create(auditRef,{schoolId,actorUid:uid,targetUid:gate.uid,action:opening?"demo_admission_check_opened":"demo_admission_check_paused",
-          reason,revision,allowOwnClasses:gate.allowOwnClasses===true,createdAt:at});
-        return {schoolId,schoolRevision:school.revision,checkRevision:revision,status:gate.status,expiresAt:gate.expiresAt,allowOwnClasses:gate.allowOwnClasses===true,accessEnabled:false};
+        tx.create(auditRef,{schoolId,actorUid:uid,...(affected.length===1?{targetUid:affected[0]}:{}),targetUids:affected,
+          action:opening?"demo_admission_check_opened":revoking?"demo_admission_check_account_revoked":"demo_admission_check_paused",
+          reason,revision,durationMinutes:duration,allowOwnClasses:gate.allowOwnClasses===true,createdAt:at});
+        return {schoolId,schoolRevision:school.revision,checkRevision:revision,status:gate.status,expiresAt:gate.expiresAt,
+          accountCount:gate.bindings.length,durationMinutes:duration,allowOwnClasses:gate.allowOwnClasses===true,accessEnabled:false};
       });
     }
     if(action==="get_demo_onboarding_review"){
@@ -841,7 +872,8 @@ function createPlatformSchoolService({db,auth=getAuth()}) {
       const gate=current.data().demoAdmissionCheck;
       return {...result,schoolRevision:data.revision,setupChecks:setup?.checks||null,
         admissionCheck:{status:gate?.status==="open"&&gate.expiresAt>Date.now()?"open":gate?.status==="open"?"expired":"paused",
-          revision:gate?.revision??0,expiresAt:gate?.expiresAt??0,allowOwnClasses:gate?.allowOwnClasses===true}};
+          revision:gate?.revision??0,expiresAt:gate?.expiresAt??0,allowOwnClasses:gate?.allowOwnClasses===true,
+          durationMinutes:demoWindowDuration(gate),accounts:gate?.status==="open"&&gate.expiresAt>Date.now()?demoWindowBindings(gate).map(({uid,role})=>({uid,role})):[]}};
     }
     if(action==="get_setup_status"){
       const school=await schoolRef.get();

@@ -341,32 +341,65 @@ async function loadDemoOnboardingReview(){
       for(const check of result.setupChecks){const row=document.createElement("li");row.textContent=(check.ok?"✓ ":"○ ")+check.label+" — "+check.detail;list.append(row);}host.append(list);
     }else{const unavailable=document.createElement("p");unavailable.textContent="Academic setup evidence unavailable.";host.append(unavailable);}
     jump("Open academic configuration",()=>enterSchoolAssist("school-academic-configuration.html"));
-    heading("Demo sign-in verification window");
+    heading("Demo verification and class-preview session");
     const gate=result.admissionCheck,actor=auth.currentUser?.uid,gateWorkspace=workspaceEpoch;
-    const gateStatus=document.createElement("p");gateStatus.textContent=gate?.status==="open"?"A verification window is open until "+new Date(gate.expiresAt).toLocaleTimeString()+".":"No current verification window. Ordinary school access remains blocked.";host.append(gateStatus);
+    const gateStatus=document.createElement("p");
+    const active=gate?.status==="open",accounts=Array.isArray(gate?.accounts)?gate.accounts:[],candidates=Array.isArray(result.verificationCandidates)?result.verificationCandidates:[];
+    const candidateNames=new Map(candidates.map(row=>[row.uid,row.displayName+" · "+row.role]));
+    gateStatus.textContent=active?"Verification is open for "+accounts.length+" account(s) until "+new Date(gate.expiresAt).toLocaleString()+".":"No current verification window. Ordinary school access remains blocked.";host.append(gateStatus);
     if(gate&&Number.isSafeInteger(gate.revision)&&["open","paused","expired"].includes(gate.status)){
-      const form=document.createElement("form");form.style.cssText="display:grid;gap:.5rem;max-width:34rem";
-      const target=document.createElement("input");target.className="own-field";target.placeholder="Exact staged account UID (from System Users)";target.setAttribute("aria-label","Staged account UID");target.maxLength=128;target.required=gate.status!=="open";target.hidden=gate.status==="open";
-      const reason=document.createElement("input");reason.className="own-field";reason.placeholder="Verification or pause reason";reason.setAttribute("aria-label","Verification reason");reason.required=true;reason.minLength=12;reason.maxLength=500;
-      const submit=document.createElement("button");submit.type="submit";submit.className="own-button";submit.textContent=gate.status==="open"?"Pause verification window":"Open 15-minute verification window";
+      const form=document.createElement("form");form.style.cssText="display:grid;gap:.65rem;max-width:34rem";
+      const reason=document.createElement("input");reason.className="own-field";reason.placeholder="Verification or revocation reason";reason.setAttribute("aria-label","Verification reason");reason.required=true;reason.minLength=12;reason.maxLength=500;
+      const selectedInputs=[];
+      const removal=document.createElement("select");removal.className="own-field";removal.setAttribute("aria-label","Remove an account or pause everyone");
+      const duration=document.createElement("select");duration.className="own-field";duration.setAttribute("aria-label","Verification session duration");
+      const previewLabel=document.createElement("label"),preview=document.createElement("input");preview.type="checkbox";
+      const makeOption=(value,label)=>{const option=document.createElement("option");option.value=value;option.textContent=label;return option;};
+      if(active){
+        const summary=document.createElement("p");summary.textContent="Remove one account without unlinking its records, or pause everyone. Removed accounts must be selected in a new session to return.";form.append(summary);
+        removal.append(makeOption("","Pause everyone"));
+        for(const row of accounts)removal.append(makeOption(row.uid,"Remove "+(candidateNames.get(row.uid)||row.role+" · "+row.uid.slice(-8))));
+        form.append(removal);
+      }else{
+        const fieldset=document.createElement("fieldset");fieldset.style.cssText="display:grid;gap:.35rem;min-width:0;max-height:18rem;overflow:auto;border:1px solid #cbd5e1;border-radius:.5rem;padding:.6rem";
+        const legend=document.createElement("legend");legend.textContent="Select 1–24 prepared synthetic accounts";fieldset.append(legend);
+        for(const item of candidates){
+          const label=document.createElement("label"),input=document.createElement("input");
+          input.type="checkbox";input.value=item.uid;selectedInputs.push(input);
+          label.style.cssText="display:flex;align-items:flex-start;gap:.4rem;overflow-wrap:anywhere";
+          label.append(input,document.createTextNode(item.displayName+" · "+item.role+" · "+item.uid.slice(-8)));fieldset.append(label);
+        }
+        if(!candidates.length){const empty=document.createElement("p");empty.textContent="No staged identities available. Complete staff/student staging first.";fieldset.append(empty);}
+        const selectionStatus=document.createElement("p");selectionStatus.setAttribute("role","status");selectionStatus.textContent="0 selected. Each login and school binding will be rechecked before opening.";
+        const count=()=>{const total=selectedInputs.filter(input=>input.checked).length;selectionStatus.textContent=total+" selected. "+(total>24?"Select no more than 24.":"Every selected login will be rechecked.");};
+        fieldset.addEventListener("change",count);
+        for(const value of [15,60,120])duration.append(makeOption(String(value),value+" minutes"));
+        previewLabel.append(preview,document.createTextNode(" Allow read-only own-class preview (teachers/students only; no rosters or grades)"));
+        form.append(fieldset,selectionStatus,duration,previewLabel);
+      }
+      const submit=document.createElement("button");submit.type="submit";submit.className="own-button";submit.textContent=active?"Apply access restriction":"Open verification session";submit.disabled=!active&&!candidates.length;
       const link=document.createElement("a");link.href="join-school.html?mode=demo-check&schoolId="+encodeURIComponent(schoolId);link.textContent="Open demo sign-in verification page";
-      const previewLabel=document.createElement("label"),preview=document.createElement("input");
-      preview.type="checkbox";preview.checked=gate.status==="open"&&gate.allowOwnClasses===true;preview.disabled=gate.status==="open";
-      previewLabel.append(preview,document.createTextNode(" Allow read-only view of this teacher or student's own classes (no rosters or grades)"));
-      form.append(target,reason,previewLabel,submit);host.append(form,link);
+      form.append(reason,submit);host.append(form,link);
       form.addEventListener("submit",async event=>{
         event.preventDefault();if(!current()||!currentWorkspace(gateWorkspace)||busy||submit.disabled||!actor||auth.currentUser?.uid!==actor)return;
-        const opening=gate.status!=="open";
-        const allowOwnClasses=opening&&preview.checked;
-        if(!confirm(opening?"Confirm this exact UID belongs to the dedicated synthetic demo account. Open "+(allowOwnClasses?"verification and own-class preview":"verification only")+", not normal school access?":"Pause the verification window immediately?"))return;
+        const mode=active?(removal.value?"revoke":"pause"):"open",opening=mode==="open",allowOwnClasses=opening&&preview.checked;
+        const targets=selectedInputs.filter(input=>input.checked).map(input=>input.value);
+        if(opening&&(targets.length<1||targets.length>24)){gateStatus.textContent="Select 1–24 staged accounts.";return;}
+        if(allowOwnClasses&&candidates.some(row=>targets.includes(row.uid)&&row.role==="registrar")){
+          gateStatus.textContent="Class preview supports teachers and students only. Remove Registrar accounts or turn off class preview.";return;
+        }
+        if(!confirm(opening?"Open a "+duration.value+"-minute session for "+targets.length+" exact synthetic accounts? "+(allowOwnClasses?"Own-class preview is enabled. ":"")+"Normal school access remains blocked.":mode==="revoke"?"Remove this account from the current session without unlinking its school records?":"Pause all accounts in this session immediately?"))return;
         for(const field of form.elements)field.disabled=true;
         try{
-          const receipt=await execute("set_demo_admission_check",{schoolId,mode:opening?"open":"pause",targetUid:target.value.trim(),
-            expectedSchoolRevision:result.schoolRevision,expectedCheckRevision:gate.revision,confirmSyntheticOnly:opening,allowOwnClasses,reason:reason.value});
+          const receipt=await execute("set_demo_admission_check",{schoolId,mode,
+            ...(opening?{targetUids:targets,durationMinutes:Number(duration.value),confirmSyntheticOnly:true,allowOwnClasses}:mode==="revoke"?{targetUid:removal.value}:{}),
+            expectedSchoolRevision:result.schoolRevision,expectedCheckRevision:gate.revision,reason:reason.value});
           if(!current()||!currentWorkspace(gateWorkspace)||auth.currentUser?.uid!==actor)return;
+          const remaining=opening?targets.length:mode==="revoke"?accounts.length-1:0;
           if(receipt.schoolId!==schoolId||receipt.schoolRevision!==result.schoolRevision||receipt.checkRevision!==gate.revision+1||
-             receipt.status!==(opening?"open":"paused")||receipt.accessEnabled!==false||(opening&&receipt.allowOwnClasses!==allowOwnClasses))throw Error("Window change could not be verified.");
-          gateStatus.textContent="Verification window "+receipt.status+". Reload prepared accounts before another change.";
+             receipt.status!==(remaining?"open":"paused")||receipt.accountCount!==remaining||receipt.accessEnabled!==false||
+             (opening&&(receipt.allowOwnClasses!==allowOwnClasses||receipt.durationMinutes!==Number(duration.value))))throw Error("Session change could not be verified.");
+          gateStatus.textContent="Session "+receipt.status+" · "+remaining+" account(s). Reload prepared accounts before another change.";
         }catch(error){if(current()&&currentWorkspace(gateWorkspace)&&auth.currentUser?.uid===actor)gateStatus.textContent=(error?.message||"Outcome unconfirmed.")+" Reload prepared accounts before retrying.";}
       });
     }
