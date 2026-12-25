@@ -22,6 +22,7 @@ const db=getFirestore();
 const {createPlatformAccountDiagnostics,studioDiagnosticReason,clientCorrelation,isCorrelatedService}=require("./platform-account-diagnostics.js");
 const platformAccountDiagnostics=createPlatformAccountDiagnostics({db,FieldValue,Timestamp});
 const messaging=getMessaging();
+const {browserPushEligible}=require("./push-transport-policy.js");
 const practice=createPracticeService({db,Timestamp,resolveUser:uid=>getAuth().getUser(uid)});
 const {createSchoolPracticeSeasonService}=require("./school-practice-season-service.js");
 const schoolPractice=createSchoolPracticeSeasonService({
@@ -383,7 +384,7 @@ exports.pushTestPing=onCall(callOptions,async request=>{
   if(await demoNotificationRestricted(uid))
     throw new HttpsError("permission-denied","Demo account notifications are disabled.");
   const devices=await db.collection("push_devices").where("ownerUid","==",uid).limit(12).get();
-  const active=devices.docs.filter(device=>device.data()?.enabled===true&&typeof device.data()?.token==="string"&&device.data().token);
+  const active=devices.docs.filter(device=>browserPushEligible(device.data(),uid));
   if(!active.length)throw new HttpsError("failed-precondition","No enabled Adminerva push devices are registered for this account.");
   let sent=0;
   await Promise.all(active.map(async device=>{
@@ -633,8 +634,9 @@ async function pushToUser(uid,item){
   if(devices.empty)return false;
   let sent=0;
   await Promise.all(devices.docs.map(async device=>{
-    const data=device.data(),token=String(data.token||"");
-    if(data.enabled!==true||!token)return;
+    const data=device.data();
+    if(!browserPushEligible(data,uid))return;
+    const token=data.token;
     try{
       await messaging.send({
         token,
@@ -696,7 +698,7 @@ exports.releaseAnnouncement=onCall(callOptions,async request=>{
     throw error;
   }
   const devices=await db.collection("push_devices").where("enabled","==",true).get();
-  const recipients=[...new Set(devices.docs.map(record=>record.data()?.ownerUid).filter(Boolean))];
+  const recipients=[...new Set(devices.docs.map(record=>record.data()).filter(data=>browserPushEligible(data,data?.ownerUid)).map(data=>data.ownerUid))];
   const item={type:"release",push:true,title:"Adminerva update · "+title,body:summary,sourceId:version,target:"patch-notes.html?version="+encodeURIComponent(version)};
   const results=await Promise.all(recipients.map(recipient=>pushToUser(recipient,item).catch(error=>{console.warn("Release push skipped",{recipient,code:error.code||"unknown"});return false;})));
   const delivered=results.filter(Boolean).length;
