@@ -7,7 +7,7 @@
  */
 const {FieldValue}=require("firebase-admin/firestore");
 const {importExistingActivityConsent}=require("./existing-activity-consent.js");
-const {platformAuthority,TenantAccessError,schoolEnrollmentMode}=require("./tenant-access.js");
+const {platformAuthority,TenantAccessError,schoolEnrollmentMode,isDemoIdentityReservation,assertOrdinarySchoolIdentity}=require("./tenant-access.js");
 
 function deny(code,message){throw new TenantAccessError(code,message)}
 function checkedUid(value){
@@ -98,6 +98,7 @@ async function platformGrantRecord({db,uid}){
 
 function testStudentSummary(snapshot){
   const data=snapshot?.exists?snapshot.data():null;
+  if(isDemoIdentityReservation(data))return {active:false,status:"demo_reserved",revision:Number(data.revision)||0,demoSchoolId:String(data.schoolId||"").slice(0,64)};
   return {
     active:Boolean(snapshot?.exists&&data?.kind==="student"&&data?.status==="active"),
     status:snapshot?.exists&&data?.kind==="student"?String(data.status||"retired"):"none",
@@ -185,8 +186,9 @@ function createPlatformUserService({db,auth}){
       }
       let nextRevision=1,nextStatus=retiring?"retired":"active";
       await db.runTransaction(async tx=>{
-        const current=await tx.get(ref),data=current.exists?current.data():null,
-          currentStatus=current.exists&&data?.kind==="student"?String(data.status||"retired"):"none",
+        const current=await tx.get(ref),data=current.exists?current.data():null;
+        if(isDemoIdentityReservation(data))deny("failed-precondition","A demo-only reservation cannot be converted to a mobile test-student designation.");
+        const currentStatus=current.exists&&data?.kind==="student"?String(data.status||"retired"):"none",
           revision=Number(data?.revision)||0,now=FieldValue.serverTimestamp();
         if(retiring){
           if(currentStatus!=="active")deny("failed-precondition","Only an active test-student designation can be retired.");
@@ -327,8 +329,9 @@ function createPlatformUserService({db,auth}){
       }
       let nextStatus,nextRevision;
       await db.runTransaction(async tx=>{
-        const current=await tx.get(ref),data=current.exists?current.data():null,
-          isPlatform=current.exists&&data?.role==="platform_admin",
+        const current=await tx.get(ref),data=current.exists?current.data():null;
+        if(!archiving)await assertOrdinarySchoolIdentity({db,uid,read:ref=>tx.get(ref)});
+        const isPlatform=current.exists&&data?.role==="platform_admin",
           status=isPlatform?String(data.status||"archived"):"none",
           revision=Number(data?.revision)||0,now=FieldValue.serverTimestamp();
         if(action==="grant_platform_admin"){
