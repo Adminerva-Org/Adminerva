@@ -148,10 +148,10 @@ function renderTestControls(){
   if(!state||!toggle||!grant||!select||!note)return;
   select.disabled=busy;
   if(String(currentTestAccount?.status||"").startsWith("demo_")){
-    const canRetire=currentTestAccount.status==="demo_reserved";
-    state.textContent=(canRetire?"Demo-only reservation":currentTestAccount.status==="demo_retired"?"Demo reservation retired":"Demo reservation requires review")+" · "+(currentTestAccount.demoSchoolId||"review required")+" · No ordinary school access";
-    toggle.textContent=canRetire?"Retire demo reservation":"Demo-only restriction";toggle.className="pu-btn warn";toggle.disabled=busy||!canRetire;grant.disabled=true;select.disabled=true;
-    note.textContent=canRetire?"Retirement preserves the identity restriction and audit history. It does not release this account to ordinary school or platform access.":"This account remains restricted. Conversion and ordinary access are not available.";return;
+    const canRetire=currentTestAccount.status==="demo_reserved",staged=currentTestAccount.demoStaged===true;
+    state.textContent=(canRetire?(staged?"Staged demo identity":"Demo-only reservation"):currentTestAccount.status==="demo_retired"?(staged?"Staged identity quarantined":"Demo reservation retired"):"Demo reservation requires review")+" · "+(currentTestAccount.demoSchoolId||"review required")+" · No ordinary school access";
+    toggle.textContent=canRetire?(staged?"Quarantine staged identity":"Retire demo reservation"):"Demo-only restriction";toggle.className="pu-btn warn";toggle.disabled=busy||!canRetire;grant.disabled=true;select.disabled=true;
+    note.textContent=staged?"Quarantine preserves the linked person, suspended membership and school history. It does not unlink the account, transfer records or release ordinary access.":canRetire?"Retirement preserves the identity restriction and audit history. It does not release this account to ordinary school or platform access.":"This account remains restricted. Conversion and ordinary access are not available.";return;
   }
   state.textContent=active
     ?"Test student designation active · revision "+(currentTestAccount.revision||1)
@@ -423,12 +423,13 @@ el("pu-test-toggle").addEventListener("click",async()=>{
   if(String(currentTestAccount?.status||"").startsWith("demo_")){
     if(currentTestAccount.status!=="demo_reserved")return;
     const uid=currentAccount.uid,schoolId=currentTestAccount.demoSchoolId,expectedRevision=currentTestAccount.revision;
-    if(!confirm("Retire the demo reservation for "+schoolId+"? The login remains restricted. No school or platform access will be granted."))return;
+    const staged=currentTestAccount.demoStaged===true;
+    if(!confirm(staged?"Quarantine the staged identity for "+schoolId+"? Preserve the existing linked person, suspended membership and all academic history. The login remains restricted; this cannot be undone here.":"Retire the demo reservation for "+schoolId+"? The login remains restricted. No school or platform access will be granted."))return;
     setBusy(true,"Retiring reviewed demo reservation…");
     try{
-      const result=(await api({action:"retire_demo_reservation",uid,schoolId,expectedRevision,confirmKeepRestricted:true,reason})).data;
-      if(result.uid!==uid||result.schoolId!==schoolId||result.status!=="retired"||result.ordinaryAccessRestricted!==true||result.accessEnabled!==false)throw Error("Retirement outcome unconfirmed.");
-      await fetchDetail(uid);el("pu-test-status").textContent="Reservation retired. Login remains restricted.";
+      const result=(await api({action:"retire_demo_reservation",uid,schoolId,expectedRevision,confirmKeepRestricted:true,reason,...(staged?{confirmPreserveSchoolRecords:true}:{})})).data;
+      if(result.uid!==uid||result.schoolId!==schoolId||result.status!=="retired"||result.ordinaryAccessRestricted!==true||result.accessEnabled!==false||(staged&&result.schoolRecordsPreserved!==true))throw Error("Retirement outcome unconfirmed.");
+      await fetchDetail(uid);el("pu-test-status").textContent=staged?"Staged identity quarantined. School links and records preserved; login remains restricted.":"Reservation retired. Login remains restricted.";
     }catch(error){el("pu-test-status").textContent=(error?.message||"Retirement could not be confirmed.")+" Refresh the account before retrying.";}
     finally{setBusy(false);renderTestControls();}
     return;

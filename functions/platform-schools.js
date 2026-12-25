@@ -64,15 +64,28 @@ async function demoOnboardingReview({db,auth,schoolId,schoolData,now=Date.now()}
     if(person.kind!=="student")continue;
     studentPreparation[demoStudentPreparationState(person,registrationRows.filter(reg=>reg.personId===personId&&reg.status==="active"),schoolId,personId)]++;
   }
+  const stagedLinks=members.filter(doc=>doc.data().status==="suspended"&&doc.data().demoPreparation?.status==="staged");
+  const stagedCounts={stagedStaffMemberships:0,stagedStudentMemberships:0,quarantinedStagedMemberships:0,stagedMembershipsRequiringReview:0};
+  await Promise.all(stagedLinks.map(async doc=>{
+    const row=doc.data(),person=activePeople.get(row.personId),role=row.roles?.length===1?row.roles[0]:null;
+    if(!/^[A-Za-z0-9_-]{1,128}$/.test(doc.id)||person?.authUid!==doc.id||row.demoPreparation.personId!==row.personId||
+       !["teacher","registrar","student"].includes(role)||person.kind!==(role==="student"?"student":"staff")){
+      stagedCounts.stagedMembershipsRequiringReview++;return;
+    }
+    const snap=await db.doc("platform_test_accounts/"+doc.id).get(),reservation=snap.exists?snap.data():null;
+    if(reservation?.kind!=="demo"||reservation.uid!==doc.id||reservation.schoolId!==schoolId||reservation.personId!==row.personId||reservation.role!==role||reservation.staged!==true){
+      stagedCounts.stagedMembershipsRequiringReview++;return;
+    }
+    if(reservation.status==="retired"){stagedCounts.quarantinedStagedMemberships++;return;}
+    if(reservation.status!=="reserved"){stagedCounts.stagedMembershipsRequiringReview++;return;}
+    stagedCounts[role==="student"?"stagedStudentMemberships":"stagedStaffMemberships"]++;
+  }));
   const counts={staffProfiles:staff.length,studentProfiles:students.length,linkedStaff:staff.filter(row=>Boolean(row.authUid)).length,
     linkedStudents:students.filter(row=>Boolean(row.authUid)).length,studentsWithActiveRegistration:registeredStudents.size,
     activeTeacherMemberships:activeMembers.filter(doc=>doc.data().roles?.includes?.("teacher")).length,
     activeStudentMemberships:activeMembers.filter(doc=>doc.data().roles?.includes?.("student")).length,
     activeAdminMemberships:activeMembers.filter(doc=>doc.data().roles?.includes?.("school_admin")).length,pendingInvitations:pending.length,
-    stagedStaffMemberships:members.filter(doc=>{const row=doc.data(),person=activePeople.get(row.personId);
-      return row.status==="suspended"&&row.demoPreparation?.status==="staged"&&person?.kind==="staff"&&person.authUid===doc.id;}).length,
-    stagedStudentMemberships:members.filter(doc=>{const row=doc.data(),person=activePeople.get(row.personId);
-      return row.status==="suspended"&&row.roles?.length===1&&row.roles[0]==="student"&&row.demoPreparation?.status==="staged"&&person?.kind==="student"&&person.authUid===doc.id;}).length};
+    ...stagedCounts};
 
   let invitationReview=null,staffCandidateReview=null;
   if(pending.length<=25){
