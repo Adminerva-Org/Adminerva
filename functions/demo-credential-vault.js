@@ -6,6 +6,8 @@ const {TenantAccessError,platformAuthority,isDraftDemoSchool,readStagedDemoBindi
 const {rosterEmailHash}=require("./school-roster-identity.js");
 
 const MAX_PASSWORD_BYTES=1024,RECENT_AUTH_SECONDS=300;
+// Exceeds the callable's 120-second deadline; never automatically releases a pending target.
+const RESET_RETRY_DELAY_MS=300000;
 function fail(code,message){throw new TenantAccessError(code,message);}
 function validUid(uid){return typeof uid==="string"&&/^[A-Za-z0-9_-]{1,128}$/.test(uid);}
 function passwordBytes(value){
@@ -152,7 +154,7 @@ function createDemoCredentialVault({db,auth,FieldValue,resolveKey,clock=Date.now
     const ownerUid=authority.uid,input=request.data||{},targetUid=input.targetUid,action=input.action;
     if(authority.authoritySource!=="platform_admin_grant"||!validUid(ownerUid)||!validUid(targetUid)||ownerUid===targetUid)
       fail("permission-denied","Explicit System Administrator authority and a separate demo identity are required.");
-    if(!["status","check","save","set_password","reveal","forget"].includes(action))fail("invalid-argument","Unknown demo credential operation.");
+    if(!["status","check","save","set_password","resume_password","reveal","forget"].includes(action))fail("invalid-argument","Unknown demo credential operation.");
     const authTime=requireRecentAuth(request,now),actor=await liveUser(auth,ownerUid);
     if(actor.email.toLowerCase()!==String(request.auth.token.email||"").toLowerCase())
       fail("permission-denied","The System Administrator session requires review.");
@@ -165,7 +167,8 @@ function createDemoCredentialVault({db,auth,FieldValue,resolveKey,clock=Date.now
       fail("invalid-argument","Refresh the saved credential status before continuing.");
     // Removal remains available to the owning administrator after a demo identity
     // has been quarantined, deleted or rebound. It never returns a password.
-    const needsBinding=["check","save","set_password","reveal"].includes(action);
+    const resetting=action==="set_password"||action==="resume_password";
+    const needsBinding=["check","save","set_password","resume_password","reveal"].includes(action);
     const target=needsBinding?await liveUser(auth,targetUid):null;
     const schoolId=needsBinding?checkedSchoolId(input.schoolId):null;
     let material=null;
@@ -179,7 +182,7 @@ function createDemoCredentialVault({db,auth,FieldValue,resolveKey,clock=Date.now
     // Global target fence serializes resets across different administrators.
     // No automatic lease expiry: a timed-out Auth call may still have executed.
     const resetRef=db.doc("system_private/demo_credentials/reset_targets/"+targetUid);
-    const generation=action==="set_password"?randomUUID():null;
+    const proposedGeneration=action==="set_password"?randomUUID():null,attemptId=resetting?randomUUID():null;
     const result=await db.runTransaction(async tx=>{
       requireRecentAuth(request,clock());
       const read=ref=>tx.get(ref);
@@ -193,7 +196,11 @@ function createDemoCredentialVault({db,auth,FieldValue,resolveKey,clock=Date.now
       const resetState=reset.exists?reset.data():null,resetPending=resetState?.state==="pending";
       const currentCopy=Boolean(previous)&&!resetPending&&(!resetState||resetState.state==="complete"&&previous.passwordGeneration===resetState.generation);
       if(resetState&&!["pending","complete"].includes(resetState.state))fail("failed-precondition","Demo password reset state requires review.");
-      if(resetPending&&!["status","check"].includes(action))fail("failed-precondition","A password update is unconfirmed. Do not retry until the pending reset is reconciled.");
+      if(resetPending&&!["status","check","resume_password"].includes(action))fail("failed-precondition","A password update is unconfirmed. Do not start a different reset.");
+      const ownedPending=resetPending&&resetState.ownerUid===ownerUid&&previous?.passwordGeneration===resetState.generation&&
+        resetState.revision===revision&&Number.isSafeInteger(resetState.retryAfterMs);
+      const retryReady=ownedPending&&clock()>=resetState.retryAfterMs;
+      if(action==="resume_password"&&!retryReady)fail("failed-precondition","Only the initiating administrator can retry the pending password after its cooldown.");
       if(action==="save"&&resetState)fail("failed-precondition","Use Set & save password for this login.");
       if(!Number.isSafeInteger(revision)||revision<0||(stored.exists&&(revision<1||!record||record.retired!==true&&!record.envelope)))
         fail("failed-precondition","Saved credential metadata requires review.");
@@ -206,24 +213,28 @@ function createDemoCredentialVault({db,auth,FieldValue,resolveKey,clock=Date.now
           fail("permission-denied","Only a designated non-production demo draft is eligible.");
         const scope={db,read,schoolId,school:schoolSnap.data(),uid:targetUid,email:target.email.trim().toLowerCase()};
         const staged=input.role==="school_admin"?await readDemoAdminBinding({...scope,customClaims:target.customClaims}):await readStagedDemoBinding(scope);
-        if(action==="set_password"&&input.role!=="school_admin")await assertStagedResetExclusive({...scope,customClaims:target.customClaims});
-        if(action==="set_password"&&!target.providerData?.some(provider=>provider.providerId==="password"))fail("permission-denied","Only an existing email/password demo login can be reset here.");
+        if((resetting||action==="check")&&input.role!=="school_admin")await assertStagedResetExclusive({...scope,customClaims:target.customClaims});
+        if(resetting&&!target.providerData?.some(provider=>provider.providerId==="password"))fail("permission-denied","Only an existing email/password demo login can be reset here.");
         binding={ownerUid,targetUid,schoolId,personId:staged.personId,role:staged.role,
           emailHash:rosterEmailHash(target.email),reservationRevision:staged.reservationRevision};
         if(previous&&!exactBinding(previous.binding,binding))
           fail("failed-precondition","Demo identity binding changed. Remove the stale saved copy before saving again.");
       }
       requireRecentAuth(request,clock());
-      if(action==="status"||action==="check")return {targetUid,revision,saved:Boolean(previous),currentCopy,resetPending,passwordVerified:false,...(binding?{schoolId,role:binding.role,eligible:true,canSet:!resetPending&&target.providerData?.some(provider=>provider.providerId==="password")===true}:{})};
+      if(action==="status"||action==="check")return {targetUid,revision,saved:Boolean(previous),currentCopy,resetPending,passwordVerified:false,...(binding?{schoolId,role:binding.role,eligible:true,canSet:!resetPending&&target.providerData?.some(provider=>provider.providerId==="password")===true,canResume:retryReady&&target.providerData?.some(provider=>provider.providerId==="password")===true,retryAfterMs:ownedPending?resetState.retryAfterMs:null}:{})};
       if(action==="forget"&&!previous)return {targetUid,revision,saved:false};
       if(action==="reveal"&&!previous)fail("not-found","No password has been saved for this demo account.");
       if(action==="reveal"&&!currentCopy)fail("failed-precondition","This saved copy is stale after a password change. Set a new password or remove the copy.");
-      if(action==="set_password"){
-        const envelope=encryptDemoPassword(input.password,binding,material);
+      if(resetting){
+        const generation=action==="resume_password"?resetState.generation:proposedGeneration;
+        // Resume exactly the same candidate. Never accept replacement input on recovery.
+        const envelope=action==="resume_password"?previous.envelope:encryptDemoPassword(input.password,binding,material);
+        const password=action==="resume_password"?decryptDemoPassword(envelope,binding,material):input.password;
         tx.set(ref,{binding,envelope,revision:revision+1,passwordGeneration:generation,updatedAt:FieldValue.serverTimestamp()});
-        tx.set(resetRef,{state:"pending",generation,ownerUid,schoolId,revision:revision+1,startedAt:FieldValue.serverTimestamp()});
-        tx.create(db.collection("platform_audit").doc(),{actorUid:ownerUid,targetUid,schoolId,action:"demo_password_reset_started",revision:revision+1,createdAt:FieldValue.serverTimestamp()});
-        return {targetUid,schoolId,revision:revision+1,binding,previousRecord:record,previousReset:resetState};
+        tx.set(resetRef,{state:"pending",generation,attemptId,ownerUid,schoolId,revision:revision+1,
+          retryAfterMs:clock()+RESET_RETRY_DELAY_MS,startedAt:FieldValue.serverTimestamp()});
+        tx.create(db.collection("platform_audit").doc(),{actorUid:ownerUid,targetUid,schoolId,action:action==="resume_password"?"demo_password_reset_retried":"demo_password_reset_started",revision:revision+1,createdAt:FieldValue.serverTimestamp()});
+        return {targetUid,schoolId,revision:revision+1,binding,generation,password,previousRecord:record,previousReset:resetState};
       }
       const audit={actorUid:ownerUid,targetUid,action:"demo_credential_"+action,
         schoolId:binding?.schoolId||previous?.binding?.schoolId||null,revision:action==="save"||action==="forget"?revision+1:revision,
@@ -244,7 +255,8 @@ function createDemoCredentialVault({db,auth,FieldValue,resolveKey,clock=Date.now
       tx.create(db.collection("platform_audit").doc(),audit);
       return result;
     });
-    if(action!=="set_password")return result;
+    if(!resetting)return result;
+    const {generation}=result;
     // Never perform an Auth mutation inside a retryable Firestore transaction.
     // The encrypted candidate and audit intent are committed before Auth changes.
     // Recheck live identities and the exact current binding just before mutation.
@@ -263,7 +275,7 @@ function createDemoCredentialVault({db,auth,FieldValue,resolveKey,clock=Date.now
         const [grant,designation,lock,school]=await Promise.all([read(db.doc("platform_admins/"+ownerUid)),
           read(db.doc("platform_test_accounts/"+ownerUid)),read(resetRef),read(db.doc("platform_schools/"+schoolId))]);
         if(!grant.exists||grant.data()?.role!=="platform_admin"||grant.data()?.status!=="active"||
-           designation.exists&&designation.data()?.kind==="demo"||lock.data()?.generation!==generation||
+           designation.exists&&designation.data()?.kind==="demo"||lock.data()?.generation!==generation||lock.data()?.attemptId!==attemptId||
            lock.data()?.state!=="pending"||!school.exists||!isDraftDemoSchool(school.data()))
           fail("permission-denied","Reset authorization changed.");
         const scope={db,read,schoolId,school:school.data(),uid:targetUid,email:freshTarget.email.trim().toLowerCase()};
@@ -274,10 +286,10 @@ function createDemoCredentialVault({db,auth,FieldValue,resolveKey,clock=Date.now
       });
       requireRecentAuth(request,clock());
       authAttempted=true;
-      await auth.updateUser(targetUid,{password:input.password});
+      await auth.updateUser(targetUid,{password:result.password});
       await db.runTransaction(async tx=>{
         const [lock,stored]=await Promise.all([tx.get(resetRef),tx.get(ref)]);
-        if(lock.data()?.generation!==generation||lock.data()?.state!=="pending"||stored.data()?.passwordGeneration!==generation||
+        if(lock.data()?.generation!==generation||lock.data()?.attemptId!==attemptId||lock.data()?.state!=="pending"||stored.data()?.passwordGeneration!==generation||
            stored.data()?.revision!==result.revision)fail("failed-precondition","Password reset outcome requires review.");
         tx.set(resetRef,{state:"complete",generation,ownerUid,schoolId,revision:result.revision,completedAt:FieldValue.serverTimestamp()});
         tx.create(db.collection("platform_audit").doc(),{actorUid:ownerUid,targetUid,schoolId,action:"demo_password_reset_completed",revision:result.revision,createdAt:FieldValue.serverTimestamp()});
@@ -289,10 +301,10 @@ function createDemoCredentialVault({db,auth,FieldValue,resolveKey,clock=Date.now
         try{
           await db.runTransaction(async tx=>{
             const [lock,stored]=await Promise.all([tx.get(resetRef),tx.get(ref)]);
-            if(lock.data()?.generation!==generation||lock.data()?.state!=="pending"||stored.data()?.passwordGeneration!==generation||
+            if(lock.data()?.generation!==generation||lock.data()?.attemptId!==attemptId||lock.data()?.state!=="pending"||stored.data()?.passwordGeneration!==generation||
                stored.data()?.revision!==result.revision)fail("failed-precondition","Password reset state requires review.");
             tx.set(ref,{...(result.previousRecord||{retired:true}),revision:result.revision+1,updatedAt:FieldValue.serverTimestamp()});
-            if(result.previousReset)tx.set(resetRef,result.previousReset);else tx.delete(resetRef);
+            if(result.previousReset)tx.set(resetRef,{...result.previousReset,...(action==="resume_password"?{revision:result.revision+1,retryAfterMs:clock()+RESET_RETRY_DELAY_MS}: {})});else tx.delete(resetRef);
             tx.create(db.collection("platform_audit").doc(),{actorUid:ownerUid,targetUid,schoolId,action:"demo_password_reset_cancelled",revision:result.revision+1,createdAt:FieldValue.serverTimestamp()});
           });
         }catch{fail("failed-precondition","Password update was not attempted but reset state requires review.");}
@@ -300,7 +312,7 @@ function createDemoCredentialVault({db,auth,FieldValue,resolveKey,clock=Date.now
       }
       // Unknown outcome: leave the encrypted candidate and target fence intact.
       // Do not reveal a potentially incorrect password or retry Auth automatically.
-      fail("failed-precondition","Password update outcome is unconfirmed. Review the pending reset before another change.");
+      fail("failed-precondition","Password update outcome is unconfirmed. Recheck status; the initiating administrator may retry the same candidate after cooldown.");
     }
     return {targetUid,schoolId,revision:result.revision,saved:true,currentCopy:true,resetPending:false,passwordVerified:false,passwordSet:true};
   };
