@@ -16,6 +16,11 @@ export function normalizeStaffBatch(rows,people){
     return {personId:person.personId,expectedPersonRevision:person.revision,displayName:person.displayName,email,role};
   });
 }
+// A missing HTTP route can also produce functions/not-found. Only the callable's
+// explicit account-absence message is evidence of an absent login.
+export function isMissingStaffLogin(error){
+  return String(error?.code||"").replace(/^functions\//,"")==="not-found"&&error?.message==="No account matches that exact email or account ID.";
+}
 export function staffBatchError(error){
   const code=String(error?.code||"").replace(/^functions\//,"");
   const guidance={
@@ -23,7 +28,7 @@ export function staffBatchError(error){
     "unauthenticated":"Sign in again before continuing.",
     "failed-precondition":"A record or invitation prerequisite changed. Review the staff profile and invitation history.",
     "already-exists":"A matching login or processed invitation already exists. Review the existing record.",
-    "not-found":"The selected record was not found. Refresh the school directory.",
+    "not-found":"The requested record or service was not found. Verify service availability and refresh before continuing.",
     "invalid-argument":"The request was rejected. Review the exact email, role and current profile.",
     "resource-exhausted":"The service limit was reached. Review the existing records before retrying.",
     "unavailable":"The service is unavailable. Check the recorded outcome before retrying.",
@@ -70,7 +75,10 @@ export async function prepareStaffBatch(rows,{checkScope,review,confirmReview,in
         update(item,item.review.blocked?"review_blocked":"reviewed");
       }
       checkScope();
-      if(confirmReview&&!await confirmReview(results))return results;
+      if(confirmReview&&!await confirmReview(results)){
+        for(const item of results)if(item.state==="reviewed")update(item,"review_cancelled");
+        return results;
+      }
       checkScope();
     }catch(error){
       const item=results.find(entry=>entry.state==="not_started")||results.find(entry=>entry.state==="reviewed");
@@ -106,7 +114,8 @@ export async function prepareStaffBatch(rows,{checkScope,review,confirmReview,in
       update(item,"prepared");
     }catch(error){
       item.error=staffBatchError(error);
-      onChange(results.map(entry=>({...entry})));
+      if(item.state==="reviewed"||item.state==="not_started")update(item,"review_unavailable");
+      else onChange(results.map(entry=>({...entry})));
       break;
     }
   }
