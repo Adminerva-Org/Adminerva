@@ -1,5 +1,5 @@
 import {weeklyResourceComparison,budgetConsumption} from "./platform-operations-visuals.mjs?v=20261225-resource-review2";
-import {platformWorkspaceAdmitted} from "./platform-operations-attention.mjs?v=20261225-usability1";
+import {platformWorkspaceAdmitted,retentionReceipt} from "./platform-operations-attention.mjs?v=20261226-retention2";
 import {app,auth} from "./firebase-core.js?v=1.3.0";
 import {onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
@@ -305,7 +305,7 @@ function renderDataGovernance(result,school){
   }else{
    row("Retention decision",["Retention reference: "+human(d.retentionReference),"Mode: "+human(d.retentionMode),"Backup reference: "+human(d.backupReference)]);
    row("Support attachment policy · "+human(p.state),["Registry agreement: "+human(p.registryAgreement),"Attachments enabled: "+shown(p.supportAttachmentsEnabled),"Retention: "+(p.retentionDays===0?"Until policy change":p.retentionDays==null?"Not verified":p.retentionDays+" days"),"Revision: "+shown(p.revision),"Recorded attachment expirations are not recalculated or verified by this review."]);
-   const job=result.job;row("Global cleanup scheduler · "+human(job?.state),["Started "+time(job?.startedAt),"Finished "+time(job?.finishedAt),job?.stale===true?"Receipt is stale.":"Receipt does not verify school-specific deletion or success of each cleanup item."]);
+   const job=result.job;const cleanupRow=row("Global cleanup scheduler · "+human(job?.state),["Started "+time(job?.startedAt),"Finished "+time(job?.finishedAt),job?.stale===true?"Receipt is stale.":"Receipt does not verify school-specific deletion or success of each cleanup item."]);link(cleanupRow,"Review platform cleanup outcomes","platform-operations.html?view=details#opc-jobs");
    row("Outstanding evidence",["School deletion, legal holds, records retention beyond support attachments and restoration are not verified."]);
   }
   $("pg-coverage").textContent="Recorded policy metadata only. No policy text, private references, secrets, legal certification, changes or deletion.";
@@ -325,11 +325,8 @@ function renderOperationsReview(result,school){
   if(result?.coverage!=="registered_job_receipts"||!Array.isArray(result.jobs))throw Error("Job evidence unavailable");
   for(const job of result.jobs){
    const details=["Expected interval: "+job.expectedIntervalMinutes+" minutes · "+human(job.state),job.latest?human(job.latest.status)+" · started "+time(job.latest.startedAt)+" · finished "+time(job.latest.finishedAt):"No verified latest receipt", "Consecutive failures: "+display(job.consecutiveFailures),"History: "+human(job.historyState)+(job.stale?" · stale receipt":"")+(job.prolonged?" · prolonged execution":"")];
-   if(job.name==="platformDiagnosticRetention"){
-    const r=job.latest?.retention,s=job.latest?.retentionState;
-    if(r&&["scan_finished","follow_up_needed"].includes(s))details.push((s==="follow_up_needed"?"Follow-up sweep needed":"Bounded scan finished")+": "+r.deleted+" deleted; "+r.accountsScanned+" accounts scanned; "+r.candidatesExamined+" candidates; "+r.changedOrMissing+" changed or missing; "+r.unverified+" unverified"+(r.checkpointConflict?"; checkpoint conflict":"")+". Not proof of complete deletion or storage savings.");
-    else details.push("Diagnostic cleanup outcome not verified by latest receipt.");
-   }
+   const cleanup=retentionReceipt({name:job.name,status:job.latest?.status,retention:job.latest?.retention,retentionState:job.latest?.retentionState});
+   if(cleanup)details.push(cleanup.headline+" · "+cleanup.detail);
    if(job.recoveryState==="return_after_failure_observed")details.push("Later returned receipt: "+time(job.returnedAfterFailureAt)+"; downstream recovery not verified.");
    if(job.recoveryState==="no_later_return_observed")details.push("No later returned receipt in bounded history.");
    for(const h of job.history)details.push(human(h.status)+" · "+time(h.startedAt)+" → "+time(h.finishedAt)+" · "+h.durationMs+" ms");
