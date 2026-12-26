@@ -618,3 +618,20 @@ export function schoolScopedRoute(route,schoolId){
   params.set("schoolId",schoolId);
   return page+"?"+params.toString()+(hash?"#"+hash:"");
 }
+
+
+// Presentation only: retain the complete canonical IA for search, deep links
+// and breadcrumbs. The Governance workspace already has a searchable review catalog.
+export function compactPlatformNavigation(groups,workspaceId,currentRoute){
+ if(workspaceId!=="platform-governance"||!Array.isArray(groups))return groups;
+ const items=groups.flatMap(group=>group.items||[]);
+ const find=id=>items.find(item=>item[0]===id);
+ const catalog=find("audit-log");
+ if(!catalog)return groups;
+ const current=items.find(item=>item[2]&&item[2]===currentRoute);
+ const reviews=[[catalog[0],"Governance review catalog",catalog[2],catalog[3]]];
+ const directIds=["platform-admin-access","governance-roles","incident-response"];
+ if(current&&current[0]!==catalog[0]&&!directIds.includes(current[0]))reviews.push(current);
+ const direct=directIds.map(find).filter(Boolean);
+ return [{name:"Reviews",items:reviews},...(direct.length?[{name:"Manage",items:direct}]:[])];
+}
