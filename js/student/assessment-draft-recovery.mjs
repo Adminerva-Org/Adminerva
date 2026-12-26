@@ -4,7 +4,7 @@
  * copies are isolated by login UID, school, assessment and response type.
  */
 export function assessmentDraftKey({uid,schoolId,taskId,source}){
-  if(!uid||!schoolId||!taskId||!["text","link","multiple_choice"].includes(source))
+  if(!uid||!schoolId||!taskId||!["text","link","multiple_choice","identification"].includes(source))
     throw Error("A verified school, learner and supported task are required.");
   return "Adminerva_School_Assessment_Draft_v1_"+[uid,schoolId,taskId,source]
     .map(value=>encodeURIComponent(String(value))).join("_");
@@ -23,6 +23,15 @@ export function draftPayload(source,payload={}){
       throw Error("Invalid multiple-choice draft.");
     return {answers:answers.map(({questionId,optionId})=>({questionId,optionId}))
       .sort((a,b)=>a.questionId.localeCompare(b.questionId))};
+  }
+  if(source==="identification"){
+    const answers=payload.answers??[];
+    if(!Array.isArray(answers)||answers.some(row=>!row||typeof row.questionId!=="string"||
+       !/^[A-Za-z0-9_-]{1,64}$/.test(row.questionId)||typeof row.text!=="string"||row.text.length>500)||
+       new Set(answers.map(row=>row.questionId)).size!==answers.length)
+      throw Error("Invalid identification draft.");
+    // Preserve the exact typed text, including significant whitespace.
+    return {answers:answers.map(({questionId,text})=>({questionId,text})).sort((a,b)=>a.questionId.localeCompare(b.questionId))};
   }
   throw Error("Unsupported response draft type.");
 }

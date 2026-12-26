@@ -151,3 +151,172 @@ test("small reference images stay private in the frozen question content and fol
  const bytes=Buffer.from(image.base64,"base64");const frame=bytes.indexOf(Buffer.from([255,192]));bytes.writeUInt16BE(1300,frame+7);
  assert.throws(()=>normalizeChoiceContent({image:{...image,base64:bytes.toString("base64")}},"Question"),/dimensions/);
 });
+
+test("purpose policy separates final quizzes from future exam integrity and repeatable coursework",()=>{
+ const {deriveSubmissionPolicy,singleSubmission,courseworkResubmission}=require("../functions/assessment-submission-policy.js");
+ for(const type of ["Quiz","Long Quiz","Exam","Practical Exam","Examination","Quarterly Examination"]){
+  const policy=deriveSubmissionPolicy(type);
+  assert.equal(policy.mode,"single");
+  assert.equal(policy.integrity,type.toLowerCase().includes("quiz")?"none":"exam");
+ }
+ for(const type of ["Assignment","Formative","Performance Task","Written Work","Mini PETA","Assessment"]){
+  assert.deepEqual(deriveSubmissionPolicy(type),{version:1,mode:"coursework",integrity:"none"});
+ }
+ const task={submissionPolicy:deriveSubmissionPolicy("Formative"),published:true,lifecycle:"active",opensAt:{toMillis:()=>100},dueAt:{toMillis:()=>200}},head={status:"submitted",currentVersion:1};
+ assert.equal(courseworkResubmission(task,head,false,150),true);
+ assert.equal(courseworkResubmission(task,head,true,150),false);
+ assert.equal(courseworkResubmission(task,head,false,201),false);
+ assert.equal(courseworkResubmission({...task,allowLateSubmissions:true},head,false,201),true);
+ assert.equal(courseworkResubmission({...task,lifecycle:"closed"},head,false,150),false);
+ assert.equal(courseworkResubmission({...task,choiceResultsReleasedAt:200},head,false,150),false);
+ assert.equal(courseworkResubmission({...task,submissionPolicy:undefined},head,false,150),false);
+ assert.equal(courseworkResubmission(task,{...head,currentVersion:30},false,150),false);
+ assert.equal(courseworkResubmission({...task,manualOpenRequired:true},head,false,150),false);
+ assert.equal(singleSubmission({submissionPolicy:deriveSubmissionPolicy("Quiz")}),true);
+ assert.equal(singleSubmission({assessmentType:"Quiz"}),false);
+});
+
+test("checked objective scores and response analysis use one frozen answer key",()=>{
+ const {freezeQuestions,checkedChoiceScores,summarizeChoiceResponses}=require("../functions/multiple-choice-assessment.js");
+ const f=freezeQuestions([{id:"q",prompt:"What does HTML stand for?",points:2,options:[{id:"a",text:"HyperText Markup Language"},{id:"b",text:"High Text Machine Language"}],correctOptionId:"a"}]);
+ const yes=[{questionId:"q",optionId:"a"}],no=[{questionId:"q",optionId:"b"}];
+ const scores=checkedChoiceScores(f.questions,f.key,yes,f.rubric);
+ assert.equal(scores.awarded,2);assert.equal(scores.pending,0);assert.equal(scores.total,2);
+ const summary=summarizeChoiceResponses(f.questions,f.key,f.rubric,[yes,no,[]]);
+ assert.equal(summary.responses,3);assert.equal(summary.min,0);assert.equal(summary.max,2);assert.equal(summary.mean,2/3);
+ assert.equal(summary.items[0].correct,1);assert.equal(summary.items[0].unanswered,1);assert.equal(summary.items[0].options[1].count,1);
+ assert.deepEqual(summary.distribution,[{score:0,count:2},{score:2,count:1}]);
+ assert.throws(()=>summarizeChoiceResponses(f.questions,[],f.rubric,[]));
+});
+
+test("optional question learning support stays private and hints are purpose-scoped",()=>{
+ const {freezeQuestions,projectChoiceHints,scoreAnswers,hasLearningSupport,normalizeLearningSupport}=require("../functions/multiple-choice-assessment.js");
+ const q={id:"q",prompt:"Meaning of HTML?",points:2,options:[{id:"a",text:"HyperText Markup Language"},{id:"b",text:"Other"}],correctOptionId:"a",learningSupport:{hint:"Think of page structure.",hintEnabled:true,correctFeedback:"HTML structures content.",incorrectFeedback:"Review markup languages."}};
+ const q2={...q,id:"q2",learningSupport:{hint:"Private hint",correctFeedback:"Other explanation"}};
+ const f=freezeQuestions([q,q2]);
+ assert.equal(f.questions.some(x=>x.learningSupport||x.correctOptionId||x.hint),false);
+ assert.deepEqual(f.key[0].learningSupport,q.learningSupport);assert.equal(hasLearningSupport([q]),true);
+ for(const type of ["Quiz","Exam","Practical Exam","Examination","Assessment"])assert.deepEqual(projectChoiceHints(f.questions,f.key,{assessmentType:type}),f.questions);
+ const projected=projectChoiceHints([...f.questions].reverse(),f.key,{assessmentType:"Formative"});
+ assert.equal(projected[0].hint,undefined);assert.equal(projected[1].hint,q.learningSupport.hint);
+ assert.equal(projected.some(x=>x.learningSupport||x.correctOptionId),false);
+ assert.deepEqual(projectChoiceHints(f.questions,f.key,{assessmentType:"Assignment",manualOpenRequired:true}),f.questions);
+ assert.equal(scoreAnswers(f.questions,f.key,[{questionId:"q",optionId:"a"}],f.rubric)[0].comment,"Correct · HTML structures content.");
+ assert.equal(scoreAnswers(f.questions,f.key,[{questionId:"q",optionId:"b"}],f.rubric)[0].comment,"Incorrect · Review markup languages.");
+ assert.equal(scoreAnswers(f.questions,f.key,[],f.rubric)[0].comment,"Unanswered · Review markup languages.");
+ assert.throws(()=>normalizeLearningSupport({hint:"a".repeat(501)}));assert.throws(()=>normalizeLearningSupport({hintEnabled:"true"}));
+ assert.deepEqual(normalizeLearningSupport({hint:" ",hintEnabled:true}),{});
+});
+
+test("identification matching preserves raw evidence and requires explicit acceptance of other answers",()=>{
+ const {freezeObjectiveQuestions,normalizeObjectiveAnswers,checkedObjectiveScores,identificationResponseSummary,previewIdentificationAcceptance,identificationMatchValue,choiceReleaseAllowed}=require("../functions/multiple-choice-assessment.js");
+ const q={id:"q1",prompt:"Meaning of HTML?",points:2,acceptedAnswers:["HyperText Markup Language"]},q2={id:"q2",prompt:"Pressure symbol",points:1,acceptedAnswers:["Pa"],matching:{ignoreCase:false,normalizeWhitespace:false}};
+ const f=freezeObjectiveQuestions("identification",[q,q2]);
+ assert.equal(f.questions.some(q=>q.acceptedAnswers||q.matching),false);
+ const raw=[{questionId:"q1",text:"  hypertext  markup language "},{questionId:"q2",text:"Pa"}];
+ assert.deepEqual(normalizeObjectiveAnswers("identification",f.questions,[...raw].reverse()),raw);
+ assert.equal(checkedObjectiveScores("identification",f.questions,f.key,raw,f.rubric).awarded,3);
+ assert.equal(identificationMatchValue("C++",{}),"c++");assert.equal(identificationMatchValue("café",{}),"café");
+ const responses=[raw,[{questionId:"q1",text:"Hyper Text Markup Language"},{questionId:"q2",text:"pa"}],[{questionId:"q1",text:"  hyper text markup language  "}],[{questionId:"q1",text:"Hyperlink Markup Language"}],[]];
+ const summary=identificationResponseSummary(f.questions,f.key,f.rubric,responses);
+ assert.equal(summary.items[0].correct,1);assert.equal(summary.items[0].unanswered,1);assert.deepEqual(summary.items[0].unmatched.map(g=>g.count),[2,1]);
+ const original=JSON.stringify(f.key),selection={questionId:"q1",value:"hyper text markup language"};
+ const preview=previewIdentificationAcceptance(f.questions,f.key,f.rubric,responses,[selection]);
+ assert.equal(preview.affectedResponses,2);assert.equal(preview.pointsAdded,4);assert.equal(JSON.stringify(f.key),original);
+ assert.deepEqual(preview.key[1],f.key[1]);
+ assert.throws(()=>previewIdentificationAcceptance(f.questions,f.key,f.rubric,responses,[selection,selection]));
+ assert.throws(()=>previewIdentificationAcceptance(f.questions,f.key,f.rubric,responses,[{questionId:"q2",value:"random"}]));
+ assert.throws(()=>freezeObjectiveQuestions("identification",[{...q,acceptedAnswers:["HTML"," html "]}]));
+ assert.throws(()=>normalizeObjectiveAnswers("identification",f.questions,[{questionId:"q1",text:"HTML",awardedPoints:2}]));
+ assert.throws(()=>normalizeObjectiveAnswers("identification",f.questions,[raw[0],raw[0]]));
+ assert.equal(choiceReleaseAllowed({submissionSource:"identification",lifecycle:"active",dueAt:{toMillis:()=>100}},99),false);
+ assert.equal(choiceReleaseAllowed({submissionSource:"identification",lifecycle:"closed"}),true);
+});
+
+test("identification alternative acceptance updates only untouched automatic private grade drafts",()=>{
+ const {freezeIdentificationQuestions,checkedIdentificationScores,previewIdentificationAcceptance}=require("../functions/multiple-choice-assessment.js");
+ const {planIdentificationGradeUpdates}=require("../functions/identification-review.js");
+ const context={schoolId:"school",taskId:"task",offeringId:"offering"};
+ const frozen=freezeIdentificationQuestions([{id:"q1",prompt:"Meaning of HTML?",points:2,acceptedAnswers:["HyperText Markup Language"]},{id:"q2",prompt:"Meaning of CSS?",points:1,acceptedAnswers:["Cascading Style Sheets"]}]);
+ const answers=Array.from({length:5},()=>[{questionId:"q1",text:"Hyper Text Markup Language"},{questionId:"q2",text:"Cascading Style Sheets"}]);
+ const bindings=answers.map((_,i)=>({submissionId:"submission"+i,head:{personId:"person"+i,currentVersion:1,submissionDigest:"digest"+i,studentUid:"student"+i},identity:{authUid:"student"+i}}));
+ const scores=checkedIdentificationScores(frozen.questions,frozen.key,answers[0],frozen.rubric);
+ const records=bindings.slice(0,4).map((binding,i)=>({id:"grade"+i,data:{...context,personId:binding.head.personId,studentUid:binding.head.studentUid,submissionId:binding.submissionId,submissionVersion:1,submissionDigest:binding.head.submissionDigest,gradeSchema:"rubric_v1",evidenceType:"identification",status:"draft",draftSource:"auto_checker",revision:1,feedback:"",...scores}}));
+ records[1].data.draftSource="teacher";records[2].data.feedback="Teacher note";records[3].data.status="published";
+ const preview=previewIdentificationAcceptance(frozen.questions,frozen.key,frozen.rubric,answers,[{questionId:"q1",value:"hyper text markup language"}]);
+ const args={context,...frozen,answers,bindings,records,preview},before=JSON.stringify(args);
+ const plan=planIdentificationGradeUpdates(args);
+ assert.equal(plan.updates.length,1);assert.equal(plan.updates[0].id,"grade0");
+ assert.equal(plan.updates[0].scores.awarded,3);assert.equal(plan.updates[0].previous.awarded,1);
+ assert.equal(plan.manualPreserved,3);assert.equal(plan.missingGrades,1);assert.equal(plan.pointsAdded,2);
+ assert.ok(plan.writeBytes>0);assert.equal(JSON.stringify(args),before);
+ for(const changes of [{schoolId:"foreign"},{submissionVersion:2},{studentUid:"foreign"}]){
+  assert.throws(()=>planIdentificationGradeUpdates({...args,records:[{...records[0],data:{...records[0].data,...changes}}]}),{code:"failed-precondition"});
+ }
+ assert.throws(()=>planIdentificationGradeUpdates({...args,records:[...records,records[0]]}),{code:"failed-precondition"});
+ const adjusted={...records[0].data,criteria:scores.criteria.map((item,i)=>i===0?{...item,comment:"Teacher adjustment"}:item)};
+ const preserved=planIdentificationGradeUpdates({...args,records:[{...records[0],data:adjusted}]});
+ assert.equal(preserved.updates.length,0);assert.equal(preserved.manualPreserved,1);assert.equal(preserved.missingGrades,4);
+});
+
+test("bounded large-class identification analysis is read-only; approval capacity unchanged",()=>{
+ const {freezeIdentificationQuestions,identificationResponseSummary,previewIdentificationAcceptance}=require("../functions/multiple-choice-assessment.js");
+ const {questions,key,rubric}=freezeIdentificationQuestions([{id:"q1",prompt:"Identify",points:1,acceptedAnswers:["yes"]}]);
+ const responses=Array.from({length:150},()=>[{questionId:"q1",text:"other"}]);
+ const summary=identificationResponseSummary(questions,key,rubric,responses,{readOnly:true});
+ assert.equal(summary.responses,150);assert.equal(summary.items[0].unmatched[0].count,150);
+ assert.throws(()=>identificationResponseSummary(questions,key,rubric,responses));
+ assert.throws(()=>previewIdentificationAcceptance(questions,key,rubric,responses,[{questionId:"q1",value:"other"}]));
+ assert.throws(()=>identificationResponseSummary(questions,key,rubric,Array(201).fill([]),{readOnly:true}));
+});
+test("Class Record projection preserves real zero and rejects missing, invalid and ambiguous published scores",()=>{
+ const {validPublishedAssessmentScore,projectPublishedSchoolGrades,linkedAssessmentScore}=require("../functions/published-assessment-score.js");
+ const row={schoolId:"s",offeringId:"o",taskId:"t",personId:"p",status:"published",awarded:0,total:10,pending:0,revision:1};
+ const scope={schoolId:"s",offeringId:"o",taskIds:new Set(["t"]),personIds:new Set(["p"])};
+ assert.equal(validPublishedAssessmentScore(row),true);
+ assert.equal(linkedAssessmentScore(row,10),0);assert.equal(linkedAssessmentScore(row,11),null);
+ for(const awarded of [null,undefined,"0",NaN,-1,11])assert.equal(validPublishedAssessmentScore({...row,awarded}),false);
+ assert.equal(validPublishedAssessmentScore({...row,pending:1}),false);
+ assert.deepEqual(projectPublishedSchoolGrades([row,{...row,schoolId:"other"},{...row,offeringId:"other"}],scope),[row]);
+ assert.deepEqual(projectPublishedSchoolGrades([row,{...row,revision:2}],scope),[]);
+ assert.deepEqual(projectPublishedSchoolGrades([{...row,awarded:null}],scope),[]);
+});
+
+test("shared grade write fence preserves locked and officially recorded class grades",async()=>{
+ const {assertOfferingGradeWritable}=require("../functions/school-grade-write-fence.js");
+ const schoolId="school",offeringId="offering",submissionId="a".repeat(64),sourceDigest="digest";
+ const locked={schoolId,offeringId,revision:1,sourceDigest,submissionFreeze:{schoolId,offeringId,submissionId,sourceDigest,finalizationRevision:1,subjectAssignmentRevision:1,state:"locked"}};
+ const check=data=>assertOfferingGradeWritable({schoolId,offeringId,db:{doc:path=>{assert.equal(path,"schools/school/class_record_finalizations/offering");return path;}},tx:{get:async()=>({data:()=>data})}});
+ await check(undefined);await check({schoolId,offeringId});
+ await assert.rejects(check(locked),{code:"failed-precondition"});
+ await assert.rejects(check({...locked,submissionFreeze:null}),{code:"data-loss"});
+ await assert.rejects(check({...locked,schoolId:"other"}),{code:"data-loss"});
+ await assert.rejects(check({...locked,officialRecording:null}),{code:"failed-precondition"});
+ await check({...locked,submissionFreeze:{...locked.submissionFreeze,state:"returned",returnDecisionRevision:2,returnedByPersonId:"sac"}});
+});
+
+test("objective release and coursework revisions fail closed on malformed persisted policy",()=>{
+ const {deriveSubmissionPolicy,courseworkResubmission}=require("../functions/assessment-submission-policy.js");
+ const task={submissionSource:"multiple_choice",submissionPolicy:deriveSubmissionPolicy("Assignment"),published:true,lifecycle:"active",opensAt:{toMillis:()=>100},dueAt:{toMillis:()=>200},allowLateSubmissions:false};
+ const head={status:"submitted",currentVersion:1};
+ assert.equal(courseworkResubmission(task,head,false,100),true);
+ assert.equal(courseworkResubmission(task,head,false,200),true);
+ assert.equal(courseworkResubmission({...task,allowLateSubmissions:true},head,false,201),true);
+ for(const currentVersion of [0,-1,1.5,NaN,30])assert.equal(courseworkResubmission(task,{...head,currentVersion},false,150),false);
+ for(const dueAt of [undefined,{toMillis:()=>NaN},{toMillis:()=>100},{toMillis:()=>99},{toMillis:()=>"200"}])
+  assert.equal(courseworkResubmission({...task,dueAt,allowLateSubmissions:true},head,false,150),false);
+ for(const opensAt of [undefined,{toMillis:()=>NaN},{toMillis:()=>"100"}])
+  assert.equal(courseworkResubmission({...task,opensAt},head,false,150),false);
+ for(const allowLateSubmissions of ["false",null,1]){
+  assert.equal(courseworkResubmission({...task,allowLateSubmissions},head,false,150),false);
+  assert.equal(choiceReleaseAllowed({...task,allowLateSubmissions},201),false);
+ }
+ assert.equal(courseworkResubmission(task,head,false,Infinity),false);
+ for(const submissionSource of ["multiple_choice","identification"]){
+  assert.equal(choiceReleaseAllowed({...task,submissionSource,lifecycle:"unknown"},201),false);
+  assert.equal(choiceReleaseAllowed({...task,submissionSource,lifecycle:"active"},Infinity),false);
+  assert.equal(choiceReleaseAllowed({...task,submissionSource,lifecycle:"active"},201),true);
+  assert.equal(choiceReleaseAllowed({...task,submissionSource,lifecycle:"closed",allowLateSubmissions:true},150),true);
+  assert.equal(choiceReleaseAllowed({...task,submissionSource,lifecycle:undefined,allowLateSubmissions:undefined},201),true);
+ }
+});

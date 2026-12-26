@@ -18,3 +18,14 @@ test("draft cannot impersonate official grade, coverage or remediation decision"
  assert.throws(()=>build({...summary,meanPublishedPercentage:Infinity},fields),/Invalid evidence/);
  assert.match(build({...summary,meanPublishedPercentage:0},fields),/0.00%/);
 });
+
+test("objective narrative honors the bounded objective receipt capacity",()=>{
+ const rows=Array.from({length:200},(_,i)=>({studentUid:"uid-"+i,personId:"person-"+i,status:"submitted",version:1}));
+ for(const source of ["multiple_choice","identification","matching"]){
+  const results=rows.map(r=>({...r,status:"published",revision:1,submissionVersion:1,evidenceType:source,pending:0,awarded:1,total:2}));
+  const evidence=summarizeAssessmentReflection({taskId:"task-a",source,submissionReceipt:{taskId:"task-a",submissions:rows},gradeReceipt:{taskId:"task-a",results}});
+  assert.match(build(evidence,fields),/Matching published results: 200/);
+  assert.throws(()=>build({...evidence,matchedPublished:201},fields),/Invalid evidence/);
+ }
+ assert.throws(()=>build({...summary,receiptRowLimit:201},fields),/Invalid evidence/);
+});
