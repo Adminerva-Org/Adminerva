@@ -10,7 +10,7 @@ const when=t=>Number.isFinite(t)&&t>0?new Date(t).toLocaleString("en-PH",{timeZo
 const status=value=>{$("opc-status").textContent=value;};
 const routinePurpose="Routine platform operations review";
 const requested=new URLSearchParams(location.search);
-let detailView=requested.get("view")==="details",loadedOverview=null,overviewRendered=false,detailsRendered=false;
+let detailView=requested.get("view")==="details",loadedOverview=null,overviewRendered=false,detailsRendered=false,lastViewSearch=location.search;
 const requestedHours=requested.get("windowHours");
 let pendingIncident=/^[A-Za-z0-9_-]{1,120}$/.test(requested.get("incident")||"")?requested.get("incident"):null;
 if(["24","168","720"].includes(requestedHours))$("opc-window").value=requestedHours;
@@ -136,8 +136,10 @@ function switchLocalView(route,push=true){
  try{renderCurrentView(loadedOverview);}catch{
   clear();status("Could not display the loaded snapshot. Refresh to retry.");updateButtons();return true;
  }
- if(push&&location.pathname+location.search+location.hash!==route.href)window.history.pushState(null,"",route.href);
- updateButtons();
+ if(push&&location.pathname+location.search+location.hash!==route.href){
+  try{window.history.pushState(null,"",route.href);}catch{location.href=route.href;return true;}
+ }
+ lastViewSearch=location.search;updateButtons();
  const target=route.target?$(route.target):null;
  focusTarget(target&&(!target.closest("[hidden]"))?target:$("opc-view-"+(detailView?"details":"overview")));
  return true;
@@ -501,7 +503,18 @@ function renderIncidents(){
  actions.append(button("History",()=>history(row)));el.append(actions);incidents.append(el);}
  if(!incidents.childElementCount)empty(incidents,"No incidents match this filter.");
 }
-async function refresh(){if(!valid()||busy)return false;const turn=epoch,uid=owner,hours=windowHours();busy=true;clear();updateButtons();status("Loading audited diagnostic sample…");try{const data=await call("overview");if(turn!==epoch||uid!==owner||!valid()||hours!==windowHours())return;render(data);loadedWindow=hours;ready=true;$("opc-content").hidden=false;if(detailView&&location.hash){const target=$(location.hash.slice(1));if(target&&$("opc-detail-content").contains(target))focusTarget(target);}const missing=Object.keys(sourceStates).filter(key=>!available(key));status((missing.length?"Partial refresh — unavailable: "+missing.join(", ")+". ":"Updated ")+when(data.generatedAt));return true;}catch(e){if(turn===epoch){clear();status(e?.code==="functions/permission-denied"?"Platform Administrator access required.":"Could not load Operations Center. Check connection and retry.");}return false;}finally{if(turn===epoch){busy=false;updateButtons();if(current()&&pendingIncident){const id=pendingIncident;pendingIncident=null;void history({id});}}}}
+function syncCurrentRoute(){
+ // Do not rewrite incident links or unrecognized route parameters.
+ const url=new URL(location.href),keys=[...url.searchParams.keys()];
+ if(keys.some(k=>!["view","windowHours"].includes(k))||new Set(keys).size!==keys.length)return;
+ const view=url.searchParams.get("view");
+ if(view!==null&&view!=="details")return;
+ url.searchParams.set("windowHours",String(windowHours()));
+ if(detailView)url.searchParams.set("view","details");else url.searchParams.delete("view");
+ try{window.history.replaceState(null,"",url.pathname+url.search+url.hash);}catch{/* Normal navigation remains available. */}
+ lastViewSearch=location.search;
+}
+async function refresh(){if(!valid()||busy)return false;const turn=epoch,uid=owner,hours=windowHours();busy=true;clear();updateButtons();status("Loading audited diagnostic sample…");try{const data=await call("overview");if(turn!==epoch||uid!==owner||!valid()||hours!==windowHours())return;render(data);loadedWindow=hours;ready=true;syncCurrentRoute();$("opc-content").hidden=false;if(detailView&&location.hash){const target=$(location.hash.slice(1));if(target&&$("opc-detail-content").contains(target))focusTarget(target);}const missing=Object.keys(sourceStates).filter(key=>!available(key));status((missing.length?"Partial refresh — unavailable: "+missing.join(", ")+". ":"Updated ")+when(data.generatedAt));return true;}catch(e){if(turn===epoch){clear();status(e?.code==="functions/permission-denied"?"Platform Administrator access required.":"Could not load Operations Center. Check connection and retry.");}return false;}finally{if(turn===epoch){busy=false;updateButtons();if(current()&&pendingIncident){const id=pendingIncident;pendingIncident=null;void history({id});}}}}
 async function mutate(action,fields){
  if(!current()||busy)return false;
  const turn=epoch,uid=owner;busy=true;updateButtons();status("Saving…");
@@ -618,7 +631,7 @@ $("opc-content").addEventListener("click",event=>{
 });
 window.addEventListener("popstate",()=>{
  const route=operationsLocalRoute(location.href,location.href,windowHours());
- if(!switchLocalView(route,false))location.reload();
+ if(!switchLocalView(route,false)&&location.search!==lastViewSearch)location.reload();
 });
 $("opc-access").addEventListener("submit",e=>{e.preventDefault();void refresh();});
 $("opc-window").addEventListener("change",()=>{if(valid()){savePreferences();void refresh();}});
