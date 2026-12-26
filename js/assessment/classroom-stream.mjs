@@ -63,7 +63,7 @@ function restoreDraft(id){
   if(composerDraftKey&&!volatileDrafts.has(composerDraftKey))try{data=JSON.parse(sessionStorage.getItem(composerDraftKey)||"{}")||{};}catch{available=false;}
   fillComposer(data);el("teacherClassroomPostOptions").open=Boolean(data.link||data.pinned);
   draftFeedback(!available?"attention":draftHasContent(data)?"attention":"ready",
-    !available?"Browser draft storage unavailable.":"".concat(draftHasContent(data)?"Unpublished draft restored.":"Drafts are private to this browser tab."));
+    !available?"Browser draft storage unavailable.":draftHasContent(data)?"Unpublished draft restored.":"Drafts are private to this browser tab.");
   syncControls();
 }
 function dropDraft(id){
@@ -252,6 +252,10 @@ function renderActionQueue(){
     count=el("teacherClassroomActionQueueCount");
   host.replaceChildren();panel.hidden=true;count.textContent="";
   if(!loadedOffering||classworkHealthError)return;
+  if(classwork.some(item=>item.canReview===true&&!classworkHealth.has(item.taskId))){
+    panel.hidden=false;count.textContent="Unavailable";
+    host.append(make("p","rounded-lg border border-amber-200 bg-white p-3 text-xs text-amber-900","Review counts are incomplete. Refresh before concluding that no classwork needs action."));return;
+  }
   const queue=[];
   for(const item of classwork){
     if(item.canReview!==true)continue;
@@ -296,6 +300,7 @@ function renderPreparation(){
   const host=el("teacherClassroomPreparation"),count=el("teacherClassroomPreparationCount");host.replaceChildren();
   count.textContent=loadedOffering?preparationPlans.length+" linked plan"+(preparationPlans.length===1?"":"s"):"";
   if(!loadedOffering){host.append(make("p","text-xs text-cyan-900","Choose a classroom to load linked preparation."));return;}
+  if(classworkHealthError){count.textContent="Unavailable";host.append(make("p","text-xs text-amber-900","Linked preparation could not load. Refresh or open the Lesson Planner."));return;}
   if(!preparationPlans.length){
     const row=make("div","rounded-lg border border-dashed border-cyan-200 bg-white/70 p-3");
     row.append(make("p","text-xs text-cyan-950","No saved lesson plan is linked to this class yet."));
@@ -319,7 +324,7 @@ function renderMaterials(){
   if(!loadedOffering){host.append(make("p","text-xs text-sky-900","Choose a classroom to load materials."));return;}
   if(!materials.length){
     const row=make("div","rounded-lg border border-dashed border-sky-200 bg-white/70 p-3");
-    row.append(make("p","text-xs text-sky-950","No student-facing materials have been posted to this class."));
+    row.append(make("p","text-xs text-sky-950",nextPostCursor?"No materials in the loaded posts. Open the Stream to load older posts.":"No student-facing materials have been posted to this class."));
     const link=make("a","inline-block mt-2 text-xs font-extrabold text-sky-800 underline","Post a material in the Stream ↓");
     link.href="#class-stream";row.append(link);host.append(row);return;
   }
@@ -373,7 +378,7 @@ function renderClasswork(){
   }
   if(classworkHealthError)healthStatus.textContent=classworkHealthError;
   else if(classworkSummary)healthStatus.textContent="Counts are classwide student-task states. Needs Action includes only assessments assigned to you for review; Co-teacher access does not change review ownership.";
-  if(!classwork.length){host.append(make("p","rounded-lg bg-slate-50 border border-dashed border-slate-300 p-4 text-sm text-slate-600","No assessments have been deployed to this class yet."));return;}
+  if(!classwork.length){resultCount.textContent="0 loaded assessments.";host.append(make("p","rounded-lg bg-slate-50 border border-dashed border-slate-300 p-4 text-sm text-slate-600","No assessments have been deployed to this class yet."));return;}
   renderActionQueue();
   if(filter==="review"&&(classworkHealthError||classwork.some(item=>item.canReview===true&&!classworkHealth.has(item.taskId)))){
     host.append(make("p","rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900","Review status is incomplete. Refresh or select All assessments to inspect classwork."));return;
@@ -593,6 +598,7 @@ el("teacherClassroomParticipationForm").addEventListener("submit",event=>{
   void writeStream("update_settings",{participationMode,expectedRevision:Number(classroomSettings.revision||0)},"Classroom participation updated.");
 });
 form.addEventListener("input",keepDraft);
+el("teacherClassroomLink").addEventListener("invalid",()=>{el("teacherClassroomPostOptions").open=true;draftFeedback("error","Enter a valid shared link or leave it empty.");});
 form.addEventListener("submit",event=>{
   event.preventDefault();if(busy||!canPost||!current()||!composerDraftKey||composerDraftKey!==draftKey(current().offeringId))return;
   const data=readComposer(),title=data.title.trim(),body=data.body.trim();

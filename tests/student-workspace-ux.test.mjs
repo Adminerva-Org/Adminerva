@@ -411,3 +411,11 @@ test("teacher composer scopes browser draft identity and checks publication rece
  assert.ok(source.indexOf("if(confirmReceipt&&!confirmReceipt(receipt))")<source.indexOf("if(after)after();"));
  assert.ok(source.includes('receipt.postId===details.postId&&receipt.revision===details.expectedRevision+1'));
 });
+
+test("teacher Classroom does not report complete review or material coverage from incomplete data",()=>{
+ const source=readFileSync(new URL("../js/assessment/classroom-stream.mjs",import.meta.url),"utf8");
+ assert.ok(source.includes("Review counts are incomplete."));
+ assert.ok(source.includes("Linked preparation could not load."));
+ assert.ok(source.includes("No materials in the loaded posts."));
+ assert.ok(source.includes('el("teacherClassroomLink").addEventListener("invalid"'));
+});
