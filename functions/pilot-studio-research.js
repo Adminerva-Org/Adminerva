@@ -445,32 +445,66 @@ async function platformPilotResearchOverview({db,request,now=Date.now}){
     note:"Demonstration tenants are excluded from institutional school summaries. School and legacy source totals are counted separately because historical data can overlap with canonical projections. Pilot event totals use exact 30-day counts. Detailed process distributions are bounded to a recent 500-event sample per school with explicit coverage. No code, grades, names or participant identifiers are returned."};
 }
 
+// Preserve research expiry and collection boundaries. Query results are only
+// candidates; every delete is conditional on the original snapshot version.
 async function cleanupPilotResearch({db,Timestamp,now=Date.now,maxPerSchool=400}){
-  let removed=0,truncated=false,lastSchool=null;
+  if(!Number.isSafeInteger(maxPerSchool)||maxPerSchool<1||maxPerSchool>400)throw Error("Invalid research retention limit.");
+  const cutoff=now();
+  if(!Number.isSafeInteger(cutoff)||cutoff<=0)throw Error("Research retention clock unavailable.");
+  const expiry=Timestamp.fromMillis(cutoff);
+  const millis=v=>typeof v?.toMillis==="function"?v.toMillis():null;
+  const contention=e=>[5,9,"5","9","not-found","failed-precondition","NOT_FOUND","FAILED_PRECONDITION"].includes(e?.code);
+  const validId=v=>typeof v==="string"&&v.length>0&&Buffer.byteLength(v,"utf8")<=1500&&!v.includes("/")&&![".",".."].includes(v)&&!/^__.*__$/.test(v);
+  let removed=0,truncated=false,lastSchool=null,examined=0,changedOrMissing=0,unverified=0;
+  async function commit(rows){
+    const batch=db.batch();
+    for(const item of rows)batch.delete(item.ref,{lastUpdateTime:item.updateTime});
+    await batch.commit();
+  }
   do{
     let schoolQuery=db.collection("platform_schools").orderBy("__name__").limit(MAX_SCHOOLS);
     if(lastSchool)schoolQuery=schoolQuery.startAfter(lastSchool);
     const schools=await schoolQuery.get();
+    if(!Array.isArray(schools.docs)||schools.docs.length>MAX_SCHOOLS)throw Error("Unexpected research school scan.");
     for(const school of schools.docs){
+      if(!validId(school.id)||school.ref?.path!=="platform_schools/"+school.id)throw Error("Unexpected research school reference.");
       for(const collectionName of ["pilot_research_events","pilot_research_quotas"]){
-        const query=db.collection("schools/"+school.id+"/"+collectionName)
-          .where("expiresAt","<=",Timestamp.fromMillis(now())).limit(maxPerSchool);
-        const expired=await query.get();
-        if(!expired.empty){
-          for(let offset=0;offset<expired.docs.length;offset+=400){
-            const batch=db.batch();
-            for(const item of expired.docs.slice(offset,offset+400))batch.delete(item.ref);
-            await batch.commit();
+        const parent="schools/"+school.id+"/"+collectionName;
+        const expired=await db.collection(parent).where("expiresAt","<=",expiry).limit(maxPerSchool).get();
+        if(!Array.isArray(expired.docs)||expired.docs.length>maxPerSchool)throw Error("Unexpected research expiry scan.");
+        examined+=expired.docs.length;
+        if(expired.docs.length===maxPerSchool)truncated=true;
+        const safe=[];
+        for(const item of expired.docs){
+          const row=item.data(),at=millis(row?.expiresAt),version=millis(item.updateTime);
+          if(!validId(item.id)||item.ref?.path!==parent+"/"+item.id||
+            !Number.isFinite(at)||at<=0||at>cutoff||!Number.isFinite(version)||version<=0||
+            (collectionName==="pilot_research_events"&&row.schoolId!==school.id)){
+            unverified++;truncated=true;continue;
           }
-          removed+=expired.size;
-          if(expired.size===maxPerSchool)truncated=true;
+          safe.push(item);
+        }
+        if(!safe.length)continue;
+        try{await commit(safe);removed+=safe.length;}
+        catch(error){
+          if(!contention(error))throw error;
+          // Isolate contention without deleting renewed records or rereading
+          // candidates. A later scheduled scan can reconsider them.
+          for(let offset=0;offset<safe.length;offset+=10){
+            const results=await Promise.allSettled(safe.slice(offset,offset+10).map(item=>commit([item])));
+            for(const result of results){
+              if(result.status==="fulfilled")removed++;
+              else if(contention(result.reason)){changedOrMissing++;truncated=true;}
+              else throw result.reason;
+            }
+          }
         }
       }
     }
-    if(schools.size<MAX_SCHOOLS)break;
+    if(schools.docs.length<MAX_SCHOOLS)break;
     lastSchool=schools.docs.at(-1);
   }while(lastSchool);
-  return {removed,truncated};
+  return {removed,truncated,examined,changedOrMissing,unverified};
 }
 
 module.exports={
