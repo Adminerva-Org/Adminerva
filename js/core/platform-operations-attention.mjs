@@ -15,7 +15,7 @@ const retentionNames=Object.freeze({
 export function retentionReceipt(row){
  const name=row?.name;
  if(!Object.hasOwn(retentionNames,name))return null;
- const base={name,label:retentionNames[name],state:"unknown",headline:"Outcome not recorded",detail:"No verified cleanup outcome for the latest invocation.",attention:false};
+ const base={name,label:retentionNames[name],state:"unknown",headline:"Outcome not recorded",detail:"No verified cleanup outcome for the latest invocation.",attention:false,stale:row.stale===true};
  if(row.status!=="returned")return {...base,headline:row.status==="running"?"Execution in progress":row.status==="failed"?"Execution failed":"Outcome not recorded"};
  const r=row.retention,s=row.retentionState;
  const count=v=>Number.isSafeInteger(v)&&v>=0;
@@ -60,7 +60,7 @@ export function operationsAttention(data={}){
  if(overdue.length)push("attention","Review scheduled jobs",overdue.length+" failed, stale or prolonged receipt(s).","opc-jobs");
  const retention=retentionOverview(jobs);
  const follow=retention?.filter(row=>row.attention&&!overdue.some(job=>job.name===row.name))||[];
- if(follow.length)push("attention","Review cleanup progress",follow.map(row=>row.label).join(" · ")+". Follow-up sweep or reported issues; no manual deletion required.","opc-jobs");
+ if(follow.length)push("attention","Review cleanup progress",follow.map(row=>row.label).join(" · ")+". Follow-up sweep or reported issues; review evidence before taking action.","opc-jobs");
  const gaps=[];
  if(!incidents)gaps.push("incident records unavailable");
  else if(data.incidentsTruncated)gaps.push("incident list capped");
@@ -156,7 +156,7 @@ export function operationsWorklist(data={},windowHours=24){
   events,failures,warnings,diagnosticsCapped:impact?impact.truncated===true:null,
   probeFreshness:probeFreshness(data.health,at),serviceChecks:health?.length??null,
   jobsObserved:jobs?jobs.filter(j=>["running","returned","failed","skipped"].includes(j.status)&&validAt(j.startedAt,at)).length:null,
-  jobsRegistered:jobs?.length??null,jobsAttention:jobs?jobs.filter(j=>j.status==="failed"||j.stale===true||j.prolonged===true).length:null,
+  jobsRegistered:jobs?.length??null,jobsAttention:jobs?jobs.filter(j=>j.status==="failed"||j.stale===true||j.prolonged===true||retentionReceipt(j)?.attention===true).length:null,
   monitoringRevision:available("monitoring")&&Number.isSafeInteger(data.monitoring?.policy?.revision)&&data.monitoring.policy.revision>=0?data.monitoring.policy.revision:null,
   gaps:[...new Set(gaps)]
  };
