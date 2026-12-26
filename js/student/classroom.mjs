@@ -82,7 +82,7 @@ function renderSubjects(){
     card.append(node("span","block text-xs text-slate-500 mt-2",context||(item.legacy?"Historical classroom access":"Active school enrollment")));
     const count=item.assignmentCount;
     if(Number.isFinite(count))card.append(node("span","block text-xs font-bold text-slate-700 mt-3",
-      count+" available assignment"+(count===1?"":"s")));
+      count+" listed assignment"+(count===1?"":"s")));
     else if(!item.legacy)card.append(node("span","block text-xs text-slate-600 mt-3","Assignment count unavailable"));
     card.append(node("span","av-classroom-open block text-sm font-extrabold text-cyan-800","Open classroom →"));
     host.append(card);
@@ -115,7 +115,6 @@ function renderAgenda(){
   const scheduleHost=el("classroomWeeklySchedule"),deadlineHost=el("classroomDeadlines");
   scheduleHost.replaceChildren();deadlineHost.replaceChildren();el("classroomAgenda").hidden=false;
   el("classroomAgendaStatus").textContent=[scheduleLoading?"Loading official schedule…":!scheduleAvailable?"Official schedule unavailable.":null,!deadlineAvailable?"Assessment deadlines unavailable.":null].filter(Boolean).join(" ")||"Based on your official school enrollment.";
-  el("classroomScheduleZone").textContent=timezone?"School time: "+timezone:"Meeting times are as entered by the school. Deadlines use your device time.";
   const offeringLink=row=>subjectPageFor({subjectId:row.subjectId,subject:row.subject,offeringIds:[row.offeringId]});
   if(!scheduleAvailable||!meetings.length)scheduleHost.append(node("p","text-sm text-slate-600 p-2",scheduleLoading?"Loading official weekly meetings…":scheduleAvailable?"No official weekly meetings have been entered.":"Schedule could not be loaded. Refresh to retry."));
   else for(const [index,day] of WEEKDAYS.entries()){
@@ -171,19 +170,21 @@ async function refresh(){
     ]);
     if(sequence!==epoch||auth.currentUser?.uid!==lease.uid)return;
     picker.scope.assertLease(lease);
-    subjects=groupSubjects(profile,tasks?.assignments??null);subjectsState="ready";
+    if(!Array.isArray(profile?.classes))throw Error("Student profile returned no verified classroom list.");
+    const assignmentList=Array.isArray(tasks?.assignments)?tasks.assignments:null;
+    subjects=groupSubjects(profile,assignmentList);subjectsState="ready";
     renderSubjects();
     const message=subjects.length===0?"No active school subjects found. Ask your adviser to check enrollment.":subjects.length===1?subjects[0].subject+" is your active classroom.":subjects.length+" active classrooms are available.";
-    say(message+(tasks?"":" Assignment counts are temporarily unavailable."),!tasks||!subjects.length);
+    say(message+(assignmentList?"":" Assignment counts are temporarily unavailable."),!assignmentList||!subjects.length);
     if(!subjects.length)return;
-    agenda={...projectAgenda(profile.classes,[],tasks?.assignments||[]),scheduleAvailable:false,scheduleLoading:true,deadlineAvailable:Array.isArray(tasks?.assignments),timezone:null,schoolId:lease.schoolId,uid:lease.uid};
+    agenda={...projectAgenda(profile.classes,[],assignmentList||[]),scheduleAvailable:false,scheduleLoading:true,deadlineAvailable:assignmentList!==null,timezone:null,schoolId:lease.schoolId,uid:lease.uid};
     renderAgenda();
     const schedule=await scoped(schedulesApi,"my_student_schedule").catch(()=>null);
     if(sequence!==epoch||auth.currentUser?.uid!==lease.uid)return;
     picker.scope.assertLease(lease);
     if(subjects.length){
       const valid=schedule?.schoolId===lease.schoolId&&Array.isArray(schedule.schedules);
-      agenda={...projectAgenda(profile.classes,valid?schedule.schedules:[],tasks?.assignments||[]),scheduleAvailable:valid,deadlineAvailable:Array.isArray(tasks?.assignments),timezone:valid?schedule.timezone:null,schoolId:lease.schoolId,uid:lease.uid};
+      agenda={...projectAgenda(profile.classes,valid?schedule.schedules:[],assignmentList||[]),scheduleAvailable:valid,deadlineAvailable:assignmentList!==null,timezone:valid?schedule.timezone:null,schoolId:lease.schoolId,uid:lease.uid};
       renderAgenda();
     }
   }catch(error){

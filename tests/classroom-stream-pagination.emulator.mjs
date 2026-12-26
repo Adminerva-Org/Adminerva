@@ -91,6 +91,8 @@ test("student weekly schedule exposes only currently enrolled active offerings a
  await assert.rejects(invoke("teacher"),{code:"permission-denied"});
  await assert.rejects(invoke("student",{schoolId:"other-school"}),{code:"permission-denied"});
  await assert.rejects(invoke("student",{action:"my_official_schedule"}),{code:"permission-denied"});
+ await scheduleRef.update({status:"draft"});
+ assert.deepEqual((await invoke("student")).schedules,[{offeringId,meetings:[]}]);
  await scheduleRef.update({status:"archived"});
  assert.deepEqual((await invoke("student")).schedules,[{offeringId,meetings:[]}]);
  await scheduleRef.update({status:"active",schoolId:"other-school"});
@@ -98,6 +100,8 @@ test("student weekly schedule exposes only currently enrolled active offerings a
  await scheduleRef.update({schoolId});
  await enrollment.update({status:"ended"});
  try{assert.deepEqual((await invoke("student")).schedules,[]);}finally{await enrollment.update({status:"active"});}
+ const member=db.doc(prefix+"memberships/student");await member.update({status:"inactive"});
+ try{await assert.rejects(invoke("student"),{code:"permission-denied"});}finally{await member.update({status:"active"});}
  const person=db.doc(prefix+"people/person");await person.update({authUid:"other"});
  try{await assert.rejects(invoke("student"),{code:"permission-denied"});}finally{await person.update({authUid:"student"});}
 });

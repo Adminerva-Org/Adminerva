@@ -185,7 +185,7 @@ function createSchoolScheduleService({db}){
     const [offering,schedule]=await Promise.all([db.doc(prefix+"course_offerings/"+id).get(),db.doc(prefix+"class_schedules/"+id).get()]);
     const o=offering.data(),s=schedule.data();
     if(o?.schoolId!==ctx.schoolId||o.status!=="active")return null;
-    return {offeringId:id,meetings:s?.schoolId===ctx.schoolId&&s.offeringId===id&&s.status!=="archived"&&Array.isArray(s.meetings)?
+    return {offeringId:id,meetings:s?.schoolId===ctx.schoolId&&s.offeringId===id&&s.status==="active"&&Array.isArray(s.meetings)?
       s.meetings.filter(slot=>slot&&CLASS_DAYS.has(slot.day)&&typeof slot.startTime==="string"&&typeof slot.endTime==="string").map(slot=>({day:slot.day,startTime:slot.startTime,endTime:slot.endTime,room:typeof slot.room==="string"?slot.room:""})):[]};
    }));
    const zone=config.data()?.timezone;
