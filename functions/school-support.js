@@ -223,29 +223,35 @@ function createSchoolSupportService({db,bucket}){
     const filePolicy=policy.data();
     if(!policy.exists||filePolicy?.enabled!==true||filePolicy?.supportAttachmentsEnabled!==true)
       deny("failed-precondition","School support attachments are not currently enabled.");
-    const expected=attachment.data(),file=bucket().file(expected.storagePath);
+    const expected=attachment.data(),expectedPath="schools/"+ctx.schoolId+"/support/"+reportId+"/"+ctx.uid+"/"+fileId;
+    const expiry=expected.expiresAt?.toMillis?.();
+    if(expected.storagePath!==expectedPath||expected.reportId!==reportId||expected.attachmentId!==fileId||
+       expected.revision!==1||!Number.isFinite(expiry)||expiry<=Date.now())
+      deny("failed-precondition","The attachment reservation expired or is invalid.");
+    const file=bucket().file(expectedPath);
     let metadata;
     try{[metadata]=await file.getMetadata();}catch(error){
       if(Number(error?.code)===404)deny("failed-precondition","Upload the reserved file before finalizing it.");
       throw error;
     }
     const custom=metadata.metadata||{},actualSize=Number(metadata.size);
-    const valid=metadata.name===expected.storagePath&&
+    const storageGeneration=metadata.generation;
+    const valid=typeof storageGeneration==="string"&&/^[1-9][0-9]{0,24}$/.test(storageGeneration)&&
+      metadata.name===expected.storagePath&&
       metadata.contentType===expected.contentType&&actualSize===expected.size&&
       actualSize<=filePolicy.maxBytes&&FILE_TYPES.has(metadata.contentType)&&
       custom.schoolId===ctx.schoolId&&custom.reportId===reportId&&
       custom.ownerUid===ctx.uid&&custom.fileId===fileId&&
       custom.kind==="support_attachment";
     if(!valid){
-      await file.delete({ignoreNotFound:true}).catch(()=>{});
+      // Do not delete on metadata mismatch; a concurrent upload may have replaced the object.
       deny("failed-precondition","The uploaded file metadata does not match its secure reservation.");
     }
     const retentionDays=Number(filePolicy.retentionDays);
     if(![0,30,90,180,365].includes(retentionDays))
       deny("failed-precondition","The school file policy has an invalid retention period.");
-    const expiresAt=retentionDays===0?null:
-      Timestamp.fromMillis(Date.now()+retentionDays*86400000),
-      auditRef=db.collection(prefix+"support_audit").doc();
+    let expiresAt;
+    const auditRef=db.collection(prefix+"support_audit").doc();
     await db.runTransaction(async tx=>{
       await currentAuthority(tx);
       const [current,currentReport,currentPolicy]=await Promise.all([
@@ -253,16 +259,24 @@ function createSchoolSupportService({db,bucket}){
       ]);
       if(!current.exists||current.data().state!=="pending"||
          current.data().storagePath!==expected.storagePath||
-         current.data().uploaderUid!==ctx.uid)
-        deny("failed-precondition","The attachment reservation changed before finalization.");
-      if(!currentReport.exists||currentReport.data().reporterUid!==ctx.uid||
+         current.data().uploaderUid!==ctx.uid||current.data().schoolId!==ctx.schoolId||
+         current.data().reportId!==reportId||current.data().attachmentId!==fileId||
+         current.data().revision!==expected.revision||current.data().expiresAt?.toMillis?.()!==expiry||
+         current.data().contentType!==expected.contentType||current.data().size!==expected.size||
+         expiry<=Date.now())
+        deny("failed-precondition","The attachment reservation changed or expired before finalization.");
+      if(!currentReport.exists||currentReport.data().schoolId!==ctx.schoolId||currentReport.data().reporterUid!==ctx.uid||
          currentReport.data().locked||currentReport.data().status==="Closed")
         deny("failed-precondition","This report can no longer accept the attachment.");
       if(!currentPolicy.exists||currentPolicy.data().enabled!==true||
-         currentPolicy.data().supportAttachmentsEnabled!==true)
+         currentPolicy.data().supportAttachmentsEnabled!==true||
+         currentPolicy.data().revision!==filePolicy.revision||
+         currentPolicy.data().retentionDays!==filePolicy.retentionDays||
+         currentPolicy.data().maxBytes!==filePolicy.maxBytes)
         deny("failed-precondition","The school file policy changed before finalization.");
+      expiresAt=retentionDays===0?null:Timestamp.fromMillis(Date.now()+retentionDays*86400000);
       const now=FieldValue.serverTimestamp();
-      tx.update(attachmentRef,{state:"active",revision:2,expiresAt,
+      tx.update(attachmentRef,{state:"active",revision:2,expiresAt,storageGeneration,
         finalizedAt:now,updatedAt:now});
       tx.update(reportRef,{updatedAt:now});
       tx.create(auditRef,{schoolId:ctx.schoolId,reportId,actorUid:ctx.uid,
