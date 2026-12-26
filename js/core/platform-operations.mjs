@@ -288,6 +288,8 @@ function renderJobVisuals(host,data){
 function renderBillingLoader(host,detail=false){
  renderObservationLoader(host,{action:"billing_metrics",label:"operating costs",pending:"Loading reported usage costs…",failed:"Billing data unavailable. Retry or verify the export configuration.",outputClass:"opc-billing-results",count:2},(output,result)=>{
    if(result?.state!=="reported"){output.append(node("p",result?.state==="not_configured"?"Billing export access is not configured.":result?.state==="no_data"?"No reported usage costs in this window.":result?.state==="incomplete"?"Billing query incomplete; no totals shown.":result?.state==="permission_denied"?"Billing export permission denied." :"Operating costs unavailable.","opc-muted"));return "attention";}
+   const coverage=readinessObservation("billing",result).state;
+   if(!["reported","partial"].includes(coverage)){output.append(node("p","Billing response could not be verified; totals withheld.","opc-muted"));return "attention";}
    const days=Math.round((Date.parse(result.endExclusive)-Date.parse(result.start))/86400000);
    output.append(node("p",result.start+" to "+result.endExclusive+" (exclusive, UTC). Retrieved "+when(result.generatedAt)+". Reported usage costs only; late export data may change. Not an invoice.","opc-visual-caption"));
    const money=(v,c)=>new Intl.NumberFormat(undefined,{style:"currency",currency:c}).format(v);
@@ -307,7 +309,7 @@ function renderBillingLoader(host,detail=false){
     }
     output.append(panel);
    }
-   return "ready";
+   return coverage==="reported"?"ready":"attention";
  });
  const billing=node("a","Open Cloud Billing console");billing.href="https://console.cloud.google.com/billing";billing.target="_blank";billing.rel="noopener noreferrer";
  host.append(billing);
@@ -366,6 +368,8 @@ function renderVisuals(data){
 function renderCloudLoader(host,showCharts=true){
  renderObservationLoader(host,{action:"infrastructure_metrics",label:"infrastructure metrics",pending:"Loading cloud metrics…",failed:"Unable to load cloud metrics. Retry or verify monitoring access.",outputClass:"opc-cloud-results"},(output,result)=>{
    if(!result?.metrics?.length){output.append(node("p",result?.state==="not_configured"?"Cloud Monitoring access is not enabled." :"Cloud metrics unavailable.","opc-muted"));return "attention";}
+   const coverage=readinessObservation("infrastructure",result).state;
+   if(coverage==="unverified"){output.append(node("p","Cloud response could not be verified; measurements withheld.","opc-muted"));return "attention";}
    output.append(node("p","Project-scoped measurements from reported intervals, ending "+when(result.windowEndAt)+". Retrieved "+when(result.generatedAt)+". Missing intervals are not zeros.","opc-visual-caption"));
    for(const metric of result.metrics){
     const panel=node("section","","opc-cloud-metric"),raw=metric.summaryValue??metric.total,value=raw==null?"—":metric.unit==="bytes"?(raw/1048576).toLocaleString(undefined,{maximumFractionDigits:2})+" MiB":metric.unit==="percent"?raw.toLocaleString(undefined,{maximumFractionDigits:1})+"%":raw.toLocaleString();
@@ -378,7 +382,7 @@ function renderCloudLoader(host,showCharts=true){
     }
     output.append(panel);
    }
-   return result.metrics.every(metric=>metric.state==="available")?"ready":"attention";
+   return coverage==="reported"?"ready":"attention";
  });
 }
 function renderIntegrationReadiness(data){
