@@ -75,8 +75,8 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
     guide.hidden=!objectiveSource(task?.submissionSource)||task?.legacyCompatibility===true;
     if(guide.hidden)return;
     document.getElementById("gbV4ChoiceGuideText").textContent=choiceReleaseReady(task)?
-      "Publish ready scores in bulk. Check ungraded responses if needed; individual review is optional. No AI evaluation is needed.":
-      "New single-attempt objective submissions can be checked automatically. Coursework can be checked when ready to grade; scores remain private until closure or the deadline.";
+      "Publish ready scores in bulk. Check all eligible ungraded responses when needed, including those hidden by filters. Individual review is optional; no AI evaluation is needed.":
+      "Check all eligible ungraded responses when ready, including those hidden by filters. Checked scores remain private until results can be released.";
     document.getElementById("gbV4ChoiceDeployment").href="assessment-studio.html?"+new URLSearchParams({view:"deployed",task:task.taskId}).toString();
   }
   const requestedStudentUid=String(pageParams.get("studentUid")||"");
@@ -272,9 +272,16 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
   const choiceCheck=make("button","rounded-lg bg-indigo-700 text-white px-3 py-2 text-sm font-bold","Check answers");
   choiceCheck.type="button";choiceCheck.hidden=true;
   document.getElementById("gbV4SaveDraft").before(choiceCheck);
-  const choiceBulk=make("button","rounded-lg border border-indigo-300 px-3 py-2 text-sm font-bold text-indigo-800","Check ungraded (0)");
+  const choiceBulk=make("button","rounded-lg border border-indigo-300 px-3 py-2 text-sm font-bold text-indigo-800","Check all ungraded (0)");
   choiceBulk.type="button";choiceBulk.hidden=true;
   bulkPublish?.before(choiceBulk);
+  function updateChoiceBulkControls(choice){
+    const count=choiceCandidates.length;
+    choiceBulk.hidden=!choice||dialog.open||!count;
+    choiceBulk.disabled=busy||!count||!choice||dialog.open;
+    choiceBulk.textContent="Check all ungraded ("+count+")";
+    choiceBulk.title="Check all eligible ungraded responses in this assessment, regardless of the current queue filters. Saves private drafts only.";
+  }
   choiceCheck.addEventListener("click",()=>void (async()=>{
     if(busy||!objectiveSource(currentTask?.submissionSource)||!currentSnapshot||!currentRow||currentGrade||isGradeDirty())return;
     let saved=false;
@@ -564,9 +571,7 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
     choiceCheck.hidden=!choice||gradeHistoryOnly;
     updateChoiceGuide(currentTask);
     choiceCheck.disabled=busy||!loaded||Boolean(currentGrade)||dirty||reopened;
-    choiceBulk.hidden=!choice||dialog.open;
-    choiceBulk.disabled=busy||!choiceCandidates.length;
-    choiceBulk.textContent="Check ungraded ("+choiceCandidates.length+")";
+    updateChoiceBulkControls(choice);
     const save=document.getElementById("gbV4SaveDraft");
     save.textContent=activityOnly?(published?"Save correction":"Save score"):"Save draft";save.hidden=gradeHistoryOnly;
     save.disabled=activityOnly?busy||!loaded||!dirty:busy||!loaded||!evidenceReady||published||reopened||legacyScalar;
@@ -867,9 +872,7 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
       choiceCandidates=objectiveSource(currentTask.submissionSource)&&!historical?
         rows.filter(row=>["submitted","reviewed"].includes(row.status)&&Number.isInteger(row.version)&&!gradeMap.has(row.studentUid))
           .map(row=>({studentUid:row.studentUid,submissionVersion:row.version})):[];
-      choiceBulk.hidden=!objectiveSource(currentTask.submissionSource);
-      choiceBulk.disabled=busy||!choiceCandidates.length;
-      choiceBulk.textContent="Check ungraded ("+choiceCandidates.length+")";
+      updateChoiceBulkControls(objectiveSource(currentTask.submissionSource));
       const published=[...gradeMap.values()].filter(item=>item.status==="published").length;
       const draftRows=[...gradeMap.values()].filter(item=>item.status==="draft");
       const drafts=draftRows.length;

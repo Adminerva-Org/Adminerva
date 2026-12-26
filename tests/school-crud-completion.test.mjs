@@ -475,3 +475,19 @@ test("class deployment selection shares bounded eligibility and preserves cross-
  run.enable(true);assert.equal(choiceNavigator.disabled,false);assert.equal(choiceJump.disabled,false);
  assert.match(source,/if\(!choiceNavigationEnabled\|\|!field\)return/);assert.match(source,/choiceNavigator\.setAttribute\("aria-label","Go to question"\)/);
 });
+
+ test("objective bulk check communicates full assessment scope and hides no-op actions",()=>{
+ const source=readFileSync(new URL("../js/repo-review/v4-gradebook.mjs",import.meta.url),"utf8");
+
+ const start=source.indexOf("  function updateChoiceBulkControls("),end=source.indexOf('  choiceCheck.addEventListener',start);
+ assert.ok(start>=0&&end>start);
+ const choiceBulk={},dialog={open:false};
+ const run=new Function("choiceBulk","dialog","let choiceCandidates=[],busy=false;"+source.slice(start,end)+";return {update:(choice,count,isBusy)=>{choiceCandidates=Array(count);busy=isBusy;updateChoiceBulkControls(choice);}};")(choiceBulk,dialog);
+ run.update(true,0,false);assert.equal(choiceBulk.hidden,true);assert.equal(choiceBulk.disabled,true);
+ run.update(true,3,false);assert.equal(choiceBulk.hidden,false);assert.equal(choiceBulk.disabled,false);assert.equal(choiceBulk.textContent,"Check all ungraded (3)");assert.match(choiceBulk.title,/regardless of the current queue filters/);
+ run.update(true,3,true);assert.equal(choiceBulk.hidden,false);assert.equal(choiceBulk.disabled,true);
+ dialog.open=true;run.update(true,3,false);assert.equal(choiceBulk.hidden,true);assert.equal(choiceBulk.disabled,true);
+ dialog.open=false;run.update(false,3,false);assert.equal(choiceBulk.hidden,true);assert.equal(choiceBulk.disabled,true);
+ assert.match(source,/const taskId=currentTask\.taskId,lease=picker\.scope\.lease\(\),candidates=choiceCandidates\.slice\(\)/);
+ assert.match(source,/expectedGradeRevision:0/);
+});
