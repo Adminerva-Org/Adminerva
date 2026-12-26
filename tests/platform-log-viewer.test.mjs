@@ -101,7 +101,7 @@ test("wide-screen compact workspace retains canonical log controls and responsiv
   assert.match(css,/\.pl-live-line\{grid-template-columns:77px 48px minmax\(0,1fr\)/);
   assert.match(css,/\.pl-analysis-drawer>summary/);
   assert.match(css,/\.pl-filter-bar\{display:flex;flex-direction:column/);
-  assert.match(page,/css\/platform-logs\.css\?v=20261213-investigation2/);
+  assert.match(page,/css\/platform-logs\.css\?v=20261227-reason1/);
   assert.match(page,/js\/core\/platform-logs\.mjs\?v=20261225-resilience2/);
   assert.doesNotMatch(viewer,/setDoc|updateDoc|deleteDoc/);
 });
