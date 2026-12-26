@@ -131,7 +131,7 @@ const picker=createTenantSchoolPicker({
         inviteForm.elements.role.value="teacher";
     }
     updateProvisionOption();
-    resetStaffBatch();
+    resetStaffBatch();updateStaffBatchAuthority();
     if(get("pa-invite-title"))get("pa-invite-title").textContent=
       standardEnrollmentMode?"Create staff invitation":"Create pending invitation";
     if(get("pa-invite-help"))get("pa-invite-help").textContent=standardEnrollmentMode
@@ -250,8 +250,15 @@ function resetStaffBatch(){
   get("pa-batch-staff-form").hidden=true;get("pa-batch-staff-provision").checked=false;
   get("pa-batch-staff-load").disabled=false;
   get("pa-batch-staff-status").textContent="Load existing unlinked staff profiles to begin.";
+  get("pa-batch-staff-authority").textContent="";get("pa-batch-staff-assist").hidden=true;
 }
 function batchProvisionAllowed(){return picker.scope.current?.platformOverride===true&&assistMode()==="assist";}
+function updateStaffBatchAuthority(){
+  const platform=picker.scope.current?.platformOverride===true,allowed=batchProvisionAllowed(),link=get("pa-batch-staff-assist");
+  get("pa-batch-staff-authority").textContent=allowed?"System Admin Assist: account creation is available.":platform?"Enter System Admin Assist to prepare staff and create new logins.":"Invitation-only mode. Ask a Platform Administrator to create missing global logins through System Admin Assist.";
+  link.hidden=!platform||allowed;
+  if(platform&&!allowed){const url=new URL("owner-schools.html",location.href);url.searchParams.set("schoolId",picker.scope.lease().schoolId);link.href=url.href;}
+}
 function assertStaffBatchContext(){
   if(!schoolReady||!staffBatchLease||!staffBatchActor||auth.currentUser?.uid!==staffBatchActor)
     throw Error("School or account context changed.");
@@ -296,6 +303,7 @@ function renderStaffBatchPicker(){
 }
 get("pa-batch-staff-load").addEventListener("click",async()=>{
   if(pendingWrite||!schoolReady)return;
+  updateStaffBatchAuthority();
   if(picker.scope.current?.platformOverride===true&&assistMode()!=="assist"){get("pa-batch-staff-status").textContent="Enter System Admin Assist to prepare staff.";return;}
   resetStaffBatch();const run=staffBatchLoadRun,lease=picker.scope.lease(),actor=auth.currentUser?.uid;
   const button=get("pa-batch-staff-load"),status=get("pa-batch-staff-status");button.disabled=true;status.textContent="Loading unlinked staff…";
@@ -309,7 +317,7 @@ get("pa-batch-staff-load").addEventListener("click",async()=>{
     get("pa-batch-staff-provision").disabled=!batchProvisionAllowed();
     get("pa-batch-staff-form").hidden=false;get("pa-batch-staff-fields").disabled=false;
     renderStaffBatchPicker();
-    get("pa-batch-staff-authority").textContent=batchProvisionAllowed()?"System Admin Assist: account creation is available.":"Invitation-only mode. Global login creation requires Platform Administrator authority through System Admin Assist.";
+    updateStaffBatchAuthority();
     status.textContent="Select up to 12 staff profiles. Enter or generate exact emails; review all rows before any write.";
   }catch(error){if(run===staffBatchLoadRun)status.textContent=error?.message||"Staff list unavailable.";}
   finally{if(run===staffBatchLoadRun)button.disabled=false;}

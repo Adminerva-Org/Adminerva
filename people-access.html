@@ -337,10 +337,10 @@
         <p class="pa-muted">Select up to 12 existing unlinked staff profiles. Use exact, distinct email addresses. Pending invitations do not grant access; draft schools remain closed.</p>
         <button id="pa-batch-staff-load" type="button" class="pa-action">Load staff profiles / start new batch</button>
         <p id="pa-batch-staff-status" class="pa-muted" role="status">Load existing unlinked staff profiles to begin.</p>
+        <p id="pa-batch-staff-authority" class="pa-muted"></p>
+        <a id="pa-batch-staff-assist" href="owner-schools.html" hidden>Open this school in Platform School Registry</a>
         <form id="pa-batch-staff-form" hidden>
           <fieldset id="pa-batch-staff-fields" style="display:grid;gap:.6rem;min-width:0">
-            <p id="pa-batch-staff-authority" class="pa-muted"></p>
-            <a href="owner-schools.html">Platform School Registry / System Admin Assist</a>
             <div id="pa-batch-staff-picker" aria-label="Select existing staff profiles" style="display:grid;gap:.4rem;max-height:16rem;overflow:auto"></div>
             <p id="pa-batch-staff-selection" class="pa-muted" aria-live="polite">0 selected</p>
             <button id="pa-batch-staff-add" type="button" class="pa-action" style="background:#475569">Select up to 12 staff</button>
@@ -538,7 +538,7 @@
 <script defer src="js/core/adminerva-nav.js?v=707b34da8d85"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=707b34da8d85"></script>
 <script type="module" src="js/school-admin/legacy-directory-adoption.mjs?v=20261120-assist-context"></script>
-<script type="module" src="js/school-admin/people-access.mjs?v=20261227-batch-recovery"></script>
+<script type="module" src="js/school-admin/people-access.mjs?v=20261227-batch-recovery2"></script>
 <script type="module" src="js/school-admin/workflow-shell.mjs?v=707b34da8d85"></script>
 </body>
 </html>
