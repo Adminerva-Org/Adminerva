@@ -1,7 +1,7 @@
 import {weeklyResourceComparison,budgetConsumption} from "./platform-operations-visuals.mjs?v=20261225-resource-review2";
 import {platformWorkspaceAdmitted,retentionReceipt} from "./platform-operations-attention.mjs?v=20261226-retention2";
 import {setApplicationState,beginContentLoading} from "./application-state.mjs?v=20261227-ux1";
-import {governanceRoute,governanceContext} from "./platform-governance-context.mjs?v=20261227-context1";
+import {governanceRoute,governanceContext,maintenanceDecision,validMaintenanceReason} from "./platform-governance-context.mjs?v=20261227-context2";
 import {app,auth} from "./firebase-core.js?v=1.3.0";
 import {onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
@@ -23,7 +23,7 @@ const admitted=()=>Boolean(mode&&owner&&auth.currentUser?.uid===owner&&platformW
 function sync(){ $("pg-load").disabled=busy||!admitted();for(const id of ["pg-target","pg-school","pg-comparison","pg-reason"])$(id).disabled=busy||!admitted(); }
 let endReviewLoading=null;
 function stopReviewLoading(){if(endReviewLoading){endReviewLoading();endReviewLoading=null;}$("pg-loading").hidden=true;}
-function clear(){stopReviewLoading();rows=[];page=0;$("pg-results").hidden=true;$("pg-rows").replaceChildren();$("pg-filter").value="";$("pg-coverage").textContent="";$("pg-page").textContent="";$("pg-exact").replaceChildren();$("pg-preview").replaceChildren();}
+function clear(){dismissMaintenanceDecision();stopReviewLoading();rows=[];page=0;$("pg-results").hidden=true;$("pg-rows").replaceChildren();$("pg-filter").value="";$("pg-coverage").textContent="";$("pg-page").textContent="";$("pg-exact").replaceChildren();$("pg-preview").replaceChildren();}
 function render(){
  if(structured)return;
  const q=$("pg-filter").value.trim().toLowerCase(),filtered=rows.filter(r=>Object.values(r).some(v=>String(v??"").toLowerCase().includes(q))),pages=Math.max(1,Math.ceil(filtered.length/25));
@@ -147,20 +147,47 @@ function renderInstitution(result,school){
 }
 // Maintenance planning is a distinct, explicitly loaded section of the existing review.
 const maintenanceLabels={assessment:"Active assessments and exam sessions",studio:"Unsaved classroom and Studio work",grades:"Grade submissions and evidence",finance:"Financial transactions and receipts",scope:"Service/school scope, notices and access exceptions",recovery:"Recovery and resume"};
+let pendingMaintenanceDecision=null;
+function dismissMaintenanceDecision(){
+ pendingMaintenanceDecision=null;
+ const dialog=$("pg-decision-dialog");if(dialog.open)dialog.close();
+ $("pg-decision-form").reset();$("pg-decision-feedback").textContent="";
+ $("pg-decision-context").textContent="";
+}
+function requestMaintenanceDecision(action,fields,host,execute){
+ if(!admitted()||busy||!host.isConnected||pendingMaintenanceDecision||$("pg-decision-dialog").open)return;
+ const decision=maintenanceDecision(action,fields);if(!decision)return;
+ pendingMaintenanceDecision={epoch,owner,host,decision,execute};
+ $("pg-decision-form").reset();$("pg-decision-feedback").textContent="";
+ $("pg-decision-title").textContent=decision.title;
+ $("pg-decision-context").textContent=decision.context;
+ $("pg-decision-submit").textContent=decision.button;
+ try{$("pg-decision-dialog").showModal();$("pg-decision-reason").focus();}
+ catch{dismissMaintenanceDecision();status("Confirmation dialog unavailable. No request made.","error");}
+}
+$("pg-decision-cancel").addEventListener("click",dismissMaintenanceDecision);
+$("pg-decision-dialog").addEventListener("cancel",event=>{event.preventDefault();dismissMaintenanceDecision();});
+$("pg-decision-form").addEventListener("submit",event=>{
+ event.preventDefault();
+ const pending=pendingMaintenanceDecision,reason=$("pg-decision-reason").value.trim();
+ if(!pending||pending.epoch!==epoch||pending.owner!==owner||!admitted()||busy||view!=="deployments"||!pending.host.isConnected){dismissMaintenanceDecision();return;}
+ if(!validMaintenanceReason(reason)){setApplicationState($("pg-decision-feedback"),"error","Enter a reason of 12–300 characters.");$("pg-decision-reason").focus();return;}
+ dismissMaintenanceDecision();void pending.execute(reason);
+});
 function renderMaintenancePanel(host,plan=null){
  host.replaceChildren(el("h3","Maintenance window planning"),el("p","Planning only. No traffic interruption, access restriction, deployment or automated activation is available. Independent review is required; school activity remains unverified."));
  const info=el("p");info.setAttribute("role","status");host.append(info);
  const controls=el("div");controls.className="pg-controls";host.append(controls);
  const actionButton=(label,action)=>{const b=el("button",label);b.type="button";b.addEventListener("click",action);controls.append(b);return b;};
- async function run(action,fields={}){
-  if(!admitted()||busy||!host.isConnected)return;
-  const reason=prompt(action==="maintenance_plan"?"Reason for reviewing maintenance planning (12–300 characters).":"Reason for this planning decision (12–300 characters).");
-  if(!reason||reason.trim().length<12||reason.trim().length>300)return;
-  if(action!=="maintenance_plan"&&!confirm("Confirm this planning-only change? It cannot interrupt services or authorize execution."))return;
+ function run(action,fields={}){
+  requestMaintenanceDecision(action,fields,host,reason=>execute(action,fields,reason));
+ }
+ async function execute(action,fields,reason){
+  if(!admitted()||busy||!host.isConnected||!validMaintenanceReason(reason))return;
   const turn=epoch,uid=owner;busy=true;sync();for(const c of host.querySelectorAll("button,input,select,textarea"))c.disabled=true;
-  info.textContent="Recording or reading reviewed planning evidence…";
+  setApplicationState(info,action==="maintenance_plan"?"loading":"saving",action==="maintenance_plan"?"Loading current planning evidence…":"Recording planning decision…");
   try{
-   const result=(await api({action,reason:reason.trim(),...fields})).data;
+   const result=(await api({action,reason:reason.trim(),...fields,...(action==="change_maintenance_plan"?{confirm:true}:{})})).data;
    if(turn!==epoch||uid!==owner||!admitted()||!host.isConnected)return;
    if(result?.scope!=="platform_planning_only"||result.plan?.maintenanceExecutable!==false||result.plan?.activeWorkVerified!==false)throw Error("Plan response unavailable");
    renderMaintenancePanel(host,result.plan);
@@ -187,7 +214,7 @@ function renderMaintenancePanel(host,plan=null){
   if(plan.closeout)host.append(el("h4","Post-window review"),el("p",human(plan.closeout.outcome)+" · "+human(plan.closeout.recovery)+" · "+time(plan.closeout.at)),el("p",plan.closeout.note),el("p","Follow-up: "+plan.closeout.followup),el("p","Recovery is not independently verified."));
  }
  const field=(label,tag,type)=>{const l=el("label",label),f=el(tag);if(type)f.type=type;l.append(f);host.append(l);return f;};
- const change=(planAction,fields={})=>run("change_maintenance_plan",{planAction,revision:plan.revision,confirm:true,...fields});
+ const change=(planAction,fields={})=>run("change_maintenance_plan",{planAction,revision:plan.revision,...fields});
  const choices=(label,values)=>{const f=field(label,"select");for(const v of values){const o=el("option",human(v));o.value=v;f.append(o);}return f;};
  if(["submitted","planning_approved"].includes(plan.state)&&!plan.expired&&Date.now()<plan.startAt){
   host.append(el("h4","Record external communication evidence"));
