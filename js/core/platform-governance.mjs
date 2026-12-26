@@ -1,7 +1,7 @@
 import {weeklyResourceComparison,budgetConsumption} from "./platform-operations-visuals.mjs?v=20261225-resource-review2";
 import {platformWorkspaceAdmitted,retentionReceipt} from "./platform-operations-attention.mjs?v=20261226-retention2";
 import {setApplicationState,beginContentLoading} from "./application-state.mjs?v=20261227-ux1";
-import {governanceRoute,governanceContext,maintenanceDecision,validMaintenanceReason} from "./platform-governance-context.mjs?v=20261227-reason1";
+import {governanceRoute,governanceContext,maintenanceDecision,validMaintenanceReason,governanceToolMatches} from "./platform-governance-context.mjs?v=20261227-catalog1";
 import {app,auth} from "./firebase-core.js?v=1.3.0";
 import {onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
@@ -394,22 +394,27 @@ function configureView(){
 
 }
 configureView();
-$("pg-tool-search").addEventListener("input",()=>{
- const query=$("pg-tool-search").value.trim().toLowerCase();let count=0;
+function filterReviewCatalog(){
+ const query=$("pg-tool-search").value.trim();let count=0,total=0;
  for(const group of $("pg-tool-picker").querySelectorAll("nav")){
-  let visible=0;for(const link of group.querySelectorAll("a")){const match=!query||(link.textContent+" "+group.getAttribute("aria-label")).toLowerCase().includes(query);link.hidden=!match;if(match){visible++;count++;}}
+  let visible=0;for(const link of group.querySelectorAll("a")){total++;const match=governanceToolMatches(query,link.textContent,group.getAttribute("aria-label"));link.hidden=!match;if(match){visible++;count++;}}
   group.hidden=visible===0;
  }
- $("pg-tool-count").textContent=count+" matching tool links";
-});
+ $("pg-tool-count").textContent=query?(count?count+" of "+total+" matching destinations":"No matching reviews. Try another search or clear the filter."):total+" available destinations";
+ $("pg-tool-clear").disabled=!query;
+}
+function resetReviewCatalog(){ $("pg-tool-search").value="";filterReviewCatalog(); }
+$("pg-tool-search").addEventListener("input",filterReviewCatalog);
+$("pg-tool-clear").addEventListener("click",()=>{resetReviewCatalog();$("pg-tool-search").focus();});
+filterReviewCatalog();
 function changeReview(route,{push=true}={}){
  if(!route||!admitted()||busy)return false;
- if(route.view===view){$("pg-tool-picker").open=false;return true;}
+ if(route.view===view){resetReviewCatalog();$("pg-tool-picker").open=false;$("pg-title").focus();return true;}
  const previous={needsSchool,exact,school:$("pg-school").value,target:$("pg-target").value};
  ++epoch;clear();selectView(route.view);configureView();
  const next=governanceContext(previous,{needsSchool,exact});
  $("pg-school").value=next.school;$("pg-target").value=next.target;$("pg-comparison").value="";
- $("pg-tool-picker").open=false;
+ resetReviewCatalog();$("pg-tool-picker").open=false;
  if(push){try{window.history.pushState(null,"",route.href);}catch{location.href=route.href;return true;}}
  status(next.school||next.target?"Target carried forward for review. Confirm it and load the review.":"Select the required context and load a new review.");
  sync();$("pg-title").focus();return true;
@@ -466,6 +471,6 @@ $("pg-form").addEventListener("submit",async e=>{
 });
 $("pg-filter").addEventListener("input",()=>{page=0;render();});$("pg-prev").addEventListener("click",()=>{page--;render();});$("pg-next").addEventListener("click",()=>{page++;render();});
 for(const id of ["pg-target","pg-school","pg-comparison"])$(id).addEventListener("input",()=>{clear();status("Review target changed. Load review again.");});
-function roleChanged(){++epoch;busy=false;clear();$("pg-target").value="";$("pg-school").value="";$("pg-comparison").value="";status(!mode?"This governance tool has not been integrated.":admitted()?"Select Load review to continue.":"Verified platform workspace required.");sync();}
+function roleChanged(){++epoch;busy=false;clear();resetReviewCatalog();$("pg-target").value="";$("pg-school").value="";$("pg-comparison").value="";status(!mode?"This governance tool has not been integrated.":admitted()?"Select Load review to continue.":"Verified platform workspace required.");sync();}
 document.addEventListener("adminerva:role-ready",roleChanged);
 onAuthStateChanged(auth,user=>{owner=user?.emailVerified?user.uid:"";roleChanged();});
