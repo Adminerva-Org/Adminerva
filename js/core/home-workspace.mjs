@@ -1,6 +1,7 @@
 import {auth} from "./firebase-core.js?v=1.3.0";
 import {onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
 import {sessionDestination,homeResumeCandidate} from "./session-destination-v4-pilot.mjs?v=20261212-home-resume";
+import {workspaceQueryTerms,matchesWorkspaceQuery,workspaceResultMessage} from "./workspace-search.mjs?v=20261227-ux3";
 const main=document.querySelector("main"),navigation=document.getElementById("adminerva-nav");
 let mounted=false;
 function mount(){
@@ -35,12 +36,27 @@ function mount(){
     }
     const destinationGrid=main.querySelector(".avx-world-destination-grid");
     const search=controls.querySelector("input"),status=controls.querySelector("[role=status]");
-    search.addEventListener("input",()=>{
-      const terms=search.value.toLowerCase().trim().split(/\s+/).filter(Boolean);
+    const clear=document.createElement("button");
+    clear.type="button";clear.className="av-home-search-clear";clear.textContent="Clear";
+    clear.hidden=true;search.after(clear);
+    const render=()=>{
+      const terms=workspaceQueryTerms(search.value);
       let shown=0;
-      for(const card of cards){const matches=terms.every(term=>card.textContent.toLowerCase().includes(term));card.style.display=matches?"":"none";if(matches&&!card.hidden&&!card.classList.contains("hidden"))shown++;}
-      status.textContent=terms.length?shown+" matching tools. Clear search to see all tools.":"";
+      for(const card of cards){
+        const matches=matchesWorkspaceQuery(card.textContent,terms);
+        // A filter owns only its attribute, never the role/visibility flags.
+        card.toggleAttribute("data-av-home-filtered",!matches);
+        if(matches&&!card.closest('[hidden],.hidden,[aria-hidden="true"]'))shown++;
+      }
+      clear.hidden=!search.value;
+      status.textContent=terms.length?workspaceResultMessage(shown,{query:true}):"";
+    };
+    search.addEventListener("input",render);
+    clear.addEventListener("click",()=>{search.value="";render();search.focus();});
+    search.addEventListener("keydown",event=>{
+      if(event.key==="Escape"&&search.value){event.preventDefault();search.value="";render();}
     });
+    render();
   }
   const candidate=navigation.dataset.platformViewSchool?"":homeResumeCandidate(user.uid,{storageSchoolId:navigation.dataset.workspaceStorageSchoolId||"",verifiedSchoolId:navigation.dataset.verifiedSchoolId||""});
   if(candidate){

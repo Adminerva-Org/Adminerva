@@ -1,3 +1,4 @@
+import {workspaceQueryTerms,matchesWorkspaceQuery,workspaceResultMessage} from "./workspace-search.mjs?v=20261227-ux3";
 /**
  * Home experience: optional, role-scoped navigation and visual storytelling.
  * Uses links already present in the page, never fetches or fabricates school metrics.
@@ -153,6 +154,9 @@ if (home) {
     const dialog = document.createElement('dialog');
     dialog.className = 'av-experience-dialog';
     dialog.setAttribute('aria-label', 'Find a workspace tool');
+    dialog.id='av-home-workspace-search';
+    launcher.setAttribute('aria-controls',dialog.id);
+    launcher.setAttribute('aria-expanded','false');
     const header = document.createElement('div');
     header.className = 'av-jump-header';
     const heading = document.createElement('strong');
@@ -173,7 +177,11 @@ if (home) {
     results.setAttribute('aria-label', 'Matching destinations');
     const footer = document.createElement('footer');
     footer.textContent = '↑ ↓ to navigate · Enter to open · Esc to close';
-    dialog.append(header, search, results, footer);
+    const searchRow=document.createElement('div');searchRow.className='av-jump-search-row';
+    const clear=document.createElement('button');clear.type='button';clear.className='av-home-search-clear';clear.textContent='Clear';clear.hidden=true;
+    searchRow.append(search,clear);
+    const status=document.createElement('p');status.className='av-jump-status';status.setAttribute('role','status');status.setAttribute('aria-live','polite');status.setAttribute('aria-atomic','true');
+    dialog.append(header, searchRow, status, results, footer);
     document.body.append(dialog);
 
     let choices = [];
@@ -200,14 +208,17 @@ if (home) {
       [...results.querySelectorAll('a')].forEach((link, index) => link.dataset.active = String(index === active));
     };
     const render = () => {
-      const query = search.value.trim().toLowerCase();
-      choices = pageLinks().filter(item => !query || (item.title + ' ' + item.searchText + ' ' + item.path).toLowerCase().includes(query)).slice(0, 14);
+      const terms=workspaceQueryTerms(search.value);
+      const matched=pageLinks().filter(item=>matchesWorkspaceQuery(item.title+' '+item.searchText+' '+item.path,terms));
+      choices=matched.slice(0,14);
+      clear.hidden=!search.value;
+      status.textContent=workspaceResultMessage(choices.length,{total:matched.length,query:terms.length>0});
       active = 0;
       results.replaceChildren();
       if (!choices.length) {
         const empty = document.createElement('p');
         empty.className = 'av-jump-empty';
-        empty.textContent = 'No matching destination on this page.';
+        empty.textContent = 'Try a shorter search, or clear it to browse available destinations.';
         results.append(empty);
       }
       for (const item of choices) {
@@ -232,13 +243,15 @@ if (home) {
     const dismiss = () => {
       if (!dialog.open) return;
       dialog.close();
+      launcher.setAttribute('aria-expanded','false');
       restoreFocus();
     };
     const open = () => {
-      if (document.body.classList.contains('hidden') || dialog.open) return;
+      if (document.body.classList.contains('hidden') || dialog.open || document.querySelector('dialog[open]')) return;
       returnFocus = document.activeElement;
       search.value = '';
       dialog.showModal();
+      launcher.setAttribute('aria-expanded','true');
       render();
       search.focus();
     };
@@ -257,9 +270,10 @@ if (home) {
       dismiss();
     });
     dialog.addEventListener('close', () => {
-      if (!dialog.open && returnFocus) restoreFocus();
+      if (!dialog.open){launcher.setAttribute('aria-expanded','false');if(returnFocus)restoreFocus();}
     });
     search.addEventListener('input', render);
+    clear.addEventListener('click',()=>{search.value='';render();search.focus();});
     search.addEventListener('keydown', event => {
       if (!choices.length) return;
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
@@ -267,17 +281,18 @@ if (home) {
         active = (active + (event.key === 'ArrowDown' ? 1 : -1) + choices.length) % choices.length;
         updateActive();
         results.querySelectorAll('a')[active]?.scrollIntoView({block: 'nearest'});
+        status.textContent='Selected '+choices[active].title+' · '+(active+1)+' of '+choices.length+'.';
       } else if (event.key === 'Enter') {
         event.preventDefault();
         location.assign(choices[active].href);
       }
     });
     dialog.addEventListener('click', event => {
-      if (event.target === dialog) dismiss();
+      if(event.target===dialog){const box=dialog.getBoundingClientRect();if(event.clientX<box.left||event.clientX>box.right||event.clientY<box.top||event.clientY>box.bottom)dismiss();}
     });
     document.addEventListener('keydown', event => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k' && !event.altKey) {
-        if (document.body.classList.contains('hidden')) return;
+        if (document.body.classList.contains('hidden') || (!dialog.open && document.querySelector('dialog[open]'))) return;
         event.preventDefault();
         if (dialog.open) dismiss(); else open();
       }
