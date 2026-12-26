@@ -1,5 +1,6 @@
 import {visualMetrics,scheduledJobMetrics} from "./platform-operations-visuals.mjs?v=20261225-receipts2";
 import {operationsWorklist,executiveOperationsReport,probeFreshness,normalizeOperationsPreferences,filterIncidentFollowups,platformWorkspaceAdmitted,acceptanceReceiptValid,platformScopedRequest,readinessObservation,readinessReportRows,readinessReport,retentionReceipt,retentionOverview,operationsLocalRoute} from "./platform-operations-attention.mjs?v=20261226-navigation1";
+import {setApplicationState} from "./application-state.mjs";
 import {app,auth} from "./firebase-core.js?v=1.3.0";
 import {onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
@@ -7,7 +8,7 @@ const api=httpsCallable(getFunctions(app,"asia-southeast1"),"platformOperations"
 let epoch=0,busy=false,owner="",ready=false,selectedPattern=null,loadedWindow=24,policyRevision=null,incidentRows=[],incidentTruncated=false,selectedService=null,sourceStates={},worklist=null;
 const node=(tag,value="",cls="")=>{const el=document.createElement(tag);el.textContent=String(value);el.className=cls;return el;};
 const when=t=>Number.isFinite(t)&&t>0?new Date(t).toLocaleString("en-PH",{timeZone:"Asia/Manila"})+" PHT":"Not recorded";
-const status=value=>{$("opc-status").textContent=value;};
+const status=(value,state="attention")=>setApplicationState($("opc-status"),state,value);
 const routinePurpose="Routine platform operations review";
 const requested=new URLSearchParams(location.search);
 let detailView=requested.get("view")==="details",loadedOverview=null,overviewRendered=false,detailsRendered=false,lastViewSearch=location.search;
@@ -46,7 +47,7 @@ function updateButtons(){$("opc-evidence-save").disabled=busy||!current()||!revi
 async function call(action,fields={}){
  const result=await platformScopedRequest(api,{action,reason:routinePurpose,windowHours:windowHours(),...fields},{
   capture:()=>({epoch,owner}),isCurrent:scope=>scope.epoch===epoch&&scope.owner===owner&&valid(),
-  onDenied:()=>{++epoch;busy=false;clear();status("Verified Platform Administrator access required. Loaded evidence cleared; reload after verifying access.");updateButtons();}
+  onDenied:()=>{++epoch;busy=false;clear();status("Verified Platform Administrator access required. Loaded evidence cleared; reload after verifying access.","error");updateButtons();}
  });
  return result.data;
 }
@@ -135,7 +136,7 @@ function switchLocalView(route,push=true){
  // Never reuse a snapshot after scope invalidation, window change or refresh.
  detailView=route.details;viewLinks();
  try{renderCurrentView(loadedOverview);}catch{
-  clear();status("Could not display the loaded snapshot. Refresh to retry.");updateButtons();return true;
+  clear();status("Could not display the loaded snapshot. Refresh to retry.","error");updateButtons();return true;
  }
  if(push&&location.pathname+location.search+location.hash!==route.href){
   try{window.history.pushState(null,"",route.href);}catch{location.href=route.href;return true;}
@@ -515,10 +516,10 @@ function syncCurrentRoute(){
  try{window.history.replaceState(null,"",url.pathname+url.search+url.hash);}catch{/* Normal navigation remains available. */}
  lastViewSearch=location.search;
 }
-async function refresh(){if(!valid()||busy)return false;const turn=epoch,uid=owner,hours=windowHours();busy=true;clear();updateButtons();status("Loading audited diagnostic sample…");try{const data=await call("overview");if(turn!==epoch||uid!==owner||!valid()||hours!==windowHours())return;render(data);loadedWindow=hours;ready=true;syncCurrentRoute();$("opc-content").hidden=false;if(detailView&&location.hash){const target=$(location.hash.slice(1));if(target&&$("opc-detail-content").contains(target))focusTarget(target);}const missing=Object.keys(sourceStates).filter(key=>!available(key));status((missing.length?"Partial refresh — unavailable: "+missing.join(", ")+". ":"Updated ")+when(data.generatedAt));return true;}catch(e){if(turn===epoch){clear();status(e?.code==="functions/permission-denied"?"Platform Administrator access required.":"Could not load Operations Center. Check connection and retry.");}return false;}finally{if(turn===epoch){busy=false;updateButtons();if(current()&&pendingIncident){const id=pendingIncident;pendingIncident=null;void history({id});}}}}
+async function refresh(){if(!valid()||busy)return false;const turn=epoch,uid=owner,hours=windowHours();busy=true;clear();updateButtons();status("Loading audited diagnostic sample…","loading");try{const data=await call("overview");if(turn!==epoch||uid!==owner||!valid()||hours!==windowHours())return;render(data);loadedWindow=hours;ready=true;syncCurrentRoute();$("opc-content").hidden=false;if(detailView&&location.hash){const target=$(location.hash.slice(1));if(target&&$("opc-detail-content").contains(target))focusTarget(target);}const missing=Object.keys(sourceStates).filter(key=>!available(key));status((missing.length?"Partial refresh — unavailable: "+missing.join(", ")+". ":"Updated ")+when(data.generatedAt),missing.length?"attention":"ready");return true;}catch(e){if(turn===epoch){clear();status(e?.code==="functions/permission-denied"?"Platform Administrator access required.":"Could not load Operations Center. Check connection and retry.","error");}return false;}finally{if(turn===epoch){busy=false;updateButtons();if(current()&&pendingIncident){const id=pendingIncident;pendingIncident=null;void history({id});}}}}
 async function mutate(action,fields){
  if(!current()||busy)return false;
- const turn=epoch,uid=owner;busy=true;updateButtons();status("Saving…");
+ const turn=epoch,uid=owner;busy=true;updateButtons();status("Saving…","saving");
  try{
   await call(action,fields);
   if(turn!==epoch||uid!==owner||!valid())return false;
@@ -620,7 +621,7 @@ $("opc-reset-preferences").addEventListener("click",()=>{if(!valid()||busy)retur
 $("opc-review-unassigned").addEventListener("click",()=>{if(!current()||busy)return;$("opc-action-filter").value="followups";$("opc-owner-filter").value="unassigned_urgent";$("opc-followup-page").value="0";savePreferences();renderWorklist();});
 $("opc-followup-prev").addEventListener("click",()=>{$("opc-followup-page").value=String(Math.max(0,Number($("opc-followup-page").value)-1));renderWorklist();});
 $("opc-followup-next").addEventListener("click",()=>{$("opc-followup-page").value=String(Number($("opc-followup-page").value)+1);renderWorklist();});
-$("opc-report-copy").addEventListener("click",async()=>{if(!current()||busy||!worklist)return;const turn=epoch,uid=owner,report=combinedReport();if(!report)return;try{await navigator.clipboard.writeText(report);if(turn===epoch&&uid===owner)status("Aggregate operational snapshot copied.");}catch{if(turn===epoch&&uid===owner){$("opc-executive-report").focus();$("opc-executive-report").select();status("Clipboard unavailable. Copy the selected report manually.");}}});
+$("opc-report-copy").addEventListener("click",async()=>{if(!current()||busy||!worklist)return;const turn=epoch,uid=owner,report=combinedReport();if(!report)return;try{await navigator.clipboard.writeText(report);if(turn===epoch&&uid===owner)status("Aggregate operational snapshot copied.","ready");}catch{if(turn===epoch&&uid===owner){$("opc-executive-report").focus();$("opc-executive-report").select();status("Clipboard unavailable. Copy the selected report manually.");}}});
 // Normal links continue to work when not admitted or when the URL changes scope.
 $("opc-content").addEventListener("click",event=>{
  if(event.defaultPrevented||event.button!==0||event.ctrlKey||event.metaKey||event.altKey||event.shiftKey)return;
@@ -656,7 +657,7 @@ function reconcileWorkspace(){
  if(!valid()){
   ++epoch;busy=false;admittedOwner="";clear();applyPreferences(null);
   $("opc-acceptance-result").textContent="Authenticated backend check not run.";
-  status(owner?"Waiting for verified platform workspace access…":"Sign in with a verified Platform Administrator account.");updateButtons();return;
+  status(owner?"Waiting for verified platform workspace access…":"Sign in with a verified Platform Administrator account.",owner?"loading":"attention");updateButtons();return;
  }
  if(admittedOwner===owner)return;
  ++epoch;busy=false;admittedOwner=owner;clear();restorePreferences();updateButtons();void refresh();
