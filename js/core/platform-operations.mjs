@@ -127,7 +127,8 @@ function renderMonitoring(m){
 function focusTarget(target){
  if(!target)return;
  for(let panel=target.closest("details");panel;panel=panel.parentElement?.closest("details"))panel.open=true;
- target.setAttribute("tabindex","-1");target.focus({preventScroll:true});target.scrollIntoView({block:"start",behavior:"instant"});
+ if(!target.matches("a[href],button,input,select,textarea,summary,[tabindex]"))target.setAttribute("tabindex","-1");
+ target.focus({preventScroll:true});target.scrollIntoView({block:"start",behavior:"instant"});
 }
 function switchLocalView(route,push=true){
  if(!route||!current()||busy||!loadedOverview)return false;
