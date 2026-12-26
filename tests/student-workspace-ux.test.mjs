@@ -143,7 +143,7 @@ test("student assignment views prioritize actionable work and retain historical 
   const rows=[{dataset:{filterGroups:"action",searchText:"programming java"}},{dataset:{filterGroups:"completed",searchText:"immersion"}},{dataset:{filterGroups:"history",searchText:"java exam"}},{dataset:{filterGroups:"action overdue",searchText:"java quiz"}}];
   const search={value:""},count={},empty={};
   const taskViews=["action","waiting","completed","overdue","history","all"].map(key=>({dataset:{taskView:key,label:key},setAttribute(name,value){this[name]=value;}}));
-  const fixture=vm.createContext({list:{querySelectorAll:()=>rows},taskSearch:search,taskView:"action",taskViews,filterCount:count,noMatches:empty});
+  const fixture=vm.createContext({list:{querySelectorAll:()=>rows},taskSearch:search,taskView:"action",taskViews,filterCount:count,noMatches:empty,clearTaskSearch:{},showAllTasks:{}});
   vm.runInContext(filters+"\napplyTaskFilters();",fixture);
   assert.deepEqual(rows.map(row=>row.hidden),[false,true,true,false]);assert.equal(count.textContent,"2 of 4 tasks");
   assert.equal(taskViews[0]["aria-pressed"],"true");assert.equal(taskViews[4].textContent,"history (1)");
@@ -435,4 +435,21 @@ test("Classroom handoffs preserve verified school and offering and do not silent
  assert.equal(href("school-gradebook.html","school-a",{view:"review",offeringId:"a",task:"t"}),"school-gradebook.html?schoolId=school-a&view=review&offeringId=a&task=t");
  assert.equal(href("class-record.html","",{offering:"a"}),"");
  assert.ok(source.includes('loadedOffering===item.offeringId'));
+});
+
+test("teacher materials use explicit public topic metadata and preserve publication capability",()=>{
+ const source=readFileSync(new URL("../js/assessment/classroom-stream.mjs",import.meta.url),"utf8");
+ assert.ok(source.includes("materialTopicsAvailable=stream.materialTopicsVersion===1"));
+ assert.ok(source.includes("details.topicLabel===undefined||receipt.topicLabel===details.topicLabel"));
+ assert.ok(source.includes("topic:post.topicLabel"));
+ assert.ok(source.includes("Finish or clear your current unpublished draft"));
+ const server=readFileSync(new URL("../functions/school-classroom-stream.js",import.meta.url),"utf8");
+ const start=server.indexOf("function materialTopicLabel("),end=server.indexOf("function millis(",start);
+ const label=vm.runInNewContext(server.slice(start,end)+"\nmaterialTopicLabel;",{deny:(code,message)=>{throw Error(message)}});
+ assert.equal(label("material","teacher"," Week 3   Loops "),"Week 3 Loops");
+ assert.equal(label("material","teacher",undefined,"Existing"),"Existing");
+ assert.equal(label("material","teacher","","Existing"),"");
+ assert.equal(label("material","student","Private"),"");
+ assert.equal(label("announcement","teacher","Private"),"");
+ assert.throws(()=>label("material","teacher","x".repeat(101)),/100 characters/);
 });

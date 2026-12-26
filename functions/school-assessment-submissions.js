@@ -7,17 +7,19 @@
 const {FieldValue,Timestamp}=require("firebase-admin/firestore");
 const {createHash}=require("node:crypto");
 const {getSchoolContext,TenantAccessError}=require("./tenant-access.js");
+const {assertOfferingGradeWritable}=require("./school-grade-write-fence.js");
 const {rowKey,checkId}=require("./school-academics.js");
 const {writeSchoolNotification}=require("./school-notifications.js");
 const {studentAccountUids,studentRecordUidAllowed}=require("./student-account-history.js");
 
 function deny(code,message){throw new TenantAccessError(code,message)}
 const hash=(...values)=>createHash("sha256").update(JSON.stringify(values)).digest("hex");
-const {SOURCE:CHOICE_SOURCE,normalizeAnswers}=require("./multiple-choice-assessment.js");
-const GENERAL_SOURCES=new Set(["text","link",CHOICE_SOURCE]);
+const {SOURCE:CHOICE_SOURCE,IDENTIFICATION_SOURCE,isObjectiveSource,objectiveQuestions,objectiveKey,normalizeObjectiveAnswers,checkedObjectiveScores}=require("./multiple-choice-assessment.js");
+const GENERAL_SOURCES=new Set(["text","link",CHOICE_SOURCE,IDENTIFICATION_SOURCE]);
+const {singleSubmission,courseworkResubmission}=require("./assessment-submission-policy.js");
 
 function normalizePayload(source,input={},questions){
-  if(source===CHOICE_SOURCE)return {answers:normalizeAnswers(questions,input.answers)};
+  if(isObjectiveSource(source))return {answers:normalizeObjectiveAnswers(source,questions,input.answers)};
   if(source==="text"){
     const response=String(input.response||"").trim();
     if(!response)deny("invalid-argument","Enter your response before submitting.");
@@ -38,7 +40,7 @@ function normalizePayload(source,input={},questions){
 }
 // Drafts accept incomplete answers, unlike the submitted immutable payload.
 function normalizeDraftPayload(source,input={},questions){
-  if(source===CHOICE_SOURCE)return {answers:normalizeAnswers(questions,input.answers)};
+  if(isObjectiveSource(source))return {answers:normalizeObjectiveAnswers(source,questions,input.answers)};
   if(source==="text"){
     const response=String(input.response??"");
     if(response.length>50000)deny("invalid-argument","Written drafts are limited to 50,000 characters.");
@@ -132,6 +134,15 @@ function createSchoolAssessmentSubmissionService({db}){
     return existing[0]||{uid:ctx.uid,submissionId:currentSubmissionId,ref:currentSubmissionRef,doc:docs[0]};
   }
 
+  // Read all canonical account aliases, including draft grades. In write
+  // transactions this prevents racing a teacher grade save or publication.
+  async function hasSavedGrade(person,read=ref=>ref.get()){
+    const grades=await Promise.all(studentAccountUids(person,ctx.uid).map(uid=>read(db.doc(prefix+"student_grades/"+hash(taskId,uid)))));
+    return grades.some(grade=>grade.exists);
+  }
+  async function canResubmit(assessment,head,person,read){
+    return courseworkResubmission(assessment,head,false)&&!await hasSavedGrade(person,read);
+  }
   if(input.action==="my_status"){
     if(taskData.published!==true)deny("not-found","This assessment is not published to students.");
     const {personId,person}=await verifyStudentRead(),
@@ -142,9 +153,9 @@ function createSchoolAssessmentSubmissionService({db}){
        !studentRecordUidAllowed(person,ctx.uid,data.studentUid)||
        data.personId!==personId||data.offeringId!==offeringId)
       deny("permission-denied","Stored submission belongs to a different school context.");
-    return {taskId,submissionId:located.submissionId,submitted:true,status:data.status,version:data.currentVersion,
+    return {taskId,submissionId:located.submissionId,submitted:true,canResubmit:await canResubmit(taskData,data,person),status:data.status,version:data.currentVersion,
       currentVersion:data.currentVersion,submissionSource:source,payload:data.payload||{},
-      ...(source===CHOICE_SOURCE?{submittedAt:data.submittedAt?.toMillis?.()||null}:{}),
+      ...(isObjectiveSource(source)?{submittedAt:data.submittedAt?.toMillis?.()||null}:{}),
       requestMessage:data.status==="reopened"?data.revisionRequestMessage||"":"",
       revisionDueAt:data.status==="reopened"?data.revisionDueAt?.toMillis?.()||null:null};
   }
@@ -161,7 +172,7 @@ function createSchoolAssessmentSubmissionService({db}){
        current.data().personId!==personId||current.data().offeringId!==offeringId))
       deny("permission-denied","The existing assessment submission has a different owner.");
     const version=current.exists?Number(current.data().currentVersion||0):0;
-    const submitted=current.exists&&current.data().status!=="reopened";
+    const submitted=current.exists&&(singleSubmission(taskData)||(current.data().status!=="reopened"&&!await canResubmit(taskData,current.data(),person)));
     if(!draft.exists||submitted)return {taskId,revision:0,payload:null,
       submissionVersion:version,submitted:Boolean(submitted)};
     const row=draft.data();
@@ -177,7 +188,7 @@ function createSchoolAssessmentSubmissionService({db}){
 
   if(input.action==="save_draft"){
     if(!ctx.roles.includes("student"))deny("permission-denied","Student draft access is required.");
-    const payload=normalizeDraftPayload(source,input,taskData.multipleChoiceQuestions),digest=digestSubmission(source,payload);
+    const payload=normalizeDraftPayload(source,input,objectiveQuestions(taskData)),digest=digestSubmission(source,payload);
     const expectedRevision=Number(input.expectedRevision);
     const baseSubmissionVersion=Number(input.submissionVersion);
     if(!Number.isSafeInteger(expectedRevision)||expectedRevision<0||
@@ -213,13 +224,14 @@ function createSchoolAssessmentSubmissionService({db}){
          submission.data().personId!==personId||submission.data().offeringId!==offeringId))
         deny("permission-denied","Existing submission belongs to a different school context.");
       const assessment=currentTask.data(),lifecycle=assessment.lifecycle||"active";
-      if(source===CHOICE_SOURCE){
-       normalizeAnswers(assessment.multipleChoiceQuestions,payload.answers);
+      if(isObjectiveSource(source)){
+       normalizeObjectiveAnswers(source,objectiveQuestions(assessment),payload.answers);
        if(assessment.choiceResultsReleasedAt)deny("failed-precondition","Results were released. This assessment is final.");
       }
-      const revisionOpen=submission.exists&&submission.data().status==="reopened";
+      const revisionOpen=submission.exists&&submission.data().status==="reopened"&&!singleSubmission(assessment);
+      const repeat=submission.exists&&await canResubmit(assessment,submission.data(),person.data(),ref=>tx.get(ref));
       if(["archived","cancelled"].includes(lifecycle)||(lifecycle==="closed"&&!revisionOpen)||
-         (submission.exists&&!revisionOpen))
+         (submission.exists&&!revisionOpen&&!repeat))
         deny("failed-precondition","This response is no longer editable.");
       const now=Date.now(),extension=revisionOpen?submission.data().revisionDueAt?.toMillis?.()||0:0;
       if(now<assessment.opensAt.toMillis()||
@@ -253,7 +265,7 @@ function createSchoolAssessmentSubmissionService({db}){
   if(input.action==="submit"){
     if(taskData.published!==true)deny("not-found","This assessment is not published to students.");
     if(!ctx.roles.includes("student"))deny("permission-denied","Student submission access is required.");
-    const payload=normalizePayload(source,input,taskData.multipleChoiceQuestions),digest=digestSubmission(source,payload);
+    const payload=normalizePayload(source,input,objectiveQuestions(taskData)),digest=digestSubmission(source,payload);
     const auditRef=db.collection(prefix+"submission_audit").doc();
     let receipt;
     await db.runTransaction(async tx=>{
@@ -281,9 +293,9 @@ function createSchoolAssessmentSubmissionService({db}){
          enrollment.data().status!=="active")
         deny("permission-denied","Student identity or enrollment changed.");
       const assessment=currentTask.data(),nowMillis=Date.now(),lifecycle=assessment.lifecycle||"active",
-        revisionOpen=current.exists&&current.data().status==="reopened";
-      if(source===CHOICE_SOURCE){
-       normalizeAnswers(assessment.multipleChoiceQuestions,payload.answers);
+        revisionOpen=current.exists&&current.data().status==="reopened"&&!singleSubmission(assessment);
+      if(isObjectiveSource(source)){
+       normalizeObjectiveAnswers(source,objectiveQuestions(assessment),payload.answers);
        // A lost response after commit must not create another version or be
        // misreported as unsaved just because a teacher checked/closed it.
        if(current.exists&&["submitted","reviewed"].includes(current.data().status)&&current.data().submissionDigest===digest){
@@ -291,6 +303,17 @@ function createSchoolAssessmentSubmissionService({db}){
         if(prior.schoolId!==ctx.schoolId||prior.taskId!==taskId||prior.offeringId!==offeringId||
            prior.personId!==personId||prior.submissionSource!==source||!studentRecordUidAllowed(person.data(),ctx.uid,prior.studentUid))
          deny("permission-denied","Stored response does not belong to this student.");
+        // Confirm the immutable version, not merely the mutable submission head.
+        // Recovery is read-only and remains available after a class grade freeze.
+        if(!Number.isSafeInteger(prior.currentVersion)||prior.currentVersion<1)
+         deny("data-loss","The confirmed submission version requires reconciliation.");
+        const versionDoc=await tx.get(submissionRef.collection("versions").doc(String(prior.currentVersion)));
+        const saved=versionDoc.data();
+        if(!versionDoc.exists||!saved||saved.schoolId!==ctx.schoolId||saved.taskId!==taskId||
+           saved.offeringId!==offeringId||saved.personId!==personId||saved.studentUid!==prior.studentUid||
+           saved.submissionSource!==source||saved.version!==prior.currentVersion||
+           saved.submissionDigest!==digest||!saved.payload||digestSubmission(source,saved.payload)!==digest)
+         deny("data-loss","The immutable response could not be verified. Contact your teacher; no new submission was created.");
         receipt={submissionId,version:prior.currentVersion,status:prior.status,alreadyExisted:true};return;
        }
        if(assessment.choiceResultsReleasedAt)deny("failed-precondition","Results were released. This assessment is final.");
@@ -305,6 +328,8 @@ function createSchoolAssessmentSubmissionService({db}){
            d.personId!==personId||d.submissionSource!==source||!studentRecordUidAllowed(person.data(),ctx.uid,d.studentUid))
          deny("permission-denied","Stored draft does not belong to this response.");
        }
+       if(draft.exists&&draft.data().submissionVersion!==(current.exists?Number(current.data().currentVersion||0):0))
+        deny("failed-precondition","The saved draft belongs to a different submission version.");
        if((draft.exists?draft.data().revision:0)!==expected)
         deny("failed-precondition","A newer cloud draft exists. Reopen the response editor to compare copies before submitting.");
       }
@@ -326,10 +351,39 @@ function createSchoolAssessmentSubmissionService({db}){
         if(prior.status==="submitted"&&prior.submissionDigest===digest){
           receipt={submissionId,version:prior.currentVersion,status:"submitted",alreadyExisted:true};return;
         }
-        if(prior.status!=="reopened")
-          deny("failed-precondition","A response is already submitted. Your teacher must request a revision before changes.");
+        if(singleSubmission(assessment))deny("failed-precondition","Quizzes and exams accept only one final submission.");
+        if(!revisionOpen){
+          if(!await canResubmit(assessment,prior,person.data(),ref=>tx.get(ref)))
+            deny("failed-precondition","This response is locked. Your teacher must request a revision before changes.");
+          if(!Number.isSafeInteger(input.expectedSubmissionVersion)||input.expectedSubmissionVersion!==prior.currentVersion)
+            deny("failed-precondition","A newer submission version exists. Reload before submitting.");
+        }
         version=prior.currentVersion+1;
+        if(assessment.submissionPolicy?.version===1&&version>30)
+          deny("failed-precondition","The submission revision limit was reached. Contact your teacher.");
       }
+      if(!current.exists&&input.expectedSubmissionVersion!==undefined&&input.expectedSubmissionVersion!==0)
+        deny("failed-precondition","The submission history changed. Reload before submitting.");
+      // Auto-check only newly deployed single-attempt objective tasks.
+      // Coursework must not acquire a grade lock simply by submitting.
+      // All reads precede writes; a failed/missing key leaves the hand-in
+      // intact and the existing teacher bulk-check recovery path available.
+      let automatic=null,automaticKeyRevision=null;
+      if(isObjectiveSource(source)&&singleSubmission(assessment)&&!current.exists&&
+         submissionRef.id===currentSubmissionRef.id){
+        const [key,hasGrade]=await Promise.all([
+          tx.get(db.doc(prefix+"assessment_private/"+taskId)),
+          hasSavedGrade(person.data(),ref=>tx.get(ref))
+        ]);
+        const frozenKey=key.exists?key.data():null;
+        if(!hasGrade&&frozenKey?.schoolId===ctx.schoolId&&frozenKey.taskId===taskId&&
+           frozenKey.blueprintId===assessment.blueprintId&&frozenKey.blueprintRevision===assessment.blueprintRevision&&
+           typeof (assessment.reviewerUid||assessment.ownerUid)==="string"){
+          try{automatic=checkedObjectiveScores(source,objectiveQuestions(assessment),objectiveKey(source,frozenKey),payload.answers,assessment.rubric);if(source===IDENTIFICATION_SOURCE)automaticKeyRevision=frozenKey.identificationKeyRevision??1;}
+          catch(error){if(!(error instanceof TenantAccessError))throw error;}
+        }
+      }
+      await assertOfferingGradeWritable({db,tx,schoolId:ctx.schoolId,offeringId});
       const when=FieldValue.serverTimestamp();
       const immutable={schoolId:ctx.schoolId,taskId,offeringId,studentUid:ctx.uid,personId,
         submissionSource:source,payload,submissionDigest:digest,version,submittedAt:when};
@@ -345,6 +399,19 @@ function createSchoolAssessmentSubmissionService({db}){
       }else{
         tx.create(submissionRef,{...immutable,status:"submitted",currentVersion:version,
           createdAt:when,updatedAt:when});
+      }
+      if(automatic){
+        const gradeRef=db.doc(prefix+"student_grades/"+hash(taskId,ctx.uid));
+        const values={schoolId:ctx.schoolId,taskId,offeringId,personId,studentUid:ctx.uid,
+          reviewerUid:assessment.reviewerUid||assessment.ownerUid,evidenceType:source,
+          submissionId,submissionVersion:version,submissionDigest:digest,gradeSchema:"rubric_v1",
+          ...automatic,...(automaticKeyRevision!==null?{identificationKeyRevision:automaticKeyRevision}:{}),feedback:"",draftSource:"auto_checker",status:"draft",revision:1,
+          reviewSuggested:automatic.awarded===0,updatedAt:when};
+        tx.create(gradeRef,{...values,createdAt:when});
+        tx.create(gradeRef.collection("revisions").doc("1"),{...values,createdAt:when,action:"objective_draft_checked"});
+        tx.create(db.collection(prefix+"grade_audit").doc(),{
+          schoolId:ctx.schoolId,taskId,studentUid:ctx.uid,actorUid:ctx.uid,
+          actorType:"system_on_submission",action:"objective_grade_checked",revision:1,createdAt:when});
       }
       // Delete the editable canonical-person draft only after this immutable
       // submission version has been written in the same transaction.
@@ -385,15 +452,16 @@ function createSchoolAssessmentSubmissionService({db}){
        grant.data().offeringId!==offeringId||grant.data().status!=="active"||
        !currentTask.exists||currentTask.data().schoolId!==ctx.schoolId||
        (currentTask.data().reviewerUid||currentTask.data().ownerUid)!==ctx.uid||
-       currentTask.data().submissionSource!==source)
+       currentTask.data().submissionSource!==source||currentTask.data().offeringId!==offeringId)
       deny("permission-denied","Teacher review scope changed.");
     return currentTask.data();
   }
   await teacherReadAuthority();
 
   if(input.action==="inbox"){
-    const snap=await collection.where("taskId","==",taskId).limit(101).get();
-    if(snap.size===101)deny("resource-exhausted","Submission inbox requires pagination.");
+    const inboxLimit=isObjectiveSource(source)?200:100;
+    const snap=await collection.where("taskId","==",taskId).limit(inboxLimit+1).get();
+    if(snap.size>inboxLimit)deny("resource-exhausted","Submission inbox requires pagination.");
     const rows=snap.docs.filter(doc=>doc.data().schoolId===ctx.schoolId&&doc.data().offeringId===offeringId);
     const people=await Promise.all(rows.map(doc=>db.doc(prefix+"people/"+doc.data().personId).get()));
     return {taskId,submissions:rows.map((doc,index)=>({
@@ -424,7 +492,7 @@ function createSchoolAssessmentSubmissionService({db}){
   }
 
   if(input.action==="request_revision"){
-    if(source===CHOICE_SOURCE)deny("failed-precondition","Multiple-choice submissions are final in this initial workflow.");
+    if(isObjectiveSource(source))deny("failed-precondition","Objective submissions do not support ordinary teacher reopening in this workflow.");
     const reason=String(input.reason||"").trim();
     if(reason.length>2000)deny("invalid-argument","Revision feedback is too long.");
     const extension=extensionTimestamp(input.extensionDueAt);
@@ -433,7 +501,9 @@ function createSchoolAssessmentSubmissionService({db}){
     const auditRef=db.collection(prefix+"submission_audit").doc();
     let revisionStudentUid=null,revisionNotificationUid=null;
     await db.runTransaction(async tx=>{
-      await teacherWriteAuthority(tx);
+      const currentTask=await teacherWriteAuthority(tx);
+      await assertOfferingGradeWritable({db,tx,schoolId:ctx.schoolId,offeringId});
+      if(singleSubmission(currentTask))deny("failed-precondition","Quizzes and exams do not allow ordinary submission reopening.");
       const record=await tx.get(targetRef);
       if(!record.exists||record.data().schoolId!==ctx.schoolId||
          record.data().taskId!==taskId||record.data().offeringId!==offeringId||

@@ -11,10 +11,10 @@
     <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
     <link rel="stylesheet" href="css/first-paint.css?v=4.0.0">
     <script src="https://cdn.tailwindcss.com"></script>
-    <link rel="stylesheet" href="css/adminerva-ui.css?v=5ac027064c04" />
+    <link rel="stylesheet" href="css/adminerva-ui.css?v=7dfbc28f3739" />
     <link rel="stylesheet" href="css/student-assessment-ux.css?v=20261212-assignment-views" />
 <style>#legacySubmitPanel[hidden] {display:none !important;}</style>
-<link rel="stylesheet" href="css/student-workspace-experience.css?v=5ac027064c04">
+<link rel="stylesheet" href="css/student-workspace-experience.css?v=7dfbc28f3739">
 <script type="module" src="js/core/student-workspace-experience.mjs?v=20261130-1"></script>
 </head>
   <body
@@ -57,6 +57,7 @@
     <p id="v4AssignmentsStatus" class="text-sm text-slate-600 mt-3" role="status" aria-live="polite">Checking verified school assignments…</p>
     <div id="v4AssignmentFilters" hidden aria-label="Filter school assignments">
       <label>Search tasks<input id="v4AssignmentSearch" type="search" placeholder="Title or subject" autocomplete="off"></label>
+      <button id="v4AssignmentClearSearch" type="button" hidden class="min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold">Clear search</button>
       <div id="v4AssignmentViews" role="group" aria-label="Assignment views" class="flex flex-wrap gap-1.5 w-full">
         <button type="button" data-task-view="action" data-label="Active" aria-pressed="true">Active</button>
         <button type="button" data-task-view="waiting" data-label="Upcoming" aria-pressed="false">Upcoming</button>
@@ -68,6 +69,7 @@
       <p id="v4AssignmentFilterCount" role="status" aria-live="polite"></p>
     </div>
     <p id="v4AssignmentNoMatches" hidden class="text-sm text-slate-600 mt-2">No tasks match these filters. Try another search or choose All tasks.</p>
+    <button id="v4AssignmentShowAll" type="button" hidden class="mt-2 min-h-11 rounded-lg border border-indigo-300 bg-white px-3 text-sm font-semibold text-indigo-800">Show all assignments</button>
     <div id="v4AssignmentsList" class="grid gap-3 mt-4"></div>
   </section>
       <section id="legacyAssignmentsSection" class="mt-6">
@@ -386,13 +388,13 @@
       </div>
     </div>
 
-    <script src="js/core/adminerva-nav.js?v=5ac027064c04"></script>
-    <script defer src="js/core/release-footer.js?v=5ac027064c04"></script>
-<script src="js/core/adminerva-loader.js?v=5ac027064c04"></script>
-    <script type="module" src="js/core/auth-guard-v4-pilot.js?v=5ac027064c04"></script>
-    <script type="module" src="js/student/v4-assessments.mjs?v=488f094536df"></script>
-    <script type="module" src="js/student/assessments.js?v=5ac027064c04"></script>
-    <script type="module" src="js/student/submission-receipts.mjs?v=5ac027064c04"></script>
-    <script type="module" src="js/student/assessment-evidence.mjs?v=5ac027064c04"></script>
+    <script src="js/core/adminerva-nav.js?v=7dfbc28f3739"></script>
+    <script defer src="js/core/release-footer.js?v=7dfbc28f3739"></script>
+<script src="js/core/adminerva-loader.js?v=7dfbc28f3739"></script>
+    <script type="module" src="js/core/auth-guard-v4-pilot.js?v=7dfbc28f3739"></script>
+    <script type="module" src="js/student/v4-assessments.mjs?v=20261227-question-navigation"></script>
+    <script type="module" src="js/student/assessments.js?v=7dfbc28f3739"></script>
+    <script type="module" src="js/student/submission-receipts.mjs?v=7dfbc28f3739"></script>
+    <script type="module" src="js/student/assessment-evidence.mjs?v=7dfbc28f3739"></script>
   </body>
 </html>
