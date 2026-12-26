@@ -247,7 +247,7 @@ if (home) {
       restoreFocus();
     };
     const open = () => {
-      if (document.body.classList.contains('hidden') || dialog.open) return;
+      if (document.body.classList.contains('hidden') || dialog.open || document.querySelector('dialog[open]')) return;
       returnFocus = document.activeElement;
       search.value = '';
       dialog.showModal();
@@ -292,7 +292,7 @@ if (home) {
     });
     document.addEventListener('keydown', event => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k' && !event.altKey) {
-        if (document.body.classList.contains('hidden')) return;
+        if (document.body.classList.contains('hidden') || (!dialog.open && document.querySelector('dialog[open]'))) return;
         event.preventDefault();
         if (dialog.open) dismiss(); else open();
       }
