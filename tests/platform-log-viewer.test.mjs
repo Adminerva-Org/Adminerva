@@ -375,7 +375,8 @@ test("platform dashboard preferences are allowlisted, workspace-bound and never 
 
 test("operations overview avoids hidden detailed rendering and preserves specialized maintenance handoffs",()=>{
  const ops=read("js/core/platform-operations.mjs"),page=read("platform-operations.html");
- assert.match(ops,/if\(!detailView\)return;\s*incidentRows=/);
+ assert.match(ops,/if\(!detailView\)\{\s*if\(!overviewRendered\)\{renderVisuals\(data\);overviewRendered=true;\}\s*return;\s*\}\s*if\(detailsRendered\)return;\s*renderDetails\(data\);detailsRendered=true;/);
+ assert.match(ops,/function clear\(\)\{ready=false;loadedOverview=null;overviewRendered=false;detailsRendered=false;/);
  assert.match(ops,/worklist\.snapshot\.incidentCoverage==="partial"/);
  assert.match(ops,/const impact=available\("impact"\)\?data\.impact:null,trends=available\("trends"\)/);
  assert.match(page,/href="admin-analytics.html#operations"/);
@@ -620,4 +621,23 @@ test("retention overview shares explicit outcome states and avoids duplicate fla
  const alerts=operationsAttention({sources:{jobs:"available"},jobs:[{...research,stale:true},attachments]}).rows;
  assert.equal(alerts.filter(x=>x.title==="Review scheduled jobs").length,1);
  const cleanup=alerts.find(x=>x.title==="Review cleanup progress");assert.match(cleanup.detail,/School attachments/);assert.doesNotMatch(cleanup.detail,/Pilot research/);
+});
+
+test("Operations Center local navigation reuses only exact same-window workspace routes",async()=>{
+ const {operationsLocalRoute}=await import("../js/core/platform-operations-attention.mjs");
+ const base="https://example.test/Adminerva/platform-operations.html?windowHours=24";
+ assert.deepEqual(operationsLocalRoute("platform-operations.html?view=details&windowHours=24#opc-jobs",base,24),{details:true,target:"opc-jobs",href:"/Adminerva/platform-operations.html?view=details&windowHours=24#opc-jobs"});
+ assert.deepEqual(operationsLocalRoute("?windowHours=24",base,24),{details:false,target:"",href:"/Adminerva/platform-operations.html?windowHours=24"});
+ for(const href of ["?view=details&windowHours=168","?view=details","?view=details&windowHours=24&incident=case1","?windowHours=24&windowHours=24","?view=other&windowHours=24","?windowHours=24#unknown","platform-governance.html?windowHours=24","https://other.test/Adminerva/platform-operations.html?windowHours=24"]){
+  assert.equal(operationsLocalRoute(href,base,24),null,href);
+ }
+ const ops=read("js/core/platform-operations.mjs"),css=read("css/platform-operations.css");
+ const local=ops.slice(ops.indexOf("function switchLocalView("),ops.indexOf("function openAttentionTarget("));
+ assert.match(local,/!current\(\)\|\|busy\|\|!loadedOverview/);
+ assert.match(local,/renderCurrentView\(loadedOverview\)/);
+ assert.doesNotMatch(local,/\b(refresh|call)\(/);
+ assert.match(ops,/window\.history\.replaceState/);
+ assert.match(ops,/window\.addEventListener\("popstate"/);
+ assert.doesNotMatch(css,/grid-column:2;grid-row:1\/3/);
+ assert.match(css,/\.opc-detail-nav a\{[^}]*min-height:44px/);
 });
