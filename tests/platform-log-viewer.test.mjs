@@ -766,3 +766,15 @@ test("routine diagnostic browsing uses a fixed audit purpose; detailed histories
  assert.match(page,/id="pl-reason-label" for="pl-reason" hidden/);
  assert.match(css,/#pl-reason-label\[hidden\],#pl-reason\[hidden\]\{display:none!important\}/);
 });
+
+test("governance catalog finds multi-term destinations and clears stale search on selection",async()=>{
+ const {governanceToolMatches}=await import("../js/core/platform-governance-context.mjs");
+ assert.equal(governanceToolMatches("school privacy","Privacy Governance","School Data"),true);
+ assert.equal(governanceToolMatches("privacy   school","Privacy Governance","School Data"),true);
+ assert.equal(governanceToolMatches("school finance","Privacy Governance","School Data"),false);
+ assert.equal(governanceToolMatches("","Audit Log","Governance"),true);
+ const source=read("js/core/platform-governance.mjs"),html=read("platform-governance.html");
+ assert.match(source,/resetReviewCatalog\(\);\$\("pg-tool-picker"\)\.open=false/);
+ assert.match(source,/No matching reviews/);
+ assert.match(html,/id="pg-tool-clear"/);
+});
