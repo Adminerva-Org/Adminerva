@@ -207,3 +207,51 @@ test("preflight read failure or declined confirmation writes nothing; diagnostic
  }
  assert.doesNotMatch(staffBatchError(Object.assign(Error("secret"),{code:"functions/internal"})),/secret/);
 });
+
+import {isMissingStaffLogin} from "../js/school-admin/staff-invitation-batch.mjs";
+test("only explicit callable account absence permits missing-login preparation",()=>{
+ assert.equal(isMissingStaffLogin({code:"functions/not-found",message:"No account matches that exact email or account ID."}),true);
+ for(const error of [{code:"functions/not-found",message:"NOT FOUND"},{code:"functions/not-found"},{code:"functions/unavailable",message:"No account matches that exact email or account ID."}])assert.equal(isMissingStaffLogin(error),false);
+});
+test("awaited explicit confirmation starts writes only after approval and scope recheck",async()=>{
+ const rows=[{personId:"a"},{personId:"b"}];
+ for(const mode of ["approve","cancel","scope"]){
+  let valid=true,confirmChoice,invites=0;
+  const run=prepareStaffBatch(rows,{checkScope(){if(!valid)throw Error("Scope changed");},review:async()=>({}),
+   confirmReview:()=>new Promise(resolve=>{confirmChoice=resolve;}),
+   invite:async()=>{invites++;return {status:"pending",invitationId:"i"};}});
+  while(!confirmChoice)await Promise.resolve();
+  assert.equal(invites,0);
+  if(mode==="scope")valid=false;
+  confirmChoice(mode!=="cancel");
+  const result=await run;
+  assert.equal(invites,mode==="approve"?2:0);
+  if(mode==="cancel")assert.deepEqual(result.map(row=>row.state),["review_cancelled","review_cancelled"]);
+  if(mode==="scope")assert.equal(result[0].state,"review_unavailable");
+ }
+});
+test("staff confirmation is an explicit in-page dialog with cancellation and local progress",()=>{
+ const read=path=>readFileSync(new URL("../"+path,import.meta.url),"utf8");
+ const client=read("js/school-admin/people-access.mjs"),html=read("people-access.html");
+ assert.match(html,/id="pa-batch-staff-confirm-dialog"/);
+ assert.match(html,/id="pa-batch-staff-outcome"/);
+ assert.match(client,/confirmReview:async reviewed=>/);
+ assert.match(client,/dialog\.showModal\(\)/);
+ assert.match(client,/close\("prepare"\)/);
+ assert.match(client,/close\("cancel"\)/);
+ assert.match(client,/isMissingStaffLogin\(error\)/);
+});
+
+test("reviewed roster enrollment and school-access confirmation avoid duplicate input",()=>{
+ const client=readFileSync(new URL("../js/school-admin/people-access.mjs",import.meta.url),"utf8");
+ const page=readFileSync(new URL("../people-access.html",import.meta.url),"utf8");
+ assert.doesNotMatch(client,/Explain this reviewed roster-to-course enrollment/);
+ assert.match(client,/reasonText="Reviewed roster-to-course enrollment"/);
+ assert.match(client,/performAcademic\("bulk_enroll_students",\{personIds,offeringId,reason:reasonText\}\)/);
+ const access=client.slice(client.indexOf('get("pa-suspension-form").addEventListener("submit"'),client.indexOf("function reconciliationTabLabel"));
+ assert.match(access,/!accessChange\|\|pendingWrite/);
+ assert.match(access,/targetUid:change.targetUid,expectedRevision:change.expectedRevision,reason/);
+ assert.doesNotMatch(access,/\bconfirm\(/);
+ assert.match(page,/id="pa-access-change-confirm"[^>]*type="submit"/);
+ assert.match(page,/id="pa-access-reason-label"/);
+});
