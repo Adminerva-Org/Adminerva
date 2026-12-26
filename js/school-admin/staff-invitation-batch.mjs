@@ -61,9 +61,10 @@ export function staffInvitationReview(row,record,invitationId){
     return {blocked:"Conflicting invitation history. Review the existing invitation on this staff profile."};
   return {invitation:record.invitations.length?"Matching pending invitation (reuse or renew)":"No existing invitation on this profile"};
 }
-export async function prepareStaffBatch(rows,{checkScope,review,confirmReview,invite,createLogin,sendSetup,provision=false,onChange=()=>{}}){
+export async function prepareStaffBatch(rows,{checkScope,review,confirmReview,invite,createLogin,sendSetup,provision=false,reviewOnly=false,onChange=()=>{}}){
   const results=rows.map(row=>({row,state:"not_started",invitationConfirmed:false,loginConfirmed:false,emailRequestConfirmed:false}));
   const update=(item,state)=>{item.state=state;onChange(results.map(entry=>({...entry})));};
+  if(reviewOnly&&typeof review!=="function")throw Error("A read-only review is required.");
   if(review){
     // Review the entire selected set before any mutation. Read failures abort the batch.
     try{
@@ -75,6 +76,10 @@ export async function prepareStaffBatch(rows,{checkScope,review,confirmReview,in
         update(item,item.review.blocked?"review_blocked":"reviewed");
       }
       checkScope();
+      if(reviewOnly){
+        for(const item of results)if(item.state==="reviewed")update(item,"review_complete");
+        return results;
+      }
       if(confirmReview&&!await confirmReview(results)){
         for(const item of results)if(item.state==="reviewed")update(item,"review_cancelled");
         return results;

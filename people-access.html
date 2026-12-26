@@ -29,6 +29,8 @@
     .pa-tabs button{min-height:44px;padding:.55rem .9rem;border:1px solid #cbd5e1;border-radius:8px;background:#fff;white-space:nowrap}
     .pa-tabs button[aria-selected="true"]{color:#fff;background:#155eaa}
     [hidden]{display:none!important}
+    .pa-shell dialog:not([open]){display:none!important;pointer-events:none}
+    .pa-shell dialog[open]{margin:auto;max-width:calc(100vw - 1rem);max-height:calc(100dvh - 1rem);overflow:auto;overscroll-behavior:contain}
     @media(max-width:720px){.pa-layout,.pa-academic-grid{grid-template-columns:minmax(0,1fr)}#pa-person-search,.pa-legacy-request-controls{grid-template-columns:minmax(0,1fr)!important}.pa-shell{padding:.75rem}.pa-cards{grid-template-columns:repeat(2,minmax(0,1fr))}.pa-tabs{margin-left:-.75rem;margin-right:-.75rem;padding:0 .75rem;scroll-snap-type:x proximity}.pa-tabs button{scroll-snap-align:start;flex:0 0 auto}}
     @media(max-width:480px){.pa-cards{grid-template-columns:minmax(0,1fr)}.pa-row{align-items:stretch}.pa-row>.pa-action,.pa-row>button.pa-action{width:100%}}
   </style>
@@ -339,6 +341,7 @@
         <p id="pa-batch-staff-status" class="pa-muted" role="status">Load existing unlinked staff profiles to begin.</p>
         <p id="pa-batch-staff-authority" class="pa-muted"></p>
         <a id="pa-batch-staff-assist" href="owner-schools.html" hidden>Open this school in Platform School Registry</a>
+        <a id="pa-batch-staff-registry" href="owner-schools.html" hidden>Review prepared accounts in this school registry</a>
         <form id="pa-batch-staff-form" hidden>
           <fieldset id="pa-batch-staff-fields" style="display:grid;gap:.6rem;min-width:0">
             <div id="pa-batch-staff-picker" aria-label="Select existing staff profiles" style="display:grid;gap:.4rem;max-height:16rem;overflow:auto"></div>
@@ -353,20 +356,21 @@
             </details>
             <div id="pa-batch-staff-rows" style="display:grid;gap:.6rem"></div>
             <label id="pa-batch-staff-provision-wrap" hidden><input id="pa-batch-staff-provision" type="checkbox" disabled> Also create new logins and request password setup emails (System Admin Assist only).</label>
+            <button type="button" id="pa-batch-staff-review-existing" class="pa-action" style="background:#475569">Check existing invitations &amp; logins (read-only)</button>
             <button type="submit" class="pa-action">Review &amp; prepare batch</button>
           </fieldset>
         </form>
         <p id="pa-batch-staff-outcome" class="pa-muted" role="status" aria-live="polite" style="margin:.6rem 0;overflow-wrap:anywhere"></p>
-        <dialog id="pa-batch-staff-confirm-dialog" aria-labelledby="pa-batch-staff-confirm-title" style="width:min(540px,calc(100vw - 1rem));max-height:85dvh;overflow:auto;border:0;border-radius:14px;padding:1.1rem">
+        <section id="pa-batch-staff-confirm-panel" aria-labelledby="pa-batch-staff-confirm-title" hidden class="pa-card" style="margin:.65rem 0;border-color:#7fb8d2;overflow-wrap:anywhere">
           <h3 id="pa-batch-staff-confirm-title" style="font-size:1.15rem;font-weight:750">Confirm staff preparation</h3>
           <p id="pa-batch-staff-confirm-summary" style="margin:.6rem 0"></p>
           <p id="pa-batch-staff-confirm-help" class="pa-muted"></p>
           <ul id="pa-batch-staff-confirm-list" style="padding-left:1.2rem;list-style:disc;overflow-wrap:anywhere;margin:.7rem 0"></ul>
           <div style="display:grid;gap:.5rem">
             <button type="button" id="pa-batch-staff-confirm-accept" class="pa-action">Prepare eligible staff</button>
-            <button type="button" id="pa-batch-staff-confirm-cancel" class="pa-action" style="background:#475569" autofocus>Cancel — no changes</button>
+            <button type="button" id="pa-batch-staff-confirm-cancel" class="pa-action" style="background:#475569">Cancel — no changes</button>
           </div>
-        </dialog>
+        </section>
         <div id="pa-batch-staff-results" aria-live="polite" style="display:grid;gap:.4rem;margin-top:.6rem;overflow-wrap:anywhere"></div>
       </section>
       <section id="pa-legacy-requests-panel" class="pa-card" hidden style="max-width:760px;margin-top:1rem">
@@ -549,7 +553,7 @@
 <script defer src="js/core/adminerva-nav.js?v=7dfbc28f3739"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=7dfbc28f3739"></script>
 <script type="module" src="js/school-admin/legacy-directory-adoption.mjs?v=20261120-assist-context"></script>
-<script type="module" src="js/school-admin/people-access.mjs?v=7dfbc28f3739"></script>
+<script type="module" src="js/school-admin/people-access.mjs?v=20261227-inline"></script>
 <script type="module" src="js/school-admin/workflow-shell.mjs?v=7dfbc28f3739"></script>
 </body>
 </html>

@@ -230,15 +230,17 @@ test("awaited explicit confirmation starts writes only after approval and scope 
   if(mode==="scope")assert.equal(result[0].state,"review_unavailable");
  }
 });
-test("staff confirmation is an explicit in-page dialog with cancellation and local progress",()=>{
+test("staff confirmation is a non-modal section with cancellation, tab navigation and local progress",()=>{
  const read=path=>readFileSync(new URL("../"+path,import.meta.url),"utf8");
  const client=read("js/school-admin/people-access.mjs"),html=read("people-access.html");
- assert.match(html,/id="pa-batch-staff-confirm-dialog"/);
+ assert.match(html,/<section id="pa-batch-staff-confirm-panel"[^>]*hidden/);
+ assert.doesNotMatch(html,/id="pa-batch-staff-confirm-dialog"/);
+ assert.match(html,/dialog:not\(\[open\]\)\{display:none!important;pointer-events:none\}/);
  assert.match(html,/id="pa-batch-staff-outcome"/);
  assert.match(client,/confirmReview:async reviewed=>/);
- assert.match(client,/dialog\.showModal\(\)/);
- assert.match(client,/close\("prepare"\)/);
- assert.match(client,/close\("cancel"\)/);
+ assert.match(client,/panel\.hidden=false/);
+ assert.match(client,/settleStaffBatchConfirmation\(activeTab\(\)==="invites"\)/);
+ assert.match(client,/if\(target!=="invites"&&staffBatchConfirmation\)settleStaffBatchConfirmation\(false\)/);
  assert.match(client,/isMissingStaffLogin\(error\)/);
 });
 
@@ -254,4 +256,18 @@ test("reviewed roster enrollment and school-access confirmation avoid duplicate 
  assert.doesNotMatch(access,/\bconfirm\(/);
  assert.match(page,/id="pa-access-change-confirm"[^>]*type="submit"/);
  assert.match(page,/id="pa-access-reason-label"/);
+});
+
+test("reload recovery reviews existing preparations without opening confirmation or invoking writes",async()=>{
+ const rows=[{personId:"a"},{personId:"b"}],calls=[];
+ const results=await prepareStaffBatch(rows,{reviewOnly:true,provision:true,checkScope(){},
+  review:async row=>{calls.push(row.personId);return row.personId==="a"?{existingLogin:true,invitation:"Matching pending invitation"}:{blocked:"Conflict"};},
+  confirmReview:()=>assert.fail("Read-only recovery must not confirm"),
+  invite:()=>assert.fail("Read-only recovery must not write"),
+  createLogin:()=>assert.fail("Read-only recovery must not create login"),
+  sendSetup:()=>assert.fail("Read-only recovery must not send email")});
+ assert.deepEqual(calls,["a","b"]);assert.deepEqual(results.map(row=>row.state),["review_complete","review_blocked"]);
+ assert.equal(results[0].review.existingLogin,true);
+ assert.ok(results.every(row=>!row.invitationConfirmed&&!row.loginConfirmed&&!row.emailRequestConfirmed));
+ await assert.rejects(prepareStaffBatch(rows,{reviewOnly:true,checkScope(){},invite:()=>assert.fail("No review cannot write")}),/read-only review/);
 });
