@@ -948,6 +948,15 @@ function openBulkDeploymentSettings(tasks){
   form.dispatchEvent(new Event("change"));
 }
 function choiceSettingsLabel(settings){return "Question order: "+(settings?.shuffleQuestions?"shuffled per student":"as authored")+" · Choice order: "+(settings?.shuffleChoices?"shuffled per student":"as authored");}
+// Presentation only: authorized teacher data remains in this private workspace.
+function setPreviewAnswerKeyVisible(visible){
+ const toggle=el("tl-preview-key-toggle"),list=el("tl-preview-rubric");
+ const show=visible===true&&!toggle.hidden;
+ for(const marker of list.querySelectorAll("[data-preview-key]"))marker.hidden=!show;
+ list.hidden=toggle.dataset.matching==="true"&&!show;
+ toggle.setAttribute("aria-expanded",String(show));
+ toggle.textContent=show?"Hide teacher answer key":"Show teacher answer key";
+}
 function showPreview(item){
   el("tl-preview-heading").textContent=item.title;
   el("tl-preview-meta").textContent=(item.subject||"General")+" · "+(item.assessmentType||"Assessment")+" · "+sourceLabel(item.defaultSubmissionSource||"text")+
@@ -956,18 +965,24 @@ function showPreview(item){
   el("tl-preview-description").textContent=item.description||"No description provided.";
   el("tl-preview-instructions").textContent=item.instructions||"No instructions provided.";
   const rubric=el("tl-preview-rubric");rubric.replaceChildren();
-  el("tl-preview-rubric-title").textContent=["multiple_choice","identification","matching"].includes(item.defaultSubmissionSource)?"Questions and teacher-only answer key":"Rubric";
+  const objective=["multiple_choice","identification","matching"].includes(item.defaultSubmissionSource);
+  const keyToggle=el("tl-preview-key-toggle");keyToggle.hidden=!objective;keyToggle.dataset.matching=String(item.defaultSubmissionSource==="matching");
+  el("tl-preview-rubric-title").textContent=item.defaultSubmissionSource==="matching"?"Teacher answer key":objective?"Questions":"Rubric";
   if(!item.rubric?.length){
     const li=document.createElement("li");li.textContent="No rubric criteria in this blueprint.";rubric.append(li);
   }else if(item.defaultSubmissionSource==="multiple_choice"){
     for(const question of item.multipleChoiceQuestions||[]){
       const li=document.createElement("li");li.className="mb-3 break-words";
       const prompt=document.createElement("p");prompt.className="font-bold";renderAssessmentContent(prompt,question.prompt,question);prompt.append(document.createTextNode(" · "+question.points+" pt(s)"));li.append(prompt);
-      for(const option of question.options){const line=document.createElement("p");line.textContent=option.id===question.correctOptionId?"Correct · ":"Option · ";renderAssessmentContent(line,option.text,option);li.append(line);}
+      for(const [index,option] of question.options.entries()){
+        const line=document.createElement("p");line.textContent=String.fromCharCode(65+index)+". ";renderAssessmentContent(line,option.text,option);
+        if(option.id===question.correctOptionId){const marker=choiceControl("span",{className:"ml-2 font-bold text-emerald-800",textContent:" · Correct",hidden:true});marker.dataset.previewKey="";line.append(marker);}
+        li.append(line);
+      }
       rubric.append(li);
     }
   }else if(item.defaultSubmissionSource==="identification"){
-    for(const question of item.identificationQuestions||[]){const li=choiceControl("li",{className:"mb-3 break-words"}),prompt=choiceControl("p",{className:"font-bold"});renderAssessmentContent(prompt,question.prompt,question);li.append(prompt,choiceControl("p",{textContent:question.points+" points"}));for(const answer of question.acceptedAnswers)li.append(choiceControl("p",{textContent:"Accepted · "+answer}));rubric.append(li);}
+    for(const question of item.identificationQuestions||[]){const li=choiceControl("li",{className:"mb-3 break-words"}),prompt=choiceControl("p",{className:"font-bold"});renderAssessmentContent(prompt,question.prompt,question);li.append(prompt,choiceControl("p",{textContent:question.points+" points"}));for(const answer of question.acceptedAnswers){const marker=choiceControl("p",{textContent:"Accepted · "+answer,hidden:true});marker.dataset.previewKey="";li.append(marker);}rubric.append(li);}
   }else if(item.defaultSubmissionSource==="matching"){
     for(const group of item.matchingGroups||[]){
       const li=choiceControl("li",{className:"mb-3 break-words"});li.append(choiceControl("p",{className:"font-bold",textContent:group.prompt}),choiceControl("p",{textContent:group.allowReuse?"Options may repeat":"Use each option once"}));
@@ -984,6 +999,7 @@ function showPreview(item){
   const matchingPreview=el("tl-preview-matching"),matchingHost=el("tl-preview-matching-response");
   matchingHost.replaceChildren();matchingPreview.hidden=item.defaultSubmissionSource!=="matching";
   if(!matchingPreview.hidden){try{createMatchingResponse(matchingHost,publicMatchingPreview(item.matchingGroups));}catch(error){matchingHost.textContent="Preview unavailable: "+error.message;}}
+  setPreviewAnswerKeyVisible(false);
   previewDialog.showModal();
 }
 
@@ -2842,6 +2858,7 @@ el("tl-personalization-activate").addEventListener("click",()=>void (async()=>{
   }
   finally{pendingWrite=false;el("tl-personalization-close").disabled=false;}
 })());
+el("tl-preview-key-toggle").addEventListener("click",event=>setPreviewAnswerKeyVisible(event.currentTarget.getAttribute("aria-expanded")!=="true"));
 el("tl-preview-close").addEventListener("click",()=>previewDialog.close());
 try{
   await picker.load();

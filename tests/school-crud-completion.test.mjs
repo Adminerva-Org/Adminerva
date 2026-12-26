@@ -55,7 +55,7 @@ test("canonical Assessment Studio separates archived blueprint restore from depl
   assert.match(library,/openBlueprintLifecycle\(item,"archive"\)/);
   assert.match(library,/await perform\(action,\{resourceId:item\.id,expectedRevision:item\.contentRevision,reason\}\)/);
   assert.match(library,/performScoped\(scopedAssessmentApi,action,details\)/);
-  assert.match(shell,/teacher-assessment-library\.mjs\?v=20261227-authoring-navigation/);
+  assert.match(shell,/teacher-assessment-library\.mjs\?v=20261227-preview-key-visibility/);
 });
 
 test("blueprint archival automatically audits the action and retains original history",()=>{
@@ -533,4 +533,19 @@ test("class deployment selection shares bounded eligibility and preserves cross-
  assert.match(library,/syncQuestionJump\(el\("tl-choice-jump"\),rows\)/);
  assert.match(library,/syncQuestionJump\(el\("tl-identification-jump"\),rows\)/);
  assert.match(shell,/for="tl-identification-jump"/);
+});
+
+ test("teacher preview hides answer keys until explicitly revealed and resets per assessment",()=>{
+ const start=library.indexOf("function setPreviewAnswerKeyVisible("),end=library.indexOf("function showPreview(",start);
+ assert.ok(start>=0&&end>start);
+ const markers=[{hidden:false},{hidden:false}],toggle={hidden:false,dataset:{matching:"false"},setAttribute(key,value){this[key]=value;}},list={hidden:false,querySelectorAll:()=>markers};
+ const el=id=>id==="tl-preview-key-toggle"?toggle:list;
+ const set=new Function("el",library.slice(start,end)+";return setPreviewAnswerKeyVisible;")(el);
+ set(false);assert.equal(markers.every(m=>m.hidden),true);assert.equal(list.hidden,false);assert.equal(toggle["aria-expanded"],"false");
+ set(true);assert.equal(markers.every(m=>!m.hidden),true);assert.equal(toggle.textContent,"Hide teacher answer key");assert.equal(toggle["aria-expanded"],"true");
+ toggle.dataset.matching="true";set(false);assert.equal(list.hidden,true);set(true);assert.equal(list.hidden,false);
+ toggle.hidden=true;toggle.dataset.matching="false";set(true);assert.equal(markers.every(m=>m.hidden),true);assert.equal(list.hidden,false);
+ assert.match(library,/setPreviewAnswerKeyVisible\(false\);\s*previewDialog.showModal\(\)/);
+ assert.match(shell,/id="tl-preview-key-toggle"[^>]*aria-expanded="false"/);
+ assert.match(library,/marker.dataset.previewKey=""/);
 });

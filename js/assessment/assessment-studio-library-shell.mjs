@@ -371,8 +371,8 @@ if(host){
         <header class="bg-slate-800 px-5 py-5 text-white"><h2 id="tl-preview-heading" class="text-xl font-extrabold"></h2><p id="tl-preview-meta" class="mt-1 text-xs text-slate-300"></p></header>
         <div class="tl-dialog-body">
           <section class="tl-section"><h3 class="font-extrabold">Student view details</h3><p id="tl-preview-description" class="mt-2 whitespace-pre-wrap text-sm text-slate-700"></p><p id="tl-preview-instructions" class="mt-3 whitespace-pre-wrap text-sm text-slate-700"></p></section>
-          <section class="tl-section"><h3 id="tl-preview-rubric-title" class="font-extrabold">Rubric</h3><ul id="tl-preview-rubric" class="mt-2 list-disc pl-5 text-sm text-slate-700"></ul></section>
           <section id="tl-preview-matching" class="tl-section" hidden><h3 class="font-extrabold">Student interaction preview</h3><p class="text-xs text-slate-600 my-2">Preview only: selections are not submitted or graded.</p><div id="tl-preview-matching-response"></div></section>
+          <section class="tl-section"><div class="flex flex-wrap items-center justify-between gap-2"><h3 id="tl-preview-rubric-title" class="font-extrabold">Rubric</h3><button id="tl-preview-key-toggle" type="button" class="tl-action alt min-h-11" aria-expanded="false" aria-controls="tl-preview-rubric" hidden>Show teacher answer key</button></div><ul id="tl-preview-rubric" class="mt-2 list-disc pl-5 text-sm text-slate-700"></ul></section>
           <p id="tl-preview-personalization" class="mt-3 text-xs text-slate-500"></p>
         </div>
         <footer class="tl-dialog-footer"><button type="button" id="tl-preview-close" class="tl-action alt">Close</button></footer>
@@ -503,5 +503,5 @@ if(host){
 
   `;
 
-  await import("../repo-review/teacher-assessment-library.mjs?v=20261227-authoring-navigation");
+  await import("../repo-review/teacher-assessment-library.mjs?v=20261227-preview-key-visibility");
 }
