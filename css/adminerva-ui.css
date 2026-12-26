@@ -1760,3 +1760,31 @@ body main > header[class*="mb-8"],body main > header[class*="mb-6"] {
  [data-account-preferences] .av-settings-preference-row:has(input[type="checkbox"]){flex-direction:row;align-items:center}
  [data-account-preferences] :is(.av-settings-preference-row,.av-preference-option) input[type="checkbox"]{width:1.35rem;height:1.35rem;flex:none}
 }
+
+/* Content-local loading: static geometry first, optional single shimmer.
+   The real workflow owns the busy/status lifecycle; these are never controls. */
+.av-content-skeleton{
+  position:relative;isolation:isolate;overflow:hidden;pointer-events:none;
+  display:grid;align-content:center;gap:.6rem;min-width:0;min-height:7rem;
+  padding:.95rem;border:1px solid var(--av-border);border-radius:.95rem;
+  background:var(--av-surface-muted);
+}
+.av-content-skeleton-line{
+  display:block;height:.7rem;max-width:100%;border-radius:99px;
+  background:var(--av-border);
+}
+.av-content-skeleton-line:nth-child(1){width:36%;height:.55rem}
+.av-content-skeleton-line:nth-child(2){width:82%;height:.95rem}
+.av-content-skeleton-line:nth-child(3){width:65%}
+@media (prefers-reduced-motion:no-preference){
+  html:not([data-motion="reduce"]):not([data-adminerva-reduce-motion="true"]):not([data-adminerva-experience="quick"]) .av-content-skeleton::after{
+    content:"";position:absolute;inset:0;pointer-events:none;
+    background:linear-gradient(105deg,transparent 20%,var(--av-surface) 50%,transparent 80%);
+    opacity:.5;transform:translateX(-100%);
+    animation:av-content-skeleton-sweep .85s ease-out .18s 1 both;
+  }
+}
+@keyframes av-content-skeleton-sweep{to{transform:translateX(100%)}}
+@media(max-width:760px){
+  .av-home-editorial-items>.av-content-skeleton:nth-child(n+2){display:none}
+}

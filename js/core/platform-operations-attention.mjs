@@ -6,6 +6,39 @@ export function probeFreshness(health,at){
  if(!Number.isFinite(health?.at)||health.at<=0||!Number.isFinite(at)||health.at>at)return "unknown";
  return at-health.at>=86400000?"stale":"recent";
 }
+// One presentation contract shared by operational and governance reviews.
+const retentionNames=Object.freeze({
+ platformDiagnosticRetention:"Account diagnostics",
+ pilotResearchRetention:"Pilot research",
+ schoolFileRetentionCleanup:"School attachments"
+});
+export function retentionReceipt(row){
+ const name=row?.name;
+ if(!Object.hasOwn(retentionNames,name))return null;
+ const base={name,label:retentionNames[name],state:"unknown",headline:"Outcome not recorded",detail:"No verified cleanup outcome for the latest invocation.",attention:false,stale:row.stale===true};
+ if(row.status!=="returned")return {...base,headline:row.status==="running"?"Execution in progress":row.status==="failed"?"Execution failed":"Outcome not recorded"};
+ const r=row.retention,s=row.retentionState;
+ const count=v=>Number.isSafeInteger(v)&&v>=0;
+ if(!r)return base;
+ if(name==="schoolFileRetentionCleanup"&&s==="reported_only"&&["examined","expired","skipped","failed"].every(k=>count(r[k]))&&r.examined===r.expired+r.skipped+r.failed){
+  const follow=r.examined===100||r.skipped>0||r.failed>0;
+  return {...base,state:"reported_only",headline:follow?"Reported issues or scan limit":"Reported outcome only",attention:follow,
+   detail:r.examined+" examined · "+r.expired+" reported expired · "+r.skipped+" skipped · "+r.failed+" failed. Expiration and school-specific deletion are not verified."};
+ }
+ const diagnostic=name==="platformDiagnosticRetention";
+ const keys=diagnostic?["deleted","accountsScanned","candidatesExamined","changedOrMissing","unverified"]:["removed","schoolsScanned","examined","changedOrMissing","unverified"];
+ if(name==="schoolFileRetentionCleanup"||!["scan_finished","follow_up_needed"].includes(s)||!keys.every(k=>count(r[k])))return base;
+ const follow=s==="follow_up_needed";
+ return {...base,state:s,headline:follow?"Follow-up sweep needed":"Bounded scan finished",attention:follow,
+  detail:r[keys[0]]+" deleted · "+r[keys[1]]+(diagnostic?" accounts":" schools")+" scanned · "+r[keys[2]]+" candidates · "+r.changedOrMissing+" changed or missing · "+r.unverified+" unverified"+(r.checkpointConflict?" · checkpoint conflict":"")+". Per invocation, not total backlog or storage savings."};
+}
+export function retentionOverview(jobs){
+ if(!Array.isArray(jobs))return null;
+ return Object.keys(retentionNames).map(name=>{
+  const matches=jobs.filter(row=>row?.name===name);
+  return retentionReceipt(matches.length===1?matches[0]:{name});
+ });
+}
 export function operationsAttention(data={}){
  const available=name=>data.sources?.[name]==="available";
  const rows=[];
@@ -25,6 +58,9 @@ export function operationsAttention(data={}){
  const jobs=available("jobs")&&Array.isArray(data.jobs)?data.jobs:null;
  const overdue=jobs?.filter(row=>row.status==="failed"||row.stale===true||row.prolonged===true)||[];
  if(overdue.length)push("attention","Review scheduled jobs",overdue.length+" failed, stale or prolonged receipt(s).","opc-jobs");
+ const retention=retentionOverview(jobs);
+ const follow=retention?.filter(row=>row.attention&&!overdue.some(job=>job.name===row.name))||[];
+ if(follow.length)push("attention","Review cleanup progress",follow.map(row=>row.label).join(" · ")+". Follow-up sweep or reported issues; review evidence before taking action.","opc-jobs");
  const gaps=[];
  if(!incidents)gaps.push("incident records unavailable");
  else if(data.incidentsTruncated)gaps.push("incident list capped");
@@ -37,6 +73,7 @@ export function operationsAttention(data={}){
   if(services.some(row=>!["healthy","degraded","unavailable"].includes(row.state)))gaps.push("some dependencies lack a verdict");
  }
  if(!jobs?.length||jobs.some(row=>["not_observed","unavailable","unverified"].includes(row.status)||row.historyState==="partial"))gaps.push("incomplete scheduled-job receipts");
+ if(retention?.some(row=>["unknown","reported_only"].includes(row.state)))gaps.push("cleanup outcome coverage incomplete");
  if(gaps.length)push("unknown","Coverage needs review",gaps.join(" · ")+".","opc-coverage");
  return {rows,headline:rows.some(row=>row.kind==="failure")?"Recorded issues need attention":rows.some(row=>row.kind==="attention")?"Review operational signals":gaps.length?"Status incomplete":"No flagged issues in loaded evidence",gaps};
 }
@@ -119,7 +156,7 @@ export function operationsWorklist(data={},windowHours=24){
   events,failures,warnings,diagnosticsCapped:impact?impact.truncated===true:null,
   probeFreshness:probeFreshness(data.health,at),serviceChecks:health?.length??null,
   jobsObserved:jobs?jobs.filter(j=>["running","returned","failed","skipped"].includes(j.status)&&validAt(j.startedAt,at)).length:null,
-  jobsRegistered:jobs?.length??null,jobsAttention:jobs?jobs.filter(j=>j.status==="failed"||j.stale===true||j.prolonged===true).length:null,
+  jobsRegistered:jobs?.length??null,jobsAttention:jobs?jobs.filter(j=>j.status==="failed"||j.stale===true||j.prolonged===true||retentionReceipt(j)?.attention===true).length:null,
   monitoringRevision:available("monitoring")&&Number.isSafeInteger(data.monitoring?.policy?.revision)&&data.monitoring.policy.revision>=0?data.monitoring.policy.revision:null,
   gaps:[...new Set(gaps)]
  };
@@ -252,4 +289,60 @@ export function readinessReportRows(observations={}){
 }
 export function readinessReport(observations){
  return ["Session-local readiness evidence (not production acceptance)",...readinessReportRows(observations).map(row=>row.label+": "+row.state.replaceAll("_"," ")+(row.coverage?" · "+row.coverage+" "+row.coverageLabel:"")+(row.at?" · "+new Date(row.at).toISOString():"")),"Published frontend, installed runtime, school-role denial, physical-device acceptance and actual provider continuity: not verified by these observations."].join("\n");
+}
+
+// Local route reuse is limited to the exact same authenticated page and window.
+// Incident deep links and unfamiliar parameters still take the normal navigation path.
+export function operationsLocalRoute(href,currentHref,windowHours){
+ if(![24,168,720].includes(windowHours))return null;
+ try{
+  const base=new URL(currentHref),url=new URL(href,base);
+  if(url.origin!==base.origin||url.pathname!==base.pathname||url.username||url.password)return null;
+  const query=url.searchParams,keys=[...query.keys()];
+  if(keys.some(k=>!["view","windowHours"].includes(k))||new Set(keys).size!==keys.length)return null;
+  const view=query.get("view"),hours=query.get("windowHours");
+  if(view!==null&&view!=="details")return null;
+  if(hours!==String(windowHours))return null;
+  const target=url.hash.slice(1);
+  if(target&&!/^opc-[a-z0-9-]+$/.test(target))return null;
+  return {details:view==="details",target,href:url.pathname+url.search+url.hash};
+ }catch{return null;}
+}
+
+
+// One in-memory observation per allowlisted read action and loaded overview.
+// Callers own authorization and clear() on every scope/overview invalidation.
+// Explicit refresh replaces the prior result; view changes never invoke a read.
+export function createOperationsObservationStore({request,isCurrent,onSettled=()=>{}}){
+ const allowed=new Set(["directory_metrics","billing_metrics","infrastructure_metrics"]);
+ const entries=new Map(),listeners=new Map();
+ let generation=0;
+ const idle=()=>({state:"idle",value:null});
+ function validate(action){if(!allowed.has(action))throw RangeError("Unknown operations observation");}
+ function publish(action,entry){
+  entries.set(action,entry);
+  for(const listener of listeners.get(action)||[])listener(entry);
+ }
+ function subscribe(action,listener){
+  validate(action);
+  if(!listeners.has(action))listeners.set(action,new Set());
+  listeners.get(action).add(listener);
+  listener(entries.get(action)||idle());
+  return ()=>listeners.get(action)?.delete(listener);
+ }
+ async function load(action){
+  validate(action);
+  if(!isCurrent()||entries.get(action)?.state==="loading")return false;
+  const turn=generation;
+  publish(action,{state:"loading",value:null});
+  let result;
+  try{result={state:"ready",value:await request(action)};}
+  catch{result={state:"error",value:null};}
+  if(turn!==generation||!isCurrent())return false;
+  publish(action,result);
+  onSettled(action,result);
+  return result.state==="ready";
+ }
+ function clear(){generation++;entries.clear();listeners.clear();}
+ return {subscribe,load,clear};
 }

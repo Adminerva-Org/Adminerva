@@ -32,7 +32,7 @@ function deriveInsights(impact,trends,now){
   collection:{latestClientAt:trends.latestClientAt||null,latestServerAt:trends.latestServerAt||null,unknownReleaseEvents:trends.unknownReleaseEvents||0,releasesObserved:trends.releasesObserved||0,truncated:!!trends.truncated,quotaState:trends.quotaCoverage?"sampled_counters":"not_measured",quotaCoverage:trends.quotaCoverage||null,expectedRelease:"not_verified"},
   summary:{recurringPatterns:patterns.length,serverCandidates:patterns.filter(x=>x.kind==="server_failure_candidate").length,anomalies:anomalies.length,releaseLeads:releaseLeads.length,generatedAt:now}};
 }
-// Only the diagnostic retention worker has this fixed aggregate contract.
+// Validate each worker contract separately; never persist raw scheduler output.
 function diagnosticRetentionEvidence(value){
  if(!value||typeof value!=="object"||Array.isArray(value))return null;
  const keys=["deleted","accountsScanned","candidatesExamined","changedOrMissing","unverified"];
@@ -53,6 +53,35 @@ function diagnosticRetentionEvidence(value){
     (!out.reachedEnd||out.changedOrMissing>0||out.unverified>0||out.checkpointConflict)&&!out.truncated)return null;
  return out;
 }
+const retentionJobs=new Set(["platformDiagnosticRetention","pilotResearchRetention","schoolFileRetentionCleanup"]);
+function retentionEvidence(name,value){
+ if(name==="platformDiagnosticRetention")return diagnosticRetentionEvidence(value);
+ if(!value||typeof value!=="object"||Array.isArray(value))return null;
+ const research=name==="pilotResearchRetention";
+ if(!research&&name!=="schoolFileRetentionCleanup")return null;
+ const keys=research?["removed","schoolsScanned","examined","changedOrMissing","unverified"]:["examined","expired","skipped","failed"];
+ const limits=research?[8000,100,8000,8000,8000]:[100,100,100,100];
+ const out={};
+ for(let i=0;i<keys.length;i++){
+  const n=value[keys[i]];
+  if(!Number.isSafeInteger(n)||n<0||n>limits[i])return null;
+  out[keys[i]]=n;
+ }
+ if(!research){
+  // Existing attachment worker may count a no-op transition as expired.
+  // Keep this explicitly reported-only until the deletion handoff is verified.
+  if(out.expired+out.skipped+out.failed!==out.examined)return null;
+  return out;
+ }
+ for(const key of ["truncated","reachedEnd","checkpointAdvanced","checkpointConflict"]){
+  if(typeof value[key]!=="boolean")return null;
+  out[key]=value[key];
+ }
+ if(out.removed+out.changedOrMissing+out.unverified>out.examined||
+    out.checkpointAdvanced&&out.checkpointConflict||
+    (!out.reachedEnd||out.changedOrMissing>0||out.unverified>0||out.checkpointConflict)&&!out.truncated)return null;
+ return out;
+}
 async function recordJob({db,name,run,now=Date.now}){
  if(!Object.hasOwn(JOBS,name))throw Error("Unknown scheduled job");
  const ref=db.doc("platform_operations/job_"+name),startedAt=now(),invocationId=randomUUID();
@@ -68,7 +97,7 @@ async function recordJob({db,name,run,now=Date.now}){
       const durationMs=finishedAt===null?null:finishedAt-startedAt;
       const history=Array.isArray(before.history)?before.history.slice(0,10):[];
       const consecutiveFailures=Number.isSafeInteger(before.consecutiveFailures)&&before.consecutiveFailures>=0?before.consecutiveFailures:0;
-      const retention=name==="platformDiagnosticRetention"&&status==="returned"?diagnosticRetentionEvidence(result):null;
+      const retention=retentionJobs.has(name)&&status==="returned"?retentionEvidence(name,result):null;
       tx.set(ref,{name,status,startedAt,finishedAt,durationMs,invocationId,...(retention?{retention}:{}),
         consecutiveFailures:status==="failed"?Math.min(Number.MAX_SAFE_INTEGER,consecutiveFailures+1):status==="returned"?0:consecutiveFailures,
         history:finishedAt===null?history:[{startedAt,finishedAt,status,durationMs},...history.filter(x=>x?.startedAt!==startedAt)].slice(0,10)});
@@ -107,15 +136,15 @@ async function readJobReceipts(db,now){
   const historyState=invalid?"partial":history.length?"recorded":"not_recorded";
   const lastFailure=history.find(x=>x.status==="failed"),laterReturn=lastFailure&&history.find(x=>x.status==="returned"&&x.startedAt>lastFailure.startedAt);
   const recoveryState=invalid?"unknown":!lastFailure?"no_failure_in_sample":laterReturn?"return_after_failure_observed":"no_later_return_observed";
-  if(name==="platformDiagnosticRetention"&&latest.status==="returned"){
-   const retention=diagnosticRetentionEvidence(d.retention);
+  if(retentionJobs.has(name)&&latest.status==="returned"){
+   const retention=retentionEvidence(name,d.retention);
    latest.retention=retention;
-   latest.retentionState=retention?(retention.truncated?"follow_up_needed":"scan_finished"):d.retention==null?"not_recorded":"invalid";
+   latest.retentionState=retention?(name==="schoolFileRetentionCleanup"?"reported_only":retention.truncated?"follow_up_needed":"scan_finished"):d.retention==null?"not_recorded":"invalid";
   }
   return {...base,state:"recorded",latest,history,historyState,consecutiveFailures:Number.isSafeInteger(d.consecutiveFailures)&&d.consecutiveFailures>=0?d.consecutiveFailures:null,stale:now-latest.startedAt>(minutes*2+15)*60000,prolonged:latest.status==="running"&&now-latest.startedAt>10*60000,recoveryState,lastFailureAt:invalid?null:lastFailure?.finishedAt??null,returnedAfterFailureAt:invalid?null:laterReturn?.finishedAt??null};
  }));
 }
 async function readJobs(db,now){
- return (await readJobReceipts(db,now)).map(({state,latest,...row})=>({...row,status:latest?.status??(state==="invalid"?"unverified":state==="not_recorded"?"not_observed":"unavailable"),startedAt:latest?.startedAt??null,finishedAt:latest?.finishedAt??null,durationMs:latest?.durationMs??null,...(row.name==="platformDiagnosticRetention"?{retention:latest?.retention??null,retentionState:latest?.retentionState??"not_recorded"}:{})}));
+ return (await readJobReceipts(db,now)).map(({state,latest,...row})=>({...row,status:latest?.status??(state==="invalid"?"unverified":state==="not_recorded"?"not_observed":"unavailable"),startedAt:latest?.startedAt??null,finishedAt:latest?.finishedAt??null,durationMs:latest?.durationMs??null,...(retentionJobs.has(row.name)?{retention:latest?.retention??null,retentionState:latest?.retentionState??"not_recorded"}:{})}));
 }
 module.exports={deriveInsights,recordJob,readJobs,readJobReceipts,JOBS};

@@ -368,7 +368,7 @@ function testStudentReason(){
 async function runDetailAction(action,payload,message){
   if(!admitted()||busy||!currentAccount)return;
   const turn=workspaceEpoch,uid=currentAccount.uid;
-  const reason=action==="reset_password"?"Administrator requested a password reset link.":administrativeReason(action);
+  const reason=action==="reset_password"?"Administrator requested a password reset link.":action==="update_profile"?"Administrator updated account display name.":administrativeReason(action);
   if(!reason||!current(turn)||currentAccount?.uid!==uid||!dialog.open)return;
   vault.invalidate();clearResetLink();
   const resetTurn=resetLinkEpoch,actionStatus=el(action==="reset_password"?"pu-reset-status":"pu-action-status");
@@ -594,9 +594,9 @@ el("pu-copy-create-link").addEventListener("click",()=>void copyInput(el("pu-cre
 el("pu-create-form").addEventListener("submit",async event=>{
   event.preventDefault();if(!admitted()||busy||creationNeedsRefresh)return;
   const turn=workspaceEpoch,displayName=el("pu-create-name").value.trim(),email=el("pu-create-email").value.trim(),
-    reason=el("pu-create-reason").value.trim();
-  if(displayName.length<2||!email||reason.length<12){
-    el("pu-create-status").textContent="Enter a display name, valid email, and administrative reason of at least 12 characters.";return;
+    reason="Administrator created a standalone login account.";
+  if(displayName.length<2||!email){
+    el("pu-create-status").textContent="Enter a display name and valid email.";return;
   }
   setBusy(true,"Creating login account…");el("pu-create-status").textContent="Creating login account…";
   try{

@@ -266,7 +266,8 @@ test("operations attention distinguishes actual signals from missing or bounded 
  const {operationsAttention,probeFreshness}=await import("../js/core/platform-operations-attention.mjs");
  const sources=Object.fromEntries(["incidents","health","impact","jobs"].map(key=>[key,"available"]));
  const base={generatedAt:90000000,sources,incidents:[],incidentsTruncated:false,impact:{eventsSampled:20,severityCounts:{failure:0,warning:0}},health:{at:89999999,services:[{state:"healthy"}]},jobs:[{status:"success"}]};
- assert.equal(operationsAttention(base).headline,"No flagged issues in loaded evidence");
+ assert.equal(operationsAttention(base).headline,"Status incomplete");
+ assert.match(operationsAttention(base).gaps.join(" "),/cleanup outcome coverage incomplete/);
  const stale={...base,health:{...base.health,at:1}};
  assert.equal(probeFreshness(stale.health,stale.generatedAt),"stale");
  assert.equal(operationsAttention(stale).headline,"Status incomplete");
@@ -281,7 +282,7 @@ test("operations attention distinguishes actual signals from missing or bounded 
  assert.match(partial.gaps.join(" "),/incident list capped/);
  const active=operationsAttention({...base,incidents:[{status:"open",severity:"critical"},{status:"resolved",severity:"high"}],health:{at:89999999,services:[{state:"degraded"}]},impact:{eventsSampled:30,severityCounts:{failure:7}},jobs:[{status:"failed"}]});
  assert.equal(active.headline,"Recorded issues need attention");
- assert.deepEqual(active.rows.map(row=>row.target),["opc-incidents","opc-health","opc-patterns","opc-jobs"]);
+ assert.deepEqual(active.rows.map(row=>row.target),["opc-incidents","opc-health","opc-patterns","opc-jobs","opc-coverage"]);
  assert.match(active.rows[2].detail,/not an outage verdict/);
  assert.ok(operationsAttention({...base,health:null,jobs:[{status:"not_observed"}]}).gaps.length>=2);
 });
@@ -374,7 +375,8 @@ test("platform dashboard preferences are allowlisted, workspace-bound and never 
 
 test("operations overview avoids hidden detailed rendering and preserves specialized maintenance handoffs",()=>{
  const ops=read("js/core/platform-operations.mjs"),page=read("platform-operations.html");
- assert.match(ops,/if\(!detailView\)return;\s*incidentRows=/);
+ assert.match(ops,/if\(!detailView\)\{\s*if\(!overviewRendered\)\{renderVisuals\(data\);overviewRendered=true;\}\s*return;\s*\}\s*if\(detailsRendered\)return;\s*renderDetails\(data\);detailsRendered=true;/);
+ assert.match(ops,/function clear\(\)\{ready=false;loadedOverview=null;overviewRendered=false;detailsRendered=false;/);
  assert.match(ops,/worklist\.snapshot\.incidentCoverage==="partial"/);
  assert.match(ops,/const impact=available\("impact"\)\?data\.impact:null,trends=available\("trends"\)/);
  assert.match(page,/href="admin-analytics.html#operations"/);
@@ -590,10 +592,11 @@ test("session readiness evidence distinguishes callable, provider data and unver
 test("operations readiness uses existing requests and clears session evidence on scope denial",()=>{
  const page=read("platform-operations.html"),ops=read("js/core/platform-operations.mjs");
  assert.match(page,/id="opc-readiness-evidence"/);
- assert.match(ops,/function clear\(\)\{ready=false;readinessEvidence=\{\}/);
+ assert.match(ops,/function clear\(\)\{ready=false;loadedOverview=null;overviewRendered=false;detailsRendered=false;readinessEvidence=\{\}/);
  assert.match(ops,/onDenied:\(\)=>\{\+\+epoch;busy=false;clear\(\)/);
- assert.match(ops,/recordReadiness\("infrastructure",result\)/);
- assert.match(ops,/recordReadiness\("billing",result\)/);
+ assert.match(ops,/action==="billing_metrics"\?"billing":action==="infrastructure_metrics"\?"infrastructure":null/);
+ assert.match(ops,/recordReadiness\(kind,result\.state==="ready"\?result\.value:null\)/);
+ assert.match(ops,/readinessEvidence=\{\};observationStore\.clear\(\)/);
  assert.match(ops,/report=combinedReport\(\)/);
 });
 
@@ -605,4 +608,130 @@ test("continuity and release comparisons retain explicit verification boundaries
  assert.match(gov,/ADMINERVA_CLOUD_METRICS_ENABLED=true/);
  assert.match(gov,/ADMINERVA_BILLING_VIEW/);
  assert.match(ops,/review administrator access continuity/);
+});
+
+test("retention overview shares explicit outcome states and avoids duplicate flagged job actions",async()=>{
+ const {retentionOverview,retentionReceipt,operationsAttention}=await import("../js/core/platform-operations-attention.mjs");
+ const research={name:"pilotResearchRetention",status:"returned",retentionState:"follow_up_needed",retention:{removed:2,schoolsScanned:1,examined:4,changedOrMissing:1,unverified:1,checkpointConflict:false}};
+ const attachments={name:"schoolFileRetentionCleanup",status:"returned",retentionState:"reported_only",retention:{examined:3,expired:2,skipped:1,failed:0}};
+ const rows=retentionOverview([research,attachments]);
+ assert.equal(rows.length,3);assert.equal(rows[0].state,"unknown");
+ assert.equal(rows[1].attention,true);assert.match(rows[2].detail,/reported expired/);assert.match(rows[2].detail,/not verified/);
+ assert.equal(retentionOverview([research,research])[1].state,"unknown");
+ assert.equal(retentionReceipt({...research,status:"failed"}).state,"unknown");
+ const alerts=operationsAttention({sources:{jobs:"available"},jobs:[{...research,stale:true},attachments]}).rows;
+ assert.equal(alerts.filter(x=>x.title==="Review scheduled jobs").length,1);
+ const cleanup=alerts.find(x=>x.title==="Review cleanup progress");assert.match(cleanup.detail,/School attachments/);assert.doesNotMatch(cleanup.detail,/Pilot research/);
+});
+
+test("Operations Center local navigation reuses only exact same-window workspace routes",async()=>{
+ const {operationsLocalRoute}=await import("../js/core/platform-operations-attention.mjs");
+ const base="https://example.test/Adminerva/platform-operations.html?windowHours=24";
+ assert.deepEqual(operationsLocalRoute("platform-operations.html?view=details&windowHours=24#opc-jobs",base,24),{details:true,target:"opc-jobs",href:"/Adminerva/platform-operations.html?view=details&windowHours=24#opc-jobs"});
+ assert.deepEqual(operationsLocalRoute("?windowHours=24",base,24),{details:false,target:"",href:"/Adminerva/platform-operations.html?windowHours=24"});
+ for(const href of ["?view=details&windowHours=168","?view=details","?view=details&windowHours=24&incident=case1","?windowHours=24&windowHours=24","?view=other&windowHours=24","?windowHours=24#unknown","platform-governance.html?windowHours=24","https://other.test/Adminerva/platform-operations.html?windowHours=24"]){
+  assert.equal(operationsLocalRoute(href,base,24),null,href);
+ }
+ const ops=read("js/core/platform-operations.mjs"),css=read("css/platform-operations.css");
+ const local=ops.slice(ops.indexOf("function switchLocalView("),ops.indexOf("function openAttentionTarget("));
+ assert.match(local,/!current\(\)\|\|busy\|\|!loadedOverview/);
+ assert.match(local,/renderCurrentView\(loadedOverview\)/);
+ assert.doesNotMatch(local,/\b(refresh|call)\(/);
+ assert.match(ops,/window\.history\.replaceState/);
+ assert.match(ops,/window\.addEventListener\("popstate"/);
+ assert.doesNotMatch(css,/grid-column:2;grid-row:1\/3/);
+ assert.match(css,/\.opc-detail-nav a\{[^}]*min-height:44px/);
+});
+
+test("operations adopts canonical experience feedback and places action work before secondary metrics",()=>{
+ const page=read("platform-operations.html"),ops=read("js/core/platform-operations.mjs"),css=read("css/platform-operations.css");
+ assert.ok(page.indexOf('id="opc-attention-title"')<page.indexOf('id="opc-integrations"'));
+ assert.ok(page.indexOf('id="opc-integrations"')<page.indexOf('id="opc-visuals"'));
+ assert.match(ops,/import \{setApplicationState,beginContentLoading\} from "\.\/application-state\.mjs\?v=20261227-ux1"/);
+ assert.match(ops,/setApplicationState\(\$\("opc-status"\),state,value\)/);
+ assert.match(ops,/status\("Loading audited diagnostic sample…","loading"\)/);
+ assert.match(ops,/status\("Saving…","saving"\)/);
+ assert.match(ops,/missing\.length\?"attention":"ready"\)/);
+ assert.match(page,/id="opc-status" data-av-state="loading" role="status"/);
+ assert.match(css,/#opc-status\[data-av-state=error\]/);
+});
+
+test("same-sample provider observations reuse one request and discard late results on clear",async()=>{
+ const {createOperationsObservationStore}=await import("../js/core/platform-operations-attention.mjs");
+ let admitted=true,calls=0,resolve,reject,settled=[];
+ const store=createOperationsObservationStore({request:()=>{calls++;return new Promise((a,b)=>{resolve=a;reject=b;});},isCurrent:()=>admitted,onSettled:(action,result)=>settled.push([action,result.state])});
+ const first=[],second=[];
+ store.subscribe("billing_metrics",e=>first.push(e));
+ assert.equal(calls,0);assert.equal(first.at(-1).state,"idle");
+ let pending=store.load("billing_metrics");assert.equal(calls,1);
+ store.subscribe("billing_metrics",e=>second.push(e));
+ assert.equal(second.at(-1).state,"loading");
+ assert.equal(await store.load("billing_metrics"),false);assert.equal(calls,1);
+ resolve({generatedAt:123});assert.equal(await pending,true);
+ assert.deepEqual(first.at(-1),second.at(-1));assert.equal(settled.length,1);
+ const late=[];store.subscribe("billing_metrics",e=>late.push(e));assert.equal(late.at(-1).value.generatedAt,123);assert.equal(calls,1);
+ pending=store.load("billing_metrics");assert.equal(calls,2);reject(Error("provider unavailable"));assert.equal(await pending,false);assert.equal(first.at(-1).state,"error");
+ pending=store.load("billing_metrics");const oldResolve=resolve;store.clear();
+ const next=[];store.subscribe("billing_metrics",e=>next.push(e));
+ const nextPending=store.load("billing_metrics");oldResolve({generatedAt:999});assert.equal(await pending,false);
+ assert.equal(next.at(-1).state,"loading");resolve({generatedAt:456});assert.equal(await nextPending,true);assert.equal(next.at(-1).value.generatedAt,456);
+ admitted=false;assert.equal(await store.load("directory_metrics"),false);assert.equal(calls,4);
+ await assert.rejects(store.load("create_incident"),/Unknown operations observation/);
+});
+test("provider loaders reuse canonical skeleton and explicitly request refresh",()=>{
+ const ops=read("js/core/platform-operations.mjs");
+ assert.match(ops,/endLoading=beginContentLoading\(output,\{count\}\)/);
+ assert.match(ops,/if\(endLoading\)\{endLoading\(\);endLoading=null;\}/);
+ assert.match(ops,/void observationStore\.load\(action\)/);
+ assert.match(ops,/observationStore\.subscribe\(action,entry=>/);
+ assert.match(ops,/readinessObservation\("billing",result\)\.state/);
+ assert.match(ops,/readinessObservation\("infrastructure",result\)\.state/);
+});
+
+test("governance same-workspace navigation carries only compatible draft target context",async()=>{
+ const {governanceRoute,governanceContext}=await import("../js/core/platform-governance-context.mjs");
+ const url="https://example.test/Adminerva/platform-governance.html?view=scorecard";
+ const views=["audit","scorecard","health","privacy","permission","session"];
+ assert.deepEqual(governanceRoute("?view=health",url,views),{view:"health",href:"/Adminerva/platform-governance.html?view=health"});
+ for(const href of ["?view=unknown","?view=health&school=school-a","?view=health&view=privacy","?view=health&workspace=platform-integrations","?view=health#target","https://other.test/Adminerva/platform-governance.html?view=health","platform-operations.html?view=health"]){
+  assert.equal(governanceRoute(href,url,views),null,href);
+ }
+ assert.deepEqual(governanceContext({needsSchool:true,exact:true,school:"school-a",target:"account_1",reason:"private reason",evidence:{secret:true}},{needsSchool:true,exact:false}),{school:"school-a",target:""});
+ assert.deepEqual(governanceContext({needsSchool:true,exact:true,school:"school-a",target:"account_1"},{needsSchool:false,exact:true}),{school:"",target:"account_1"});
+ assert.deepEqual(governanceContext({needsSchool:true,exact:true,school:"../school",target:"a/b"},{needsSchool:true,exact:true}),{school:"",target:""});
+ assert.deepEqual(governanceContext({needsSchool:false,exact:false,school:"school-a",target:"account_1"},{needsSchool:true,exact:true}),{school:"",target:""});
+});
+test("governance review switching clears evidence and requires a fresh audited request",()=>{
+ const page=read("platform-governance.html"),client=read("js/core/platform-governance.mjs");
+ const change=client.slice(client.indexOf("function changeReview("),client.indexOf('document.querySelector("main.opc").addEventListener'));
+ assert.match(change,/!admitted\(\)\|\|busy/);
+ assert.match(change,/\+\+epoch;clear\(\);selectView\(route.view\)/);
+ assert.match(change,/\$\("pg-comparison"\)\.value="";\$\("pg-reason"\)\.value=""/);
+ assert.doesNotMatch(change,/\bapi\(|localStorage|sessionStorage/);
+ assert.match(client,/beginContentLoading\(\$\("pg-loading"\),\{count:3\}\)/);
+ assert.match(client,/function clear\(\)\{dismissMaintenanceDecision\(\);stopReviewLoading\(\);/);
+ assert.match(client,/if\(turn!==epoch\|\|uid!==owner\)return;\s*if\(!admitted\(\)\)\{roleChanged\(\);return;\}/);
+ assert.match(page,/id="pg-loading" class="pg-loading" hidden/);
+ assert.match(page,/id="pg-title" tabindex="-1"/);
+});
+
+test("maintenance decision confirmation is contextual and never enables execution",async()=>{
+ const {maintenanceDecision,validMaintenanceReason}=await import("../js/core/platform-governance-context.mjs");
+ assert.equal(maintenanceDecision("maintenance_plan").mutation,false);
+ for(const planAction of ["draft","submit","approve","cancel","record_notice","record_readiness","record_closeout"]){
+  const d=maintenanceDecision("change_maintenance_plan",{planAction,revision:3});
+  assert.equal(d.mutation,true);assert.match(d.context,/Reviewed revision 3/);
+ }
+ assert.match(maintenanceDecision("change_maintenance_plan",{planAction:"approve",revision:3}).context,/no execution/);
+ assert.equal(maintenanceDecision("change_maintenance_plan",{planAction:"execute",revision:3}),null);
+ assert.equal(maintenanceDecision("change_maintenance_plan",{planAction:"approve",revision:-1}),null);
+ assert.equal(validMaintenanceReason("   short   "),false);
+ assert.equal(validMaintenanceReason("x".repeat(301)),false);
+ assert.equal(validMaintenanceReason("  Verify planning evidence  "),true);
+ const client=read("js/core/platform-governance.mjs"),page=read("platform-governance.html");
+ assert.match(page,/id="pg-decision-dialog" aria-labelledby="pg-decision-title"/);
+ assert.match(client,/pending\.epoch!==epoch\|\|pending\.owner!==owner\|\|!admitted\(\)\|\|busy\|\|view!=="deployments"\|\|!pending\.host\.isConnected/);
+ assert.match(client,/dismissMaintenanceDecision\(\);void pending\.execute\(reason\)/);
+ assert.match(client,/action==="change_maintenance_plan"\?\{confirm:true\}:\{\}/);
+ assert.doesNotMatch(client,/\b(?:prompt|confirm)\(/);
 });
