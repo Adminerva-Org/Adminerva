@@ -1,7 +1,7 @@
 import {platformWorkspaceAdmitted,platformScopedRequest} from "./platform-operations-attention.mjs?v=20261225-resilience1";
 import {app,auth} from "./firebase-core.js?v=1.3.0";
 import {demoMailbox,matchesDemoMailbox} from "./demo-account-discovery.mjs?v=20261225-demo-directory1";
-import {createDemoVaultControls} from "./demo-credential-vault.mjs?v=20261226-demo-vault4";
+import {createDemoVaultControls} from "./demo-credential-vault.mjs?v=20261226-recovery1";
 import {sendPasswordResetEmail,onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 
@@ -258,7 +258,7 @@ function populateDetail(result){
   el("pu-vault-legacy").open=false;
   const legacyVisible=matchesDemoMailbox(account.email,selectedDemoMailbox)||String(currentTestAccount.status||"").startsWith("demo_")||currentMemberships.some(row=>row.schoolState==="draft"&&row.productionAuthorized===false&&row.roles?.includes("school_admin"));
   el("pu-vault-legacy").hidden=!legacyVisible;
-  vault.configure({target:account,memberships:currentMemberships,testAccount:currentTestAccount,operatorGrant:items.find(item=>item.uid===workspaceOwner)?.platformAdminStatus,visible:legacyVisible});
+  vault.configure({target:account,memberships:currentMemberships,testAccount:currentTestAccount,operatorGrant:items.find(item=>item.uid===workspaceOwner)?.platformAdminStatus,visible:legacyVisible,legacy:true});
   el("pu-detail-title").textContent=account.displayName||account.email||"User account";
   el("pu-detail-meta").textContent=(account.email||"No email")+" · "+account.uid;
   el("pu-open-logs").href="platform-logs.html?uid="+encodeURIComponent(account.uid);
