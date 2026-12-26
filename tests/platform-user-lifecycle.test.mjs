@@ -232,7 +232,7 @@ test("demo vault requires explicit recent owner authority, staged binding and au
  const {rosterEmailHash}=require("../functions/school-roster-identity.js");
  const {randomBytes}=require("node:crypto");
  const owner="vault-owner",target="vault-teacher",other="vault-other-owner",schoolId="demo-vault",personId="person1",invitationId="a".repeat(48),email="synthetic+teacher@example.test";
- const now=1700000000000,root="schools/"+schoolId+"/",hash=rosterEmailHash(email);
+ let now=1700000000000;const root="schools/"+schoolId+"/",hash=rosterEmailHash(email);
  const preparation={status:"staged",personId,invitationId},member={schoolId,status:"suspended",roles:["teacher"],personId,demoPreparation:preparation,revision:1};
  const designation={kind:"demo",status:"reserved",uid:target,schoolId,personId,role:"teacher",staged:true,emailHash:hash,invitationId,revision:1};
  const grant={role:"platform_admin",status:"active"};
@@ -329,6 +329,22 @@ test("demo vault requires explicit recent owner authority, staged binding and au
  await assert.rejects(run("reveal",{confirm:true,expectedRevision:4}),/unconfirmed/);
  await assert.rejects(run("set_password",{...set,expectedRevision:4}),/unconfirmed/);
  assert.equal(authUpdates.length,2);
+ const pendingGeneration=docs.get("system_private/demo_credentials/reset_targets/"+target).generation;
+ const pendingEnvelope=docs.get(vaultPath).envelope;
+ assert.equal((await run("check")).canResume,false);
+ await assert.rejects(run("resume_password",{confirm:true,expectedRevision:4}),/cooldown/);
+ now+=300000;
+ assert.equal((await run("check")).canResume,true);
+ assert.equal((await run("check",{},other)).canResume,false);
+ await assert.rejects(run("resume_password",{confirm:true,expectedRevision:1},other),/initiating administrator/);
+ authFailure=false;
+ const resumed=await run("resume_password",{confirm:true,expectedRevision:4,password:"Must never replace candidate!"});
+ assert.equal(resumed.passwordSet,true);assert.equal(resumed.revision,5);
+ assert.equal(authUpdates.length,3);assert.equal(authUpdates[2].fields.password,set.password);
+ assert.equal(docs.get(vaultPath).passwordGeneration,pendingGeneration);
+ assert.deepEqual(docs.get(vaultPath).envelope,pendingEnvelope);
+ assert.equal((await run("reveal",{confirm:true,expectedRevision:5})).password,set.password);
+ await assert.rejects(run("resume_password",{confirm:true,expectedRevision:5}),/cooldown/);
 });
 
 
@@ -492,6 +508,41 @@ test("vault sets new demo password directly and never sends a manual save reques
   assert.equal(el("pu-vault-save").textContent,"Change password");
   assert.equal(el("pu-vault-reveal").disabled,false);
   assert.match(el("pu-vault-status").textContent,/New login password set/);
+  vault.reset();
+ }finally{
+  if(oldDocument===undefined)delete globalThis.document;else globalThis.document=oldDocument;
+  if(oldWindow===undefined)delete globalThis.window;else globalThis.window=oldWindow;
+  if(oldConfirm===undefined)delete globalThis.confirm;else globalThis.confirm=oldConfirm;
+ }
+});
+
+
+test("vault retry uses the same pending password without accepting another entry",async()=>{
+ const {createDemoVaultControls}=await import("../js/core/demo-credential-vault.mjs");
+ const oldDocument=globalThis.document,oldWindow=globalThis.window,oldConfirm=globalThis.confirm;
+ const controls=new Map(),el=id=>{if(!controls.has(id))controls.set(id,{value:"",hidden:false,disabled:false,textContent:"",addEventListener(type,fn){this[type]=fn;}});return controls.get(id);};
+ globalThis.document={hidden:false,addEventListener(){}};globalThis.window={addEventListener(){}};globalThis.confirm=()=>true;
+ const calls=[],targetUid="demo-id",schoolId="demo-vault";
+ let ready=false;
+ try{
+  const vault=createDemoVaultControls({el,isCurrent:()=>true,isBusy:()=>false,call:async data=>{
+   calls.push(data);
+   const resumed=data.action==="resume_password";
+   return {data:{targetUid,schoolId,revision:resumed?5:4,saved:true,eligible:true,canSet:resumed,canResume:!resumed&&ready,currentCopy:resumed,resetPending:!resumed,retryAfterMs:123456,passwordSet:resumed}};
+  }});
+  vault.configure({target:{uid:targetUid},visible:true,operatorGrant:"active",memberships:[{schoolId,schoolState:"draft",productionAuthorized:false,status:"active",roles:["school_admin"]}]});
+  el("pu-vault-check").click();await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(el("pu-vault-save").textContent,"Retry pending password");
+  assert.equal(el("pu-vault-save").disabled,true);
+  ready=true;el("pu-vault-check").click();await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(el("pu-vault-save").disabled,false);
+  assert.equal(el("pu-vault-password").disabled,true);
+  assert.equal(el("pu-vault-reveal").disabled,true);
+  el("pu-vault-password").value="Unrelated synthetic text";el("pu-vault-save").click();await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(calls.at(-1),{action:"resume_password",targetUid,schoolId,role:"school_admin",confirm:true,expectedRevision:4});
+  assert.equal(el("pu-vault-save").textContent,"Change password");
+  assert.equal(el("pu-vault-reveal").disabled,false);
+  assert.equal(el("pu-vault-password").value,"");
   vault.reset();
  }finally{
   if(oldDocument===undefined)delete globalThis.document;else globalThis.document=oldDocument;
