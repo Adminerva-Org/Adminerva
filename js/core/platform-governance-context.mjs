@@ -35,3 +35,10 @@ export function maintenanceDecision(action,fields={}){
 export function validMaintenanceReason(value){
  return typeof value==="string"&&value.trim().length>=12&&value.trim().length<=300;
 }
+
+// Search the existing visible review catalog without requesting new evidence.
+export function governanceToolMatches(query,label,group){
+ const normalize=value=>String(value??"").toLocaleLowerCase().normalize("NFKC").trim();
+ const terms=normalize(query).split(/\s+/).filter(Boolean),text=normalize(label+" "+group);
+ return terms.every(term=>text.includes(term));
+}
