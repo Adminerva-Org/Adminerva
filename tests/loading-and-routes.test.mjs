@@ -63,3 +63,17 @@ test("all root application pages mount help and public routes load no authentica
   }
   for (const file of ["wiki.html","patch-notes.html","index.html"]) assert.doesNotMatch(readFileSync(file,"utf8"),/auth-guard[^"\s]*\.js/);
 });
+
+test("loader and content skeleton respect system and in-app motion preferences",()=>{
+  const loader=readFileSync("js/core/adminerva-loader.js","utf8");
+  const css=readFileSync("css/adminerva-ui.css","utf8");
+  assert.match(loader,/prefers-reduced-motion:reduce/);
+  for(const preference of ['data-motion="reduce"','data-adminerva-reduce-motion="true"','data-adminerva-experience="quick"']){
+    assert.ok(loader.includes(preference));
+    assert.ok(css.includes(':not(['+preference+'])'));
+  }
+  assert.match(css,/av-content-skeleton-sweep \.85s ease-out \.18s 1 both/);
+  const home=readFileSync("js/core/home-content.mjs","utf8");
+  assert.match(home,/finally\s*\{\s*endContentLoading\(\)/);
+  assert.ok(home.includes("editorialAvailability(result,entries.length>0)"));
+});

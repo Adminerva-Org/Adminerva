@@ -282,7 +282,8 @@ function appendChoiceQuestion(question={},deferTotal=false,afterRow=null){
    const keyLabel=choiceControl("label",{className:"block text-sm font-semibold",textContent:"Correct answer to apply"});
    const key=choiceControl("select",{className:"tl-input"});key.add(new Option("Keep original answer","keep"));
    suggestion.options.forEach((_,index)=>key.add(new Option("Option "+String.fromCharCode(65+index),String(index))));
-   key.value=suggestion.correctIndex<0?"keep":String(suggestion.correctIndex);key.disabled=mode==="wording"||mode==="distractors";keyLabel.append(key);aiPanel.append(keyLabel);
+   key.value="keep";key.disabled=mode==="wording"||mode==="distractors";keyLabel.append(key);aiPanel.append(keyLabel);
+   if(!key.disabled)aiPanel.append(choiceControl("p",{className:"text-xs text-slate-700",textContent:"AI proposes "+(suggestion.correctIndex>=0?"option "+String.fromCharCode(65+suggestion.correctIndex):"no verified answer")+". The original key stays selected unless you explicitly choose another answer. Verify against the final wording and options."}));
    const message=choiceControl("p",{className:"text-xs text-slate-700"});message.setAttribute("role","status");
    const apply=actionButton("Apply selected changes",()=>{
     if(pendingWrite)return;
@@ -290,6 +291,7 @@ function appendChoiceQuestion(question={},deferTotal=false,afterRow=null){
      picker.scope.assertLease(lease);
      if(epoch!==aiEditorEpoch||!editorDialog.open||!row.isConnected||JSON.stringify(aiSnapshot())!==fingerprint)throw Error("The question changed. Generate a fresh proposal before applying.");
      const values=fields.map(f=>f.accept.checked?f.value.value:f.before);
+     if(!fields.some(f=>f.accept.checked&&!f.accept.disabled)&&key.value==="keep")throw Error("Select at least one change or explicitly choose an answer key.");
      const proposedKey=key.value==="keep"?original.correctIndex:Number(key.value);
      // Narrow wording changes may be applied to an otherwise incomplete draft.
      const valid=mode==="wording"?{...original,prompt:values[0].trim()}:
@@ -1378,6 +1380,7 @@ async function enhanceDetails(){
    if(pendingWrite)return;
    try{
     if(!aiActionCurrent(epoch,lease)||JSON.stringify(detailsSnapshot())!==fingerprint)throw Error("The details changed. Generate a fresh proposal.");
+    if(!fields.some(f=>f.accept.checked&&f.value.value!==original[f.key]))throw Error("Select at least one changed detail before applying.");
     const selected=validateDetailsProposal(Object.fromEntries(fields.map(f=>[f.key,f.accept.checked?f.value.value:original[f.key]])));
     for(const f of fields)if(f.accept.checked){form.elements[f.key].value=selected[f.key];form.elements[f.key].dispatchEvent(new Event("input",{bubbles:true}));}
     aiPanelStatus(panel,"Selected details applied to the private draft. Save when ready.");

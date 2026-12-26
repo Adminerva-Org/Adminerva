@@ -484,5 +484,5 @@ if(host){
 
   `;
 
-  await import("../repo-review/teacher-assessment-library.mjs?v=20261226-assessment-navigation");
+  await import("../repo-review/teacher-assessment-library.mjs?v=20261227-ai-explicit-key");
 }
