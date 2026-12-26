@@ -69,19 +69,27 @@ if(panel&&list&&status&&schoolHost){
   const reclaimsApi=httpsCallable(functions,"schoolReclaims");
   let renderGeneration=0,picker=null,githubTask=null,githubTaskStatus=null;
   const filters=document.getElementById("v4AssignmentFilters"),taskSearch=document.getElementById("v4AssignmentSearch"),taskViews=[...document.querySelectorAll("#v4AssignmentFilters [data-task-view]")],filterCount=document.getElementById("v4AssignmentFilterCount"),noMatches=document.getElementById("v4AssignmentNoMatches");
+  const clearTaskSearch=document.getElementById("v4AssignmentClearSearch"),showAllTasks=document.getElementById("v4AssignmentShowAll");
   let taskView="action";
   function resetTaskFilters(clear=false){
     if(filters)filters.hidden=true;
     if(noMatches)noMatches.hidden=true;
     if(filterCount)filterCount.textContent="";
+    if(clearTaskSearch)clearTaskSearch.hidden=true;
+    if(showAllTasks)showAllTasks.hidden=true;
     if(clear){if(taskSearch)taskSearch.value="";taskView="action";}
   }
   function applyTaskFilters(){
     const rows=[...list.querySelectorAll("[data-task-id]")];
     const term=String(taskSearch?.value||"").trim().toLowerCase(),mode=taskView;
-    const counts=new Map();
-    for(const row of rows){for(const group of String(row.dataset.filterGroups||"").split(" "))counts.set(group,(counts.get(group)||0)+1);}
-    for(const button of taskViews){const key=button.dataset.taskView;button.setAttribute("aria-pressed",String(key===mode));button.textContent=button.dataset.label+" ("+(key==="all"?rows.length:counts.get(key)||0)+")";}
+    const counts=new Map();let matching=0;
+    for(const row of rows){
+      if(term&&!String(row.dataset.searchText||"").includes(term))continue;
+      matching++;
+      for(const group of new Set(String(row.dataset.filterGroups||"").split(" ")))counts.set(group,(counts.get(group)||0)+1);
+    }
+    for(const button of taskViews){const key=button.dataset.taskView;button.setAttribute("aria-pressed",String(key===mode));button.textContent=button.dataset.label+" ("+(key==="all"?matching:counts.get(key)||0)+")";}
+    if(clearTaskSearch)clearTaskSearch.hidden=!String(taskSearch?.value||"").length;
     let shown=0;
     for(const row of rows){
       const groups=String(row.dataset.filterGroups||"").split(" ");
@@ -89,9 +97,13 @@ if(panel&&list&&status&&schoolHost){
       if(!row.hidden)shown++;
     }
     if(filterCount)filterCount.textContent=shown+" of "+rows.length+" tasks";
-    if(noMatches){noMatches.hidden=shown!==0||rows.length===0;noMatches.textContent=!term&&mode==="action"?"You’re all caught up. Check Upcoming, Completed, Past due or History for other assignments.":"No tasks match this view. Try another tab or search."; }
+    const empty=shown===0&&rows.length>0;
+    if(noMatches){noMatches.hidden=!empty;noMatches.textContent=!term&&mode==="action"?"You’re all caught up. Check other assignments below.":"No tasks match this view. Clear filters to see all loaded assignments."; }
+    if(showAllTasks)showAllTasks.hidden=!empty||(mode==="all"&&!term);
   }
   taskSearch?.addEventListener("input",applyTaskFilters);
+  clearTaskSearch?.addEventListener("click",()=>{if(taskSearch){taskSearch.value="";applyTaskFilters();taskSearch.focus();}});
+  showAllTasks?.addEventListener("click",()=>{if(taskSearch)taskSearch.value="";taskView="all";applyTaskFilters();taskViews.find(button=>button.dataset.taskView==="all")?.focus();});
   for(const button of taskViews)button.addEventListener("click",()=>{taskView=button.dataset.taskView;applyTaskFilters();});
   let githubCommits=[],githubSelected=new Set(),githubCheckpoint="",githubBusy=false,reclaimTarget=null,githubSessionToken="";
   let githubClaims=new Map(),historyRepository="",githubTokenOwner="";
