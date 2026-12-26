@@ -11,7 +11,7 @@ import {
   draftPayload,sameDraftPayload,readDeviceAssessmentDraft,writeDeviceAssessmentDraft,
   preserveRecoveryAssessmentDraft,readRecoveryAssessmentDraft,clearDeviceAssessmentDraft
 } from "./assessment-draft-recovery.mjs?v=20261214-matching";
-import {createMatchingResponse} from "./matching-response.mjs?v=20261214-matching";
+import {createMatchingResponse} from "./matching-response.mjs?v=20261227-matching-prompt-navigation";
 
 const isObjectiveSource=source=>["multiple_choice","identification","matching"].includes(source);
 const objectiveQuestions=task=>task?.submissionSource==="matching"?(task.matchingGroups||[]).flatMap(g=>g.pairs):task?.submissionSource==="identification"?task.identificationQuestions||[]:task?.multipleChoiceQuestions||[];

@@ -290,3 +290,21 @@ export function readinessReportRows(observations={}){
 export function readinessReport(observations){
  return ["Session-local readiness evidence (not production acceptance)",...readinessReportRows(observations).map(row=>row.label+": "+row.state.replaceAll("_"," ")+(row.coverage?" · "+row.coverage+" "+row.coverageLabel:"")+(row.at?" · "+new Date(row.at).toISOString():"")),"Published frontend, installed runtime, school-role denial, physical-device acceptance and actual provider continuity: not verified by these observations."].join("\n");
 }
+
+// Local route reuse is limited to the exact same authenticated page and window.
+// Incident deep links and unfamiliar parameters still take the normal navigation path.
+export function operationsLocalRoute(href,currentHref,windowHours){
+ if(![24,168,720].includes(windowHours))return null;
+ try{
+  const base=new URL(currentHref),url=new URL(href,base);
+  if(url.origin!==base.origin||url.pathname!==base.pathname||url.username||url.password)return null;
+  const query=url.searchParams,keys=[...query.keys()];
+  if(keys.some(k=>!["view","windowHours"].includes(k))||new Set(keys).size!==keys.length)return null;
+  const view=query.get("view"),hours=query.get("windowHours");
+  if(view!==null&&view!=="details")return null;
+  if(hours!==String(windowHours))return null;
+  const target=url.hash.slice(1);
+  if(target&&!/^opc-[a-z0-9-]+$/.test(target))return null;
+  return {details:view==="details",target,href:url.pathname+url.search+url.hash};
+ }catch{return null;}
+}

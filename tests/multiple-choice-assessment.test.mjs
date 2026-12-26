@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
 import {createRequire} from "node:module";
 import {draftPayload,sameDraftPayload,assessmentDraftKey} from "../js/student/assessment-draft-recovery.mjs";
 const require=createRequire(import.meta.url);
@@ -478,4 +479,35 @@ test("objective release and coursework revisions fail closed on malformed persis
   assert.equal(choiceReleaseAllowed({...task,submissionSource,lifecycle:"closed",allowLateSubmissions:true},150),true);
   assert.equal(choiceReleaseAllowed({...task,submissionSource,lifecycle:undefined,allowLateSubmissions:undefined},201),true);
  }
+});
+
+ test("Matching prompt navigation reflects local answers and respects response locks",()=>{
+ const source=readFileSync(new URL("../js/student/matching-response.mjs",import.meta.url),"utf8");
+
+ class Element{
+  constructor(tag){this.tag=tag;this.children=[];this.options=[];this.value="";this.textContent="";this.events={};this.disabled=false;this.hidden=false;}
+  append(...nodes){this.children.push(...nodes);if(this.tag==="select")this.options.push(...nodes);}
+  replaceChildren(...nodes){this.children=[];this.append(...nodes);}
+  setAttribute(name,value){this[name]=value;}
+  addEventListener(name,fn){this.events[name]=fn;}
+  focus(){this.focused=true;}scrollIntoView(){this.scrolled=true;}
+ }
+ class Option{constructor(text,value){this.textContent=text;this.value=value;this.disabled=false;}}
+ const document={createElement:tag=>new Element(tag)};
+ const create=new Function("document","Option",source.replaceAll("export function","function")+";return createMatchingResponse;")(document,Option);
+ const groups=[{id:"g1",prompt:"Match items",allowReuse:false,options:[{id:"a",text:"A"},{id:"b",text:"B"}],pairs:[{id:"p1",prompt:"First",points:1},{id:"p2",prompt:"Second",points:2}]}];
+ const host=new Element("div");let changes=0;
+ const response=create(host,groups,{onChange:()=>changes++});
+ const [progress,navigator,next]=host.children[0].children;
+ const selects=host.children[1].children.filter(el=>el.tag==="label").map(el=>el.children[0]);
+ assert.equal(progress.textContent,"0 of 2 answered");assert.equal(navigator.options[1].textContent,"Group 1 · Prompt 1 · Unanswered");assert.equal(next.hidden,false);
+ navigator.value="p2";navigator.events.change();assert.equal(selects[1].focused,true);assert.equal(navigator.value,"");assert.equal(changes,0);
+ response.apply([{questionId:"p1",optionId:"a"},{questionId:"p2",optionId:"b"}]);
+ assert.equal(progress.textContent,"2 of 2 answered");assert.equal(next.hidden,true);assert.equal(next.disabled,true);assert.equal(navigator.options[2].textContent,"Group 1 · Prompt 2 · Answered");assert.equal(changes,0);
+ assert.equal(selects[0].options.find(o=>o.value==="b").disabled,true);
+ selects[1].value="";selects[1].events.change();assert.equal(next.hidden,false);assert.equal(next.disabled,false);assert.equal(changes,1);assert.equal(selects[0].options.find(o=>o.value==="b").disabled,false);
+ response.setEnabled(false);assert.equal(next.disabled,true);assert.equal(navigator.disabled,true);assert.equal(selects[0].disabled,true);
+ selects[0].focused=false;navigator.value="p1";navigator.events.change();assert.equal(selects[0].focused,false);
+ response.setEnabled(true);assert.equal(navigator.disabled,false);assert.equal(next.disabled,false);
+ assert.deepEqual(response.read(),[{questionId:"p1",optionId:"a"}]);
 });

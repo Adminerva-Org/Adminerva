@@ -34,15 +34,31 @@ export function normalizeMatchingResponse(groups,answers){
 export function createMatchingResponse(host,groups,{onChange=()=>{}}={}){
  validateGroups(groups);host.replaceChildren();
  const make=(tag,cls,text)=>{const n=document.createElement(tag);n.className=cls;if(text!==undefined)n.textContent=text;return n;};
- const selects=new Map(),groupSelects=new Map(),progress=make("p","text-sm font-bold","");
+ const selects=new Map(),groupSelects=new Map(),locations=new Map(),progress=make("p","text-sm font-bold","");
  progress.setAttribute("aria-live","polite");
  const toolbar=make("div","flex flex-wrap items-center justify-between gap-2 sticky top-0 bg-white py-2 z-10");
- const next=make("button","min-h-11 text-sm underline","Next unanswered");next.type="button";toolbar.append(progress,next);host.append(toolbar);
+ const next=make("button","min-h-11 px-2 rounded-md text-sm font-semibold text-indigo-700 underline","Next unanswered");next.type="button";
+ const navigator=make("select","min-h-11 min-w-0 max-w-full rounded-lg border border-slate-300 bg-white px-2 text-base");
+ navigator.setAttribute("aria-label","Go to matching prompt");navigator.append(new Option("Go to prompt…",""));
+ toolbar.append(progress,navigator,next);host.append(toolbar);
  let enabled=true;
  function read(){return normalizeMatchingResponse(groups,[...selects].filter(([,s])=>s.value).map(([questionId,s])=>({questionId,optionId:s.value})));}
- function refresh(){for(const g of groups){const rows=groupSelects.get(g.id),selected=new Set(rows.map(s=>s.value).filter(Boolean));for(const s of rows)for(const o of s.options)o.disabled=Boolean(o.value&&!g.allowReuse&&selected.has(o.value)&&o.value!==s.value);}progress.textContent=read().length+" of "+selects.size+" answered";}
+ function refreshNavigation(){
+  let answered=0;
+  for(const [id,s] of selects){
+   if(s.value)answered++;
+   const option=locations.get(id),label=option.label+" · "+(s.value?"Answered":"Unanswered");
+   if(option.node.textContent!==label)option.node.textContent=label;
+  }
+  progress.textContent=answered+" of "+selects.size+" answered";
+  next.hidden=answered===selects.size;next.disabled=!enabled||next.hidden;
+  navigator.disabled=!enabled||!selects.size;
+ }
+ function refresh(){for(const g of groups){const rows=groupSelects.get(g.id),selected=new Set(rows.map(s=>s.value).filter(Boolean));for(const s of rows)for(const o of s.options)o.disabled=Boolean(o.value&&!g.allowReuse&&selected.has(o.value)&&o.value!==s.value);}read();refreshNavigation();}
  function apply(answers){const canonical=normalizeMatchingResponse(groups,answers),map=new Map(canonical.map(a=>[a.questionId,a.optionId]));for(const [id,s] of selects){for(const o of s.options)o.disabled=false;s.value=map.get(id)||"";}refresh();}
- next.addEventListener("click",()=>{const target=[...selects.values()].find(s=>!s.value);if(target){target.scrollIntoView({block:"center"});target.focus({preventScroll:true});}});
+ function goTo(target){if(!enabled||!target||target.disabled)return;target.scrollIntoView({block:"center"});target.focus({preventScroll:true});}
+ next.addEventListener("click",()=>goTo([...selects.values()].find(s=>!s.value)));
+ navigator.addEventListener("change",()=>{goTo(selects.get(navigator.value));navigator.value="";});
  groups.forEach((g,index)=>{
   const group=make("section","border rounded-lg p-3 space-y-3 min-w-0");
   group.append(make("h4","font-bold break-words","Group "+(index+1)+" · "+g.prompt),make("p","text-xs text-slate-600",g.allowReuse?"Answers may be reused.":"Use each answer at most once. Clear a previous match to reuse that answer."));
@@ -55,9 +71,11 @@ export function createMatchingResponse(host,groups,{onChange=()=>{}}={}){
    select.setAttribute("aria-label","Group "+(index+1)+" prompt "+(i+1)+": "+p.prompt);
    select.append(new Option("Unanswered / clear selection",""),...g.options.map((o,j)=>new Option(String.fromCharCode(65+j)+". "+o.text,o.id)));
    label.append(select);group.append(label);rows.push(select);selects.set(p.id,select);
+   const locationLabel="Group "+(index+1)+" · Prompt "+(i+1),locationOption=new Option(locationLabel,p.id);
+   locations.set(p.id,{label:locationLabel,node:locationOption});navigator.append(locationOption);
    select.addEventListener("change",()=>{if(enabled){refresh();onChange(read());}});
   });host.append(group);
  });
  refresh();
- return {read,apply,setEnabled(value){enabled=value===true;next.disabled=!enabled;for(const s of selects.values())s.disabled=!enabled;},focusFirst(){selects.values().next().value?.focus();}};
+ return {read,apply,setEnabled(value){enabled=value===true;for(const s of selects.values())s.disabled=!enabled;refreshNavigation();},focusFirst(){selects.values().next().value?.focus();}};
 }

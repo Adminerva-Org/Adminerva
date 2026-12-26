@@ -1,4 +1,4 @@
-import {createMatchingResponse,publicMatchingPreview} from "../student/matching-response.mjs?v=1";
+import {createMatchingResponse,publicMatchingPreview} from "../student/matching-response.mjs?v=20261227-matching-prompt-navigation";
 import {createMatchingEditor,readMatchingDraft} from "../assessment/matching-editor.mjs?v=1";
 import {teacherDraftFields,readTeacherDraftRecovery,writeTeacherDraftRecovery,clearTeacherDraftRecovery} from "../assessment/teacher-draft-recovery.mjs?v=2";
 import {readDeploymentRecovery,writeDeploymentRecovery,clearDeploymentRecovery} from "../assessment/teacher-deployment-recovery.mjs?v=20261214-matching";
