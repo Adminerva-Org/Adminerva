@@ -375,3 +375,43 @@ test("subject title switcher uses compact names without losing verified offering
   assert.ok(source.includes('if(busy||discussionBusy||!auth.currentUser)return;'));
   assert.ok(source.includes('button.setAttribute("aria-current","true")'));
 });
+
+test("subject stream action filters reuse authoritative assignment states and exclude uncertainty",()=>{
+ const source=readFileSync(new URL("../js/student/classroom-subject.mjs",import.meta.url),"utf8");
+ const start=source.indexOf("function subjectTaskMatches("),end=source.indexOf("function renderUpcoming(",start);
+ const match=vm.runInNewContext(source.slice(start,end)+"\nsubjectTaskMatches;");
+ const now=1700000000000;
+ assert.equal(match("action",schoolAssignmentState({windowStatus:"open"},null,null,now)),false);
+ assert.equal(match("action",schoolAssignmentState({windowStatus:"open"},{},null,now)),true);
+ assert.equal(match("action",schoolAssignmentState({},{status:"reopened",revisionDueAt:now+10000},{awarded:0},now)),true);
+ assert.equal(match("waiting",schoolAssignmentState({windowStatus:"upcoming"},{},null,now)),true);
+ assert.equal(match("action",schoolAssignmentState({},{submitted:true},{awarded:0},now)),false);
+ const searchStart=source.indexOf("function subjectSearchMatches("),searchEnd=source.indexOf("function filterSubjectChoices(",searchStart);
+ const search=vm.runInNewContext(source.slice(searchStart,searchEnd)+"\nsubjectSearchMatches;");
+ assert.equal(search(["English","Section B"],"english b"),true);assert.equal(search(["English","Section B"],"math"),false);
+ assert.ok(source.includes("link.href=taskHref(task)"));
+ assert.ok(source.includes("availability.statusLoading"));
+ assert.ok(source.includes("picker.scope.assertLease(lease)"));
+ const html=readFileSync(new URL("../student-subject.html",import.meta.url),"utf8");assert.ok(html.includes('id="subjectNextActions"'));assert.ok(html.includes('id="subjectStreamClear"'));
+});
+
+test("subject workspace progressive status read is fenced to its original school and account",()=>{
+ const source=readFileSync(new URL("../js/student/classroom-subject.mjs",import.meta.url),"utf8");
+ assert.ok(source.includes("while(next<queue.length&&stillCurrent())"));
+ assert.ok(source.includes("turn===epoch&&auth.currentUser?.uid===lease.uid&&picker.scope.current?.schoolId===lease.schoolId"));
+ assert.ok(source.includes('availability.statusLoading?"Checking status…"'));
+ assert.ok(source.includes('if(!preserveLimit)streamLimit=20'));
+ assert.ok(source.includes('subjectUid!==user?.uid'));
+});
+
+test("student material topics filter existing published resource posts without new data sources",()=>{
+ const source=readFileSync(new URL("../js/student/classroom-subject.mjs",import.meta.url),"utf8");
+ const start=source.indexOf("function materialTopicChoices("),end=source.indexOf("function paintStream(",start);
+ const ctx=vm.createContext({});vm.runInContext(source.slice(start,end),ctx);
+ const choices=vm.runInContext("materialTopicChoices",ctx),match=vm.runInContext("materialTopicMatches",ctx);
+ const posts=[{kind:"material",topicLabel:"Week 2"},{kind:"material",topicLabel:"Week 2"},{kind:"material",topicLabel:"Week 1"},{kind:"material"},{kind:"post",topicLabel:"Private"}];
+ assert.deepEqual(Array.from(choices(posts)),["Week 1","Week 2"]);
+ assert.equal(match(posts[0],"topic:Week 2"),true);assert.equal(match(posts[2],"topic:Week 2"),false);
+ assert.equal(match(posts[3],"__none__"),true);assert.equal(match(posts[4],"topic:Private"),false);
+ assert.ok(source.includes("known+\" of \"+tasks.length+\" listed assignments have confirmed status."));
+});

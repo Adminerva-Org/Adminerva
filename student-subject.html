@@ -12,6 +12,15 @@
 <link rel="stylesheet" href="css/student-workspace-experience.css?v=7dfbc28f3739">
 <script type="module" src="js/core/student-workspace-experience.mjs?v=20261130-1"></script>
 <style>#subjectPostForm[hidden]{display:none!important} #subjectDiscussionStatus:empty{display:none} #subjectParticipationPanel button{min-height:44px}</style>
+<style>
+#subjectMaterialTopicWrap[hidden],#subjectStreamClear[hidden],#subjectNextActions[hidden],#subjectParticipationPanel[hidden],#subjectSwitchChoices [hidden]{display:none!important}
+#subjectMaterialTopic,#subjectSwitchSearch,#subjectStreamSearch,#subjectStreamFilter,#subjectUpcoming a,body[data-student-workspace="subject"] nav[aria-label="Subject classroom"] a{min-height:44px}
+#subjectUpcoming a{overflow-wrap:anywhere}
+#subjectStream article,#subjectPinnedPosts article{min-width:0;overflow-wrap:anywhere}
+#subjectStream article a,#subjectPinnedPosts article a{overflow-wrap:anywhere}
+#subjectSwitchSearch:focus-visible,#subjectStreamClear:focus-visible,#subjectNextActions:focus-visible{outline:2px solid #08788a;outline-offset:2px}
+@media(max-width:480px){#subjectMaterialTopic,#subjectSwitchSearch,#subjectStreamSearch,#subjectStreamFilter{font-size:16px}}
+</style>
 </head>
 <body id="pageBody" data-student-workspace="subject" class="hidden bg-slate-50 min-h-screen text-slate-900">
 <div id="adminerva-nav" data-module="student" data-page="classroom-subject"></div>
@@ -21,7 +30,7 @@
       <div class="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-5 av-workspace-header-row">
         <div class="min-w-0 av-workspace-heading">
           <div class="flex flex-wrap items-center gap-2">
-            <a href="student-classroom.html?v=20261115-stream3" class="text-xs font-bold text-cyan-200 hover:text-white underline underline-offset-4">← All subjects</a>
+            <a id="subjectAllSubjectsLink" href="student-classroom.html?v=20261115-stream3" class="text-xs font-bold text-cyan-200 hover:text-white underline underline-offset-4">← All subjects</a>
             <span class="text-slate-500">/</span>
             <span id="subjectClassroomEyebrow" class="text-xs uppercase tracking-widest font-bold text-cyan-300">Classroom</span>
           </div>
@@ -38,7 +47,7 @@
           <div id="subjectClassroomSchedule" class="mt-3 flex flex-wrap gap-2" aria-label="Official class schedule"></div>
         <div class="av-subject-header-actions flex flex-wrap gap-2 items-end">
           <div id="subjectSchoolSwitcher" hidden class="min-w-0 max-w-full"></div>
-          <button id="subjectRefresh" type="button" class="rounded-lg border border-slate-600 px-4 py-2.5 text-sm font-bold hover:bg-slate-800 focus-visible:ring-2 focus-visible:ring-cyan-400">Refresh</button>
+          <button id="subjectRefresh" type="button" class="min-h-[44px] rounded-lg border border-slate-600 px-4 py-2.5 text-sm font-bold hover:bg-slate-800 focus-visible:ring-2 focus-visible:ring-cyan-400">Refresh</button>
         </div>
       </div>
       <nav class="flex flex-wrap gap-2 mt-6 pb-1" aria-label="Subject classroom">
@@ -50,6 +59,7 @@
       </nav>
     </div>
     <div id="subjectSummary" class="grid grid-cols-2 lg:grid-cols-4 divide-x divide-y lg:divide-y-0 text-center"></div>
+    <p id="subjectProgressCoverage" class="px-4 py-2 text-xs text-slate-600 border-t border-slate-200" role="status"></p>
   </section>
 
   <dialog id="subjectSwitchDialog" class="av-subject-dialog" aria-labelledby="subjectSwitchHeading">
@@ -59,6 +69,8 @@
         <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
       </button>
     </div>
+    <label class="block text-xs font-bold mb-2">Find a subject<input id="subjectSwitchSearch" type="search" autocomplete="off" class="block w-full rounded-lg border border-slate-300 px-3 py-2 mt-1 text-sm" placeholder="Subject, section or term"></label>
+    <p id="subjectSwitchCount" class="text-xs text-slate-600 mb-2" role="status"></p>
     <div id="subjectSwitchChoices" class="av-subject-choices"></div>
   </dialog>
 
@@ -73,7 +85,7 @@
           <p class="text-sm text-slate-600 mt-1">Announcements, newly available work, teacher feedback and released results appear together here.</p>
         </div>
       </div>
-      <div class="rounded-xl border border-slate-200 bg-white p-3 flex flex-wrap gap-3 items-end"><label class="text-xs font-bold flex-1 min-w-[150px]">Search classroom<input id="subjectStreamSearch" type="search" class="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" placeholder="Title, material or assignment"></label><label class="text-xs font-bold">Show<select id="subjectStreamFilter" class="mt-1 block rounded-lg border border-slate-300 px-3 py-2 text-sm"><option value="all">All activity</option><option value="announcement">Announcements</option><option value="material">Materials</option><option value="post">Class updates</option><option value="task">Assignments</option><option value="grade">Results</option></select></label><p id="subjectStreamCount" class="w-full text-xs text-slate-500" role="status"></p></div>
+      <div class="rounded-xl border border-slate-200 bg-white p-3 flex flex-wrap gap-3 items-end"><label class="text-xs font-bold flex-1 min-w-[150px]">Search classroom<input id="subjectStreamSearch" type="search" class="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" placeholder="Title, material or assignment"></label><label class="text-xs font-bold">Show<select id="subjectStreamFilter" class="mt-1 block rounded-lg border border-slate-300 px-3 py-2 text-sm"><option value="all">All activity</option><option value="announcement">Announcements</option><option value="material">Materials</option><option value="post">Class updates</option><option value="task">Assignments</option><option value="action">Needs my action</option><option value="waiting">Upcoming / waiting</option><option value="grade">Published results</option></select></label><label id="subjectMaterialTopicWrap" hidden class="text-xs font-bold min-w-0 flex-1">Topic<select id="subjectMaterialTopic" class="mt-1 block w-full min-h-11 rounded-lg border border-slate-300 px-3 py-2 text-sm"><option value="">All topics</option></select></label><button id="subjectStreamClear" type="button" hidden class="min-h-[44px] rounded-lg border border-slate-300 bg-white px-3 text-sm font-bold">Clear filters</button><p id="subjectStreamCount" class="w-full text-xs text-slate-600" role="status" aria-live="polite"></p></div>
       <section id="subjectParticipationPanel" class="rounded-2xl border border-violet-200 bg-violet-50 p-4">
         <div class="flex flex-wrap items-start justify-between gap-3">
           <div><p class="text-xs uppercase tracking-wider font-bold text-violet-700">Class discussion</p><p id="subjectParticipationNote" class="text-sm text-violet-950 mt-1">Loading classroom participation settings…</p></div>
@@ -86,8 +98,8 @@
           <div class="flex justify-end"><button type="submit" class="rounded-lg bg-violet-700 text-white px-4 py-2.5 text-sm font-extrabold">Post to class</button></div>
         </form>
       </section>
-      <div id="subjectPinnedPosts" class="space-y-3"></div>
-      <div id="subjectStream" class="space-y-3"></div>
+      <div id="subjectPinnedPosts" class="space-y-3" aria-label="Pinned activity"></div>
+      <div id="subjectStream" class="space-y-3" aria-label="Loaded classroom activity"></div>
       <button id="subjectStreamOlder" type="button" data-classroom-history hidden class="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm font-bold">Load older classroom posts</button>
       <button id="subjectStreamMore" type="button" hidden class="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm font-bold">Show more activity</button>
     </section>
@@ -95,10 +107,12 @@
     <aside class="order-1 lg:order-2 space-y-4 lg:sticky lg:top-20">
       <section class="rounded-2xl border border-slate-200 bg-white shadow-sm p-4">
         <div class="flex items-center justify-between gap-3">
-          <div><p class="text-xs uppercase tracking-wider font-bold text-amber-700">Next up</p><h2 class="text-lg font-extrabold mt-1">Upcoming work</h2></div>
+          <div><p class="text-xs uppercase tracking-wider font-bold text-amber-700">Next up</p><h2 class="text-lg font-extrabold mt-1">My next steps</h2></div>
           <a id="subjectAllWorkLink" href="student-assessments.html" class="text-xs font-bold text-indigo-700 underline">View all</a>
         </div>
-        <div id="subjectUpcoming" class="space-y-3 mt-4"></div>
+        <p id="subjectUpcomingStatus" class="mt-2 text-xs text-slate-600" role="status"></p>
+        <div id="subjectUpcoming" class="space-y-3 mt-3"></div>
+        <button id="subjectNextActions" type="button" hidden class="mt-3 min-h-[44px] w-full rounded-lg border border-slate-300 px-3 text-sm font-bold text-indigo-800">See all work needing my action</button>
       </section>
 
       <details class="rounded-2xl border border-slate-200 bg-white shadow-sm p-4">
@@ -119,6 +133,6 @@
 <script src="js/core/adminerva-loader.js?v=7dfbc28f3739"></script>
 <script src="js/core/adminerva-nav.js?v=7dfbc28f3739"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=7dfbc28f3739"></script>
-<script type="module" src="js/student/classroom-subject.mjs?v=d3c57b0015a9"></script>
+<script type="module" src="js/student/classroom-subject.mjs?v=20261227-subject-ux3"></script>
 </body>
 </html>

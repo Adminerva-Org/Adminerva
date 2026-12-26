@@ -4,6 +4,7 @@ import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.
 import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs?v=4.0.0";
 import {appendClassroomPosts,prependClassroomComments,classroomPageCursor,classroomReadRevoked} from "../core/classroom-pagination.mjs?v=1.0.0";
 import {loadLegacyProgrammingClassroom} from "./legacy-classroom-stream.mjs?v=1.0.0";
+import {beginContentLoading} from "../core/application-state.mjs?v=20261227-ux1";
 
 const functions=getFunctions(app,"asia-southeast1");
 const profileApi=httpsCallable(functions,"schoolStudentProfile");
@@ -23,6 +24,7 @@ const requestedSchoolId=params.get("schoolId")||"";
 let picker=null,profile=null,current=null,busy=false,epoch=0,legacyMode=false,legacyAllowed=false,streamData=null,streamLimit=20;
 let discussion=null,discussionBusy=false,draftContext="",nextPostCursor=null;
 const commentDrafts=new Map(),openDiscussions=new Set(),postEditDrafts=new Map();
+let finishStreamLoading=()=>{};
 function discussionPermitted(kind){
   return Boolean(!legacyMode&&current?.offeringId&&discussion?.offeringId===current.offeringId&&
     discussion.schoolId===picker?.scope.current?.schoolId&&discussion.uid===auth.currentUser?.uid&&
@@ -203,6 +205,8 @@ function resolveClass(classes){
 }
 function courseLabel(item){return [item?.section,item?.term,item?.year].filter(Boolean).join(" · ");}
 function updateLinks(){
+  const schoolId=picker?.scope.current?.uid===auth.currentUser?.uid?picker?.scope.current?.schoolId:"";
+  el("subjectAllSubjectsLink").href="student-classroom.html"+(schoolId&&!legacyMode?"?"+new URLSearchParams({schoolId}).toString():"");
   const controls=["subjectAssignmentsLink","subjectAllWorkLink","subjectGradesLink","subjectProjectsLink","subjectQuickStudio"];
   for(const id of controls){const link=el(id);if(!current){link.removeAttribute("href");link.setAttribute("aria-disabled","true");link.setAttribute("tabindex","-1");link.classList.add("opacity-50","pointer-events-none");}else{link.removeAttribute("aria-disabled");link.removeAttribute("tabindex");link.classList.remove("opacity-50","pointer-events-none");}}
   if(!current)return;
@@ -223,6 +227,15 @@ function classroomChoiceLabels(rows){
   const count=new Map();for(const name of names){const key=name.toLocaleLowerCase();count.set(key,(count.get(key)||0)+1);}
   return rows.map((row,index)=>({row,label:count.get(names[index].toLocaleLowerCase())>1?
     [names[index],courseLabel(row)].filter(Boolean).join(" — "):names[index]}));
+}
+function subjectSearchMatches(values,term){
+  const text=values.map(value=>String(value??"")).join(" ").toLowerCase();
+  return !term||term.split(/\s+/).every(word=>text.includes(word));
+}
+function filterSubjectChoices(){
+  const term=el("subjectSwitchSearch").value.trim().toLowerCase(),buttons=[...el("subjectSwitchChoices").querySelectorAll("button")];
+  let count=0;for(const button of buttons){button.hidden=!subjectSearchMatches([button.dataset.search],term);if(!button.hidden)count++;}
+  el("subjectSwitchCount").textContent=count?count+" of "+buttons.length+" classrooms shown.":"No classrooms match. Change or clear your search.";
 }
 function closeSubjectSwitch(){
   const dialog=el("subjectSwitchDialog");if(dialog.open)dialog.close();
@@ -246,13 +259,13 @@ function renderHeader(){
   closeSubjectSwitch();
   const same=(profile?.classes||[]).filter(item=>legacyMode?item.subjectId===current?.subjectId:Boolean(item.offeringId));
   const wrap=el("subjectOfferingWrap"),choices=el("subjectSwitchChoices");
-  choices.replaceChildren();
+  choices.replaceChildren();el("subjectSwitchSearch").value="";
   for(const {row,label} of classroomChoiceLabels(same)){
-    const button=make("button","av-subject-choice",label);button.type="button";
+    const button=make("button","av-subject-choice",label);button.type="button";button.dataset.search=[label,courseLabel(row)].join(" ");
     if(row.offeringId===current?.offeringId){button.setAttribute("aria-current","true");button.append(make("span","av-subject-current","Current"));}
     button.addEventListener("click",()=>chooseClassroom(row.offeringId));choices.append(button);
   }
-  wrap.hidden=!same.length||(Boolean(current)&&same.length<2);
+  filterSubjectChoices();wrap.hidden=!same.length||(Boolean(current)&&same.length<2);
   el("subjectStreamLink").disabled=!current;
   el("subjectMaterialsLink").disabled=true;
   el("subjectClassroomSchedule").replaceChildren();
@@ -298,12 +311,14 @@ function renderSummary(tasks,statuses,grades,posts,availability={}){
   const unknown=states.some(row=>row.state.unknown);
   const todo=states.filter(row=>row.state.action).length;
   const submitted=states.filter(({task,state})=>state.groups==="completed"&&statuses.get(task.taskId)?.submitted&&!grades.get(task.taskId)).length;
-  const announcements=posts.filter(post=>post.kind==="announcement").length;
+  const waiting=states.filter(row=>subjectTaskMatches("waiting",row.state)).length;
+  const known=states.filter(row=>!row.state.unknown).length;
+  el("subjectProgressCoverage").textContent=!current||availability.assignments===false?"Classwork coverage unavailable.":availability.statusLoading?"Checking your individual assignment statuses…":known+" of "+tasks.length+" listed assignments have confirmed status. These counts describe activity, not curriculum mastery or official grades." ;
   const host=el("subjectSummary");host.replaceChildren(
-    summaryCard(!current||unknown||availability.assignments===false?"—":todo,"Needs my action",unknown?"Some statuses unavailable":!current||availability.assignments===false?"Not loaded":todo?"Check due dates":"You’re caught up"),
-    summaryCard(!current||unknown||availability.assignments===false?"—":submitted,"Submitted","Waiting for review"),
-    summaryCard(!current||availability.assignments===false||availability.grades===false?"—":grades.size,"Released results",availability.assignments===false?"Assignment list unavailable":"Teacher-published"),
-    summaryCard(!current||availability.posts===false?"—":announcements,"Announcements","Loaded posts")
+    summaryCard(!current||unknown||availability.statusLoading||availability.assignments===false?"—":todo,"Needs my action",availability.statusLoading?"Checking status…":unknown?"Some statuses unavailable":!current||availability.assignments===false?"Not loaded":todo?"Check due dates":"No confirmed actions"),
+    summaryCard(!current||unknown||availability.statusLoading||availability.assignments===false||availability.grades===false?"—":submitted,"Submitted",availability.statusLoading?"Checking status…":availability.grades===false?"Results unavailable":unknown?"Some statuses unavailable":"Waiting for review"),
+    summaryCard(!current||availability.assignments===false||availability.grades===false?"—":grades.size,"Released results",availability.assignments===false?"Assignment list unavailable":availability.grades===false?"Results unavailable":"Teacher-published"),
+    summaryCard(!current||unknown||availability.statusLoading||availability.assignments===false?"—":waiting,"Upcoming / waiting",availability.statusLoading?"Checking status…":unknown?"Some statuses unavailable":"Scheduled or awaiting teacher")
   );
 }
 function taskHref(task){
@@ -315,7 +330,7 @@ function assignmentCard(task,statusRow,grade){
   identity.append(make("p","text-xs uppercase tracking-wider font-bold text-indigo-700",task.submissionSource==="multiple_choice"?"Multiple choice":"Assignment"),
     make("h3","text-lg font-extrabold mt-1 text-slate-900",task.title),
     make("p","text-xs text-slate-500 mt-1",(task.postedAt?"Posted "+date(task.postedAt)+" · ":"")+"Due "+date(task.dueAt)));
-  top.append(identity,badge(state.label,state.tone));card.append(top);
+  top.append(identity,badge(state.unknown&&streamData?.availability.statusLoading?"Checking status…":state.label,state.tone));card.append(top);
   if(task.description)card.append(make("p","text-sm text-slate-700 mt-3 line-clamp-3",task.description));
   if(statusRow?.status==="reopened"){
     const box=make("div","mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950");
@@ -326,19 +341,20 @@ function assignmentCard(task,statusRow,grade){
   }
   const actions=make("div","mt-4 flex flex-wrap gap-2");
   const open=make("a","rounded-lg bg-indigo-700 text-white px-4 py-2.5 text-sm font-bold","Open classwork →");open.href=taskHref(task);actions.append(open);
-  if(grade){const result=make("a","rounded-lg border border-emerald-300 bg-emerald-50 text-emerald-900 px-4 py-2.5 text-sm font-bold","View result "+grade.awarded+" / "+grade.total);result.href=legacyMode||task.submissionSource==="multiple_choice"?taskHref(task):"school-student-grades.html"+subjectQuery();actions.append(result);}
+  if(grade){const result=make("span","rounded-lg border border-emerald-300 bg-emerald-50 text-emerald-900 px-3 py-2 text-sm font-bold","Released result "+grade.awarded+" / "+grade.total);actions.append(result);open.textContent="Open classwork & feedback →";}
   card.append(actions);return card;
 }
 function postCard(post,pinned=false){
   const card=make("article","rounded-2xl border shadow-sm p-4 sm:p-5 "+(pinned?"border-cyan-300 bg-cyan-50":"border-slate-200 bg-white"));
   const top=make("div","flex items-start justify-between gap-3"),identity=make("div","min-w-0");
   identity.append(make("p","text-xs uppercase tracking-wider font-bold "+(pinned?"text-cyan-800":"text-slate-500"),
-    pinned?"Pinned announcement":post.kind==="material"?"Class material":post.kind==="post"?(post.authorRole==="student"?"Student post":"Teacher post"):"Announcement"));
+    post.kind==="material"?"Class material":post.kind==="post"?(post.authorRole==="student"?"Student post":"Teacher post"):"Announcement"));
   if(post.title)identity.append(make("h3","text-lg font-extrabold mt-1 text-slate-900",post.title));
+  if(post.kind==="material"&&post.topicLabel)identity.append(make("p","text-xs font-bold text-cyan-800 mt-1 break-words",post.topicLabel));
   identity.append(make("p","text-xs text-slate-500 mt-1",(post.authorName||"Teacher")+" · "+date(post.createdAt)));
   top.append(identity);if(pinned)top.append(badge("Pinned","blue"));card.append(top);
   if(post.body)card.append(make("p","whitespace-pre-wrap text-sm text-slate-700 mt-3 leading-6",post.body));
-  if(post.linkUrl){const link=make("a","inline-block mt-4 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-bold text-cyan-800","Open shared link ↗");link.href=post.linkUrl;link.target="_blank";link.rel="noopener noreferrer";card.append(link);}
+  if(post.linkUrl)try{const url=new URL(post.linkUrl);if(["http:","https:"].includes(url.protocol)){const link=make("a","inline-block mt-4 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-bold text-cyan-800",post.kind==="material"?"Open learning resource ↗":"Open shared link ↗");link.href=url.href;link.target="_blank";link.rel="noopener noreferrer";card.append(link);}}catch{}
   if(!legacyMode&&post.postId){
     const owned=ownedPostControls(post);if(owned)card.append(owned);
     const comments=Array.isArray(post.comments)?post.comments:[];
@@ -386,15 +402,23 @@ function gradeCard(grade,task){
     make("p","text-sm font-bold text-emerald-900 mt-2",grade.awarded+" / "+grade.total),
     make("p","text-xs text-slate-500 mt-1","Published "+date(grade.publishedAt)));
   if(grade.feedback)card.append(make("p","text-sm text-emerald-950 mt-3 line-clamp-3",grade.feedback));
-  const link=make("a","inline-block mt-4 text-sm font-bold text-emerald-900 underline",legacyMode?"Open assignment result →":"View in My Grades →");link.href=legacyMode&&task?taskHref(task):"school-student-grades.html"+subjectQuery();card.append(link);return card;
+  if(task){const link=make("a","inline-block mt-4 text-sm font-bold text-emerald-900 underline","Open result & feedback →");link.href=taskHref(task);card.append(link);}
+  return card;
+}
+function subjectTaskMatches(filter,state){
+  if(filter==="action")return state.action===true&&!state.unknown;
+  if(filter==="waiting")return state.groups==="waiting"&&!state.unknown;
+  return filter==="task"||filter==="all";
 }
 function renderUpcoming(tasks,statuses,grades,availability={}){
   const host=el("subjectUpcoming");host.replaceChildren();
   const now=Date.now(),states=tasks.map(task=>{const submission=statuses.get(task.taskId),state=stateFor(task,submission,grades.get(task.taskId),now);const revision=state.label==="Revision requested"||state.label==="Revision window closed";return {task,state,due:revision?submission?.revisionDueAt:task.dueAt,revision};});
   const unknown=states.some(row=>row.state.unknown);
-  const rows=states.filter(({state})=>state.action||state.groups==="waiting").sort((a,b)=>Number(b.state.action)-Number(a.state.action)||(a.due||Number.MAX_SAFE_INTEGER)-(b.due||Number.MAX_SAFE_INTEGER)).slice(0,4);
-  if(!current||availability.assignments===false||unknown)host.append(make("p","rounded-xl border border-dashed border-slate-300 bg-slate-50 p-3 text-sm text-slate-600","Some pending work could not be confirmed. Open Classwork or refresh to check."));
-  else if(!rows.length)host.append(make("p","rounded-xl border border-dashed border-slate-300 bg-slate-50 p-3 text-sm text-slate-600","No pending or upcoming work right now."));
+  const eligible=states.filter(({state})=>subjectTaskMatches("action",state)||subjectTaskMatches("waiting",state)).sort((a,b)=>Number(b.state.action)-Number(a.state.action)||(a.due||Number.MAX_SAFE_INTEGER)-(b.due||Number.MAX_SAFE_INTEGER));
+  const rows=eligible.slice(0,4),status=el("subjectUpcomingStatus"),actionButton=el("subjectNextActions");
+  actionButton.hidden=!current||!eligible.some(({state})=>state.action);
+  status.textContent=!current?"Choose an accessible classroom.":availability.statusLoading?"Checking your submission and revision status…":availability.assignments===false||unknown?"Some work statuses unavailable. Open Classwork or refresh to check.":eligible.length?"Showing "+rows.length+" of "+eligible.length+" actionable or upcoming assignments.":"No confirmed actionable or upcoming assignments.";
+  if(!rows.length&&current&&!availability.statusLoading)host.append(make("p","rounded-xl border border-dashed border-slate-300 bg-slate-50 p-3 text-sm text-slate-600",availability.assignments===false||unknown?"Work status could not be confirmed.":"No work in this view right now."));
   for(const {task,state,due,revision} of rows){
     const row=make("a","block rounded-xl border border-slate-200 p-3 hover:border-indigo-300 hover:bg-indigo-50");row.href=taskHref(task);
     row.append(make("strong","block text-sm text-slate-900",task.title),make("span","block text-xs text-slate-500 mt-1",(revision?"Revision due ":"Due ")+date(due)),badge(state.label,state.tone));
@@ -402,34 +426,56 @@ function renderUpcoming(tasks,statuses,grades,availability={}){
   }
 }
 function renderStream(posts,tasks,statuses,grades,availability={},cursor=null){
+  finishStreamLoading();finishStreamLoading=()=>{};
+  const preserveLimit=Boolean(streamData?.availability.statusLoading&&!availability.statusLoading&&current);
   nextPostCursor=cursor;
-  streamData={posts,tasks,statuses,grades,availability};streamLimit=20;
+  if(!current)el("subjectMaterialTopic").value="";
+  streamData={posts,tasks,statuses,grades,availability};if(!preserveLimit)streamLimit=20;
+  for(const id of ["subjectStreamSearch","subjectStreamFilter","subjectStreamClear"])el(id).disabled=!current;
+  el("subjectStreamLink").disabled=!current;
   el("subjectMaterialsLink").disabled=!current||availability.posts===false;
   paintStream();
+}
+function materialTopicChoices(posts){
+  return [...new Set(posts.filter(post=>post.kind==="material").map(post=>typeof post.topicLabel==="string"?post.topicLabel.trim():"").filter(Boolean))].sort((a,b)=>a.localeCompare(b));
+}
+function materialTopicMatches(post,selected){
+  return !selected||post.kind==="material"&&(selected==="__none__"?!post.topicLabel:selected==="topic:"+post.topicLabel);
 }
 function paintStream(){
   const pinnedHost=el("subjectPinnedPosts"),host=el("subjectStream"),more=el("subjectStreamMore"),older=el("subjectStreamOlder");pinnedHost.replaceChildren();host.replaceChildren();more.hidden=true;older.hidden=true;
   if(!streamData)return;
   const {posts,tasks,statuses,grades,availability}=streamData,filter=el("subjectStreamFilter").value,term=el("subjectStreamSearch").value.trim().toLowerCase();
+  const topicSelect=el("subjectMaterialTopic"),topics=materialTopicChoices(posts),previousTopic=topicSelect.value;
+  const topicVisible=filter==="material"&&topics.length>0&&availability.posts!==false&&Boolean(current);
+  el("subjectMaterialTopicWrap").hidden=!topicVisible;
+  topicSelect.replaceChildren(new Option("All topics",""),new Option("Without a topic","__none__"),...topics.map(topic=>new Option(topic,"topic:"+topic)));
+  topicSelect.value=topicVisible&&[...topicSelect.options].some(option=>option.value===previousTopic)?previousTopic:"";
+  const topic=topicSelect.value;
+  el("subjectStreamClear").hidden=filter==="all"&&!el("subjectStreamSearch").value&&!topic;
+  el("subjectParticipationPanel").hidden=!(filter==="all"||filter==="post"||filter==="announcement");
   for(const [id,selected] of [["subjectStreamLink",filter!=="material"],["subjectMaterialsLink",filter==="material"]]){
     const link=el(id);link.setAttribute("aria-pressed",String(selected));
     for(const cls of ["bg-white","text-slate-900","font-extrabold"])link.classList.toggle(cls,selected);
     for(const cls of ["border","border-slate-600","hover:bg-slate-800","font-bold"])link.classList.toggle(cls,!selected);
   }
-  el("streamHeading").textContent=filter==="material"?"Learning materials":"What’s happening";
-  const matches=values=>!term||values.some(value=>String(value||"").toLowerCase().includes(term));
-  const historyAvailable=Boolean(nextPostCursor&&!legacyMode&&current&&availability.posts!==false&&!["task","grade"].includes(filter));
+  el("streamHeading").textContent=({material:"Learning materials",announcement:"Announcements",post:"Class updates",task:"Assignments",action:"Needs my action",waiting:"Upcoming / waiting",grade:"Published results"})[filter]||"What’s happening";
+  const matches=values=>subjectSearchMatches(values,term);
+  const historyAvailable=Boolean(nextPostCursor&&!legacyMode&&current&&availability.posts!==false&&!["task","grade","action","waiting"].includes(filter));
   older.hidden=!historyAvailable;older.disabled=busy||discussionBusy;
-  const visiblePosts=posts.filter(post=>(filter==="all"||filter===post.kind)&&matches([post.title,post.body,post.authorName]));
+  const visiblePosts=posts.filter(post=>(filter==="all"||filter===post.kind)&&materialTopicMatches(post,topic)&&matches([post.title,post.body,post.topicLabel,post.authorName]));
   for(const post of visiblePosts.filter(item=>item.pinned))pinnedHost.append(postCard(post,true));
   const items=[];
   for(const post of visiblePosts.filter(item=>!item.pinned))items.push({time:post.createdAt||0,type:"post",post});
-  if(filter==="all"||filter==="task")for(const task of tasks)if(matches([task.title,task.description,task.instructions]))items.push({time:task.postedAt||task.opensAt||0,type:"task",task});
+  for(const task of tasks){const state=stateFor(task,statuses.get(task.taskId),grades.get(task.taskId));if(subjectTaskMatches(filter,state)&&matches([task.title,task.description,task.instructions]))items.push({time:task.postedAt||task.opensAt||0,type:"task",task});}
   if(filter==="all"||filter==="grade")for(const grade of grades.values()){const task=tasks.find(task=>task.taskId===grade.taskId);if(matches([task?.title,grade.feedback]))items.push({time:grade.publishedAt||0,type:"grade",grade,task});}
-  items.sort((a,b)=>b.time-a.time);
-  el("subjectStreamCount").textContent=current?(Math.min(items.length,streamLimit)+pinnedHost.children.length)+" of "+(items.length+pinnedHost.children.length)+" matching loaded items shown."+(historyAvailable?" Older classroom posts are available; search covers loaded activity.":""):"";
+  items.sort((a,b)=>["action","waiting"].includes(filter)?(Number(statuses.get(a.task.taskId)?.status==="reopened"?statuses.get(a.task.taskId)?.revisionDueAt:a.task.dueAt)||Number.MAX_SAFE_INTEGER)-(Number(statuses.get(b.task.taskId)?.status==="reopened"?statuses.get(b.task.taskId)?.revisionDueAt:b.task.dueAt)||Number.MAX_SAFE_INTEGER):b.time-a.time);
+  const statusFilter=["action","waiting"].includes(filter),unknownStatus=statusFilter&&tasks.some(task=>stateFor(task,statuses.get(task.taskId),grades.get(task.taskId)).unknown);
+  const incomplete=(["material","announcement","post","all"].includes(filter)&&availability.posts===false)||(["task","action","waiting","grade","all"].includes(filter)&&availability.assignments===false)||(["grade","all"].includes(filter)&&availability.grades===false)||unknownStatus;
+  const coverage=availability.statusLoading&&statusFilter?" Checking submission status.":incomplete?" Some matching activity may be unavailable.":"";
+  el("subjectStreamCount").textContent=current?(Math.min(items.length,streamLimit)+pinnedHost.children.length)+" of "+(items.length+pinnedHost.children.length)+" matching loaded items shown."+(historyAvailable?" Older classroom posts are available; search covers loaded activity.":"")+coverage:"";
   if(!items.length&&!pinnedHost.children.length){
-    host.append(make("div","rounded-2xl border border-dashed border-slate-300 bg-white p-6 text-center",!current?"Classroom activity is not available.":filter!=="all"||term?historyAvailable?"No loaded activity matches. Load older posts to continue searching.":"No activity matches these filters.":Object.values(availability).some(value=>value===false)?"Some classroom activity is unavailable. Refresh to try again.":"Nothing has been posted in this classroom yet. New announcements, assignments and results will appear here."));
+    host.append(make("div","rounded-2xl border border-dashed border-slate-300 bg-white p-6 text-center",!current?"Classroom activity is not available.":availability.statusLoading&&statusFilter?"Checking work status…":incomplete?"Some matching activity could not be loaded. Refresh to retry.":filter!=="all"||term?historyAvailable?"No loaded activity matches. Load older posts to continue searching.":"No activity matches these filters.":Object.values(availability).some(value=>value===false)?"Some classroom activity is unavailable. Refresh to try again.":"Nothing has been posted in this classroom yet. New announcements, assignments and results will appear here."));
     return;
   }
   for(const item of items.slice(0,streamLimit)){
@@ -471,8 +517,11 @@ async function loadHistory(postId=""){
   }
 }
 el("subjectStreamOlder").addEventListener("click",()=>void loadHistory());
-el("subjectStreamSearch").addEventListener("input",()=>{streamLimit=20;paintStream();});
-el("subjectStreamFilter").addEventListener("change",()=>{streamLimit=20;paintStream();});
+el("subjectStreamSearch").addEventListener("input",()=>{if(!current||!streamData)return;streamLimit=20;paintStream();});
+el("subjectMaterialTopic").addEventListener("change",()=>{if(!current||!streamData)return;streamLimit=20;paintStream();});
+el("subjectStreamClear").addEventListener("click",()=>{el("subjectMaterialTopic").value="";el("subjectStreamSearch").value="";el("subjectStreamFilter").value="all";streamLimit=20;paintStream();el("subjectStreamSearch").focus();});
+el("subjectNextActions").addEventListener("click",()=>{if(!current||!streamData)return;el("subjectStreamSearch").value="";el("subjectStreamFilter").value="action";streamLimit=20;paintStream();el("streamHeading").scrollIntoView({block:"start"});el("streamHeading").focus({preventScroll:true});});
+el("subjectStreamFilter").addEventListener("change",()=>{if(!current||!streamData)return;streamLimit=20;paintStream();});
 el("subjectStreamMore").addEventListener("click",()=>{streamLimit+=20;paintStream();});
 el("subjectStreamLink").addEventListener("click",()=>{
   if(!current||!streamData)return;
@@ -500,12 +549,17 @@ function renderClassContext(stream){
 }
 async function loadStatuses(tasks,grades=new Map()){
   const map=new Map(),queue=tasks; // A released grade does not rule out a subsequent revision request.
+  const lease=picker.scope.lease(),turn=epoch;
+  const stillCurrent=()=>turn===epoch&&auth.currentUser?.uid===lease.uid&&picker.scope.current?.schoolId===lease.schoolId;
   let next=0;
-  const worker=async()=>{while(next<queue.length){const task=queue[next++];
+  const worker=async()=>{while(next<queue.length&&stillCurrent()){const task=queue[next++];
     try{
+      picker.scope.assertLease(lease);
       const api=task.submissionSource==="github"?githubEvidenceApi:task.submissionSource==="studio"?studioSubmissionApi:responseSubmissionApi;
-      map.set(task.taskId,await scoped(api,"my_status",{taskId:task.taskId}));
-    }catch(error){map.set(task.taskId,{error:error?.message||"Submission status unavailable"});}
+      const result=await scoped(api,"my_status",{taskId:task.taskId});
+      if(!stillCurrent())return;picker.scope.assertLease(lease);
+      map.set(task.taskId,result&&typeof result==="object"?result:{error:"Submission status unavailable"});
+    }catch(error){if(!stillCurrent())return;map.set(task.taskId,{error:error?.message||"Submission status unavailable"});}
   }};
   await Promise.all(Array.from({length:Math.min(5,queue.length)},worker));
   return map;
@@ -513,9 +567,9 @@ async function loadStatuses(tasks,grades=new Map()){
 async function refreshLegacy(){
   if(busy||!legacyAllowed)return;
   clearDiscussion();
-  const turn=++epoch;busy=true;legacyMode=true;el("subjectRefresh").disabled=true;setStatus("Loading your existing Computer Programming classroom…");
+  const uid=auth.currentUser?.uid,turn=++epoch;busy=true;legacyMode=true;el("subjectRefresh").disabled=true;setStatus("Loading your existing Computer Programming classroom…");
   try{
-    const result=await loadLegacyProgrammingClassroom();if(turn!==epoch)return;
+    const result=await loadLegacyProgrammingClassroom();if(turn!==epoch||auth.currentUser?.uid!==uid)return;
     profile={classes:result.classes||[]};current=resolveClass(profile.classes);
     if(!current){
       renderHeader();
@@ -533,11 +587,14 @@ async function refreshLegacy(){
 }
 
 async function refresh(){
-  if(!picker?.scope.current||busy||discussionBusy)return;
-  const turn=++epoch;busy=true;legacyMode=false;el("subjectRefresh").disabled=true;setStatus("Loading your classroom stream…");
+  const context=picker?.scope.current;
+  if(!context||context.uid!==auth.currentUser?.uid||!context.roles?.includes("student")||context.platformOverride||busy||discussionBusy)return;
+  const lease=picker.scope.lease(),turn=++epoch;busy=true;legacyMode=false;el("subjectRefresh").disabled=true;setStatus("Loading your classroom stream…");
   current=null;profile=null;renderHeader();renderSummary([],new Map(),new Map(),[]);renderUpcoming([],new Map(),new Map());renderStream([],[],new Map(),new Map());
+  el("subjectStream").replaceChildren();finishStreamLoading=beginContentLoading(el("subjectStream"),{count:2});
   try{
-    profile=await scoped(profileApi,"my_profile");if(turn!==epoch)return;
+    const nextProfile=await scoped(profileApi,"my_profile");if(turn!==epoch||auth.currentUser?.uid!==lease.uid)return;
+    picker.scope.assertLease(lease);if(!Array.isArray(nextProfile?.classes))throw Error("Verified classroom list unavailable.");profile=nextProfile;
     current=requestedSchoolId&&requestedSchoolId!==picker.scope.current?.schoolId?null:resolveClass(profile.classes||[]);
     const nextDraftContext=JSON.stringify([auth.currentUser?.uid,picker.scope.current?.schoolId,current?.offeringId]);
     if(nextDraftContext!==draftContext){clearDiscussion();draftContext=nextDraftContext;}
@@ -551,22 +608,28 @@ async function refresh(){
       scoped(gradeApi,"my_published").catch(error=>({grades:[],error:error?.message||"Grades unavailable"})),
       scoped(streamApi,"list",{offeringId:current.offeringId,pageVersion:1}).catch(error=>({posts:[],error:error?.message||"Announcements unavailable"}))
     ]);
-    if(turn!==epoch)return;
-    const tasks=(assignmentResult.assignments||[]).filter(task=>task.offeringId===current.offeringId);
-    const grades=new Map((gradeResult.grades||[]).filter(grade=>tasks.some(task=>task.taskId===grade.taskId)).map(grade=>[grade.taskId,grade]));
-    const statuses=await loadStatuses(tasks,grades);if(turn!==epoch)return;
+    if(turn!==epoch||auth.currentUser?.uid!==lease.uid)return;
+    picker.scope.assertLease(lease);
+    const tasks=(Array.isArray(assignmentResult.assignments)?assignmentResult.assignments:[]).filter(task=>task.offeringId===current.offeringId);
+    const grades=new Map((Array.isArray(gradeResult.grades)?gradeResult.grades:[]).filter(grade=>tasks.some(task=>task.taskId===grade.taskId)).map(grade=>[grade.taskId,grade]));
     const cursor=streamResult.error?null:classroomPageCursor(streamResult,current.offeringId);
-    const posts=streamResult.posts||[];
+    const posts=Array.isArray(streamResult.posts)?streamResult.posts:[];
     renderClassContext(streamResult);
     const teacherNames=(streamResult.teachers||[]).map(item=>item.name).filter(Boolean);
     el("subjectClassroomMeta").textContent=[courseLabel(current),teacherNames.length?"Teacher: "+teacherNames.join(", "):""].filter(Boolean).join(" · ")||"Active school classroom";
-    const availability={assignments:!assignmentResult.error,grades:!gradeResult.error,posts:!streamResult.error};
+    const availability={assignments:!assignmentResult.error&&Array.isArray(assignmentResult.assignments),grades:!gradeResult.error&&Array.isArray(gradeResult.grades),posts:!streamResult.error&&Array.isArray(streamResult.posts)};
+    if(tasks.length){const pending={...availability,statusLoading:true};renderSummary(tasks,new Map(),grades,posts,pending);renderUpcoming(tasks,new Map(),grades,pending);renderStream(posts,tasks,new Map(),grades,pending,cursor);setStatus("Classroom loaded. Checking your submission and revision status…");}
+    const statuses=await loadStatuses(tasks,grades);if(turn!==epoch||auth.currentUser?.uid!==lease.uid)return;
+    picker.scope.assertLease(lease);
     renderSummary(tasks,statuses,grades,posts,availability);renderUpcoming(tasks,statuses,grades,availability);renderStream(posts,tasks,statuses,grades,availability,cursor);
-    const missing=[assignmentResult.error?"classwork":"",gradeResult.error?"grades":"",streamResult.error?"announcements":"",[...statuses.values()].some(row=>row.error)?"some submission statuses":""].filter(Boolean);
+    const missing=[!availability.assignments?"classwork":"",!availability.grades?"grades":"",!availability.posts?"announcements":"",tasks.some(task=>stateFor(task,statuses.get(task.taskId),grades.get(task.taskId)).unknown)?"some submission statuses":""].filter(Boolean);
     setStatus(missing.length?"Partially loaded. Unavailable: "+missing.join(", ")+". Refresh to retry.":tasks.length||posts.length||grades.size?"Classroom is up to date.":"This classroom has no activity yet.",Boolean(missing.length));
   }catch(error){
-    if(turn===epoch){el("subjectParticipationNote").textContent="Discussion settings unavailable. Refresh to retry.";setStatus(error?.message||"Your classroom could not be loaded.",true);}
-  }finally{if(turn===epoch){busy=false;el("subjectRefresh").disabled=false;discussionControls();}}
+    if(turn===epoch){finishStreamLoading();finishStreamLoading=()=>{};discussion=null;
+      if(auth.currentUser?.uid!==lease.uid||picker.scope.current?.schoolId!==lease.schoolId){clearDiscussion();profile=null;current=null;streamData=null;renderHeader();renderSummary([],new Map(),new Map(),[]);renderUpcoming([],new Map(),new Map());renderStream([],[],new Map(),new Map());}
+      else if(!current){el("subjectStream").replaceChildren(make("p","text-sm text-slate-600 p-3","Classroom activity could not be loaded."));}
+      el("subjectParticipationNote").textContent="Discussion settings unavailable. Refresh to retry.";setStatus(error?.message||"Your classroom could not be loaded.",true);}
+  }finally{if(turn===epoch){finishStreamLoading();finishStreamLoading=()=>{};busy=false;el("subjectRefresh").disabled=false;discussionControls();}}
 }
 el("subjectPostForm").addEventListener("submit",event=>{event.preventDefault();void publishDiscussion("create",el("subjectPostBody").value);});
 el("subjectSwitchButton").addEventListener("click",()=>{
@@ -576,6 +639,7 @@ el("subjectSwitchButton").addEventListener("click",()=>{
   (el("subjectSwitchChoices").querySelector('[aria-current="true"]')||el("subjectSwitchChoices").querySelector("button"))?.focus();
 });
 el("subjectSwitchClose").addEventListener("click",closeSubjectSwitch);
+el("subjectSwitchSearch").addEventListener("input",filterSubjectChoices);
 el("subjectRefresh").addEventListener("click",()=>void (legacyMode?refreshLegacy():refresh()));
 
 picker=createTenantSchoolPicker({
@@ -596,11 +660,16 @@ picker=createTenantSchoolPicker({
     legacyAllowed=Boolean(forceLegacy&&!requestedOfferingId&&!requestedSchoolId&&context?.schoolId==="mcs-manila"&&
       context.compatibilityMode==="legacy_allowed"&&context.legacyStudentCompatibilityAllowed!==false&&
       context.platformOverride!==true&&context.roles?.includes("student"));
-    if(legacyAllowed)void refreshLegacy();else if(context)void refresh();
+    if(legacyAllowed)void refreshLegacy();else if(context?.roles?.includes("student")&&context.platformOverride!==true)void refresh();else setStatus("Verified student enrollment is required.",true);
   }
 });
 renderHeader();
 await auth.authStateReady();
+let subjectUid=auth.currentUser?.uid;
+auth.onAuthStateChanged(user=>{
+  if(subjectUid&&subjectUid!==user?.uid){++epoch;busy=false;discussionBusy=false;clearDiscussion();profile=null;current=null;streamData=null;legacyMode=false;legacyAllowed=false;el("subjectStreamSearch").value="";el("subjectStreamFilter").value="all";renderHeader();renderSummary([],new Map(),new Map(),[]);renderUpcoming([],new Map(),new Map());renderStream([],[],new Map(),new Map());el("subjectRefresh").disabled=false;setStatus("Account changed. Reopen Classroom after signing in.",true);}
+  subjectUid=user?.uid;
+});
 try{
   const state=await picker.load();
   if(!auth.currentUser)setStatus("Sign in with your student account to open this classroom.",true);
