@@ -218,23 +218,19 @@ function renderRetentionSummary(host,data){
  if(!rows){host.append(node("p","Cleanup outcome receipts unavailable.","opc-muted"));return;}
  for(const row of rows){
   const item=node("div","","opc-item");
-  item.append(node("strong",row.label+" · "+row.headline));
+  item.append(node("strong",row.label+" · "+row.headline+(row.stale?" · stale receipt":"")));
   if(row.attention)item.append(node("p","Review the latest receipt in job details.","opc-muted"));
   host.append(item);
  }
  host.append(node("p","Latest invocation only. No total backlog or deletion certification.","opc-visual-caption"));
 }
-function renderJobVisuals(host,data,detail=false){
+function renderJobVisuals(host,data){
  const model=scheduledJobMetrics(data);
  if(!model.available){host.append(node("p","Scheduled job receipts unavailable.","opc-muted"));return;}
- if(!detail){
-  distributionDonut(host,model.states);
+ distributionDonut(host,model.states);
   host.append(node("p",model.stale+" stale · "+model.prolonged+" prolonged (may overlap). Latest recorded state, not scheduler availability.","opc-visual-caption"));
   barRows(host,model.outcomes);
   host.append(node("p","Up to ten completed receipts per job; incomplete histories excluded from totals. Returned is not proof of all downstream writes.","opc-visual-caption"));
-  return;
- }
-
 }
 function renderBillingLoader(host,detail=false){
  const output=node("div","","opc-billing-results"),load=button("Load operating costs",async()=>{
