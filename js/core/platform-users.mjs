@@ -21,6 +21,25 @@ const displayPageSize=30;
 let items=[],busy=false,listRun=0,detailRun=0,currentAccount=null,currentMemberships=[],currentTestAccount={active:false,status:"none",revision:0},testSchoolTargets=null;
 
 const vault=createDemoVaultControls({el,call:vaultApi,isCurrent:()=>admitted()&&dialog.open&&Boolean(currentAccount),isBusy:()=>busy});
+let resetLinkEpoch=0;
+function clearResetLink(){
+  resetLinkEpoch++;
+  el("pu-reset-link").value="";
+  el("pu-reset-output").hidden=true;
+  el("pu-reset-status").textContent="";
+}
+function resetLegacyVault(){
+  vault.reset();
+  el("pu-vault-legacy").open=false;
+  el("pu-vault-legacy").hidden=true;
+}
+function recoveryLink(value){
+  try{
+    const url=new URL(value);
+    return url.origin==="https://"+app.options.authDomain&&url.pathname==="/__/auth/action"&&
+      url.searchParams.get("mode")==="resetPassword"&&url.searchParams.get("oobCode")?url.href:null;
+  }catch{return null;}
+}
 
 function node(tag,className="",text=""){
   const out=document.createElement(tag);
@@ -43,6 +62,7 @@ function setBusy(value,message=""){
     const target=el(id);if(target)target.disabled=value||!admitted()||(id==="pu-create"&&creationNeedsRefresh);
   }
   if(message)status.textContent=message;
+  el("pu-reset-password").disabled=value||!admitted()||!currentAccount||currentAccount.disabled||!currentAccount.email;
   vault.render();
 }
 function sortItems(){
@@ -235,7 +255,10 @@ function populateDetail(result){
   const account=result.account;currentAccount=account;
   currentMemberships=Array.isArray(result.memberships)?result.memberships:[];
   currentTestAccount=result.testAccount&&typeof result.testAccount==="object"?result.testAccount:{active:false,status:"none",revision:0};
-  vault.configure({target:account,memberships:currentMemberships,testAccount:currentTestAccount,operatorGrant:items.find(item=>item.uid===workspaceOwner)?.platformAdminStatus,visible:matchesDemoMailbox(account.email,selectedDemoMailbox)||String(currentTestAccount.status||"").startsWith("demo_")||currentMemberships.some(row=>row.schoolState==="draft"&&row.productionAuthorized===false&&row.roles?.includes("school_admin"))});
+  el("pu-vault-legacy").open=false;
+  const legacyVisible=matchesDemoMailbox(account.email,selectedDemoMailbox)||String(currentTestAccount.status||"").startsWith("demo_")||currentMemberships.some(row=>row.schoolState==="draft"&&row.productionAuthorized===false&&row.roles?.includes("school_admin"));
+  el("pu-vault-legacy").hidden=!legacyVisible;
+  vault.configure({target:account,memberships:currentMemberships,testAccount:currentTestAccount,operatorGrant:items.find(item=>item.uid===workspaceOwner)?.platformAdminStatus,visible:legacyVisible});
   el("pu-detail-title").textContent=account.displayName||account.email||"User account";
   el("pu-detail-meta").textContent=(account.email||"No email")+" · "+account.uid;
   el("pu-open-logs").href="platform-logs.html?uid="+encodeURIComponent(account.uid);
@@ -248,9 +271,8 @@ function populateDetail(result){
     detailTile("Providers",(account.providers||[]).join(", ")||"Unavailable")
   );
   el("pu-profile-name").value=account.displayName||"";
-  el("pu-reason").value="";
-  el("pu-reset-output").hidden=true;
-  el("pu-reset-link").value="";
+  clearResetLink();
+  el("pu-reset-password").disabled=busy||account.disabled||!account.email;
   el("pu-action-status").textContent="";
   const authority=el("pu-platform-authority");
   authority.textContent=account.platformAdminStatus==="active"?"Retire Platform Admin":
@@ -303,7 +325,7 @@ async function fetchDetail(uid){
 async function openDetail(item){
   if(!admitted()||busy)return;
   const turn=workspaceEpoch,run=++detailRun;
-  vault.reset();currentAccount=null;currentMemberships=[];currentTestAccount={active:false,status:"none",revision:0};
+  resetLegacyVault();clearResetLink();el("pu-reset-password").disabled=true;currentAccount=null;currentMemberships=[];currentTestAccount={active:false,status:"none",revision:0};
   el("pu-test-reason").value="";
   el("pu-test-status").textContent="";
   el("pu-detail-title").textContent=item.displayName||item.email||"User account";
@@ -322,13 +344,17 @@ async function openDetail(item){
     el("pu-detail-status").textContent=error?.message||"User details could not be loaded.";
   }
 }
-function administrativeReason(){
-  const value=el("pu-reason").value.trim();
-  if(value.length<12){
-    el("pu-action-status").textContent="Enter an administrative reason of at least 12 characters.";
-    el("pu-reason").focus();return null;
+function administrativeReason(action){
+  const labels={update_profile:"Update profile",grant_platform_admin:"Grant Platform Administrator authority",
+    archive_platform_admin:"Retire Platform Administrator authority",restore_platform_admin:"Restore Platform Administrator authority",
+    disable:"Disable account",restore:"Restore account"};
+  const value=prompt((labels[action]||"Change account")+" for "+(currentAccount.email||currentAccount.uid)+". Enter the audit reason (at least 12 characters).");
+  if(value===null)return null;
+  const clean=value.trim();
+  if(clean.length<12||clean.length>500){
+    el("pu-action-status").textContent="Enter an administrative reason of 12–500 characters.";return null;
   }
-  return value;
+  return clean;
 }
 function testStudentReason(){
   const input=el("pu-test-reason"),value=input.value.trim();
@@ -341,21 +367,25 @@ function testStudentReason(){
 }
 async function runDetailAction(action,payload,message){
   if(!admitted()||busy||!currentAccount)return;
-  const reason=administrativeReason();if(!reason)return;
-  vault.invalidate();
   const turn=workspaceEpoch,uid=currentAccount.uid;
+  const reason=action==="reset_password"?"Administrator requested a password reset link.":administrativeReason(action);
+  if(!reason||!current(turn)||currentAccount?.uid!==uid||!dialog.open)return;
+  vault.invalidate();clearResetLink();
+  const resetTurn=resetLinkEpoch,actionStatus=el(action==="reset_password"?"pu-reset-status":"pu-action-status");
   setBusy(true,message);
-  el("pu-action-status").textContent=message;
+  actionStatus.textContent=message;
   try{
     const result=(await api({action,uid,reason,...payload})).data;
     if(!current(turn)||currentAccount?.uid!==uid)return;
     if(result.account){if(result.account.uid!==uid)throw Error("Account response scope mismatch.");replaceItem(result.account);render();}
-    if(result.resetLink){
-      el("pu-reset-link").value=result.resetLink;el("pu-reset-output").hidden=false;
-    }
-    if(action!=="reset_password")await fetchDetail(uid);
+    if(action==="reset_password"){
+      if(resetTurn!==resetLinkEpoch||!dialog.open)return;
+      const url=recoveryLink(result.resetLink);
+      if(!url)throw Error("The password reset link could not be verified.");
+      el("pu-reset-link").value=url;el("pu-reset-output").hidden=false;
+    }else await fetchDetail(uid);
     if(!current(turn))return;
-    el("pu-action-status").textContent=
+    actionStatus.textContent=
       action==="update_profile"?"Account profile updated.":
       action==="disable"?"Account disabled. Historical school records were not deleted.":
       action==="restore"?"Account restored and may sign in again.":
@@ -364,7 +394,7 @@ async function runDetailAction(action,payload,message){
       action==="restore_platform_admin"?"Platform Administrator authority restored.":
       "Password reset link generated. Share it only through a trusted channel.";
   }catch(error){
-    if(current(turn))el("pu-action-status").textContent=error?.message||"The account operation could not be completed.";
+    if(current(turn)&&(action!=="reset_password"||resetTurn===resetLinkEpoch))actionStatus.textContent=error?.message||"The account operation could not be completed.";
   }finally{
     if(current(turn)){setBusy(false);
     if(currentAccount){
@@ -465,8 +495,8 @@ el("pu-create").addEventListener("click",()=>{
   el("pu-create-form").reset();el("pu-create-submit").hidden=false;el("pu-create-output").hidden=true;el("pu-create-link").value="";el("pu-create-status").textContent="";
   createDialog.showModal();
 });
-el("pu-detail-close").addEventListener("click",()=>{if(busy)return;vault.reset();++detailRun;currentAccount=null;currentMemberships=[];currentTestAccount={active:false,status:"none",revision:0};dialog.close();});
-dialog.addEventListener("cancel",event=>{if(busy){event.preventDefault();return;}vault.reset();++detailRun;currentAccount=null;currentMemberships=[];currentTestAccount={active:false,status:"none",revision:0};});
+el("pu-detail-close").addEventListener("click",()=>{if(busy)return;resetLegacyVault();clearResetLink();++detailRun;currentAccount=null;currentMemberships=[];currentTestAccount={active:false,status:"none",revision:0};dialog.close();});
+dialog.addEventListener("cancel",event=>{if(busy){event.preventDefault();return;}resetLegacyVault();clearResetLink();++detailRun;currentAccount=null;currentMemberships=[];currentTestAccount={active:false,status:"none",revision:0};});
 el("pu-create-close").addEventListener("click",()=>{if(!busy)createDialog.close();});
 createDialog.addEventListener("cancel",event=>{if(busy)event.preventDefault();});
 el("pu-test-school").addEventListener("change",renderTestControls);
@@ -551,7 +581,15 @@ el("pu-lifecycle").addEventListener("click",()=>{
   const action=currentAccount.disabled?"restore":"disable";
   void runDetailAction(action,{},currentAccount.disabled?"Restoring account…":"Disabling account…");
 });
-el("pu-copy-reset").addEventListener("click",()=>void copyInput(el("pu-reset-link"),el("pu-action-status")));
+el("pu-copy-reset").addEventListener("click",()=>{if(dialog.open&&!el("pu-reset-output").hidden)void copyInput(el("pu-reset-link"),el("pu-reset-status"));});
+el("pu-open-reset").addEventListener("click",()=>{
+  if(!admitted()||!dialog.open||!currentAccount||el("pu-reset-output").hidden)return;
+  const url=recoveryLink(el("pu-reset-link").value);
+  if(url)window.open(url,"_blank","noopener,noreferrer");
+});
+el("pu-vault-legacy").addEventListener("toggle",()=>{if(!el("pu-vault-legacy").open)vault.invalidate();});
+document.addEventListener("visibilitychange",()=>{if(document.hidden)clearResetLink();});
+window.addEventListener("pagehide",clearResetLink);
 el("pu-copy-create-link").addEventListener("click",()=>void copyInput(el("pu-create-link"),el("pu-create-status")));
 el("pu-create-form").addEventListener("submit",async event=>{
   event.preventDefault();if(!admitted()||busy||creationNeedsRefresh)return;
@@ -589,7 +627,7 @@ el("pu-create-form").addEventListener("submit",async event=>{
 // Clear account data and private setup links immediately when the workspace changes.
 let routePending=true;
 function clearWorkspace(){
- vault.reset();
+ resetLegacyVault();clearResetLink();
  ++workspaceEpoch;++listRun;++detailRun;items=[];displayPage=0;directoryLoaded=false;directoryError=false;creationNeedsRefresh=false;selectedDemoMailbox="";
  el("pu-demo-mailbox").value="";el("pu-demo-status").textContent="Enter a base Gmail address to find its existing aliases.";
  currentAccount=null;currentMemberships=[];currentTestAccount={active:false,status:"none",revision:0};testSchoolTargets=null;
@@ -597,7 +635,7 @@ function clearWorkspace(){
  for(const d of [dialog,createDialog,consentDialog])if(d.open)d.close();
  for(const id of ["pu-detail-account","pu-memberships","pu-test-school"])el(id).replaceChildren();
  for(const id of ["pu-detail-title","pu-detail-meta","pu-detail-status","pu-test-status","pu-action-status","pu-create-status","pu-test-state","pu-test-school-note"])el(id).textContent="";
- for(const id of ["pu-search","pu-profile-name","pu-reason","pu-test-reason","pu-reset-link","pu-create-link"])el(id).value="";
+ for(const id of ["pu-search","pu-profile-name","pu-test-reason","pu-reset-link","pu-create-link"])el(id).value="";
  el("pu-open-logs").href="platform-logs.html";el("pu-reset-output").hidden=true;el("pu-create-output").hidden=true;el("pu-create-form").reset();
  setBusy(false);render();
 }
