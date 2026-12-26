@@ -10,7 +10,7 @@
   <script defer src="https://cdn.tailwindcss.com"></script>
   <link rel="stylesheet" href="css/adminerva-ui.css?v=7dfbc28f3739">
   <link rel="stylesheet" href="css/platform-admin-workflow.css?v=7dfbc28f3739">
-  <link rel="stylesheet" href="css/platform-logs.css?v=20261213-investigation2">
+  <link rel="stylesheet" href="css/platform-logs.css?v=20261227-reason1">
 </head>
 <body id="pageBody" class="hidden">
   <div id="adminerva-nav" data-module="admin" data-page="platform-logs"></div>
@@ -29,18 +29,18 @@
       <span class="pl-legend-note">Flag = recorded outcome, not user conduct.</span>
     </div>
     <details id="pl-access-disclosure" class="pl-access-disclosure" open>
-      <summary><strong>Investigation access</strong><span id="pl-access-summary">Reason required</span><span class="pl-access-change">Audit reason</span></summary>
+      <summary><strong>Investigation access</strong><span id="pl-access-summary">Automatically audited</span><span class="pl-access-change">Access details</span></summary>
     <section class="pl-purpose pl-card" aria-labelledby="pl-purpose-title">
       <div class="pl-purpose-intro">
         <h2 id="pl-purpose-title" class="pl-visually-hidden">Investigation access</h2><p id="pl-investigation-target" class="pl-investigation-target" role="status">All accounts · event history</p>
         <details class="pl-purpose-help">
           <summary>Access &amp; audit policy</summary>
-          <p>Every diagnostic read requires an investigation reason and Platform Administrator access. Do not include passwords, student work, or private messages.</p>
+          <p>Routine diagnostic reads are automatically audited. Detailed account histories require a target-specific support or security purpose. Platform Administrator access is required for every read. Do not include passwords, student work, or private messages.</p>
         </details>
       </div>
-      <div class="pl-purpose-form">
-        <label for="pl-reason">Audit reason <span aria-hidden="true">*</span></label>
-        <textarea id="pl-reason" rows="1" minlength="12" maxlength="300" placeholder="Why are you investigating these logs? (12+ characters)"></textarea>
+      <div id="pl-purpose-form" class="pl-purpose-form pl-routine-purpose">
+        <label id="pl-reason-label" for="pl-reason" hidden>Account investigation purpose <span aria-hidden="true">*</span></label>
+        <textarea id="pl-reason" rows="1" minlength="12" maxlength="300" hidden disabled placeholder="Support or security purpose for this account (12+ characters)"></textarea>
         <div class="pl-actions">
           <button id="pl-load-recent" class="pl-button pl-primary" type="button" disabled>Load selected view</button>
           <span id="pl-purpose-status" role="status" aria-live="polite">Verifying Platform Administrator access…</span>
@@ -133,7 +133,7 @@
           </div>
           <div class="pl-live-options">
             <label><input id="pl-live-follow" type="checkbox" checked> Follow newest events</label>
-            <span id="pl-live-status" role="status" aria-live="polite">Enter an investigation reason, then start the live watch.</span>
+            <span id="pl-live-status" role="status" aria-live="polite">Start the live watch when needed.</span>
           </div>
           <div id="pl-live-console" class="pl-live-console" role="log" aria-label="Platform-wide recorded events, chronological" aria-live="off" tabindex="0">
             <p class="pl-live-empty">No live watch started. Existing recorded events remain in Global event history.</p>
@@ -210,7 +210,7 @@
   <script src="js/core/adminerva-loader.js?v=7dfbc28f3739"></script>
   <script defer src="js/core/adminerva-nav.js?v=7dfbc28f3739"></script>
   <script type="module" src="js/core/auth-guard-v4-pilot.js?v=7dfbc28f3739"></script>
-  <script type="module" src="js/core/platform-logs.mjs?v=20261225-resilience2"></script>
+  <script type="module" src="js/core/platform-logs.mjs?v=20261227-reason1"></script>
   
   <script defer src="js/core/release-footer.js?v=7dfbc28f3739"></script>
 </body>

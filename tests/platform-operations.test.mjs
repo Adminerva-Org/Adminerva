@@ -342,12 +342,12 @@ test("governance reviews are platform-only, bounded, reason-audited and sanitize
  docs.set("platform_audit/a",{action:"platform_admin_granted",actorUid:"owner",targetUid:"admin2",createdAt:100,reason:"private note",secret:"private payload"});
  docs.set("platform_audit/b",{action:"unclassified_action",createdAt:99});
  for(const action of ["governance_audit","governance_security","governance_access"])await assert.rejects(api(request(action,{},"teacher")),/System Administrator/);
- await assert.rejects(api(request("governance_audit",{reason:""})),/Investigation reason/);
+
  await assert.rejects(api(request("governance_access",{schoolId:"school-a"})),/Exit the school/);
- const audit=await api(request("governance_audit"));assert.equal(audit.rows.length,2);assert.equal(audit.sources[1].state,"unavailable");assert.doesNotMatch(JSON.stringify(audit),/private note|private payload/);
+ const audit=await api(request("governance_audit",{reason:undefined}));assert.equal(audit.rows.length,2);assert.equal(audit.sources[1].state,"unavailable");assert.doesNotMatch(JSON.stringify(audit),/private note|private payload/);
  const security=await api(request("governance_security"));assert.equal(security.scannedRows,2);assert.equal(security.rows.length,1);assert.equal(security.rows[0].category,"privileged_access");
  const access=await api(request("governance_access"));assert.equal(access.grants[0].identity,"enabled_verified");assert.doesNotMatch(JSON.stringify(access),/private@example/);
- assert.ok([...docs.values()].some(x=>x.action==="governance_audit_viewed"&&x.actorUid==="owner"));
+ assert.ok([...docs.values()].some(x=>x.action==="governance_audit_viewed"&&x.actorUid==="owner"&&x.reason==="Routine platform operations review"));
 });
 test("privileged review never treats an omitted account result as verified absence",async()=>{
  const incomplete=fixture({identityLookup:async()=>({users:[],notFound:[]})});
@@ -367,16 +367,16 @@ test("exact permission review preserves membership scope, explicit grants and id
  const input={targetUid:"target",reviewSchoolId:"school-a"};
  for(const action of ["governance_permission","governance_session","governance_recovery"])await assert.rejects(api(request(action,input,"teacher")),/System Administrator/);
  await assert.rejects(api(request("governance_permission",{...input,schoolId:"school-a"})),/Exit the school/);
- await assert.rejects(api(request("governance_permission",{...input,reason:""})),/Investigation reason/);
+
  await assert.rejects(api(request("governance_permission",{...input,targetUid:"../other"})),/exact account UID/);
  await assert.rejects(api(request("governance_permission",{...input,reviewSchoolId:"unknown-school"})),/not registered/);
- const result=await api(request("governance_permission",input));
+ const result=await api(request("governance_permission",{...input,reason:undefined}));
  assert.deepEqual(result.roles,["teacher"]);assert.equal(result.membershipEligible,true);assert.equal(result.explicitPlatformGrant,"active");assert.equal(result.effectiveAccessVerified,false);
  assert.doesNotMatch(JSON.stringify(result),/private-person|private school name|private@example/);
  const draft=await api(request("governance_permission",{...input,reviewSchoolId:"school-b"}));assert.equal(draft.membershipEligible,false);assert.equal(draft.draftAdminEligible,true);
  docs.set("schools/school-a/memberships/target",{schoolId:"school-b",status:"active",roles:["school_admin"]});
  const bad=await api(request("governance_permission",input));assert.equal(bad.membershipState,"scope_mismatch");assert.deepEqual(bad.roles,[]);assert.equal(bad.membershipEligible,false);
- assert.ok([...docs.values()].some(v=>v.action==="governance_permission_viewed"&&v.targetUid==="target"&&v.schoolId==="school-a"));
+ assert.ok([...docs.values()].some(v=>v.action==="governance_permission_viewed"&&v.targetUid==="target"&&v.schoolId==="school-a"&&v.reason==="Routine platform operations review"));
  const missing=fixture({identityLookup:async()=>({users:[],notFound:[]})});missing.docs.set("platform_schools/school-a",{state:"active"});
  const unknown=await missing.api(request("governance_permission",input));assert.equal(unknown.identity,"unavailable");assert.equal(unknown.membershipEligible,null);
 });
@@ -655,19 +655,20 @@ test("incident ownership is explicit, revision-fenced and audited without changi
  const {api,docs}=fixture(),id="incident-one",path="platform_operations_incidents/"+id;
  docs.set(path,{title:"Operational issue",description:"Review operational evidence.",status:"open",severity:"high",revision:1,schoolId:"school-a",updatedAt:800000});
  docs.set("platform_admins/second",{role:"platform_admin",status:"active"});
- const args={incidentId:id,revision:1,ownershipAction:"claim"};
+ const args={incidentId:id,revision:1,ownershipAction:"claim",reason:undefined};
  await assert.rejects(api(request("change_incident_ownership",args,"teacher")),/System Administrator/);
  await assert.rejects(api(request("change_incident_ownership",{...args,assignedUid:"second"})),/self-claim or release/);
  await assert.rejects(api(request("change_incident_ownership",{...args,platformViewSchool:"school-a"})),/Exit the school workspace/);
  let result=await api(request("change_incident_ownership",args));assert.deepEqual(result.incident.ownership,{state:"assigned",uid:"owner"});assert.equal(result.incident.revision,2);assert.equal(result.incident.status,"open");
  await assert.rejects(api(request("change_incident_ownership",args,"second")),/Incident changed/);
  await assert.rejects(api(request("change_incident_ownership",{...args,revision:2},"second")),/already has an owner/);
+ await assert.rejects(api(request("change_incident_ownership",{incidentId:id,revision:2,ownershipAction:"release",reason:undefined},"second")),/Ownership release reason/);
  result=await api(request("change_incident_ownership",{incidentId:id,revision:2,ownershipAction:"release"},"second"));assert.equal(result.incident.ownership.state,"unassigned");assert.equal(result.incident.revision,3);
  result=await api(request("change_incident_ownership",{...args,revision:3},"second"));assert.equal(result.incident.ownership.uid,"second");
  result=await api(request("change_incident",{incidentId:id,revision:4,transition:"resolve",note:"Verified operational resolution"}));assert.equal(result.incident.ownership.state,"unassigned");
  const history=await api(request("incident_history",{incidentId:id}));assert.ok(history.history.some(h=>h.transition==="ownership_release"&&h.assignmentFrom==="owner"&&h.assignmentTo===null));assert.ok(history.history.some(h=>h.transition==="resolve"&&h.assignmentFrom==="second"));
  await assert.rejects(api(request("change_incident_ownership",{...args,revision:5})),/lifecycle requires review/);
- assert.ok([...docs.values()].some(x=>x.action==="incident_ownership_claim"&&x.schoolId==="school-a"&&x.resourceId===id));
+ assert.ok([...docs.values()].some(x=>x.action==="incident_ownership_claim"&&x.schoolId==="school-a"&&x.resourceId===id&&x.reason==="Administrator self-assigned incident"));
 });
 
 
@@ -724,7 +725,7 @@ test("incident reminder preferences are opt-in, self-scoped and revision checked
  await assert.rejects(api(request("escalation_preference",{},"teacher")),/System Administrator/);
  await assert.rejects(api(request("update_escalation_preference",{enabled:true,revision:0,confirm:true,targetUid:"someone"})),/assigned owner only/);
  await assert.rejects(api(request("update_escalation_preference",{enabled:true,revision:0})),/Explicitly confirm/);
- let result=await api(request("update_escalation_preference",{enabled:true,revision:0,confirm:true}));
+ let result=await api(request("update_escalation_preference",{enabled:true,revision:0,confirm:true,reason:undefined}));
  assert.deepEqual(result.preference,{state:"recorded",enabled:true,revision:1});assert.equal(result.automaticDelivery,false);
  await assert.rejects(api(request("update_escalation_preference",{enabled:false,revision:0,confirm:true})),/Preference changed/);
  result=await api(request("update_escalation_preference",{enabled:false,revision:1,confirm:true}));assert.equal(result.preference.enabled,false);
@@ -735,7 +736,7 @@ test("manual incident reminders require verified opted-in owner; deduplicate per
  const {api,docs,advance}=fixture(),id="incident-private",path="platform_operations_incidents/"+id;
  docs.set("platform_admins/second",{role:"platform_admin",status:"active"});
  docs.set(path,{title:"Private school incident",description:"Private academic evidence",schoolId:"school-a",status:"open",severity:"high",revision:1,assignedUid:"second",updatedAt:800000});
- const args={incidentId:id,revision:1,confirm:true};
+ const args={incidentId:id,revision:1,confirm:true,reason:undefined};
  await assert.rejects(api(request("queue_incident_reminder",args,"teacher")),/System Administrator/);
  await assert.rejects(api(request("queue_incident_reminder",{...args,recipientUid:"teacher"})),/assigned owner only/);
  await assert.rejects(api(request("queue_incident_reminder",{...args,platformAssistMode:true})),/Exit the school workspace/);
@@ -854,7 +855,7 @@ test("aggregate reminder effectiveness uses only bounded current revision receip
  await api(request("queue_incident_reminder",{incidentId:"sent",revision:1,confirm:true}));
  const inbox=[...docs.keys()].find(k=>k.startsWith("notifications/owner/items/"));
  advance(1000);docs.set(inbox,{...docs.get(inbox),readAt:1001000});
- let result=await api(request("reminder_effectiveness"));assert.equal(result.scanned,6);
+ let result=await api(request("reminder_effectiveness",{reason:undefined}));assert.equal(result.scanned,6);
  assert.deepEqual(result.counts,{active:4,resolved:1,unverified:1,assigned:2,unassigned:1,ownershipUnknown:1,urgentUnassigned:1});
  assert.equal(result.reminders.read_marker_recorded,1);assert.equal(result.reminders.not_queued,1);assert.equal(result.reminders.not_applicable,2);
  assert.equal(result.explicitAcknowledgements,0);assert.equal(result.deviceDeliveryVerified,false);
@@ -940,10 +941,10 @@ test("preventive follow-up has independent revision and survives incident reopen
 
 test("maintenance planning requires independent platform review and never authorizes execution",async()=>{
  const {api,docs,advance}=fixture(),path="platform_operations/maintenance_plan";
- const draft={planAction:"draft",revision:0,confirm:true,component:"backend",startAt:1000000+3600000,endAt:1000000+7200000,summary:"Review backend maintenance and proposed recovery safeguards."};
+ const draft={planAction:"draft",revision:0,confirm:true,component:"backend",startAt:1000000+3600000,endAt:1000000+7200000,summary:"Review backend maintenance and proposed recovery safeguards.",reason:undefined};
  const checks=Object.fromEntries(["assessment","studio","grades","finance","scope","recovery"].map(k=>[k,"Operator review recorded; limitations require independent review."]));
  docs.set("platform_admins/second",{role:"platform_admin",status:"active"});
- assert.equal((await api(request("maintenance_plan"))).plan.state,"not_recorded");
+ assert.equal((await api(request("maintenance_plan",{reason:undefined}))).plan.state,"not_recorded");
  await assert.rejects(api(request("maintenance_plan",{},"teacher")),/System Administrator/);
  await assert.rejects(api(request("change_maintenance_plan",{...draft,schoolId:"school-a"})),/platform-wide/);
  await assert.rejects(api(request("change_maintenance_plan",{...draft,startAt:1000001})),/future window/);
@@ -951,11 +952,11 @@ test("maintenance planning requires independent platform review and never author
  let r=await api(request("change_maintenance_plan",draft));assert.equal(r.plan.state,"draft");assert.equal(r.plan.maintenanceExecutable,false);
  await assert.rejects(api(request("change_maintenance_plan",draft)),/changed/);
  await assert.rejects(api(request("change_maintenance_plan",{...draft,revision:1})),/current plan/);
- const submit={planAction:"submit",revision:1,confirm:true,checks};
+ const submit={planAction:"submit",revision:1,confirm:true,checks,reason:undefined};
  await assert.rejects(api(request("change_maintenance_plan",submit,"second")),/draft author/);
  await assert.rejects(api(request("change_maintenance_plan",{...submit,checks:{assessment:"Recorded observation."}})),/six continuity/);
  r=await api(request("change_maintenance_plan",submit));assert.equal(r.plan.state,"submitted");
- const approve={planAction:"approve",revision:2,confirm:true};
+ const approve={planAction:"approve",revision:2,confirm:true,reason:undefined};
  await assert.rejects(api(request("change_maintenance_plan",approve)),/different explicit/);
  docs.set("platform_operations_incidents/urgent",{status:"open",severity:"high"});
  await assert.rejects(api(request("change_maintenance_plan",approve,"second")),/Urgent or unverified/);
@@ -972,8 +973,9 @@ test("maintenance planning requires independent platform review and never author
  advance(7200000);r=await api(request("maintenance_plan"));assert.equal(r.plan.expired,true);
  const newer={...draft,revision:3,startAt:1000000+10800000,endAt:1000000+14400000};
  r=await api(request("change_maintenance_plan",newer));assert.equal(r.plan.revision,4);
- assert.ok([...docs.values()].some(v=>v.action==="maintenance_plan_approve"&&v.planSnapshot.state==="planning_approved"));
+ assert.ok([...docs.values()].some(v=>v.action==="maintenance_plan_approve"&&v.planSnapshot.state==="planning_approved"&&v.reason==="Confirmed maintenance planning: approve"));
  assert.equal(r.plan.maintenanceExecutable,false);
+ await assert.rejects(api(request("change_maintenance_plan",{planAction:"cancel",revision:4,confirm:true,reason:undefined})),/Cancellation reason/);
  r=await api(request("change_maintenance_plan",{planAction:"cancel",revision:4,confirm:true}));assert.equal(r.plan.state,"cancelled");
 });
 
