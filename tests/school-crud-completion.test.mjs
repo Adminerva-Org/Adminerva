@@ -55,7 +55,7 @@ test("canonical Assessment Studio separates archived blueprint restore from depl
   assert.match(library,/openBlueprintLifecycle\(item,"archive"\)/);
   assert.match(library,/await perform\(action,\{resourceId:item\.id,expectedRevision:item\.contentRevision,reason\}\)/);
   assert.match(library,/performScoped\(scopedAssessmentApi,action,details\)/);
-  assert.match(shell,/teacher-assessment-library\.mjs\?v=20261227-matching-prompt-navigation/);
+  assert.match(shell,/teacher-assessment-library\.mjs\?v=20261227-matching-ai-key/);
 });
 
 test("blueprint archival automatically audits the action and retains original history",()=>{
@@ -490,4 +490,27 @@ test("class deployment selection shares bounded eligibility and preserves cross-
  dialog.open=false;run.update(false,3,false);assert.equal(choiceBulk.hidden,true);assert.equal(choiceBulk.disabled,true);
  assert.match(source,/const taskId=currentTask\.taskId,lease=picker\.scope\.lease\(\),candidates=choiceCandidates\.slice\(\)/);
  assert.match(source,/expectedGradeRevision:0/);
+});
+
+ test("AI authoring preserves the existing answer key until explicitly changed and rejects empty proposals",()=>{
+ const start=library.indexOf('   const keyLabel=choiceControl("label"'),end=library.indexOf('   const message=choiceControl',start);
+ assert.ok(start>=0&&end>start);
+ const choiceControl=(tag,attrs={})=>({tag,...attrs,children:[],add(node){this.children.push(node);},append(...nodes){this.children.push(...nodes);}});
+ class Option{constructor(text,value){this.text=text;this.value=value;}}
+ const original={correctIndex:0},suggestion={correctIndex:1,options:["A","B"]};
+ const build=new Function("choiceControl","Option","suggestion","mode","aiPanel",library.slice(start,end)+";return key;");
+ for(const mode of ["all","key","wording","distractors"]){
+  const panel=choiceControl("section"),key=build(choiceControl,Option,suggestion,mode,panel);
+  assert.equal(key.value,"keep");assert.equal(key.disabled,mode==="wording"||mode==="distractors");
+  if(!key.disabled)assert.match(panel.children[1].textContent,/AI proposes option B/);
+ }
+ const guardStart=library.indexOf("     if(!fields.some(f=>f.accept.checked&&!f.accept.disabled)"),guardEnd=library.indexOf("     // Narrow wording changes",guardStart);
+ assert.ok(guardStart>=0&&guardEnd>guardStart);
+ const proposed=new Function("fields","key","original",library.slice(guardStart,guardEnd)+";return proposedKey;");
+ const values=[{accept:{checked:true,disabled:false}}];
+ assert.equal(proposed(values,{value:"keep"},original),0);
+ assert.equal(proposed([],{value:"1"},original),1);
+ assert.throws(()=>proposed([],{value:"keep"},original),/Select at least one change/);
+ assert.throws(()=>proposed([{accept:{checked:true,disabled:true}}],{value:"keep"},original),/Select at least one change/);
+ assert.match(library,/if\(!fields.some\(f=>f.accept.checked&&f.value.value!==original\[f.key\]\)\)throw Error\("Select at least one changed detail/);
 });

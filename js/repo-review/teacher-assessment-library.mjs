@@ -285,7 +285,7 @@ function appendChoiceQuestion(question={},deferTotal=false,afterRow=null){
    const key=choiceControl("select",{className:"tl-input"});key.add(new Option("Keep original answer","keep"));
    suggestion.options.forEach((_,index)=>key.add(new Option("Option "+String.fromCharCode(65+index),String(index))));
    key.value="keep";key.disabled=mode==="wording"||mode==="distractors";keyLabel.append(key);aiPanel.append(keyLabel);
-   if(!key.disabled)aiPanel.append(choiceControl("p",{className:"text-xs text-slate-700",textContent:"AI proposes option "+String.fromCharCode(65+suggestion.correctIndex)+". The original key stays selected unless you explicitly choose another answer. Verify against the final wording and options."}));
+   if(!key.disabled)aiPanel.append(choiceControl("p",{className:"text-xs text-slate-700",textContent:"AI proposes "+(suggestion.correctIndex>=0?"option "+String.fromCharCode(65+suggestion.correctIndex):"no verified answer")+". The original key stays selected unless you explicitly choose another answer. Verify against the final wording and options."}));
    const message=choiceControl("p",{className:"text-xs text-slate-700"});message.setAttribute("role","status");
    const apply=actionButton("Apply selected changes",()=>{
     if(pendingWrite)return;
@@ -1399,6 +1399,7 @@ async function enhanceDetails(){
    if(pendingWrite)return;
    try{
     if(!aiActionCurrent(epoch,lease)||JSON.stringify(detailsSnapshot())!==fingerprint)throw Error("The details changed. Generate a fresh proposal.");
+    if(!fields.some(f=>f.accept.checked&&f.value.value!==original[f.key]))throw Error("Select at least one changed detail before applying.");
     const selected=validateDetailsProposal(Object.fromEntries(fields.map(f=>[f.key,f.accept.checked?f.value.value:original[f.key]])));
     for(const f of fields)if(f.accept.checked){form.elements[f.key].value=selected[f.key];form.elements[f.key].dispatchEvent(new Event("input",{bubbles:true}));}
     aiPanelStatus(panel,"Selected details applied to the private draft. Save when ready.");
