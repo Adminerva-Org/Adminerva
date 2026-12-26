@@ -170,3 +170,40 @@ test("a demo-reserved login cannot accept ordinary invitations even with an exac
  await assert.rejects(f.accept({schoolId,invitationId:f.key}),/reserved/);
  assert.equal(f.writes.length,0);
 });
+
+import {staffAliases,staffInvitationReview,staffBatchError} from "../js/school-admin/staff-invitation-batch.mjs";
+test("alias filling is explicit, bounded, and does not accept an already aliased mailbox",()=>{
+ assert.deepEqual(staffAliases("demo@gmail.com","t",1,3),["demo+t1@gmail.com","demo+t2@gmail.com","demo+t3@gmail.com"]);
+ assert.throws(()=>staffAliases("demo+t1@gmail.com","t",1,2));
+ assert.throws(()=>staffAliases("demo@gmail.com","t",1,13));
+});
+test("staff review accepts only exact pending history and current unlinked profile",()=>{
+ const row={personId:"p",role:"teacher",expectedPersonRevision:1};
+ const record={person:{personId:"p",kind:"staff",status:"active",revision:1,accountLinked:false},invitations:[]};
+ assert.equal(staffInvitationReview(row,record,"i").blocked,undefined);
+ assert.equal(staffInvitationReview(row,{...record,invitations:[{invitationId:"i",requestedRole:"teacher",status:"pending"}]},"i").blocked,undefined);
+ assert.ok(staffInvitationReview(row,{...record,invitations:[{invitationId:"wrong",requestedRole:"teacher",status:"pending"}]},"i").blocked);
+ assert.ok(staffInvitationReview(row,{...record,person:{...record.person,revision:2}},"i").blocked);
+ assert.ok(staffInvitationReview(row,{...record,invitations:Array(50).fill({})},"i").blocked);
+});
+test("preflight reviews all rows first, skips read-only conflicts and never resets existing accounts",async()=>{
+ const rows=["a","b","c"].map(personId=>({personId,email:personId+"@example.test"})),calls=[];
+ const result=await prepareStaffBatch(rows,{checkScope(){},provision:true,
+  review:async row=>{calls.push("review:"+row.personId);return row.personId==="a"?{blocked:"conflict"}:row.personId==="b"?{existingLogin:true}:{};},
+  confirmReview:()=>{calls.push("confirm");return true;},
+  invite:async row=>{calls.push("invite:"+row.personId);return {status:"pending",invitationId:"i"};},
+  createLogin:async row=>{calls.push("login:"+row.personId);return {uid:row.personId,email:row.email};},
+  sendSetup:async row=>calls.push("email:"+row.personId)});
+ assert.deepEqual(calls,["review:a","review:b","review:c","confirm","invite:b","invite:c","login:c","email:c"]);
+ assert.deepEqual(result.map(row=>row.state),["review_blocked","existing_login","prepared"]);
+});
+test("preflight read failure or declined confirmation writes nothing; diagnostic text is bounded",async()=>{
+ for(const fail of [true,false]){
+  const result=await prepareStaffBatch([{personId:"a"},{personId:"b"}],{checkScope(){},
+   review:async row=>{if(fail&&row.personId==="b")throw Object.assign(Error("private provider detail"),{code:"functions/unavailable"});return {};},
+   confirmReview:()=>false,invite:()=>assert.fail("No writes before review confirmation")});
+  assert.ok(result.every(row=>!row.invitationConfirmed));
+  if(fail)assert.match(result[1].error,/service is unavailable/);
+ }
+ assert.doesNotMatch(staffBatchError(Object.assign(Error("secret"),{code:"functions/internal"})),/secret/);
+});
