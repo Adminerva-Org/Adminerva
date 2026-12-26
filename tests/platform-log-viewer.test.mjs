@@ -193,7 +193,7 @@ test("inspector is bounded to authorized loaded operations and resets with view 
 });
 
 test("stream-first workspace preserves audit reason and adds quick filters",()=>{
- assert.match(page,/id="pl-access-disclosure"/);assert.match(page,/data-filter="failure"/);assert.match(page,/id="pl-focus-mode"/);assert.match(page,/id="pl-milliseconds"/);assert.match(viewer,/function markAudited/);assert.match(viewer,/reason changed/i);assert.match(css,/pl-directory-collapsed/);
+ assert.match(page,/id="pl-access-disclosure"/);assert.match(page,/data-filter="failure"/);assert.match(page,/id="pl-focus-mode"/);assert.match(page,/id="pl-milliseconds"/);assert.match(viewer,/function markAudited/);assert.match(viewer,/purpose changed/i);assert.match(css,/pl-directory-collapsed/);
 });
 
 test("operation timeline connects explicit parent spans but excludes other accounts, sessions and unrelated overlap",()=>{
@@ -748,4 +748,21 @@ test("routine admin reviews no longer require typed reasons",async()=>{
  assert.match(gov,/pending\.decision\.requiresReason&&!validMaintenanceReason\(reason\)/);
  for(const promptText of ["Explain why you are claiming","Reason for changing your reminder preference","Reason for reviewing aggregate reminder evidence","Explain the reminder"])assert.ok(!ops.includes(promptText));
  assert.match(ops,/Explain the platform reminder policy change/);
+});
+
+test("routine diagnostic browsing uses a fixed audit purpose; detailed histories remain scoped",()=>{
+ const viewer=read("js/core/platform-logs.mjs"),page=read("platform-logs.html"),css=read("css/platform-logs.css");
+ assert.match(viewer,/const ROUTINE_DIAGNOSTIC_PURPOSE="Routine platform diagnostic review"/);
+ const reason=viewer.slice(viewer.indexOf("function requiredReason()"),viewer.indexOf("function account("));
+ assert.match(reason,/!state.eligible\|\|!admitted\(\)/);
+ assert.match(reason,/if\(state.view!=="user"\)return ROUTINE_DIAGNOSTIC_PURPOSE/);
+ assert.match(reason,/value.length<12\|\|value.length>300/);
+ const target=viewer.slice(viewer.indexOf("function chooseAccount("),viewer.indexOf("function chooseOverview("));
+ assert.match(target,/if\(state.view!=="user"\|\|state.selectedUid!==uid\)\$\("pl-reason"\)\.value=""/);
+ assert.doesNotMatch(target,/void loadAccount\(/);
+ const live=viewer.slice(viewer.indexOf("function chooseLive()"),viewer.indexOf("async function loadDirectory("));
+ assert.doesNotMatch(live,/startLive\(\)/);
+ assert.match(viewer,/\$\("pl-reason"\)\.hidden=!individual/);
+ assert.match(page,/id="pl-reason-label" for="pl-reason" hidden/);
+ assert.match(css,/#pl-reason-label\[hidden\],#pl-reason\[hidden\]\{display:none!important\}/);
 });
