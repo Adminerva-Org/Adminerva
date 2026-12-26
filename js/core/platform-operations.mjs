@@ -191,6 +191,7 @@ function openAttentionTarget(targetId){
 function renderWorklist(){
  const host=$("opc-attention-list");host.replaceChildren();
  if(!worklist)return;
+ for(const card of $("opc-review-metrics").querySelectorAll("[data-filter]"))card.setAttribute("aria-pressed",String($("opc-action-filter").value==="followups"&&$("opc-owner-filter").value===card.dataset.filter));
  const filter=$("opc-action-filter").value,all=filter==="all",showFollowups=all||filter==="followups",showAlerts=all||filter==="alerts",showCoverage=all||filter==="coverage";
  const followups=filterIncidentFollowups(worklist.followups,$("opc-owner-filter").value,owner),total=followups.length,pageSize=5,page=Math.min(Math.max(0,Number($("opc-followup-page").value)||0),Math.max(0,Math.ceil(total/pageSize)-1));
  $("opc-followup-page").value=String(page);
@@ -205,17 +206,18 @@ function renderWorklist(){
 }
 function renderReviewMetrics(snap){
  const host=$("opc-review-metrics");host.replaceChildren();
- const metrics=[["Active cases",snap.active,"all"],["Urgent unassigned",snap.unassignedUrgent,"unassigned_urgent"],["Review targets due",snap.reviewDue,"review_due"],["Unassigned cases",snap.unassigned,"unassigned"]];
+ const mine=snap.active===null?null:filterIncidentFollowups(worklist.followups,"mine",owner).length;
+ const metrics=[["Urgent unassigned",snap.unassignedUrgent,"unassigned_urgent"],["Review targets due",snap.reviewDue,"review_due"],["My active cases",mine,"mine"],["All active cases",snap.active,"all"]];
  for(const [label,count,filter] of metrics){
   const card=button("",()=>{if(!current()||busy)return;$("opc-action-filter").value="followups";$("opc-owner-filter").value=filter;$("opc-followup-page").value="0";savePreferences();renderWorklist();$("opc-attention-list").setAttribute("tabindex","-1");$("opc-attention-list").focus({preventScroll:true});$("opc-attention-list").scrollIntoView({block:"nearest",behavior:"instant"});});
-  card.className="opc-review-metric";card.disabled=count===null;
+  card.className="opc-review-metric";card.dataset.filter=filter;card.disabled=count===null;card.setAttribute("aria-pressed",String($("opc-action-filter").value==="followups"&&$("opc-owner-filter").value===filter));
   card.append(node("span",label),node("strong",count===null?"Unavailable":String(count)+(snap.incidentCoverage==="partial"?"+":"")),node("small",count===null?"No usable evidence":snap.incidentCoverage==="partial"?"Loaded sample · incomplete":"Review matching cases"));host.append(card);
  }
 }
 function renderAttention(data){
  worklist=operationsWorklist(data,windowHours());
  $("opc-attention-headline").textContent=worklist.headline;
- const urgent=worklist.snapshot.unassignedUrgent;$("opc-unassigned-urgent").textContent=urgent===null?"Unassigned urgent incident coverage unavailable.":urgent+" unassigned high/critical incident(s) in loaded sample"+(worklist.snapshot.incidentCoverage==="partial"?" (partial).":".");
+ 
  const snap=worklist.snapshot,n=v=>v===null?"Unavailable":String(v);
  renderReviewMetrics(snap);
  $("opc-review-age-summary").textContent=n(snap.reviewDue)+" review targets due · "+n(snap.ageUnknown)+" cycle ages unknown · "+n(snap.assigned)+" assigned · "+n(snap.unassigned)+" unassigned · "+n(snap.ownershipUnknown)+" ownership unknown"+(snap.incidentCoverage==="partial"?" (partial sample)":"");
@@ -668,7 +670,7 @@ async function history(row,pattern=null){
 }
 for(const id of ["opc-action-filter","opc-owner-filter"])$(id).addEventListener("change",()=>{if(!valid())return;savePreferences();$("opc-followup-page").value="0";renderWorklist();});
 $("opc-reset-preferences").addEventListener("click",()=>{if(!valid()||busy)return;const old=windowHours();applyPreferences(null);savePreferences();$("opc-followup-page").value="0";if(old!==windowHours())void refresh();else renderWorklist();});
-$("opc-review-unassigned").addEventListener("click",()=>{if(!current()||busy)return;$("opc-action-filter").value="followups";$("opc-owner-filter").value="unassigned_urgent";$("opc-followup-page").value="0";savePreferences();renderWorklist();});
+
 $("opc-followup-prev").addEventListener("click",()=>{$("opc-followup-page").value=String(Math.max(0,Number($("opc-followup-page").value)-1));renderWorklist();});
 $("opc-followup-next").addEventListener("click",()=>{$("opc-followup-page").value=String(Number($("opc-followup-page").value)+1);renderWorklist();});
 $("opc-report-copy").addEventListener("click",async()=>{if(!current()||busy||!worklist)return;const turn=epoch,uid=owner,report=combinedReport();if(!report)return;try{await navigator.clipboard.writeText(report);if(turn===epoch&&uid===owner)status("Aggregate operational snapshot copied.","ready");}catch{if(turn===epoch&&uid===owner){$("opc-executive-report").focus();$("opc-executive-report").select();status("Clipboard unavailable. Copy the selected report manually.");}}});
