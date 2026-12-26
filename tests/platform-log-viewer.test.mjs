@@ -592,7 +592,7 @@ test("session readiness evidence distinguishes callable, provider data and unver
 test("operations readiness uses existing requests and clears session evidence on scope denial",()=>{
  const page=read("platform-operations.html"),ops=read("js/core/platform-operations.mjs");
  assert.match(page,/id="opc-readiness-evidence"/);
- assert.match(ops,/function clear\(\)\{ready=false;readinessEvidence=\{\}/);
+ assert.match(ops,/function clear\(\)\{ready=false;loadedOverview=null;overviewRendered=false;detailsRendered=false;readinessEvidence=\{\}/);
  assert.match(ops,/onDenied:\(\)=>\{\+\+epoch;busy=false;clear\(\)/);
  assert.match(ops,/recordReadiness\("infrastructure",result\)/);
  assert.match(ops,/recordReadiness\("billing",result\)/);
