@@ -566,7 +566,7 @@ function openEvidenceForm(row,action,fields={}){
  if(!Object.hasOwn(decisions,action))return;
  const [title,label,help,max]=decisions[action];
  const policy=action==="monitoring"||action==="reminder_policy";
- if(!policy&&(!row.id||!incidentRows.some(item=>item.id===row.id&&item.revision===row.revision)))return;
+ if(!policy&&(typeof row.id!=="string"||!row.id))return;
  if(["plan","complete"].includes(action)&&!Number.isSafeInteger(fields.preventionRevision))return;
  reviewedAction={id:row.id,revision:row.revision,action,epoch,uid:owner,fields:{...fields}};
  $("opc-evidence-form").reset();
