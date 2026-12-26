@@ -792,3 +792,19 @@ test("guided staff staging reuses canonical revision receipts and stops on uncer
  const stale=await stageDemoStaffSelection([first],{schoolId:"demo",schoolRevision:1,reason:"Synthetic demo setup",checkScope(){},readCandidates:async()=>({schoolId:"demo",schoolRevision:1,accessEnabled:false,candidates:[{...first,invitationRevision:2}]}),execute:()=>assert.fail("Stale candidate must not write")});
  assert.equal(stale.results[0].state,"review_required");
 });
+
+test("student staging reviews every selected registration before explicit confirmation, skips ineligible and stops on uncertainty",async()=>{
+ const {stageDemoStudentBatch}=await import("../js/core/demo-student-batch.mjs");
+ const rows=["a","b","c"].map(personId=>({personId,email:personId+"@example.test",expectedPersonRevision:1,confirmSyntheticOnly:true}));
+ const run=async({fail=false,cancel=false,unavailable=false}={})=>{
+  const calls=[];
+  const result=await stageDemoStudentBatch(rows,{checkScope(){},review:async row=>{calls.push("review:"+row.personId);return row.personId==="a"?(unavailable?"unavailable":"email_unverified"):"verified_login";},
+   confirmStage:async eligible=>{calls.push("confirm:"+eligible.map(row=>row.personId).join(","));return !cancel;},
+   stage:async row=>{calls.push("stage:"+row.personId);if(fail)throw Error("uncertain");return {state:"staged",personId:row.personId,personRevision:2,accessEnabled:false};}});
+  return {calls,result};
+ };
+ const ok=await run();assert.deepEqual(ok.calls,["review:a","review:b","review:c","confirm:b,c","review:b","stage:b","review:c","stage:c"]);
+ assert.deepEqual(ok.result.results.map(row=>row.state),["email_unverified","staged","staged"]);
+ const failed=await run({fail:true});assert.deepEqual(failed.result.results.map(row=>row.state),["email_unverified","stage_unconfirmed","verified_login"]);assert.equal(failed.calls.includes("stage:c"),false);
+ for(const options of [{cancel:true},{unavailable:true}])assert.equal((await run(options)).calls.some(value=>value.startsWith("stage:")),false);
+});

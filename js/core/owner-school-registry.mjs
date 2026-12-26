@@ -1,6 +1,6 @@
 import {platformWorkspaceAdmitted,platformScopedRequest} from "./platform-operations-attention.mjs?v=20261225-resilience1";
 import {app,auth} from "./firebase-core.js?v=1.3.0";
-import {normalizeDemoStudentBatch,prepareDemoStudentBatch} from "./demo-student-batch.mjs?v=20261225-batch1";
+import {normalizeDemoStudentBatch,prepareDemoStudentBatch,stageDemoStudentBatch} from "./demo-student-batch.mjs?v=20261227-stage";
 import {stageDemoStaffSelection,DEMO_STAFF_STAGE_LIMIT} from "./demo-staff-stage.mjs?v=20261227-r2";
 import {sendPasswordResetEmail,onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
@@ -521,14 +521,15 @@ async function loadDemoStudentPreparation(){
     const batchRows=[];
     const batchPanel=document.createElement("section");batchPanel.style.cssText="display:grid;gap:.5rem;border:1px solid #cbd5e1;border-radius:.5rem;padding:.75rem;min-width:0";
     const batchTitle=document.createElement("strong");batchTitle.textContent="Prepare up to 12 registered student logins";
-    const batchHelp=document.createElement("p");batchHelp.textContent="Select eligible students below, enter each exact registered email and confirm synthetic-only use. All selected identities are reviewed before new accounts are created. Existing accounts are never reset or linked by this batch.";
-    const batchButton=document.createElement("button");batchButton.type="button";batchButton.className="own-button";batchButton.textContent="Review selected student logins";
+    const batchHelp=document.createElement("p");batchHelp.textContent="Select eligible students below, enter each exact registered email and confirm synthetic-only use. All selected identities are reviewed before new accounts are created. Use Prepare missing logins to create accounts, or Stage verified students to link existing verified accounts without granting access. Existing passwords are never reset.";
+    const batchButton=document.createElement("button");batchButton.type="button";batchButton.className="own-button";batchButton.textContent="Prepare missing logins";
+    const stageButton=document.createElement("button");stageButton.type="button";stageButton.className="own-button";stageButton.textContent="Stage verified students";
     const batchStatus=document.createElement("div");batchStatus.setAttribute("role","status");batchStatus.style.cssText="overflow-wrap:anywhere";
     const selectStudents=document.createElement("button");selectStudents.type="button";selectStudents.className="own-button";selectStudents.textContent="Select up to 12 eligible students";
     const syntheticLabel=document.createElement("label"),synthetic=document.createElement("input");synthetic.type="checkbox";syntheticLabel.append(synthetic,document.createTextNode(" Confirm all selected students are synthetic-only accounts"));
     selectStudents.addEventListener("click",()=>{if(busy||!current())return;let count=batchRows.filter(row=>row.batchPick.checked).length;for(const row of batchRows)if(!row.submit.disabled&&!row.batchPick.checked&&count<12){row.batchPick.checked=true;if(synthetic.checked)row.confirmInput.checked=true;count++;}});
     synthetic.addEventListener("change",()=>{if(busy||!current())return;for(const row of batchRows)if(row.batchPick.checked)row.confirmInput.checked=synthetic.checked;});
-    batchPanel.append(batchTitle,batchHelp,selectStudents,syntheticLabel,batchButton,batchStatus);host.append(batchPanel);
+    batchPanel.append(batchTitle,batchHelp,selectStudents,syntheticLabel,batchButton,stageButton,batchStatus);host.append(batchPanel);
     const labels={linked:"Existing account link — review school access",registration_required:"Official registration required",guardian_managed:"Guardian-managed — no student login required",registration_review:"Review registration and account responsibility",email_required:"Registered activation email required",review_email:"Ready for exact registered email review"};
     for(const item of result.students){
       const card=document.createElement("section");card.style.cssText="display:grid;gap:.5rem;border:1px solid #cbd5e1;border-radius:.5rem;padding:.75rem;min-width:0;overflow-wrap:anywhere";
@@ -588,21 +589,22 @@ async function loadDemoStudentPreparation(){
       }
       host.append(card);
     }
-    batchButton.disabled=batchRows.length===0;
-    batchButton.addEventListener("click",async()=>{
-      if(busy||!current()||batchButton.disabled)return;
+    batchButton.disabled=stageButton.disabled=batchRows.length===0;
+    const runStudentBatch=async(mode)=>{
+      const staging=mode==="stage";
+      if(busy||!current()||(staging?stageButton:batchButton).disabled)return;
       let rows;
       try{
         rows=normalizeDemoStudentBatch(batchRows.filter(entry=>entry.batchPick.checked&&!entry.submit.disabled).map(entry=>({
           personId:entry.item.personId,email:entry.email.value,confirmSyntheticOnly:entry.confirmInput.checked
         })),result.students);
       }catch(error){batchStatus.textContent=error?.message||"Check the selected students.";return;}
-      const descriptions={not_started:"Not started",reviewing:"Checking registration and login",rechecking:"Rechecking exact identity",missing_login:"No login found",verified_login:"Verified login exists — use individual staging",email_unverified:"Existing login; verify email",disabled:"Existing login disabled",identity_review:"Identity conflict — review",unavailable:"Lookup unavailable",review_unconfirmed:"Review unconfirmed",login_unconfirmed:"Account creation unconfirmed — check System Users",email_unconfirmed:"Login created; password setup request unconfirmed",prepared:"Login created; password setup requested (delivery unconfirmed)"};
+      const descriptions={not_started:"Not started",reviewing:"Checking registration and login",rechecking:"Rechecking exact identity",missing_login:"No login found",verified_login:"Verified login exists — ready to stage",staged:"Staged — ordinary school access suspended",stage_unconfirmed:"Staging unconfirmed — reload and reconcile",email_unverified:"Existing login; verify email",disabled:"Existing login disabled",identity_review:"Identity conflict — review",unavailable:"Lookup unavailable",review_unconfirmed:"Review unconfirmed",login_unconfirmed:"Account creation unconfirmed — check System Users",email_unconfirmed:"Login created; password setup request unconfirmed",prepared:"Login created; password setup requested (delivery unconfirmed)"};
       const scopeTurn=workspaceEpoch,controls=[...host.querySelectorAll("button,input")],enabled=controls.filter(control=>!control.disabled);let mayEdit=false;busy=true;
       for(const control of controls)control.disabled=true;
       button.disabled=true;
       try{
-        const outcome=await prepareDemoStudentBatch(rows,{
+        const options={
           checkScope:assertCurrent,
           review:async row=>{
             const evidence=await execute("review_demo_student_email",{schoolId,personId:row.personId,email:row.email,
@@ -611,6 +613,15 @@ async function loadDemoStudentPreparation(){
             if(evidence.schoolId!==schoolId||evidence.personId!==row.personId||evidence.personRevision!==row.expectedPersonRevision||
               evidence.schoolRevision!==result.schoolRevision||evidence.accessEnabled!==false)throw Error("Review scope changed.");
             return evidence.state;
+          },
+          confirmStage:verified=>confirm("Stage "+verified.length+" verified synthetic students in "+schoolId+"?\n"+verified.map(row=>row.displayName+" · "+row.email).join("\n")+"\nSchool access remains suspended; other rows are not staged."),
+          stage:async row=>{
+            const evidence=await execute("stage_demo_student_identity",{schoolId,personId:row.personId,email:row.email,
+              expectedSchoolRevision:result.schoolRevision,expectedPersonRevision:row.expectedPersonRevision,confirmSyntheticOnly:true,
+              reason:"Stage selected verified synthetic student for official registration and demo setup."});
+            assertCurrent();
+            if(evidence.schoolId!==schoolId||evidence.schoolRevision!==result.schoolRevision)throw Error("Staging scope changed.");
+            return evidence;
           },
           confirmCreate:missing=>confirm("Create "+missing.length+" new synthetic student logins for "+schoolId+" and request password setup emails?\n"+
             missing.map(row=>row.displayName+" · "+row.email).join("\n")+"\nNo school access will be granted."),
@@ -621,13 +632,16 @@ async function loadDemoStudentPreparation(){
             const entry=batchRows.find(row=>row.item.personId===item.row.personId);
             if(entry)entry.state.textContent=descriptions[item.state]||"Review required";
           }}
-        });
-        mayEdit=outcome.results.every(row=>!["login_unconfirmed","email_unconfirmed","prepared"].includes(row.state)&&!row.loginConfirmed);
-        if(current())batchStatus.textContent=(outcome.cancelled?"Creation cancelled. ":outcome.stopped?"Batch stopped; review the row outcomes before retrying. ":"Batch review finished. ")+
-          (mayEdit?"No account creation started; edit the retained entries or stage verified students individually. ":"Reload student preparation before another operation. ")+"Existing accounts were not reset; no memberships granted.";
+        };
+        const outcome=await (staging?stageDemoStudentBatch(rows,options):prepareDemoStudentBatch(rows,options));
+        mayEdit=outcome.results.every(row=>!["login_unconfirmed","email_unconfirmed","prepared","stage_unconfirmed","staged"].includes(row.state)&&!row.loginConfirmed);
+        if(current())batchStatus.textContent=(outcome.cancelled?"Operation cancelled. ":outcome.stopped?"Batch stopped; review the row outcomes before retrying. ":"Batch finished. ")+(staging?outcome.results.filter(row=>row.state==="staged").length+" staged. ":"")+
+          (mayEdit?"No mutation started; edit the retained entries or choose the next action. ":"Reload student preparation before another operation. ")+"Existing accounts were not reset; ordinary school access remains suspended.";
       }catch(error){if(current())batchStatus.textContent=(error?.message||"Batch outcome unconfirmed.")+" Reload and reconcile before retrying.";}
       finally{if(currentWorkspace(scopeTurn))busy=false;if(current()){button.disabled=false;if(mayEdit)for(const control of enabled)control.disabled=false;}}
-    });
+    };
+    batchButton.addEventListener("click",()=>void runStudentBatch("prepare"));
+    stageButton.addEventListener("click",()=>void runStudentBatch("stage"));
   }catch(error){if(current())host.textContent=error?.message||"Student preparation review unavailable.";}
   finally{if(current())button.disabled=false;}
 }

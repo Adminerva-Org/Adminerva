@@ -1,6 +1,6 @@
 import {visualMetrics,scheduledJobMetrics} from "./platform-operations-visuals.mjs?v=20261225-receipts2";
-import {operationsWorklist,executiveOperationsReport,probeFreshness,normalizeOperationsPreferences,filterIncidentFollowups,platformWorkspaceAdmitted,acceptanceReceiptValid,platformScopedRequest,readinessObservation,readinessReportRows,readinessReport,retentionReceipt,retentionOverview,operationsLocalRoute} from "./platform-operations-attention.mjs?v=20261226-navigation1";
-import {setApplicationState} from "./application-state.mjs";
+import {operationsWorklist,executiveOperationsReport,probeFreshness,normalizeOperationsPreferences,filterIncidentFollowups,platformWorkspaceAdmitted,acceptanceReceiptValid,platformScopedRequest,readinessObservation,readinessReportRows,readinessReport,retentionReceipt,retentionOverview,operationsLocalRoute,createOperationsObservationStore} from "./platform-operations-attention.mjs?v=20261227-observations1";
+import {setApplicationState,beginContentLoading} from "./application-state.mjs?v=20261227-ux1";
 import {app,auth} from "./firebase-core.js?v=1.3.0";
 import {onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
@@ -42,7 +42,7 @@ const available=name=>sourceStates[name]==="available";
 const link=key=>{const a=node("a","Related logs");a.href="platform-logs.html?"+new URLSearchParams({fingerprint:key,windowHours:String(windowHours())}).toString();return a;};
 function button(text,fn){const b=node("button",text);b.type="button";b.addEventListener("click",fn);return b;}
 function empty(host,text){host.replaceChildren(node("p",text,"opc-muted"));}
-function clear(){ready=false;loadedOverview=null;overviewRendered=false;detailsRendered=false;readinessEvidence={};$("opc-readiness-evidence").replaceChildren();$("opc-acceptance-result").textContent="Authenticated backend check not run.";reviewedAction=null;$("opc-evidence-form").reset();$("opc-continuity-summary").replaceChildren();$("opc-review-metrics").replaceChildren();$("opc-risk-summary").replaceChildren();$("opc-prevention-queue").replaceChildren();$("opc-reliability-history").replaceChildren();$("opc-reminder-report").replaceChildren();$("opc-reminder-report-status").textContent="Report not loaded.";$("opc-review-age-summary").textContent="";reminderPolicy=null;$("opc-escalation-policy-status").textContent="Policy not loaded.";$("opc-escalation-enabled").checked=false;$("opc-escalation-minutes").value="30";reminderPreference=null;$("opc-reminder-status").textContent="Preference not loaded.";$("opc-reminder-toggle").disabled=true;worklist=null;$("opc-executive-report").value="";$("opc-followup-page").value="0";sourceStates={};selectedPattern=null;selectedService=null;incidentRows=[];incidentTruncated=false;policyRevision=null;$("opc-content").hidden=true;$("opc-summary").replaceChildren();$("opc-integrations").replaceChildren();$("opc-visuals").replaceChildren();$("opc-cloud-metrics").replaceChildren();$("opc-billing-metrics").replaceChildren();$("opc-directory-metrics").replaceChildren();$("opc-job-timelines").replaceChildren();$("opc-attention-list").replaceChildren();$("opc-attention-headline").textContent="";$("opc-followup-summary").textContent="";for(const id of ["opc-patterns","opc-incidents","opc-backend","opc-health","opc-history","opc-insights","opc-jobs","opc-monitoring"])$(id).replaceChildren();for(const id of ["opc-dialog","opc-history-dialog","opc-evidence-dialog"])if($(id).open)$(id).close();$("opc-incident-form").reset();}
+function clear(){ready=false;loadedOverview=null;overviewRendered=false;detailsRendered=false;readinessEvidence={};observationStore.clear();$("opc-readiness-evidence").replaceChildren();$("opc-acceptance-result").textContent="Authenticated backend check not run.";reviewedAction=null;$("opc-evidence-form").reset();$("opc-continuity-summary").replaceChildren();$("opc-review-metrics").replaceChildren();$("opc-risk-summary").replaceChildren();$("opc-prevention-queue").replaceChildren();$("opc-reliability-history").replaceChildren();$("opc-reminder-report").replaceChildren();$("opc-reminder-report-status").textContent="Report not loaded.";$("opc-review-age-summary").textContent="";reminderPolicy=null;$("opc-escalation-policy-status").textContent="Policy not loaded.";$("opc-escalation-enabled").checked=false;$("opc-escalation-minutes").value="30";reminderPreference=null;$("opc-reminder-status").textContent="Preference not loaded.";$("opc-reminder-toggle").disabled=true;worklist=null;$("opc-executive-report").value="";$("opc-followup-page").value="0";sourceStates={};selectedPattern=null;selectedService=null;incidentRows=[];incidentTruncated=false;policyRevision=null;$("opc-content").hidden=true;$("opc-summary").replaceChildren();$("opc-integrations").replaceChildren();$("opc-visuals").replaceChildren();$("opc-cloud-metrics").replaceChildren();$("opc-billing-metrics").replaceChildren();$("opc-directory-metrics").replaceChildren();$("opc-job-timelines").replaceChildren();$("opc-attention-list").replaceChildren();$("opc-attention-headline").textContent="";$("opc-followup-summary").textContent="";for(const id of ["opc-patterns","opc-incidents","opc-backend","opc-health","opc-history","opc-insights","opc-jobs","opc-monitoring"])$(id).replaceChildren();for(const id of ["opc-dialog","opc-history-dialog","opc-evidence-dialog"])if($(id).open)$(id).close();$("opc-incident-form").reset();}
 function updateButtons(){$("opc-evidence-save").disabled=busy||!current()||!reviewedAction;$("opc-window").disabled=busy||!valid();$("opc-refresh").disabled=busy||!valid();$("opc-acceptance").disabled=busy||!valid();$("opc-reset-preferences").disabled=busy||!valid();$("opc-reminder-report-load").disabled=busy||!valid();$("opc-escalation-policy-load").disabled=busy||!valid();for(const id of ["opc-escalation-enabled","opc-escalation-minutes","opc-escalation-policy-save"])$(id).disabled=busy||!valid()||!Number.isSafeInteger(reminderPolicy?.revision);$("opc-reminder-load").disabled=busy||!valid();$("opc-reminder-toggle").disabled=busy||!valid()||!Number.isSafeInteger(reminderPreference?.revision);$("opc-new").disabled=busy||!current()||!available("incidents");$("opc-probe").disabled=busy||!current();$("opc-save").disabled=busy||!current()||!available("incidents");$("opc-policy-save").disabled=busy||!current()||policyRevision===null;for(const id of ["opc-checks","opc-auto","opc-digest"])$(id).disabled=busy||!current()||policyRevision===null;}
 async function call(action,fields={}){
  const result=await platformScopedRequest(api,{action,reason:routinePurpose,windowHours:windowHours(),...fields},{
@@ -50,6 +50,39 @@ async function call(action,fields={}){
   onDenied:()=>{++epoch;busy=false;clear();status("Verified Platform Administrator access required. Loaded evidence cleared; reload after verifying access.","error");updateButtons();}
  });
  return result.data;
+}
+const observationStore=createOperationsObservationStore({
+ request:action=>call(action),
+ isCurrent:()=>current(),
+ onSettled:(action,result)=>{
+  const kind=action==="billing_metrics"?"billing":action==="infrastructure_metrics"?"infrastructure":null;
+  if(kind)recordReadiness(kind,result.state==="ready"?result.value:null);
+ }
+});
+// The two visual presentations subscribe to one explicit provider observation.
+// Never automatically query a provider when building or switching views.
+function renderObservationLoader(host,{action,label,pending,failed,outputClass,count=3},render){
+ const output=node("div","",outputClass),feedback=node("p","","opc-muted");
+ feedback.setAttribute("role","status");feedback.setAttribute("aria-live","polite");
+ let endLoading=null;
+ const load=button("Load "+label,()=>{if(!current()||busy||load.disabled)return;void observationStore.load(action);});
+ host.append(load,feedback,output);
+ observationStore.subscribe(action,entry=>{
+  if(!output.isConnected)return;
+  if(endLoading){endLoading();endLoading=null;}
+  load.disabled=entry.state==="loading";
+  load.textContent=entry.state==="loading"?"Loading…":entry.state==="idle"?"Load "+label:entry.state==="error"?"Retry "+label:"Refresh "+label;
+  output.replaceChildren();
+  if(entry.state==="idle"){setApplicationState(feedback,"empty","Not loaded. Request an observation when needed.");return;}
+  if(entry.state==="loading"){
+   setApplicationState(feedback,"loading",pending);endLoading=beginContentLoading(output,{count});return;
+  }
+  if(entry.state==="error"){setApplicationState(feedback,"error",failed);return;}
+  try{
+   const resultState=render(output,entry.value);
+   setApplicationState(feedback,resultState==="ready"?"ready":"attention",resultState==="ready"?"Observation received. Review its timestamp below.":"Response received with limited or unavailable evidence. Review coverage below.");
+  }catch{output.replaceChildren();setApplicationState(feedback,"error","Observation could not be displayed. Refresh to retry.");}
+ });
 }
 function renderReadinessEvidence(){
  const host=$("opc-readiness-evidence");host.replaceChildren();
@@ -222,24 +255,16 @@ function distributionDonut(card,rows){
  ring.style.background="conic-gradient("+stops.join(",")+")";ring.setAttribute("aria-hidden","true");ring.append(node("span",total.toLocaleString()));layout.append(ring,legend);card.append(layout);
 }
 function renderDirectoryLoader(host){
- const output=node("div","","opc-directory-results"),load=button("Load directory metrics",async()=>{
-  if(!current()||busy||load.disabled)return;
-  const turn=epoch,uid=owner,hours=windowHours();load.disabled=true;output.replaceChildren(node("p","Loading registry summaries…","opc-muted"));
-  try{
-   const result=await call("directory_metrics");
-   if(turn!==epoch||uid!==owner||auth.currentUser?.uid!==uid||hours!==windowHours()||!current()||!output.isConnected)return;
-   output.replaceChildren();
+ renderObservationLoader(host,{action:"directory_metrics",label:"directory metrics",pending:"Loading registry summaries…",failed:"Directory metrics unavailable.",outputClass:"opc-directory-results",count:2},(output,result)=>{
    for(const [key,title,href] of [["schools","Institutions","owner-schools.html"],["accounts","Login accounts","system-users.html"]]){
     const source=result?.[key],card=metricCard(output,title,source?.state==="partial"?"Bounded directory scan; counts are lower bounds.":source?.state==="available"?"Loaded directory records, not enrollment or online presence.":"Directory unavailable.",href);
     if(source?.state==="available"||source?.state==="partial"){
      card.append(node("strong",source.total.toLocaleString()+(source.capped?"+":""),"opc-cloud-value"));distributionDonut(card,(source.groups||[]).filter(row=>Number.isFinite(row.value)&&row.value>=0));
     }
    }
-   output.append(node("p","Directory snapshot · "+when(result.generatedAt),"opc-visual-caption"));
-  }catch{if(turn===epoch&&uid===owner&&current()&&output.isConnected)output.replaceChildren(node("p","Directory metrics unavailable.","opc-muted"));}
-  finally{if(output.isConnected)load.disabled=false;}
+   output.append(node("p","Directory snapshot · "+when(result?.generatedAt),"opc-visual-caption"));
+   return ["schools","accounts"].every(key=>result?.[key]?.state==="available")?"ready":"attention";
  });
- host.append(load,output);
 }
 function renderRetentionSummary(host,data){
  const rows=data.sources?.jobs==="available"?retentionOverview(data.jobs):null;
@@ -261,15 +286,10 @@ function renderJobVisuals(host,data){
   host.append(node("p","Up to ten completed receipts per job; incomplete histories excluded from totals. Returned is not proof of all downstream writes.","opc-visual-caption"));
 }
 function renderBillingLoader(host,detail=false){
- const output=node("div","","opc-billing-results"),load=button("Load operating costs",async()=>{
-  if(!current()||busy||load.disabled)return;
-  const turn=epoch,uid=owner,hours=windowHours();load.disabled=true;output.replaceChildren(node("p","Loading reported usage costs…","opc-muted"));
-  try{
-   const result=await call("billing_metrics");
-   if(turn!==epoch||uid!==owner||auth.currentUser?.uid!==uid||hours!==windowHours()||!current()||!output.isConnected)return;
-   recordReadiness("billing",result);
-   output.replaceChildren();
-   if(result?.state!=="reported"){output.append(node("p",result?.state==="not_configured"?"Billing export access is not configured.":result?.state==="no_data"?"No reported usage costs in this window.":result?.state==="incomplete"?"Billing query incomplete; no totals shown.":result?.state==="permission_denied"?"Billing export permission denied.":"Operating costs unavailable.","opc-muted"));return;}
+ renderObservationLoader(host,{action:"billing_metrics",label:"operating costs",pending:"Loading reported usage costs…",failed:"Billing data unavailable. Retry or verify the export configuration.",outputClass:"opc-billing-results",count:2},(output,result)=>{
+   if(result?.state!=="reported"){output.append(node("p",result?.state==="not_configured"?"Billing export access is not configured.":result?.state==="no_data"?"No reported usage costs in this window.":result?.state==="incomplete"?"Billing query incomplete; no totals shown.":result?.state==="permission_denied"?"Billing export permission denied." :"Operating costs unavailable.","opc-muted"));return "attention";}
+   const coverage=readinessObservation("billing",result).state;
+   if(!["reported","partial"].includes(coverage)){output.append(node("p","Billing response could not be verified; totals withheld.","opc-muted"));return "attention";}
    const days=Math.round((Date.parse(result.endExclusive)-Date.parse(result.start))/86400000);
    output.append(node("p",result.start+" to "+result.endExclusive+" (exclusive, UTC). Retrieved "+when(result.generatedAt)+". Reported usage costs only; late export data may change. Not an invoice.","opc-visual-caption"));
    const money=(v,c)=>new Intl.NumberFormat(undefined,{style:"currency",currency:c}).format(v);
@@ -289,11 +309,10 @@ function renderBillingLoader(host,detail=false){
     }
     output.append(panel);
    }
-  }catch{if(turn===epoch&&uid===owner&&current()&&output.isConnected){recordReadiness("billing",null);output.replaceChildren(node("p","Billing data unavailable. Retry or verify the export configuration.","opc-muted"));}}
-  finally{if(output.isConnected)load.disabled=false;}
+   return coverage==="reported"?"ready":"attention";
  });
  const billing=node("a","Open Cloud Billing console");billing.href="https://console.cloud.google.com/billing";billing.target="_blank";billing.rel="noopener noreferrer";
- host.append(load,output,billing);
+ host.append(billing);
 }
 function renderVisuals(data){
  const host=$("opc-visuals");host.replaceChildren();if(detailView)return;
@@ -347,15 +366,10 @@ function renderVisuals(data){
  const cost=metricCard(host,"Operating costs","Reported Google Cloud project usage and signed credits. On demand; separate billing export required.",detailHref("opc-billing-metrics"));renderBillingLoader(cost);
 }
 function renderCloudLoader(host,showCharts=true){
- const output=node("div","","opc-cloud-results"),load=button("Load infrastructure metrics",async()=>{
-  if(!current()||busy||load.disabled)return;
-  const turn=epoch,uid=owner,hours=windowHours();load.disabled=true;output.replaceChildren(node("p","Loading cloud metrics…","opc-muted"));
-  try{
-   const result=await call("infrastructure_metrics");
-   if(turn!==epoch||uid!==owner||auth.currentUser?.uid!==uid||hours!==windowHours()||!current()||!output.isConnected)return;
-   recordReadiness("infrastructure",result);
-   output.replaceChildren();
-   if(!result?.metrics?.length){output.append(node("p",result?.state==="not_configured"?"Cloud Monitoring access is not enabled.":"Cloud metrics unavailable.","opc-muted"));return;}
+ renderObservationLoader(host,{action:"infrastructure_metrics",label:"infrastructure metrics",pending:"Loading cloud metrics…",failed:"Unable to load cloud metrics. Retry or verify monitoring access.",outputClass:"opc-cloud-results"},(output,result)=>{
+   if(!result?.metrics?.length){output.append(node("p",result?.state==="not_configured"?"Cloud Monitoring access is not enabled." :"Cloud metrics unavailable.","opc-muted"));return "attention";}
+   const coverage=readinessObservation("infrastructure",result).state;
+   if(coverage==="unverified"){output.append(node("p","Cloud response could not be verified; measurements withheld.","opc-muted"));return "attention";}
    output.append(node("p","Project-scoped measurements from reported intervals, ending "+when(result.windowEndAt)+". Retrieved "+when(result.generatedAt)+". Missing intervals are not zeros.","opc-visual-caption"));
    for(const metric of result.metrics){
     const panel=node("section","","opc-cloud-metric"),raw=metric.summaryValue??metric.total,value=raw==null?"—":metric.unit==="bytes"?(raw/1048576).toLocaleString(undefined,{maximumFractionDigits:2})+" MiB":metric.unit==="percent"?raw.toLocaleString(undefined,{maximumFractionDigits:1})+"%":raw.toLocaleString();
@@ -368,11 +382,8 @@ function renderCloudLoader(host,showCharts=true){
     }
     output.append(panel);
    }
-  }catch{if(turn===epoch&&uid===owner&&hours===windowHours()&&current()&&output.isConnected){recordReadiness("infrastructure",null);output.replaceChildren(node("p","Unable to load cloud metrics. Refresh or verify monitoring access.","opc-muted"));}}
-  finally{if(host.isConnected)load.disabled=false;}
+   return coverage==="reported"?"ready":"attention";
  });
- host.append(load,output);
-
 }
 function renderIntegrationReadiness(data){
  const host=$("opc-integrations");host.replaceChildren();
