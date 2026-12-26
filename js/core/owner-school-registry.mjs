@@ -1,7 +1,7 @@
 import {platformWorkspaceAdmitted,platformScopedRequest} from "./platform-operations-attention.mjs?v=20261225-resilience1";
 import {app,auth} from "./firebase-core.js?v=1.3.0";
 import {normalizeDemoStudentBatch,prepareDemoStudentBatch} from "./demo-student-batch.mjs?v=20261225-batch1";
-import {stageDemoStaffSelection,DEMO_STAFF_STAGE_LIMIT} from "./demo-staff-stage.mjs?v=20261227";
+import {stageDemoStaffSelection,DEMO_STAFF_STAGE_LIMIT} from "./demo-staff-stage.mjs?v=20261227-r2";
 import {sendPasswordResetEmail,onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 const functions=getFunctions(app,"asia-southeast1");
@@ -488,7 +488,7 @@ async function loadDemoStaffCandidates(){
     form.addEventListener("submit",async event=>{
       event.preventDefault();if(busy||!current()||submit.disabled||!confirmInput.checked||!form.reportValidity())return;
       const items=picks.filter(row=>row.pick.checked).map(row=>row.item);
-      if(!confirm("Review, reserve and stage "+items.length+" selected synthetic logins in "+schoolId+"?\\n"+items.map(item=>item.displayName+" · "+item.email).join("\\n")+"\\nOrdinary school access remains suspended."))return;
+      if(!confirm("Review, reserve and stage "+items.length+" selected synthetic logins in "+schoolId+"?\n"+items.map(item=>item.displayName+" · "+item.email).join("\n")+"\nOrdinary school access remains suspended."))return;
       const scopeTurn=workspaceEpoch;busy=true;button.disabled=true;
       for(const field of form.elements)field.disabled=true;
       const checkScope=()=>{if(!current()||!currentWorkspace(scopeTurn)||selected.revision!==schoolRevision)throw Error("School or account changed.");};
@@ -526,7 +526,7 @@ async function loadDemoStudentPreparation(){
     const batchStatus=document.createElement("div");batchStatus.setAttribute("role","status");batchStatus.style.cssText="overflow-wrap:anywhere";
     const selectStudents=document.createElement("button");selectStudents.type="button";selectStudents.className="own-button";selectStudents.textContent="Select up to 12 eligible students";
     const syntheticLabel=document.createElement("label"),synthetic=document.createElement("input");synthetic.type="checkbox";syntheticLabel.append(synthetic,document.createTextNode(" Confirm all selected students are synthetic-only accounts"));
-    selectStudents.addEventListener("click",()=>{if(busy||!current())return;let count=batchRows.filter(row=>row.batchPick.checked).length;for(const row of batchRows)if(!row.batchPick.checked&&count<12){row.batchPick.checked=true;count++;}});
+    selectStudents.addEventListener("click",()=>{if(busy||!current())return;let count=batchRows.filter(row=>row.batchPick.checked).length;for(const row of batchRows)if(!row.submit.disabled&&!row.batchPick.checked&&count<12){row.batchPick.checked=true;if(synthetic.checked)row.confirmInput.checked=true;count++;}});
     synthetic.addEventListener("change",()=>{if(busy||!current())return;for(const row of batchRows)if(row.batchPick.checked)row.confirmInput.checked=synthetic.checked;});
     batchPanel.append(batchTitle,batchHelp,selectStudents,syntheticLabel,batchButton,batchStatus);host.append(batchPanel);
     const labels={linked:"Existing account link — review school access",registration_required:"Official registration required",guardian_managed:"Guardian-managed — no student login required",registration_review:"Review registration and account responsibility",email_required:"Registered activation email required",review_email:"Ready for exact registered email review"};
@@ -568,7 +568,7 @@ async function loadDemoStudentPreparation(){
               if(evidence.schoolId!==schoolId||evidence.personId!==item.personId||evidence.personRevision!==item.personRevision+1||
                  evidence.schoolRevision!==result.schoolRevision||evidence.state!=="staged"||evidence.accessEnabled!==false)throw Error("Staging outcome could not be verified.");
               state.textContent="Official student identity linked. School membership remains suspended. Reload to review the staged account.";
-              form.hidden=true;return;
+              batchPick.checked=false;batchPick.disabled=true;form.hidden=true;return;
             }
             if(outcome!=="missing_login"){state.textContent=messages[outcome]||"Review required.";return;}
             state.textContent="No login exists for the exact registered email.";
@@ -582,7 +582,7 @@ async function loadDemoStudentPreparation(){
             state.textContent="Login created; password setup email request accepted. Delivery and mailbox verification are not confirmed. No school membership granted.";
           }catch(error){
             if(current())state.textContent=staging?"Student staging outcome unconfirmed. Reload and review the canonical person and membership before retrying.":created?"Login created but setup outcome unconfirmed. Use existing account recovery, not recreation.":attempted?"Login creation unconfirmed. Check System Users before retrying.":error?.message||"Preparation review unavailable.";
-          }finally{if(currentWorkspace(scopeTurn))busy=false;if(current()){button.disabled=false;email.disabled=false;confirmInput.disabled=false;submit.disabled=attempted;}}
+          }finally{if(currentWorkspace(scopeTurn))busy=false;if(current()){button.disabled=false;email.disabled=false;confirmInput.disabled=false;submit.disabled=attempted;if(attempted){batchPick.checked=false;batchPick.disabled=true;}}}
         });
         card.append(form);
       }
@@ -593,7 +593,7 @@ async function loadDemoStudentPreparation(){
       if(busy||!current()||batchButton.disabled)return;
       let rows;
       try{
-        rows=normalizeDemoStudentBatch(batchRows.filter(entry=>entry.batchPick.checked).map(entry=>({
+        rows=normalizeDemoStudentBatch(batchRows.filter(entry=>entry.batchPick.checked&&!entry.submit.disabled).map(entry=>({
           personId:entry.item.personId,email:entry.email.value,confirmSyntheticOnly:entry.confirmInput.checked
         })),result.students);
       }catch(error){batchStatus.textContent=error?.message||"Check the selected students.";return;}

@@ -36,7 +36,8 @@ export async function stageDemoStaffSelection(items,{schoolId,schoolRevision,rea
       if(entry.state!=="staged")throw Error("Staging not confirmed.");
     }catch(error){
       // No retry after an uncertain mutation or changed scope, even for other rows.
-      entry.errorCode=String(error?.code||"").replace(/^functions\//,"");
+      const code=String(error?.code||"").replace(/^functions\//,"");
+      entry.errorCode=["permission-denied","unauthenticated","failed-precondition","invalid-argument","already-exists","not-found","resource-exhausted","unavailable","deadline-exceeded","internal","aborted"].includes(code)?code:"";
       update(entry,"unconfirmed");return {results,stopped:true};
     }
   }
