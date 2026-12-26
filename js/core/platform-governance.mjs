@@ -95,7 +95,7 @@ async function previewRollback(item,revision,reason){
   if(result.enablesMonitoring)panel.append(el("p","Warning: the historical settings would enable one or more automated monitoring functions."));
   panel.append(el("p","No settings applied. Use the existing revisioned Operations Center policy controls only after independent review."));
   host.replaceChildren(panel);status("Preview loaded; no changes applied.","ready");host.scrollIntoView({block:"nearest"});
- }catch(e){if(turn===epoch&&uid===owner){if(reviewDenied(e)||!admitted()){clear();status("Verified Platform Administrator access required. Review cleared.");}else{host.replaceChildren(el("p","Preview unavailable. Reload history and review the current revision."));status("Rollback preview not confirmed.");}}}
+ }catch(e){if(turn===epoch&&uid===owner){if(reviewDenied(e)||!admitted()){clear();for(const id of ["pg-reason","pg-target","pg-school","pg-comparison"])$(id).value="";status("Verified Platform Administrator access required. Review cleared.","error");}else{host.replaceChildren(el("p","Preview unavailable. Reload history and review the current revision."));status("Rollback preview not confirmed.");}}}
  finally{if(turn===epoch){busy=false;sync();}}
 }
 function renderResources(result){
@@ -375,7 +375,7 @@ $("pg-tool-search").addEventListener("input",()=>{
 });
 function changeReview(route,{push=true}={}){
  if(!route||!admitted()||busy)return false;
- if(route.view===view)return true;
+ if(route.view===view){$("pg-tool-picker").open=false;return true;}
  const previous={needsSchool,exact,school:$("pg-school").value,target:$("pg-target").value};
  ++epoch;clear();selectView(route.view);configureView();
  const next=governanceContext(previous,{needsSchool,exact});
@@ -385,12 +385,12 @@ function changeReview(route,{push=true}={}){
  status(next.school||next.target?"Target carried forward for review. Confirm it and enter a new investigation reason.":"Select the required context and load a new review.");
  sync();$("pg-title").focus();return true;
 }
-$("pg-tool-picker").addEventListener("click",event=>{
+document.querySelector("main.opc").addEventListener("click",event=>{
  if(event.defaultPrevented||event.button!==0||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;
  const link=event.target?.closest?.("a[href]");if(!link||link.target||link.hasAttribute("download"))return;
  const route=governanceRoute(link.href,location.href,Object.keys(views));
  if(!route)return;
- if(busy){event.preventDefault();return;}
+ if(busy){event.preventDefault();status("A review is in progress. Wait for its result before switching.","loading");return;}
  if(changeReview(route))event.preventDefault();
 });
 window.addEventListener("popstate",()=>{
@@ -407,7 +407,8 @@ $("pg-form").addEventListener("submit",async e=>{
  const turn=epoch,uid=owner;busy=true;clear();sync();status("Loading audited review…","loading");$("pg-loading").hidden=false;endReviewLoading=beginContentLoading($("pg-loading"),{count:3});
  try{
   const result=(await api({action:mode[2],...(view==="access"?{}:{reason}),...(exact?{targetUid}:{}),...(needsSchool?{reviewSchoolId}:{}),...(view==="comparison"?{comparisonSchoolId}:{})})).data;
-  if(turn!==epoch||uid!==owner||!admitted())return;
+  if(turn!==epoch||uid!==owner)return;
+  if(!admitted()){roleChanged();return;}
   if(exact)renderExact(result,targetUid,reviewSchoolId);
   else if(schoolReview)renderContinuity(result,reviewSchoolId);
   else if(configReview)renderConfiguration(result,reason);
