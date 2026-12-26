@@ -407,20 +407,42 @@ if(panel&&list&&status&&schoolHost){
   const choiceProgress=node("p","text-sm font-bold text-slate-700");
   const choiceToolbar=node("div","sticky top-0 z-10 bg-white border-b border-slate-200 py-2 flex flex-wrap items-center justify-between gap-2");
   const choiceJump=node("button","min-h-11 px-2 rounded-md text-sm font-semibold text-indigo-700 underline","Next unanswered");
-  choiceJump.type="button";choiceToolbar.append(choiceProgress,choiceJump);
+  const choiceNavigator=node("select","min-h-11 min-w-0 max-w-full rounded-lg border border-slate-300 bg-white px-2 text-base");
+  choiceNavigator.setAttribute("aria-label","Go to question");
+  choiceJump.type="button";choiceToolbar.append(choiceProgress,choiceNavigator,choiceJump);
+  let choiceNavigationEnabled=true;
   const choiceInstructions=node("p","whitespace-pre-wrap break-words rounded-lg bg-slate-50 p-3 text-sm text-slate-700");
+  function goToObjectiveField(field){
+    if(!choiceNavigationEnabled||!field)return;
+    field.scrollIntoView({block:"center"});
+    const target=field.querySelector("input:not(:disabled)");
+    target?.focus({preventScroll:true});
+  }
   choiceJump.addEventListener("click",()=>{
-    const next=[...choiceFields.querySelectorAll("fieldset")].find(field=>!objectiveFieldAnswered(field));
-    if(next){next.scrollIntoView({block:"center"});next.querySelector("input")?.focus({preventScroll:true});}
-    else choiceProgress.textContent="All questions answered. Review or submit when ready.";
+    goToObjectiveField([...choiceFields.querySelectorAll("fieldset[data-question-id]")].find(field=>!objectiveFieldAnswered(field)));
+  });
+  choiceNavigator.addEventListener("change",()=>{
+    const field=[...choiceFields.querySelectorAll("fieldset[data-question-id]")].find(field=>field.dataset.questionId===choiceNavigator.value);
+    goToObjectiveField(field);choiceNavigator.value="";
   });
   choiceProgress.setAttribute("aria-live","polite");
   document.getElementById("v4TextResponseFields").after(choiceFields);
   function objectiveFieldAnswered(field){const text=field.querySelector("[data-identification-answer]");return text?Boolean(text.value.trim()):Boolean(field.querySelector('input[type="radio"]:checked'));}
   function updateChoiceProgress(){
-    const total=choiceFields.querySelectorAll("fieldset").length;
-    const answered=[...choiceFields.querySelectorAll("fieldset")].filter(objectiveFieldAnswered).length;
-    choiceProgress.textContent=answered+" of "+total+" answered";
+    const fields=[...choiceFields.querySelectorAll("fieldset[data-question-id]")];
+    const answered=fields.filter(objectiveFieldAnswered).length;
+    choiceProgress.textContent=answered+" of "+fields.length+" answered";
+    choiceJump.hidden=answered===fields.length;
+    choiceJump.disabled=!choiceNavigationEnabled||answered===fields.length;
+    choiceNavigator.disabled=!choiceNavigationEnabled||!fields.length;
+    const options=[...choiceNavigator.options];
+    if(options.length!==fields.length+1||fields.some((field,index)=>options[index+1]?.value!==field.dataset.questionId)){
+      choiceNavigator.replaceChildren(new Option("Go to question…",""),...fields.map((field,index)=>new Option("Question "+(index+1),field.dataset.questionId)));
+    }
+    fields.forEach((field,index)=>{
+      const label="Question "+(index+1)+" · "+(objectiveFieldAnswered(field)?"Answered":"Unanswered");
+      if(choiceNavigator.options[index+1].textContent!==label)choiceNavigator.options[index+1].textContent=label;
+    });
   }
   function renderChoiceFields(task){
     matchingResponse=null;
@@ -523,6 +545,8 @@ if(panel&&list&&status&&schoolHost){
     responseFields.forEach(field=>{field.disabled=!enabled;});
     choiceFields.querySelectorAll("input,button,select").forEach(field=>{field.disabled=!enabled;});
     matchingResponse?.setEnabled(enabled);
+    choiceNavigationEnabled=enabled;
+    if(!matchingResponse)updateChoiceProgress();
     generalSubmitButton.disabled=!enabled;
   }
   function scheduleGeneralCloudDraft(session,delay=1200){
