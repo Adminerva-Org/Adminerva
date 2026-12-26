@@ -241,3 +241,17 @@ test("staff confirmation is an explicit in-page dialog with cancellation and loc
  assert.match(client,/close\("cancel"\)/);
  assert.match(client,/isMissingStaffLogin\(error\)/);
 });
+
+test("reviewed roster enrollment and school-access confirmation avoid duplicate input",()=>{
+ const client=readFileSync(new URL("../js/school-admin/people-access.mjs",import.meta.url),"utf8");
+ const page=readFileSync(new URL("../people-access.html",import.meta.url),"utf8");
+ assert.doesNotMatch(client,/Explain this reviewed roster-to-course enrollment/);
+ assert.match(client,/reasonText="Reviewed roster-to-course enrollment"/);
+ assert.match(client,/performAcademic\("bulk_enroll_students",\{personIds,offeringId,reason:reasonText\}\)/);
+ const access=client.slice(client.indexOf('get("pa-suspension-form").addEventListener("submit"'),client.indexOf("function reconciliationTabLabel"));
+ assert.match(access,/!accessChange\|\|pendingWrite/);
+ assert.match(access,/targetUid:change.targetUid,expectedRevision:change.expectedRevision,reason/);
+ assert.doesNotMatch(access,/\bconfirm\(/);
+ assert.match(page,/id="pa-access-change-confirm"[^>]*type="submit"/);
+ assert.match(page,/id="pa-access-reason-label"/);
+});
