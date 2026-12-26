@@ -3,7 +3,7 @@ import {sendPasswordResetEmail} from "https://www.gstatic.com/firebasejs/10.13.0
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs";
 import {staffOnboardingReadiness} from "./staff-onboarding-readiness.mjs?v=20261218";
-import {STAFF_BATCH_LIMIT,normalizeStaffBatch,prepareStaffBatch} from "./staff-invitation-batch.mjs?v=20261218";
+import {STAFF_BATCH_LIMIT,normalizeStaffBatch,prepareStaffBatch,staffAliases,staffInvitationReview} from "./staff-invitation-batch.mjs?v=20261227-recovery";
 const api=httpsCallable(getFunctions(app,"asia-southeast1"),"peopleDirectory");
 const platformUserApi=httpsCallable(getFunctions(app,"asia-southeast1"),"platformUsers");
 const rosterSourceApi=httpsCallable(getFunctions(app,"asia-southeast1"),"schoolRosterSource");
@@ -131,7 +131,7 @@ const picker=createTenantSchoolPicker({
         inviteForm.elements.role.value="teacher";
     }
     updateProvisionOption();
-    resetStaffBatch();
+    resetStaffBatch();updateStaffBatchAuthority();
     if(get("pa-invite-title"))get("pa-invite-title").textContent=
       standardEnrollmentMode?"Create staff invitation":"Create pending invitation";
     if(get("pa-invite-help"))get("pa-invite-help").textContent=standardEnrollmentMode
@@ -246,35 +246,64 @@ get("pa-create-invite").elements.role.addEventListener("change",()=>{
 
 function resetStaffBatch(){
   ++staffBatchLoadRun;staffBatchPeople=[];staffBatchLease=null;staffBatchActor=null;
-  get("pa-batch-staff-rows").replaceChildren();get("pa-batch-staff-results").replaceChildren();
+  get("pa-batch-staff-rows").replaceChildren();get("pa-batch-staff-results").replaceChildren();get("pa-batch-staff-picker").replaceChildren();get("pa-batch-alias-base").value="";get("pa-batch-alias-prefix").value="t";get("pa-batch-alias-start").value="1";
   get("pa-batch-staff-form").hidden=true;get("pa-batch-staff-provision").checked=false;
   get("pa-batch-staff-load").disabled=false;
   get("pa-batch-staff-status").textContent="Load existing unlinked staff profiles to begin.";
+  get("pa-batch-staff-authority").textContent="";get("pa-batch-staff-assist").hidden=true;
 }
 function batchProvisionAllowed(){return picker.scope.current?.platformOverride===true&&assistMode()==="assist";}
+function updateStaffBatchAuthority(){
+  const platform=picker.scope.current?.platformOverride===true,allowed=batchProvisionAllowed(),link=get("pa-batch-staff-assist");
+  get("pa-batch-staff-authority").textContent=allowed?"System Admin Assist: account creation is available.":platform?"Enter System Admin Assist to prepare staff and create new logins.":"Invitation-only mode. Ask a Platform Administrator to create missing global logins through System Admin Assist.";
+  link.hidden=!platform||allowed;
+  if(platform&&!allowed){const url=new URL("owner-schools.html",location.href);url.searchParams.set("schoolId",picker.scope.lease().schoolId);link.href=url.href;}
+}
 function assertStaffBatchContext(){
   if(!schoolReady||!staffBatchLease||!staffBatchActor||auth.currentUser?.uid!==staffBatchActor)
     throw Error("School or account context changed.");
   picker.scope.assertLease(staffBatchLease);
   if(picker.scope.current?.platformOverride===true&&assistMode()!=="assist")throw Error("Enter System Admin Assist before preparing staff.");
 }
-function appendStaffBatchRow(){
+function syncStaffBatchSelection(){
+  const host=get("pa-batch-staff-rows"),selected=new Set([...host.children].map(row=>row.dataset.personId));
+  for(const input of get("pa-batch-staff-picker").querySelectorAll("input")){
+    input.checked=selected.has(input.value);
+    input.disabled=!input.checked&&selected.size>=STAFF_BATCH_LIMIT;
+  }
+  get("pa-batch-staff-add").disabled=selected.size>=STAFF_BATCH_LIMIT||selected.size===staffBatchPeople.length;
+  get("pa-batch-staff-selection").textContent=selected.size+" selected (maximum "+STAFF_BATCH_LIMIT+")";
+}
+function appendStaffBatchRow(person){
   const host=get("pa-batch-staff-rows");
-  if(host.children.length>=STAFF_BATCH_LIMIT)return;
-  const row=document.createElement("fieldset");row.style.cssText="display:grid;gap:.4rem;padding:.6rem;border:1px solid #cbd5e1;border-radius:.5rem;min-width:0";
+  if(!person||host.children.length>=STAFF_BATCH_LIMIT||[...host.children].some(row=>row.dataset.personId===person.personId))return;
+  const row=document.createElement("fieldset");row.dataset.personId=person.personId;row.style.cssText="display:grid;gap:.4rem;padding:.6rem;border:1px solid #cbd5e1;border-radius:.5rem;min-width:0";
+  const legend=document.createElement("legend");legend.textContent=person.displayName;
   const make=(label,field)=>{const node=document.createElement("label");node.textContent=label;node.append(field);return node;};
-  const select=document.createElement("select");select.name="personId";select.required=true;select.className="pa-field";
-  select.append(new Option("Choose staff profile",""));
-  for(const person of staffBatchPeople)select.append(new Option(person.displayName,person.personId));
+  const select=document.createElement("input");select.type="hidden";select.name="personId";select.value=person.personId;
   const email=document.createElement("input");email.name="email";email.type="email";email.required=true;email.maxLength=254;email.autocomplete="off";email.className="pa-field";
   const role=document.createElement("select");role.name="role";role.className="pa-field";role.append(new Option("Teacher","teacher"),new Option("Registrar","registrar"));
-  const remove=document.createElement("button");remove.type="button";remove.className="pa-action";remove.textContent="Remove row";remove.style.background="#475569";
-  remove.addEventListener("click",()=>{if(!pendingWrite){row.remove();get("pa-batch-staff-add").disabled=false;}});
-  row.append(make("Staff profile",select),make("Exact account email",email),make("Requested role",role),remove);host.append(row);
-  get("pa-batch-staff-add").disabled=host.children.length>=STAFF_BATCH_LIMIT;
+  const remove=document.createElement("button");remove.type="button";remove.className="pa-action";remove.textContent="Remove";remove.style.background="#475569";
+  remove.addEventListener("click",()=>{if(!pendingWrite){row.remove();syncStaffBatchSelection();}});
+  row.append(legend,select,make("Exact account email",email),make("Requested role",role),remove);host.append(row);syncStaffBatchSelection();
+}
+function renderStaffBatchPicker(){
+  const pickerHost=get("pa-batch-staff-picker");pickerHost.replaceChildren();
+  for(const person of staffBatchPeople){
+    const label=document.createElement("label"),box=document.createElement("input");box.type="checkbox";box.value=person.personId;
+    label.append(box,document.createTextNode(" "+person.displayName));pickerHost.append(label);
+    box.addEventListener("change",()=>{
+      if(pendingWrite)return;
+      if(box.checked)appendStaffBatchRow(person);
+      else [...get("pa-batch-staff-rows").children].find(row=>row.dataset.personId===person.personId)?.remove();
+      syncStaffBatchSelection();
+    });
+  }
+  syncStaffBatchSelection();
 }
 get("pa-batch-staff-load").addEventListener("click",async()=>{
   if(pendingWrite||!schoolReady)return;
+  updateStaffBatchAuthority();
   if(picker.scope.current?.platformOverride===true&&assistMode()!=="assist"){get("pa-batch-staff-status").textContent="Enter System Admin Assist to prepare staff.";return;}
   resetStaffBatch();const run=staffBatchLoadRun,lease=picker.scope.lease(),actor=auth.currentUser?.uid;
   const button=get("pa-batch-staff-load"),status=get("pa-batch-staff-status");button.disabled=true;status.textContent="Loading unlinked staff…";
@@ -282,23 +311,59 @@ get("pa-batch-staff-load").addEventListener("click",async()=>{
     const result=await perform("list_invitable_people",{role:"teacher"});
     if(run!==staffBatchLoadRun)return;
     picker.scope.assertLease(lease);if(!actor||auth.currentUser?.uid!==actor)throw Error("Account changed.");
-    staffBatchPeople=result.people||[];staffBatchLease=lease;staffBatchActor=actor;
+    staffBatchPeople=(result.people||[]).slice().sort((a,b)=>a.displayName.localeCompare(b.displayName,undefined,{numeric:true}));staffBatchLease=lease;staffBatchActor=actor;
     if(!staffBatchPeople.length){status.textContent="No active unlinked staff profiles were returned.";return;}
     get("pa-batch-staff-provision-wrap").hidden=!batchProvisionAllowed();
     get("pa-batch-staff-provision").disabled=!batchProvisionAllowed();
     get("pa-batch-staff-form").hidden=false;get("pa-batch-staff-fields").disabled=false;
-    get("pa-batch-staff-add").disabled=false;appendStaffBatchRow();
-    status.textContent="Choose up to 12 staff profiles and enter their exact email aliases. No accounts have been created.";
+    renderStaffBatchPicker();
+    updateStaffBatchAuthority();
+    status.textContent="Select up to 12 staff profiles. Enter or generate exact emails; review all rows before any write.";
   }catch(error){if(run===staffBatchLoadRun)status.textContent=error?.message||"Staff list unavailable.";}
   finally{if(run===staffBatchLoadRun)button.disabled=false;}
 });
-get("pa-batch-staff-add").addEventListener("click",()=>{if(!pendingWrite)appendStaffBatchRow();});
+get("pa-batch-staff-add").addEventListener("click",()=>{
+  if(pendingWrite)return;
+  for(const person of staffBatchPeople)appendStaffBatchRow(person);
+});
+get("pa-batch-alias-fill").addEventListener("click",()=>{
+  if(pendingWrite)return;
+  try{
+    assertStaffBatchContext();
+    const rows=[...get("pa-batch-staff-rows").children];
+    const addresses=staffAliases(get("pa-batch-alias-base").value,get("pa-batch-alias-prefix").value,Number(get("pa-batch-alias-start").value),rows.length);
+    const ordered=rows.slice().sort((a,b)=>staffBatchPeople.findIndex(p=>p.personId===a.dataset.personId)-staffBatchPeople.findIndex(p=>p.personId===b.dataset.personId));
+    ordered.forEach((row,index)=>{const email=row.querySelector('[name="email"]');if(!email.value)email.value=addresses[index];});
+    get("pa-batch-staff-status").textContent="Filled empty emails in profile-name order. Review the exact addresses before submitting; existing entries were kept.";
+  }catch(error){get("pa-batch-staff-status").textContent=error.message;}
+});
+async function reviewStaffBatchRow(row,provision,checkScope){
+  const record=await perform("get_person",{personId:row.personId});checkScope();
+  if(record.schoolId!==staffBatchLease.schoolId)throw Error("School changed.");
+  const key=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(row.role+"\0"+row.email));checkScope();
+  const invitationId=[...new Uint8Array(key)].map(value=>value.toString(16).padStart(2,"0")).join("").slice(0,48);
+  const review=staffInvitationReview(row,record,invitationId);
+  if(review.blocked||!provision)return review;
+  let account;
+  try{account=(await platformUserApi({action:"lookup",query:row.email})).data?.account;}
+  catch(error){checkScope();if(String(error?.code).replace(/^functions\//,"")==="not-found")return {...review,login:"No login found"};throw error;}
+  checkScope();
+  if(!account?.uid||account.email?.toLowerCase()!==row.email)throw Error("Exact account lookup not confirmed.");
+  if(account.disabled===true)return {...review,blocked:"Existing login is disabled. Review account recovery; no changes made."};
+  return {...review,existingLogin:true,login:account.emailVerified===true?"Existing verified login; no reset":"Existing login; email verification/recovery required"};
+}
 function renderStaffBatchResults(results){
   const host=get("pa-batch-staff-results");host.replaceChildren();
   for(const item of results){
     const line=document.createElement("p"),name=document.createElement("strong");name.textContent=item.row.displayName+" · ";
-    const labels={not_started:"Not started",invitation_unconfirmed:"Invitation outcome unconfirmed — inspect existing invitation before retry",login_unconfirmed:"Login creation unconfirmed — inspect System Users before retry",email_unconfirmed:"Password-setup email request unconfirmed — use account recovery, do not recreate",prepared:"Preparation confirmed; no school access granted"};
-    line.append(name,document.createTextNode((labels[item.state]||"Review required")+" · "+(item.invitationConfirmed?"Invitation confirmed":"Invitation not confirmed")+" · "+(item.loginConfirmed?"Login created":"New login not confirmed")+" · "+(item.emailRequestConfirmed?"Email request accepted (delivery not verified)":"Email request not confirmed")));host.append(line);
+    const labels={reviewed:"Preflight reviewed — no writes yet",review_blocked:"Blocked before any write",review_unavailable:"Read-only review unavailable — no writes started",existing_login:"Invitation confirmed; existing login retained without reset",not_started:"Not started",invitation_unconfirmed:"Invitation outcome unconfirmed — inspect existing invitation before retry",login_unconfirmed:"Login creation unconfirmed — inspect System Users before retry",email_unconfirmed:"Password-setup email request unconfirmed — use account recovery, do not recreate",prepared:"Preparation confirmed; no school access granted"};
+    line.append(name,document.createTextNode((labels[item.state]||"Review required")+" · "+item.row.email+" · "+(item.invitationConfirmed?"Invitation confirmed":"Invitation not confirmed")+" · "+(item.loginConfirmed?"Login created":"New login not confirmed")+" · "+(item.emailRequestConfirmed?"Email request accepted (delivery not verified)":"Email request not confirmed")));
+    for(const message of [item.review?.invitation,item.review?.login,item.review?.blocked,item.error])if(message){const detail=document.createElement("span");detail.style.display="block";detail.textContent=message;line.append(detail);}
+    if(item.state==="review_blocked"||item.state==="invitation_unconfirmed"||item.state==="review_unavailable"){
+      const link=document.createElement("button");link.type="button";link.className="pa-action";link.style.marginTop=".4rem";link.textContent="Inspect staff record";
+      link.addEventListener("click",()=>{if(!pendingWrite){try{assertStaffBatchContext();void openPersonDetail(item.row);}catch{}}});line.append(link);
+    }
+    host.append(line);
   }
 }
 get("pa-batch-staff-form").addEventListener("submit",async event=>{
@@ -311,24 +376,34 @@ get("pa-batch-staff-form").addEventListener("submit",async event=>{
     provision=get("pa-batch-staff-provision").checked;
     if(provision&&!batchProvisionAllowed())throw Error("Global login creation requires System Admin Assist.");
   }catch(error){status.textContent=error.message;return;}
-  if(!confirm("Prepare "+rows.length+" staff invitation(s) for "+staffBatchLease.schoolId+"? "+(provision?"Create new global logins and request password setup emails using the entered addresses. Existing logins will not be reset.":"Record invitations only.")+"\n\nNo school access will be granted."))return;
   const run=staffBatchLoadRun;
   const checkScope=()=>{if(run!==staffBatchLoadRun)throw Error("Staff batch changed.");assertStaffBatchContext();if(provision&&!batchProvisionAllowed())throw Error("Authority changed.");};
-  pendingWrite=true;fields.disabled=true;load.disabled=true;status.textContent="Preparing staff sequentially…";
+  pendingWrite=true;fields.disabled=true;load.disabled=true;status.textContent="Checking existing invitations and exact login accounts before any writes…";
   try{
     const results=await prepareStaffBatch(rows,{checkScope,provision,
+      review:row=>reviewStaffBatchRow(row,provision,checkScope),
+      confirmReview:reviewed=>{
+        const eligible=reviewed.filter(item=>!item.review?.blocked);
+        if(!eligible.length)return false;
+        const ok=confirm("Prepare "+eligible.length+" of "+reviewed.length+" staff invitation(s) for "+staffBatchLease.schoolId+"? "+(provision?"Create missing logins only and request password setup emails. Existing accounts will not be reset.":"Record invitations only.")+"\n\nBlocked rows will be skipped. No school access will be granted.");
+        if(ok)status.textContent="Preparing reviewed staff sequentially…";
+        return ok;
+      },
       invite:row=>perform("invite",{personId:row.personId,email:row.email,role:row.role,expectedPersonRevision:row.expectedPersonRevision,batchPreparation:true}),
       createLogin:async row=>(await platformUserApi({action:"create",email:row.email,displayName:row.displayName,reason:"Prepare explicitly invited "+row.role+" login for school "+staffBatchLease.schoolId+"."})).data?.account,
       sendSetup:row=>sendPasswordResetEmail(auth,row.email),
       onChange:results=>{if(run===staffBatchLoadRun)renderStaffBatchResults(results);}
     });
     if(run===staffBatchLoadRun){
-      const count=results.filter(row=>row.state==="prepared").length;
-      status.textContent=count===rows.length?"Preparation finished. No school memberships were granted.":"Stopped after "+count+" fully prepared row(s). Review confirmed and uncertain results before loading a new batch; do not automatically retry.";
+      const count=results.filter(row=>["prepared","existing_login"].includes(row.state)).length;
+      const uncertain=results.some(row=>["invitation_unconfirmed","login_unconfirmed","email_unconfirmed"].includes(row.state));
+      const reviewedOnly=results.every(row=>["reviewed","review_blocked","review_unavailable","not_started"].includes(row.state));
+      status.textContent=reviewedOnly?"Read-only review finished or stopped. No writes started; review the results and edit the retained entries.":uncertain?"Stopped after "+count+" confirmed row(s). Inspect the uncertain operation before another batch; entries remain visible.":"Preparation finished: "+count+" confirmed; "+(rows.length-count)+" require review. No school memberships were granted.";
+      if(reviewedOnly)fields.disabled=false;
     }
     await Promise.allSettled([loadOverview(),loadInvitePeople()]);
   }catch(error){if(run===staffBatchLoadRun)status.textContent="Batch outcome requires review. Do not automatically retry.";}
-  finally{pendingWrite=false;if(run===staffBatchLoadRun){load.disabled=false;fields.disabled=true;}}
+  finally{pendingWrite=false;if(run===staffBatchLoadRun){load.disabled=false;}}
 });
 
 function parseCsv(text){
