@@ -273,7 +273,7 @@ test("identification authoring and deployment negotiate a separate school capabi
  assert.match(library,/Private preparation · deployment pending/);
  assert.match(library,/identificationDeploymentReady=identificationDraftReady&&deployed\.identificationDeploymentVersion===1/);
  assert.match(library,/item\.defaultSubmissionSource==="identification"&&!identificationDeploymentReady/);
- assert.match(library,/\["multiple_choice","identification"\]\.includes\(item\.defaultSubmissionSource\)/);
+ assert.match(library,/\["multiple_choice","identification","matching"\]\.includes\(item\.defaultSubmissionSource\)/);
  assert.match(shell,/<option value="identification" disabled>Identification in Adminerva<\/option>/);
  assert.match(library,/row\.readIdentification/);
 });
@@ -507,7 +507,7 @@ test("class deployment selection shares bounded eligibility and preserves cross-
  const guardStart=library.indexOf("     if(!fields.some(f=>f.accept.checked&&!f.accept.disabled)"),guardEnd=library.indexOf("     // Narrow wording changes",guardStart);
  assert.ok(guardStart>=0&&guardEnd>guardStart);
  const proposed=new Function("fields","key","original",library.slice(guardStart,guardEnd)+";return proposedKey;");
- const values=[{accept:{checked:true,disabled:false}}];
+ const values=[{accept:{checked:true,disabled:false},value:{value:"Revised prompt"},before:"Original prompt"}];
  assert.equal(proposed(values,{value:"keep"},original),0);
  assert.equal(proposed([],{value:"1"},original),1);
  assert.throws(()=>proposed([],{value:"keep"},original),/Select at least one change/);
