@@ -766,3 +766,45 @@ test("persistent demo policy requires an explicit consistent sentinel",()=>{
  assert.throws(()=>demoWindowIsOpen({status:"open",persistent:true,durationMinutes:0,expiresAt:100}),/duration/);
  assert.equal(demoWindowIsOpen({status:"open",durationMinutes:15,expiresAt:100},101),false);
 });
+
+test("guided staff staging reuses canonical revision receipts and stops on uncertainty",async()=>{
+ const {stageDemoStaffSelection}=await import("../js/core/demo-staff-stage.mjs");
+ const first={personId:"p1",invitationId:"i1",email:"demo+t1@example.test",role:"teacher",personRevision:1,invitationRevision:1,reviewed:false,reservationState:"none"};
+ const second={...first,personId:"p2",invitationId:"i2",email:"demo+t2@example.test"};
+ const run=async fail=>{
+  let candidates=[{...first},{...second}],actions=[];
+  const outcome=await stageDemoStaffSelection([first,second],{schoolId:"demo",schoolRevision:1,reason:"Synthetic demo setup",checkScope(){},
+   readCandidates:async()=>({schoolId:"demo",schoolRevision:1,accessEnabled:false,candidates:candidates.map(row=>({...row}))}),
+   execute:async(action,payload)=>{
+    actions.push(action+":"+payload.personId);
+    const row=candidates.find(row=>row.personId===payload.personId);
+    assert.equal(payload.expectedInvitationRevision,row.invitationRevision);assert.equal(payload.confirmSyntheticOnly,true);
+    if(fail&&action==="reserve_demo_staff_identity")throw Error("uncertain");
+    if(action==="record_demo_staff_candidate"){row.reviewed=true;row.invitationRevision++;}
+    if(action==="reserve_demo_staff_identity")row.reservationState="reserved";
+    if(action==="stage_demo_staff_candidate"){row.invitationRevision++;candidates=candidates.filter(item=>item!==row);}
+    return {schoolId:"demo",invitationId:row.invitationId,revision:row.invitationRevision,status:action==="stage_demo_staff_candidate"?"staged":action==="reserve_demo_staff_identity"?"reserved_only":"prepared_only",accessEnabled:false};
+   }});
+  return {outcome,actions};
+ };
+ const ok=await run(false);assert.deepEqual(ok.outcome.results.map(row=>row.state),["staged","staged"]);assert.equal(ok.actions.length,6);
+ const failed=await run(true);assert.deepEqual(failed.outcome.results.map(row=>row.state),["unconfirmed","not_started"]);assert.equal(failed.actions.length,2);
+ const stale=await stageDemoStaffSelection([first],{schoolId:"demo",schoolRevision:1,reason:"Synthetic demo setup",checkScope(){},readCandidates:async()=>({schoolId:"demo",schoolRevision:1,accessEnabled:false,candidates:[{...first,invitationRevision:2}]}),execute:()=>assert.fail("Stale candidate must not write")});
+ assert.equal(stale.results[0].state,"review_required");
+});
+
+test("student staging reviews every selected registration before explicit confirmation, skips ineligible and stops on uncertainty",async()=>{
+ const {stageDemoStudentBatch}=await import("../js/core/demo-student-batch.mjs");
+ const rows=["a","b","c"].map(personId=>({personId,email:personId+"@example.test",expectedPersonRevision:1,confirmSyntheticOnly:true}));
+ const run=async({fail=false,cancel=false,unavailable=false}={})=>{
+  const calls=[];
+  const result=await stageDemoStudentBatch(rows,{checkScope(){},review:async row=>{calls.push("review:"+row.personId);return row.personId==="a"?(unavailable?"unavailable":"email_unverified"):"verified_login";},
+   confirmStage:async eligible=>{calls.push("confirm:"+eligible.map(row=>row.personId).join(","));return !cancel;},
+   stage:async row=>{calls.push("stage:"+row.personId);if(fail)throw Error("uncertain");return {state:"staged",personId:row.personId,personRevision:2,accessEnabled:false};}});
+  return {calls,result};
+ };
+ const ok=await run();assert.deepEqual(ok.calls,["review:a","review:b","review:c","confirm:b,c","review:b","stage:b","review:c","stage:c"]);
+ assert.deepEqual(ok.result.results.map(row=>row.state),["email_unverified","staged","staged"]);
+ const failed=await run({fail:true});assert.deepEqual(failed.result.results.map(row=>row.state),["email_unverified","stage_unconfirmed","verified_login"]);assert.equal(failed.calls.includes("stage:c"),false);
+ for(const options of [{cancel:true},{unavailable:true}])assert.equal((await run(options)).calls.some(value=>value.startsWith("stage:")),false);
+});
