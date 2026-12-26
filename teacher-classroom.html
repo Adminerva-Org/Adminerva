@@ -164,6 +164,10 @@ main a[aria-disabled="true"]{opacity:.5;cursor:not-allowed;pointer-events:none}
           <input id="teacherClassroomTopic" maxlength="100" list="teacherClassroomTopicSuggestions" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2.5" placeholder="e.g. Week 3 · Loops">
           <datalist id="teacherClassroomTopicSuggestions"></datalist><span id="teacherClassroomTopicHint" class="block text-xs font-normal text-slate-600 mt-1"></span>
         </label>
+        <label id="teacherClassroomRelatedTaskWrap" hidden class="block text-sm font-bold">Related published assessment <span class="font-normal text-slate-500">(optional)</span>
+          <select id="teacherClassroomRelatedTask" class="mt-1 w-full min-h-11 rounded-lg border border-slate-300 px-3 py-2"><option value="">No linked assessment</option></select>
+          <span id="teacherClassroomRelatedTaskHint" class="block text-xs font-normal text-slate-600 mt-1">Only published assessments in this classroom. This does not change assessment settings.</span>
+        </label>
         <label class="block text-sm font-bold">Title <span class="font-normal text-slate-500">(optional)</span>
           <input id="teacherClassroomTitle" maxlength="160" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2.5" placeholder="Example: Reminder for Mini PETA 2">
         </label>
@@ -204,6 +208,6 @@ main a[aria-disabled="true"]{opacity:.5;cursor:not-allowed;pointer-events:none}
 <script src="js/core/adminerva-loader.js?v=7dfbc28f3739"></script>
 <script src="js/core/adminerva-nav.js?v=7dfbc28f3739"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=7dfbc28f3739"></script>
-<script type="module" src="js/assessment/classroom-stream.mjs?v=20261227-classroom-ux4"></script>
+<script type="module" src="js/assessment/classroom-stream.mjs?v=20261227-classroom-ux5"></script>
 </body>
 </html>

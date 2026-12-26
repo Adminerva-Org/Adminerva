@@ -19,7 +19,8 @@ const commentDrafts=new Map();
 let canPost=false,canComment=false,classworkError="",classworkHealthError="",rosterError="",classroomSettings={participationMode:"teacher_only",revision:0},mutedPersonIds=new Set();
 let classworkHealth=new Map(),classworkSummary=null,preparationPlans=[],officialMeetings=[],teachingTeam=[],
   primaryTeacherUid="",primaryNeedsReview=false;
-const fields=["Kind","Title","Body","Link","Pinned","Topic"];
+const fields=["Kind","Title","Body","Link","Pinned","Topic","RelatedTask"];
+let materialAssessmentLinksAvailable=false;
 let materialTopicsAvailable=false;
 let composerDraftKey="",draftState="ready",draftMessage="",composerSaving=false;
 const volatileDrafts=new Map();
@@ -38,16 +39,29 @@ function syncOfferingUrl(offeringId){
 }
 function say(message,error=false){el("teacherClassroomStatus").textContent=message;el("teacherClassroomStatus").className="text-sm mt-3 "+(error?"text-rose-700":"text-slate-600");}
 function readComposer(){const data={};for(const name of fields){const field=el("teacherClassroom"+name);data[name.toLowerCase()]=name==="Pinned"?field.checked:field.value;}return data;}
-function fillComposer(data={}){for(const name of fields){const field=el("teacherClassroom"+name),value=data[name.toLowerCase()];if(name==="Pinned")field.checked=Boolean(value);else field.value=value??(name==="Kind"?"announcement":"");}}
+function fillComposer(data={}){for(const name of fields){const field=el("teacherClassroom"+name),value=data[name.toLowerCase()];if(name==="Pinned")field.checked=Boolean(value);else {if(name==="RelatedTask"&&value&&![...field.options].some(option=>option.value===value))field.add(new Option("Previously selected assessment · verify availability",value));field.value=value??(name==="Kind"?"announcement":"");}}}
 function draftKey(id){
   const uid=auth.currentUser?.uid,schoolId=picker?.scope.current?.schoolId;
   return uid&&schoolId&&picker?.scope.current?.uid===uid&&id?"adminerva:classroom-draft:"+uid+":"+schoolId+":"+id:"";
 }
-function draftHasContent(data){return Boolean(data.title||data.body||data.link||data.pinned||data.topic||data.kind&&data.kind!=="announcement");}
+function draftHasContent(data){return Boolean(data.title||data.body||data.link||data.pinned||data.topic||data.relatedtask||data.kind&&data.kind!=="announcement");}
 function draftFeedback(state,message){draftState=state;draftMessage=message;setApplicationState(el("teacherClassroomDraftStatus"),state,message);}
+function publishedMaterialTasks(items,offeringId){
+  return items.filter(item=>item.offeringId===offeringId&&item.published===true&&!["archived","cancelled"].includes(item.lifecycle));
+}
+function refreshMaterialTaskOptions(){
+  const field=el("teacherClassroomRelatedTask"),previous=field.value;
+  const available=publishedMaterialTasks(classwork,loadedOffering);
+  field.replaceChildren(new Option("No linked assessment",""),...available.map(item=>new Option(item.title||"Assessment",item.taskId)));
+  if(previous&&!available.some(item=>item.taskId===previous))field.add(new Option("Previously selected assessment · unavailable",previous));
+  field.value=previous;
+}
 function composerDetails(){
   const material=el("teacherClassroomKind").value==="material",topic=el("teacherClassroomTopic");
   el("teacherClassroomTopicWrap").hidden=!material||!materialTopicsAvailable&&!topic.value;
+  const related=el("teacherClassroomRelatedTask");
+  el("teacherClassroomRelatedTaskWrap").hidden=!material||!materialAssessmentLinksAvailable&&!related.value;
+  el("teacherClassroomRelatedTaskHint").textContent=!materialAssessmentLinksAvailable?"Link editing is unavailable on this server; your draft is retained.":classworkError?"Assessment list unavailable. Refresh before selecting a new link.":"Only published assessments in this classroom. Does not change assessment settings.";
   el("teacherClassroomTopicHint").textContent=materialTopicsAvailable?"Use the same label for related published materials.":"Topic editing is not available on the current server. Refresh after deployment; your draft is retained.";
   el("teacherClassroomBodyCount").textContent=el("teacherClassroomBody").value.length+" / 6000";
   el("teacherClassroomComposerContext").textContent=loadedOffering&&current()&&composerDraftKey===draftKey(current().offeringId)?"Posting to: "+label(current()):"Choose a verified classroom first.";
@@ -91,6 +105,7 @@ function syncControls(){
   for(const control of form.querySelectorAll("input,textarea,select,button"))control.disabled=!ready;
   el("teacherClassroomKind").disabled=!ready||Boolean(editing);
   el("teacherClassroomTopic").disabled=!ready||!materialTopicsAvailable&& !el("teacherClassroomTopic").value;
+  el("teacherClassroomRelatedTask").disabled=!ready||!materialAssessmentLinksAvailable&&!el("teacherClassroomRelatedTask").value;
   el("teacherClassroomDraftMaterial").disabled=!ready||Boolean(editing);
   el("teacherClassroomMaterialTopic").disabled=busy||!loadedOffering;
   el("teacherClassroomPublish").textContent=composerSaving?(editing?"Saving changes…":"Publishing…"):editing?"Save changes":"Publish to classroom";
@@ -375,6 +390,9 @@ function renderMaterials(){
       make("span","block text-[11px] text-slate-500 mt-1",[material.topicLabel||"Without a topic",material.authorName||"Teacher",date(material.createdAt),material.pinned?"Pinned":""].filter(Boolean).join(" · ")));
     const edit=make("a","shrink-0 text-xs font-extrabold text-sky-800 underline","Manage in Stream");edit.href="#class-stream";
     top.append(text,edit);row.append(top);
+    const related=publishedMaterialTasks(classwork,loadedOffering).find(item=>item.taskId===material.relatedTaskId);
+    if(related){const info=make("p","text-xs font-bold text-sky-900 mt-2","Related assessment: "+(related.title||"Assessment"));row.append(info);}
+    else if(material.relatedTaskId)row.append(make("p","text-xs text-slate-600 mt-2","Linked assessment is not in the current published list."));
     if(material.body)row.append(make("p","mt-2 text-xs text-slate-600 whitespace-pre-wrap break-words",material.body.length>260?material.body.slice(0,260)+"…":material.body));
     if(material.linkUrl)try{
       const url=new URL(material.linkUrl);
@@ -505,7 +523,7 @@ function renderRoster(){
 }
 function beginEdit(post){
   if(busy||!post.canEdit||editing)return;keepDraft();editing=post;
-  fillComposer({kind:post.kind,title:post.title,body:post.body,link:post.linkUrl,pinned:post.pinned,topic:post.topicLabel});
+  fillComposer({kind:post.kind,title:post.title,body:post.body,link:post.linkUrl,pinned:post.pinned,topic:post.topicLabel,relatedtask:post.relatedTaskId});
   el("teacherClassroomPostOptions").open=Boolean(post.linkUrl||post.pinned);
   draftFeedback("attention","Editing a published post. Changes are not public until saved.");
   syncControls();el("teacherClassroomTitle").focus();form.scrollIntoView({block:"nearest"});
@@ -538,7 +556,7 @@ async function loadHistory(postId=""){
   }
 }
 async function loadPosts(){
-  const item=current(),turn=++epoch;if(loadedOffering!==item?.offeringId)commentDrafts.clear();loadedOffering="";materialTopicsAvailable=false;canPost=false;canComment=false;posts=[];nextPostCursor=null;classwork=[];rosterStudents=[];mutedPersonIds=new Set();
+  const item=current(),turn=++epoch;if(loadedOffering!==item?.offeringId)commentDrafts.clear();loadedOffering="";materialTopicsAvailable=false;materialAssessmentLinksAvailable=false;canPost=false;canComment=false;posts=[];nextPostCursor=null;classwork=[];rosterStudents=[];mutedPersonIds=new Set();
   classworkError="";classworkHealthError="";rosterError="";classworkHealth=new Map();classworkSummary=null;preparationPlans=[];officialMeetings=[];
   teachingTeam=[];primaryTeacherUid="";primaryNeedsReview=false;classroomSettings={participationMode:"teacher_only",revision:0};
   renderPosts();renderPreparation();renderMaterials();renderClasswork();renderRoster();renderParticipation();renderTeachingTeam();renderOfficialSchedule();updateClassLinks();syncControls();
@@ -557,7 +575,7 @@ async function loadPosts(){
     if(results[0].status!=="fulfilled")throw results[0].reason;
     const stream=results[0].value;
     nextPostCursor=classroomPageCursor(stream,item.offeringId);
-    posts=stream.posts||[];materialTopicsAvailable=stream.materialTopicsVersion===1;canPost=stream.canPost===true;canComment=stream.canComment===true;
+    posts=stream.posts||[];materialTopicsAvailable=stream.materialTopicsVersion===1;materialAssessmentLinksAvailable=stream.materialAssessmentLinksVersion===1;canPost=stream.canPost===true;canComment=stream.canComment===true;
     classroomSettings=stream.settings||classroomSettings;officialMeetings=stream.schedule?.meetings||[];
     teachingTeam=stream.teachers||[];primaryTeacherUid=stream.primaryTeacherUid||"";primaryNeedsReview=stream.primaryNeedsReview===true;
     mutedPersonIds=new Set(stream.mutedPersonIds||[]);loadedOffering=item.offeringId;
@@ -571,7 +589,7 @@ async function loadPosts(){
       classworkSummary=results[3].value.summary?.classwork||null;
       preparationPlans=results[3].value.preparation||[];
     }else classworkHealthError="Submission and grading counts are temporarily unavailable. Classwork links still work.";
-    renderPosts();renderPreparation();renderMaterials();renderClasswork();renderRoster();renderParticipation();renderTeachingTeam();renderOfficialSchedule();updateClassLinks();syncControls();return true;
+    refreshMaterialTaskOptions();renderPosts();renderPreparation();renderMaterials();renderClasswork();renderRoster();renderParticipation();renderTeachingTeam();renderOfficialSchedule();updateClassLinks();syncControls();return true;
   }catch(error){
     if(turn===epoch){say(error?.message||"Classroom could not load.",true);renderPosts();renderPreparation();renderMaterials();renderClasswork();renderRoster();renderParticipation();renderTeachingTeam();renderOfficialSchedule();}
     return false;
@@ -651,6 +669,7 @@ el("teacherClassroomParticipationForm").addEventListener("submit",event=>{
 });
 form.addEventListener("input",keepDraft);
 el("teacherClassroomKind").addEventListener("change",keepDraft);
+el("teacherClassroomRelatedTask").addEventListener("change",keepDraft);
 el("teacherClassroomMaterialTopic").addEventListener("change",()=>{if(!busy)renderMaterials();});
 el("teacherClassroomDraftMaterial").addEventListener("click",()=>{
   if(busy||editing||!canPost||!verifiedClassroom())return;
@@ -664,9 +683,12 @@ form.addEventListener("submit",event=>{
   if(!title&&!body){draftFeedback("error","Write a title or message before publishing.");el("teacherClassroomBody").focus();return;}
   const topicLabel=data.kind==="material"?String(data.topic||"").trim().replace(/\s+/g," "):"";
   if(topicLabel&&!materialTopicsAvailable){draftFeedback("attention","Topic publication is unavailable. Your draft is retained; refresh before publishing.");return;}
-  const action=editing?"update":"create",details={kind:data.kind,title,body,linkUrl:data.link.trim(),pinned:data.pinned,...(data.kind==="material"&&materialTopicsAvailable?{topicLabel}:{}),...(editing?{postId:editing.postId,expectedRevision:editing.revision}:{})};
+  const relatedTaskId=data.kind==="material"?data.relatedtask||"":"";
+  if(relatedTaskId&&!materialAssessmentLinksAvailable){draftFeedback("attention","Assessment links are unavailable. Your draft is retained.");return;}
+  if(relatedTaskId&&relatedTaskId!==editing?.relatedTaskId&&!publishedMaterialTasks(classwork,loadedOffering).some(item=>item.taskId===relatedTaskId)){draftFeedback("attention","Choose a currently published assessment or clear the link before publishing.");return;}
+  const action=editing?"update":"create",details={kind:data.kind,title,body,linkUrl:data.link.trim(),pinned:data.pinned,...(data.kind==="material"&&materialAssessmentLinksAvailable?{relatedTaskId}:{}),...(data.kind==="material"&&materialTopicsAvailable?{topicLabel}:{}),...(editing?{postId:editing.postId,expectedRevision:editing.revision}:{})};
   void writeStream(action,details,editing?"Classroom post updated.":"Published to "+label(current())+". Students can now see it in their classroom.",{
-    composer:true,confirmReceipt:receipt=>Boolean(receipt?.postId&&receipt.status==="active"&&(details.topicLabel===undefined||receipt.topicLabel===details.topicLabel)&&(action==="create"||receipt.postId===details.postId&&receipt.revision===details.expectedRevision+1)),
+    composer:true,confirmReceipt:receipt=>Boolean(receipt?.postId&&receipt.status==="active"&&(details.topicLabel===undefined||receipt.topicLabel===details.topicLabel)&&(details.relatedTaskId===undefined||receipt.relatedTaskId===details.relatedTaskId)&&(action==="create"||receipt.postId===details.postId&&receipt.revision===details.expectedRevision+1)),
     after:()=>{if(action==="create")dropDraft(current().offeringId);restoreDraft(current().offeringId);}
   });
 });
@@ -682,6 +704,7 @@ el("teacherClassroomRefresh").addEventListener("click",()=>void refresh());
 el("teacherClassroomOlder").addEventListener("click",()=>void loadHistory());
 function resetClassroomFilters(){
   el("teacherClassroomMaterialTopic").value="";
+  el("teacherClassroomRelatedTask").replaceChildren(new Option("No linked assessment",""));
   el("teacherClassroomWorkSearch").value="";el("teacherClassroomWorkFilter").value="all";
   el("teacherClassroomRosterSearch").value="";
   el("teacherClassroomSearch").value="";

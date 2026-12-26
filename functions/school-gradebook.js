@@ -12,10 +12,11 @@ const {rowKey,checkId}=require("./school-academics.js");
 const {digestProject}=require("./school-studio-projects.js");
 const {digestEvidence}=require("./school-github-evidence.js");
 const {digestSubmission}=require("./school-assessment-submissions.js");
-const {SOURCE:CHOICE_SOURCE,IDENTIFICATION_SOURCE,isObjectiveSource,objectiveQuestions,objectiveKey,checkedObjectiveScores,summarizeChoiceResponses,identificationResponseSummary,previewIdentificationAcceptance,choiceReleaseAllowed,assertChoiceRelease,assertChoiceGradeCapacity}=require("./multiple-choice-assessment.js");
+const {SOURCE:CHOICE_SOURCE,IDENTIFICATION_SOURCE,MATCHING_SOURCE,isObjectiveSource,objectiveQuestions,objectiveKey,checkedObjectiveScores,summarizeChoiceResponses,identificationResponseSummary,previewIdentificationAcceptance,choiceReleaseAllowed,assertChoiceRelease,assertChoiceGradeCapacity}=require("./multiple-choice-assessment.js");
 const {writeSchoolNotification}=require("./school-notifications.js");
 const {studentRecordUidAllowed}=require("./student-account-history.js");
 const {planIdentificationGradeUpdates}=require("./identification-review.js");
+const {summarizeMatchingResponses}=require("./matching-assessment.js");
 const hash=(...values)=>createHash("sha256").update(JSON.stringify(values)).digest("hex");
 function deny(code,message){throw new TenantAccessError(code,message)}
 const DRAFT_SOURCES=new Set(["teacher","internal_ai","external_ai"]);
@@ -89,11 +90,11 @@ function createSchoolGradebookService({db}){
   const task=await taskRef.get();
   if(!task.exists||task.data().schoolId!==ctx.schoolId||
      (!ctx.platformOverride&&(task.data().reviewerUid||task.data().ownerUid)!==ctx.uid)||
-     !["studio","github","text","link",CHOICE_SOURCE,IDENTIFICATION_SOURCE].includes(task.data().submissionSource))
+     !["studio","github","text","link",CHOICE_SOURCE,IDENTIFICATION_SOURCE,MATCHING_SOURCE].includes(task.data().submissionSource))
    deny("permission-denied","You are not the currently responsible teacher for this school assessment.");
   const source=task.data().submissionSource,offeringId=task.data().offeringId;
-  if(["choice_summary","identification_review","identification_preview","identification_accept"].includes(input.action)){
-   if(input.action==="choice_summary"?source!==CHOICE_SOURCE:source!==IDENTIFICATION_SOURCE)
+  if(["choice_summary","matching_summary","identification_review","identification_preview","identification_accept"].includes(input.action)){
+   if(input.action==="choice_summary"?source!==CHOICE_SOURCE:input.action==="matching_summary"?source!==MATCHING_SOURCE:source!==IDENTIFICATION_SOURCE)
     deny("invalid-argument","Choose the corresponding objective assessment format.");
    const grantRef=db.doc(prefix+"staff_assignments/"+rowKey(ctx.uid,offeringId));
    const approvalAction=["identification_preview","identification_accept"].includes(input.action);
@@ -238,6 +239,7 @@ function createSchoolGradebookService({db}){
       deny("resource-exhausted","Identification review exceeds the current response budget; question-scoped pagination is required.");
      return {taskId,...summary,approvalCapacityAvailable:submissions.size<=100,excluded:submissions.size-rows.length};
     }
+    if(source===MATCHING_SOURCE)return {taskId,...summarizeMatchingResponses(objectiveQuestions(task),objectiveKey(source,key),task.rubric,answers),excluded:submissions.size-rows.length};
     return {taskId,...summarizeChoiceResponses(task.multipleChoiceQuestions,key.multipleChoiceKey,task.rubric,answers),
      excluded:submissions.size-rows.length};
    });

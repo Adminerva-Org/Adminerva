@@ -453,3 +453,13 @@ test("teacher materials use explicit public topic metadata and preserve publicat
  assert.equal(label("announcement","teacher","Private"),"");
  assert.throws(()=>label("material","teacher","x".repeat(101)),/100 characters/);
 });
+
+test("material assessment references require published same-offering tasks",()=>{
+ const server=readFileSync(new URL("../functions/school-classroom-stream.js",import.meta.url),"utf8");
+ const start=server.indexOf("function isPublishedMaterialAssessment("),end=server.indexOf("function millis(",start);
+ const eligible=vm.runInNewContext(server.slice(start,end)+"\nisPublishedMaterialAssessment;");
+ const row={schoolId:"a",offeringId:"x",status:"deployed",published:true,lifecycle:"active"};
+ assert.equal(eligible(row,"a","x"),true);assert.equal(eligible(row,"b","x"),false);assert.equal(eligible(row,"a","y"),false);
+ assert.equal(eligible({...row,published:false},"a","x"),false);assert.equal(eligible({...row,lifecycle:"archived"},"a","x"),false);
+ const source=readFileSync(new URL("../js/assessment/classroom-stream.mjs",import.meta.url),"utf8");assert.ok(source.includes("receipt.relatedTaskId===details.relatedTaskId"));
+});

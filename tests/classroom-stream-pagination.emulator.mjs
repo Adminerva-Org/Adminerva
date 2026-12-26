@@ -88,3 +88,15 @@ test("material topic is scoped, explicit, editable and preserved by older client
  const student=await call("student",{action:"create",body:"Student post",topicLabel:"Not a teacher topic"});assert.equal(student.topicLabel,"");
  await assert.rejects(call("outsider",{action:"update",postId:created.postId,expectedRevision:3,title:"Unauthorized",topicLabel:"Other"}),{code:"permission-denied"});
 });
+
+test("material can reference only a published assessment in the same class",async()=>{
+ const valid=db.doc(prefix+"assessments/material-link-task"),foreign=db.doc(prefix+"assessments/material-link-other");
+ const row={schoolId,offeringId,status:"deployed",published:true,lifecycle:"active"};
+ await Promise.all([valid.set(row),foreign.set({...row,offeringId:"programming"})]);
+ await assert.rejects(call("teacher",{action:"create",kind:"material",title:"Wrong",relatedTaskId:foreign.id}),{code:"failed-precondition"});
+ await valid.update({published:false});await assert.rejects(call("teacher",{action:"create",kind:"material",title:"Unpublished",relatedTaskId:valid.id}),{code:"failed-precondition"});
+ await valid.update({published:true});const created=await call("teacher",{action:"create",kind:"material",title:"Related resource",relatedTaskId:valid.id});assert.equal(created.relatedTaskId,valid.id);
+ const updated=await call("teacher",{action:"update",postId:created.postId,expectedRevision:1,title:"Retain reference"});assert.equal(updated.relatedTaskId,valid.id);
+ const cleared=await call("teacher",{action:"update",postId:created.postId,expectedRevision:2,title:"Clear reference",relatedTaskId:""});assert.equal(cleared.relatedTaskId,"");
+ const student=await call("student",{action:"create",body:"Student post",relatedTaskId:valid.id});assert.equal(student.relatedTaskId,"");
+});
