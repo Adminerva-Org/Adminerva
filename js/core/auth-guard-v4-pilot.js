@@ -1,7 +1,7 @@
 import {actualSchoolChoices,chooseSchool,schoolHome,scopeMultiSchoolAccess} from "./school-navigation-context.mjs?v=20261207-school-scope";
-import {resolveAccountAccess} from "./staff-session-v4-pilot.mjs?v=20261121-registrar1";
+import {resolveAccountAccess} from "./staff-session-v4-pilot.mjs?v=20261225-demo-entry1";
 import {activateConnectionOwner,writeConnectionPreferences,clearConnectionPreferences} from "./connection-cache.mjs?v=1.3.0";
-import {rememberWorkspace,roleHome} from "./session-destination-v4-pilot.mjs?v=20261218-governance1";
+import {rememberWorkspace,roleHome,demoHomeDestination} from "./session-destination-v4-pilot.mjs?v=20261225-demo-entry1";
 /** Verified account admission, workspace visibility and sign-out routing. */
 import { auth } from "./firebase-core.js?v=1.3.0";
 import {
@@ -115,6 +115,11 @@ async function checkAccess(user){
   try {access=await resolveAccountAccess(user);}
   catch {if(check===accessEpoch&&auth.currentUser?.uid===user.uid)showAccessRecovery("We couldn’t check your school access. Check your connection, then retry. If it continues, ask your school administrator to review access.");return;}
   if(check!==accessEpoch||auth.currentUser?.uid!==user.uid)return;
+  if(access.demoReserved===true){
+    // Do not set verifiedRole, remember ordinary pages or publish role-ready.
+    if(!publicHomeShell)replacePage(demoHomeDestination(access));
+    return;
+  }
   const hasVerifiedV4Role=Boolean(access.platformAdmin||access.schoolAdmin||access.schoolRegistrar||access.schoolTeacher||access.schoolStudent);
   if(access.staffLookupUnavailable&&!hasVerifiedV4Role){
     showAccessRecovery("Your school access check is temporarily unavailable. Your account remains signed in. Please retry before continuing.");return;

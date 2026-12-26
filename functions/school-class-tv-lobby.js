@@ -15,7 +15,7 @@ async function activeLobby({db,tx,scope}){
  const target=informationTarget(scope);
  if(!target)return null;
  const school=(await tx.get(db.doc("platform_schools/"+target.schoolId))).data();
- if(!["active","pilot"].includes(school?.state))return null;
+ if(school?.tenantPurpose==="demo"||!["active","pilot"].includes(school?.state))return null;
  const config=(await tx.get(db.doc(prefix(target)+"display_channels/"+target.channelId))).data();
  if(!informationProjection(config,target.schoolId,target.channelId)?.enabled||!sameInformationScope(config,target))return null;
  return {school,config};

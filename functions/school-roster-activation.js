@@ -8,13 +8,13 @@
  * is matched server-side; no reusable link by itself grants access.
  */
 const {FieldValue}=require("firebase-admin/firestore");
-const {TenantAccessError,checkedSchoolId,verifiedUid}=require("./tenant-access.js");
+const {TenantAccessError,checkedSchoolId,verifiedUid,assertOrdinarySchoolIdentity}=require("./tenant-access.js");
 const {normalizedRosterEmail,rosterEmailHash}=require("./school-roster-identity.js");
 
 const STANDARD_MCS_SCHOOL_ID="manila-cathedral-school";
 
 function enabledStandardMcs(schoolId,school){
-  return schoolId===STANDARD_MCS_SCHOOL_ID &&
+  return schoolId===STANDARD_MCS_SCHOOL_ID && school?.tenantPurpose!=="demo" &&
     school?.compatibilityMode==="v4_only" &&
     (school?.provisioningMode||"standard")==="standard";
 }
@@ -66,6 +66,7 @@ function createSchoolRosterActivationService({db}){
       const [freshSchool,person,member,registrations,freshMatches,uidMatches]=await Promise.all([
         tx.get(schoolRef),tx.get(personRef),tx.get(memberRef),tx.get(registrationQuery),tx.get(matchQuery),tx.get(uidQuery)
       ]);
+      await assertOrdinarySchoolIdentity({db,uid,read:ref=>tx.get(ref)});
       const registrationDocs=registrations.docs,freshCandidates=freshMatches.docs.filter(doc=>doc.data().schoolId===schoolId&&doc.data().kind==="student"&&doc.data().status==="active");
       if(freshMatches.size===3||freshCandidates.length!==1||freshCandidates[0].id!==personId||uidMatches.size===3||uidMatches.docs.some(doc=>doc.id!==personId))
         throw new TenantAccessError("failed-precondition","Roster account identity requires administrator reconciliation.");

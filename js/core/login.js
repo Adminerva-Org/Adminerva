@@ -1,7 +1,7 @@
-import {resolveAccountAccess} from "./staff-session-v4-pilot.mjs?v=4.0.1";
+import {resolveAccountAccess} from "./staff-session-v4-pilot.mjs?v=20261225-demo-entry1";
 import {ensureGuestRequest} from "./admission-service.mjs?v=1.3.0";
 import {activateConnectionOwner,writeConnectionPreferences,clearConnectionPreferences} from "./connection-cache.mjs?v=1.3.0";
-import {sessionDestination,rememberedWorkspace} from "./session-destination-v4-pilot.mjs?v=20261218-governance1";
+import {sessionDestination,rememberedWorkspace} from "./session-destination-v4-pilot.mjs?v=20261225-demo-entry1";
 /** Approved-account sign-in and access feedback. */
 import { db, auth } from "../core/firebase-core.js?v=1.3.0";
 import {
@@ -27,6 +27,7 @@ function hasVerifiedSchoolAccess(access){
   return Boolean(access?.platformAdmin||access?.schoolAdmin||access?.schoolTeacher||access?.schoolStudent);
 }
 function cachedRoleForAccess(access){
+  if(access?.demoReserved===true)return "guest"; // Never cache an ordinary role for a demo identity.
   if(access?.platformAdmin&&!access?.schoolAdmin&&!access?.schoolTeacher&&!access?.schoolStudent)return "platformowner";
   if(access?.schoolAdmin)return "schooladmin";
   if(access?.role==="admin")return "superadmin";
@@ -180,6 +181,11 @@ const handleOAuthLogin = async (provider, providerType, passwordLogin=null) => {
     const joiningSchool=/^join-school\.html(?:[?#]|$)/.test(requestedReturn);
     if(auth.currentUser?.uid!==result.user.uid)throw Error("account-changed");
     if(!legacyEducator)clearConnectionPreferences();
+    if(access.demoReserved===true){
+      // Do not create guest requests or legacy teacher/student profiles.
+      localStorage.removeItem("Adminerva_Role");localStorage.removeItem("Adminerva_Mock_Role");
+      location.replace(sessionDestination("",access,{uid:result.user.uid}));return;
+    }
     let targetCollection = legacyEducator ? "teachers" : "students";
 
     if(!verifiedSchoolAccess&&!legacyEducator&&!joiningSchool&&

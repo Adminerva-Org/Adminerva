@@ -136,3 +136,15 @@ test("linked student password management keeps UID and school scope, supports re
  assert.match(source,/reauthenticateWithCredential/);
  assert.doesNotMatch(source,/unlink\(|deleteUser\(|createUserWithEmailAndPassword\(/);
 });
+
+test("existing settings shows account-bound native information and ignores retired device action feedback",()=>{
+ const prefs=read("js/settings/account-preferences.mjs"),css=read("css/adminerva-ui.css");
+ assert.ok(prefs.includes("describeMobileSettings(window.adminervaClient,owner)"));
+ assert.ok(prefs.includes("panel.hidden=!info"));
+ assert.ok(prefs.includes('data-mobile-app-info hidden'));
+ assert.ok(prefs.includes('if(current())pushStatus.textContent="Test ping sent'));
+ assert.ok(prefs.includes('if(current())pushStatus.textContent="Disabled on this device."'));
+ assert.ok(prefs.includes("version===authVersion&&owner===uid&&auth.currentUser?.uid===uid"));
+ assert.ok(css.includes("env(safe-area-inset-bottom,0px)"));
+ assert.ok(css.includes(".av-mobile-device-details"));
+});

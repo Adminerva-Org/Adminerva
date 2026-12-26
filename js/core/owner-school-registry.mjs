@@ -1,21 +1,29 @@
+import {platformWorkspaceAdmitted,platformScopedRequest} from "./platform-operations-attention.mjs?v=20261225-resilience1";
 import {app,auth} from "./firebase-core.js?v=1.3.0";
+import {normalizeDemoStudentBatch,prepareDemoStudentBatch} from "./demo-student-batch.mjs?v=20261225-batch1";
+import {sendPasswordResetEmail,onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 const functions=getFunctions(app,"asia-southeast1");
-const api=httpsCallable(functions,"platformSchools");
-const usersApi=httpsCallable(functions,"platformUsers");
-const readinessApi=httpsCallable(functions,"schoolCutoverReadiness");
+const schoolsCallable=httpsCallable(functions,"platformSchools");
+const usersCallable=httpsCallable(functions,"platformUsers");
+const readinessCallable=httpsCallable(functions,"schoolCutoverReadiness");
 const byId=id=>document.getElementById(id);
 const status=byId("owner-status"),workspace=byId("owner-content"),
   schoolList=byId("owner-schools"),actions=byId("owner-actions");
 let selected=null,schools=[],governanceRoles=[],schoolGovernanceAssignments=[],governanceRoleEdit=null,
   governanceLifecycleChange=null,schoolAdmins=[],busy=false,latestReadiness=null,latestCutoverPackage=null,
   onboardingSchoolId="",selectionEpoch=0;
+let workspaceOwner="",workspaceEpoch=0,registryReady=false,registryLoading=false;
+const admitted=()=>Boolean(auth.currentUser?.emailVerified&&auth.currentUser.uid===workspaceOwner&&platformWorkspaceAdmitted(byId("adminerva-nav")?.dataset,workspaceOwner));
+const currentWorkspace=turn=>turn===workspaceEpoch&&admitted();
+const scopedCall=(call,fields)=>platformScopedRequest(call,fields,{capture:()=>workspaceEpoch,isCurrent:currentWorkspace,onDenied:()=>{workspaceOwner="";clearRegistry();say("Backend access denied. School registry data cleared; verify Platform Administrator access before continuing.");}});
+const api=fields=>scopedCall(schoolsCallable,fields),usersApi=fields=>scopedCall(usersCallable,fields),readinessApi=fields=>scopedCall(readinessCallable,fields);
 const say=text=>status.textContent=text;
 function scopedForms(){return [...actions.querySelectorAll("form")].filter(form=>form.id!=="owner-governance-create");}
 function setFormReady(form,ready){
   if(!form)return;
   form.dataset.scopeReady=String(ready);
-  for(const field of form.elements)field.disabled=busy||!ready;
+  for(const field of form.elements)field.disabled=busy||!ready||!registryReady||!admitted();
 }
 function resetSchoolForms(){
   for(const form of scopedForms()){
@@ -30,10 +38,13 @@ async function execute(action,details={}){
   return (await api({action,...details})).data;
 }
 async function resolveAccountUid(value,{allowDisabled=false}={}){
+  const turn=workspaceEpoch,schoolTurn=selectionEpoch;
+  if(!currentWorkspace(turn)||!registryReady)throw Error("Reload the verified school registry first.");
   const identity=String(value||"").trim();
   if(!identity)throw new Error("Enter the administrator email or account UID.");
   if(!identity.includes("@"))return identity;
   const result=(await usersApi({action:"lookup",query:identity})).data;
+  if(!currentWorkspace(turn)||schoolTurn!==selectionEpoch)throw Error("School selection or workspace changed. Review the account again.");
   const account=result?.account;
   if(!account?.uid)throw new Error("The account could not be resolved.");
   if(account.disabled&&!allowDisabled)
@@ -50,10 +61,10 @@ function updateCutoverAvailability(){
   if(!button||!selected)return;
   const packageReady=selected.schoolId!=="mcs-manila"||
     (latestCutoverPackage?.recorded===true&&latestCutoverPackage?.ready===true&&latestCutoverPackage?.fresh===true);
-  button.disabled=busy||!(latestReadiness?.ready===true&&packageReady);
+  button.disabled=busy||!admitted()||!registryReady||!(latestReadiness?.ready===true&&packageReady);
 }
 function choose(id,afterWrite=false){
-  if(busy&&!afterWrite)return;
+  if(!admitted()||!registryReady||busy&&!afterWrite)return;
   ++selectionEpoch;
   selected=schools.find(s=>s.schoolId===id)||null;
   resetSchoolForms();
@@ -109,6 +120,12 @@ function choose(id,afterWrite=false){
   }
   const demo=selected.tenantPurpose==="demo";
   byId("owner-demo-notice").hidden=!demo;
+  byId("owner-demo-review").disabled=selected.state!=="draft";
+  byId("owner-demo-review-result").textContent="Run the read-only review to check which accounts still need preparation.";
+  byId("owner-demo-candidates").disabled=selected.state!=="draft";
+  byId("owner-demo-candidate-result").replaceChildren();
+  byId("owner-demo-students").disabled=selected.state!=="draft";
+  byId("owner-demo-student-result").replaceChildren();
   byId("owner-designate-demo").hidden=demo||legacy||selected.state!=="draft"||selected.productionAuthorized!==false||Boolean(selected.pilot)||selected.compatibilityMode!=="v4_only";
   byId("owner-archive-school").hidden=!["draft","suspended"].includes(selected.state);
   byId("owner-restore-school").hidden=selected.state!=="archived";
@@ -265,6 +282,7 @@ async function loadRecoveryStatus(schoolId=selected?.schoolId){
   try{
     const result=await execute("get_recovery_status",{schoolId});
     if(turn!==selectionEpoch||selected?.schoolId!==schoolId)return null;
+    if(result?.schoolId!==schoolId||result.state!==selected.state||result.revision!==selected.revision||typeof result.canResume!=="boolean"||!Array.isArray(result.blockers))throw Error("Recovery evidence does not match the selected school and revision.");
     host.replaceChildren();
     const summary=document.createElement("p");summary.style.fontWeight="800";
     summary.textContent=result.canResume
@@ -293,6 +311,289 @@ async function loadRecoveryStatus(schoolId=selected?.schoolId){
     return null;
   }
 }
+async function loadDemoOnboardingReview(){
+  if(busy||selected?.tenantPurpose!=="demo"||selected.state!=="draft")return;
+  const turn=selectionEpoch,schoolId=selected.schoolId,host=byId("owner-demo-review-result"),button=byId("owner-demo-review");
+  const current=()=>admitted()&&registryReady&&turn===selectionEpoch&&selected?.schoolId===schoolId;
+  button.disabled=true;host.textContent="Checking existing directory, invitations and login preparation…";
+  try{
+    const result=await execute("get_demo_onboarding_review",{schoolId});
+    if(!current())return;
+    if(result.schoolId!==schoolId||result.schoolRevision!==selected.revision||result.accessEnabled!==false)throw Error("Demo review scope could not be confirmed. Refresh the school.");
+    host.replaceChildren();
+    if(result.coverage!=="bounded"||!result.counts){host.textContent="Review limit reached. Use People & Access for a more detailed review; totals are not available.";return;}
+    const labels={staffProfiles:"Active staff profiles",studentProfiles:"Active student profiles",linkedStaff:"Staff with account references",linkedStudents:"Students with account references",studentsWithActiveRegistration:"Students with active registration records",activeTeacherMemberships:"Active teacher memberships",activeStudentMemberships:"Active student memberships",activeAdminMemberships:"Active administrator memberships",pendingInvitations:"Pending invitations",stagedStaffMemberships:"Staged staff identities (sign-in blocked)",stagedStudentMemberships:"Staged student identities (sign-in blocked)",quarantinedStagedMemberships:"Quarantined staged identities (history retained)",stagedMembershipsRequiringReview:"Staged identities requiring reconciliation"};
+    const inviteLabels={missingLogin:"No matching login found",emailUnverified:"Email not verified",verifiedLogin:"Verified enabled login",disabled:"Login disabled",expired:"Expired invitation",review:"Invitation or identity needs review",unavailable:"Login lookup unavailable"};
+    const append=(values,keys)=>{
+      const list=document.createElement("ul");list.style.cssText="padding-left:1.2rem;display:grid;gap:.2rem;margin:.5rem 0";
+      for(const [key,label] of Object.entries(keys)){
+        const row=document.createElement("li");row.textContent=label+": "+(Number.isSafeInteger(values?.[key])?values[key]:"Unavailable");list.append(row);
+      }host.append(list);
+    };
+    const heading=text=>{const node=document.createElement("h4");node.style.fontWeight="750";node.textContent=text;host.append(node);};
+    const jump=(label,action)=>{
+      const button=document.createElement("button");button.type="button";button.className="own-button";button.style.cssText="margin:.3rem .3rem .3rem 0";button.textContent=label;
+      button.addEventListener("click",()=>{if(current()&&!busy)action();});host.append(button);
+    };
+    heading("School setup");
+    if(Array.isArray(result.setupChecks)){
+      const list=document.createElement("ul");list.style.cssText="padding-left:1.2rem;display:grid;gap:.2rem";
+      for(const check of result.setupChecks){const row=document.createElement("li");row.textContent=(check.ok?"✓ ":"○ ")+check.label+" — "+check.detail;list.append(row);}host.append(list);
+    }else{const unavailable=document.createElement("p");unavailable.textContent="Academic setup evidence unavailable.";host.append(unavailable);}
+    jump("Open academic configuration",()=>enterSchoolAssist("school-academic-configuration.html"));
+    heading("Demo verification and class-preview session");
+    const gate=result.admissionCheck,actor=auth.currentUser?.uid,gateWorkspace=workspaceEpoch;
+    const gateStatus=document.createElement("p");
+    const active=gate?.status==="open",accounts=Array.isArray(gate?.accounts)?gate.accounts:[],candidates=Array.isArray(result.verificationCandidates)?result.verificationCandidates:[];
+    const candidateNames=new Map(candidates.map(row=>[row.uid,row.displayName+" · "+row.role]));
+    gateStatus.textContent=active?"Restricted access is open for "+accounts.length+" account(s) "+(gate.persistent===true?"until paused by an administrator.":"until "+new Date(gate.expiresAt).toLocaleString()+"."):"No current verification window. Ordinary school access remains blocked.";host.append(gateStatus);
+    if(active&&gate.allowDemoClassroom===true){const hint=document.createElement("p");hint.textContent="Classroom testing enabled: selected teachers may publish text announcements/materials and enrolled students may read them.";host.append(hint);}
+    if(gate&&Number.isSafeInteger(gate.revision)&&["open","paused","expired"].includes(gate.status)){
+      const form=document.createElement("form");form.style.cssText="display:grid;gap:.65rem;max-width:34rem";
+      const reason=document.createElement("input");reason.className="own-field";reason.placeholder="Verification or revocation reason";reason.setAttribute("aria-label","Verification reason");reason.required=true;reason.minLength=12;reason.maxLength=500;
+      const selectedInputs=[];
+      const removal=document.createElement("select");removal.className="own-field";removal.setAttribute("aria-label","Remove an account or pause everyone");
+      const duration=document.createElement("select");duration.className="own-field";duration.setAttribute("aria-label","Verification session duration");
+      const previewLabel=document.createElement("label"),preview=document.createElement("input");preview.type="checkbox";
+      const classroomLabel=document.createElement("label"),classroom=document.createElement("input");classroom.type="checkbox";
+      classroomLabel.append(classroom,document.createTextNode(" Allow Classroom testing: teacher text publishing and student reading (synthetic content only)"));
+      const makeOption=(value,label)=>{const option=document.createElement("option");option.value=value;option.textContent=label;return option;};
+      if(active){
+        const summary=document.createElement("p");summary.textContent="Remove one account without unlinking its records, or pause everyone. Removed accounts must be selected in a new session to return.";form.append(summary);
+        removal.append(makeOption("","Pause everyone"));
+        for(const row of accounts)removal.append(makeOption(row.uid,"Remove "+(candidateNames.get(row.uid)||row.role+" · "+row.uid.slice(-8))));
+        form.append(removal);
+      }else{
+        const fieldset=document.createElement("fieldset");fieldset.style.cssText="display:grid;gap:.35rem;min-width:0;max-height:18rem;overflow:auto;border:1px solid #cbd5e1;border-radius:.5rem;padding:.6rem";
+        const legend=document.createElement("legend");legend.textContent="Select 1–24 prepared synthetic accounts";fieldset.append(legend);
+        for(const item of candidates){
+          const label=document.createElement("label"),input=document.createElement("input");
+          input.type="checkbox";input.value=item.uid;selectedInputs.push(input);
+          label.style.cssText="display:flex;align-items:flex-start;gap:.4rem;overflow-wrap:anywhere";
+          label.append(input,document.createTextNode(item.displayName+" · "+item.role+" · "+item.uid.slice(-8)));fieldset.append(label);
+        }
+        if(!candidates.length){const empty=document.createElement("p");empty.textContent="No staged identities available. Complete staff/student staging first.";fieldset.append(empty);}
+        const selectionStatus=document.createElement("p");selectionStatus.setAttribute("role","status");selectionStatus.textContent="0 selected. Each login and school binding will be rechecked before opening.";
+        const count=()=>{const total=selectedInputs.filter(input=>input.checked).length;selectionStatus.textContent=total+" selected. "+(total>24?"Select no more than 24.":"Every selected login will be rechecked.");};
+        fieldset.addEventListener("change",count);
+        for(const value of [15,60,120])duration.append(makeOption(String(value),value+" minutes"));
+        duration.append(makeOption("0","Until paused — restricted class access"));
+        const policyHelp=document.createElement("p");policyHelp.textContent="Until paused keeps selected synthetic accounts authorized for read-only classes and timetables. Every request is revalidated. Normal school access remains blocked.";form.append(policyHelp);
+        previewLabel.append(preview,document.createTextNode(" Allow read-only own-class preview (teachers/students only; no rosters or grades)"));
+        form.append(fieldset,selectionStatus,duration,previewLabel,classroomLabel);
+      }
+      const submit=document.createElement("button");submit.type="submit";submit.className="own-button";submit.textContent=active?"Apply access restriction":"Open verification session";submit.disabled=!active&&!candidates.length;
+      const link=document.createElement("a");link.href="join-school.html?mode=demo-check&schoolId="+encodeURIComponent(schoolId);link.textContent="Open demo sign-in verification page";
+      form.append(reason,submit);host.append(form,link);
+      form.addEventListener("submit",async event=>{
+        event.preventDefault();if(!current()||!currentWorkspace(gateWorkspace)||busy||submit.disabled||!actor||auth.currentUser?.uid!==actor)return;
+        const mode=active?(removal.value?"revoke":"pause"):"open",opening=mode==="open",allowOwnClasses=opening&&preview.checked;
+        const targets=selectedInputs.filter(input=>input.checked).map(input=>input.value),persistent=opening&&duration.value==="0",allowDemoClassroom=opening&&classroom.checked;
+        if(allowDemoClassroom&&!allowOwnClasses){gateStatus.textContent="Classroom testing requires own-class access.";return;}
+        if(persistent&&!allowOwnClasses){gateStatus.textContent="Until paused requires explicit read-only class preview permission.";return;}
+        if(opening&&(targets.length<1||targets.length>24)){gateStatus.textContent="Select 1–24 staged accounts.";return;}
+        if(allowOwnClasses&&candidates.some(row=>targets.includes(row.uid)&&row.role==="registrar")){
+          gateStatus.textContent="Class preview supports teachers and students only. Remove Registrar accounts or turn off class preview.";return;
+        }
+        if(!confirm(opening?(persistent?"Open persistent restricted access until paused for ":"Open a "+duration.value+"-minute session for ")+targets.length+" exact synthetic accounts? "+(allowOwnClasses?"Own-class preview is enabled. ":"")+(allowDemoClassroom?"Selected teachers may publish synthetic classroom text; students may read it. ":"")+"Normal school access remains blocked.":mode==="revoke"?"Remove this account from the current session without unlinking its school records?":"Pause all accounts in this session immediately?"))return;
+        for(const field of form.elements)field.disabled=true;
+        try{
+          const receipt=await execute("set_demo_admission_check",{schoolId,mode,
+            ...(opening?{targetUids:targets,durationMinutes:Number(duration.value),persistent,confirmPersistent:persistent,confirmSyntheticOnly:true,allowOwnClasses,allowDemoClassroom}:mode==="revoke"?{targetUid:removal.value}:{}),
+            expectedSchoolRevision:result.schoolRevision,expectedCheckRevision:gate.revision,reason:reason.value});
+          if(!current()||!currentWorkspace(gateWorkspace)||auth.currentUser?.uid!==actor)return;
+          const remaining=opening?targets.length:mode==="revoke"?accounts.length-1:0;
+          if(receipt.schoolId!==schoolId||receipt.schoolRevision!==result.schoolRevision||receipt.checkRevision!==gate.revision+1||
+             receipt.status!==(remaining?"open":"paused")||receipt.accountCount!==remaining||receipt.accessEnabled!==false||
+             (opening&&(receipt.allowOwnClasses!==allowOwnClasses||Boolean(receipt.allowDemoClassroom)!==allowDemoClassroom||receipt.durationMinutes!==Number(duration.value)||Boolean(receipt.persistent)!==persistent)))throw Error("Session change could not be verified.");
+          gateStatus.textContent="Session "+receipt.status+" · "+remaining+" account(s). Reload prepared accounts before another change.";
+        }catch(error){if(current()&&currentWorkspace(gateWorkspace)&&auth.currentUser?.uid===actor)gateStatus.textContent=(error?.message||"Outcome unconfirmed.")+" Reload prepared accounts before retrying.";}
+      });
+    }
+    heading("People and school memberships");append(result.counts,labels);
+    jump("Open People & Access",()=>enterSchoolAssist("people-access.html"));
+    heading("Staff invitation and login review");
+    if(result.invitationReview)append(result.invitationReview,inviteLabels);
+    else {const note=document.createElement("p");note.textContent="More than 25 pending invitations; individual login review is unavailable in this batch.";host.append(note);}
+    if(result.staffCandidateReview)append(result.staffCandidateReview,{reviewedWithCurrentVerifiedLogin:"Staff candidate reviews with matching current verified login"});
+    jump("Review staff candidates",()=>{byId("owner-demo-candidates").scrollIntoView({block:"center"});void loadDemoStaffCandidates();});
+    heading("Student registration and login preparation");
+    if(result.studentPreparation)append(result.studentPreparation,{linked:"Existing account references",registration_required:"Official registration required",guardian_managed:"Guardian-managed",registration_review:"Registration needs review",email_required:"Registered email required",review_email:"Ready for exact roster email review"});
+    jump("Open Enrollment & Registration",()=>enterSchoolAssist("school-enrollment.html"));
+    jump("Review student logins",()=>{byId("owner-demo-students").scrollIntoView({block:"center"});void loadDemoStudentPreparation();});
+    const note=document.createElement("p");note.textContent="Preparation evidence only. No activation or access is authorized. A verified login does not prove password usability, test-only identity, exclusive school membership or enrollment eligibility. Candidate evidence must be revalidated before admission.";host.append(note);
+  }catch(error){if(current())host.textContent=error?.message||"Demo onboarding review is unavailable.";}
+  finally{if(current())button.disabled=false;}
+}
+byId("owner-demo-review")?.addEventListener("click",()=>void loadDemoOnboardingReview());
+
+async function loadDemoStaffCandidates(){
+  if(busy||selected?.tenantPurpose!=="demo"||selected.state!=="draft")return;
+  const schoolId=selected.schoolId,turn=selectionEpoch,actor=auth.currentUser?.uid,host=byId("owner-demo-candidate-result"),button=byId("owner-demo-candidates");
+  const current=()=>admitted()&&registryReady&&turn===selectionEpoch&&selected?.schoolId===schoolId&&Boolean(actor)&&auth.currentUser?.uid===actor;
+  button.disabled=true;host.textContent="Loading pending staff invitations…";
+  try{
+    const result=await execute("list_demo_staff_candidates",{schoolId});
+    if(!current())return;
+    if(result.schoolId!==schoolId||result.schoolRevision!==selected.revision||result.accessEnabled!==false||!Array.isArray(result.candidates))throw Error("Refresh the selected school before reviewing candidates.");
+    host.replaceChildren();
+    if(!result.candidates.length){host.textContent="No current unlinked staff invitations are available. Prepare staff in People & Access first.";return;}
+    for(const item of result.candidates){
+      const card=document.createElement("section");card.style.cssText="display:grid;gap:.5rem;border:1px solid #cbd5e1;border-radius:.5rem;padding:.75rem;min-width:0;overflow-wrap:anywhere";
+      const title=document.createElement("strong");title.textContent=item.displayName+" · "+item.role;
+      const email=document.createElement("p");email.textContent=item.email;
+      const state=document.createElement("p"),reserved=item.reservationState==="reserved",conflict=item.reservationState==="review_required";
+      state.textContent=reserved?"Demo-only login reserved. Ready to stage for class setup.":conflict?"Existing designation requires individual reconciliation.":item.reviewed?"Candidate review recorded. Reserve the exact login first.":"Not reviewed.";
+      if(conflict){card.append(title,email,state);host.append(card);continue;}
+      const form=document.createElement("form");form.style.cssText="display:grid;gap:.5rem";
+      const confirmLabel=document.createElement("label"),confirmInput=document.createElement("input");
+      confirmInput.type="checkbox";confirmInput.required=true;confirmLabel.append(confirmInput,document.createTextNode(" I confirm this exact account is intended only for synthetic demonstration."));
+      const reason=document.createElement("input");reason.className="own-field";reason.required=true;reason.minLength=12;reason.maxLength=500;reason.placeholder="Reason for synthetic-only candidate review";reason.setAttribute("aria-label","Review reason");
+      const submit=document.createElement("button");submit.type="submit";submit.className="own-button";submit.textContent=reserved?"Stage identity for class setup":item.reviewed?"Reserve demo-only login":"Record candidate review";
+      form.append(confirmLabel,reason,submit);
+      form.addEventListener("submit",async event=>{
+        event.preventDefault();if(busy||!current()||submit.disabled)return;
+        const staging=reserved,reserving=item.reviewed===true&&!reserved;
+        if(!confirm((staging?"Link this reserved synthetic identity for draft class setup? School sign-in remains blocked. ":reserving?"Reserve this login for this demo school only? Ordinary access remains blocked until reviewed recovery. ":"Review this candidate without granting access? ")+item.email+" · "+schoolId))return;
+        submit.disabled=true;state.textContent="Checking exact verified login and existing identity records…";
+        try{
+          const saved=await execute(staging?"stage_demo_staff_candidate":reserving?"reserve_demo_staff_identity":"record_demo_staff_candidate",{schoolId,personId:item.personId,invitationId:item.invitationId,
+            expectedSchoolRevision:result.schoolRevision,expectedPersonRevision:item.personRevision,expectedInvitationRevision:item.invitationRevision,
+            confirmEmail:item.email,confirmSyntheticOnly:confirmInput.checked,reason:reason.value});
+          if(!current())return;
+          if(saved.schoolId!==schoolId||saved.invitationId!==item.invitationId||saved.status!==(staging?"staged":reserving?"reserved_only":"prepared_only")||saved.accessEnabled!==false)throw Error("Review outcome could not be confirmed.");
+          state.textContent=staging?"Identity linked for draft class setup. School sign-in remains blocked.":reserving?"Demo-only login reserved. Reload candidates to stage the identity.":"Candidate review recorded. Reload candidates to reserve the login.";form.hidden=true;
+        }catch(error){if(current())state.textContent=(error?.message||"Review outcome unconfirmed.")+" Reload candidates before retrying.";}
+      });
+      card.append(title,email,state,form);host.append(card);
+    }
+  }catch(error){if(current())host.textContent=error?.message||"Candidate list unavailable.";}
+  finally{if(current())button.disabled=false;}
+}
+byId("owner-demo-candidates")?.addEventListener("click",()=>void loadDemoStaffCandidates());
+
+async function loadDemoStudentPreparation(){
+  if(busy||selected?.tenantPurpose!=="demo"||selected.state!=="draft")return;
+  const schoolId=selected.schoolId,turn=selectionEpoch,actor=auth.currentUser?.uid,host=byId("owner-demo-student-result"),button=byId("owner-demo-students");
+  const current=()=>admitted()&&registryReady&&turn===selectionEpoch&&selected?.schoolId===schoolId&&Boolean(actor)&&auth.currentUser?.uid===actor;
+  const assertCurrent=()=>{if(!current())throw Error("School or account changed.");};
+  button.disabled=true;host.textContent="Checking official student registrations…";
+  try{
+    const result=await execute("list_demo_student_preparation",{schoolId});
+    if(!current())return;
+    if(result.schoolId!==schoolId||result.schoolRevision!==selected.revision||result.accessEnabled!==false||!Array.isArray(result.students))throw Error("Refresh the selected school.");
+    host.replaceChildren();
+    if(!result.students.length){host.textContent="No active student profiles found. Prepare official registrations in Enrollment & Registration first.";return;}
+    const batchRows=[];
+    const batchPanel=document.createElement("section");batchPanel.style.cssText="display:grid;gap:.5rem;border:1px solid #cbd5e1;border-radius:.5rem;padding:.75rem;min-width:0";
+    const batchTitle=document.createElement("strong");batchTitle.textContent="Prepare up to 12 registered student logins";
+    const batchHelp=document.createElement("p");batchHelp.textContent="Select eligible students below, enter each exact registered email and confirm synthetic-only use. All selected identities are reviewed before new accounts are created. Existing accounts are never reset or linked by this batch.";
+    const batchButton=document.createElement("button");batchButton.type="button";batchButton.className="own-button";batchButton.textContent="Review selected student logins";
+    const batchStatus=document.createElement("div");batchStatus.setAttribute("role","status");batchStatus.style.cssText="overflow-wrap:anywhere";
+    batchPanel.append(batchTitle,batchHelp,batchButton,batchStatus);host.append(batchPanel);
+    const labels={linked:"Existing account link — review school access",registration_required:"Official registration required",guardian_managed:"Guardian-managed — no student login required",registration_review:"Review registration and account responsibility",email_required:"Registered activation email required",review_email:"Ready for exact registered email review"};
+    for(const item of result.students){
+      const card=document.createElement("section");card.style.cssText="display:grid;gap:.5rem;border:1px solid #cbd5e1;border-radius:.5rem;padding:.75rem;min-width:0;overflow-wrap:anywhere";
+      const title=document.createElement("strong");title.textContent=item.displayName;
+      const state=document.createElement("p");state.textContent=labels[item.state]||"Review required";card.append(title,state);
+      if(item.state==="review_email"){
+        const form=document.createElement("form");form.style.cssText="display:grid;gap:.5rem";
+        const email=document.createElement("input");email.type="email";email.required=true;email.maxLength=254;email.autocomplete="off";email.className="own-field";email.placeholder="Exact registered student email";email.setAttribute("aria-label","Exact registered student email");
+        const confirmLabel=document.createElement("label"),confirmInput=document.createElement("input");confirmInput.type="checkbox";confirmInput.required=true;confirmLabel.append(confirmInput,document.createTextNode(" I confirm this is a synthetic-only student account."));
+        const submit=document.createElement("button");submit.type="submit";submit.className="own-button";submit.textContent="Review login preparation";
+        const batchPick=document.createElement("input");batchPick.type="checkbox";
+        const batchLabel=document.createElement("label");batchLabel.append(batchPick,document.createTextNode(" Include in student login batch"));
+        batchRows.push({item,email,confirmInput,batchPick,state,submit});
+        form.append(email,confirmLabel,batchLabel,submit);
+        form.addEventListener("submit",async event=>{
+          event.preventDefault();if(busy||!current()||submit.disabled)return;
+          const exactEmail=email.value.trim().toLowerCase();
+          const payload={schoolId,personId:item.personId,email:exactEmail,expectedSchoolRevision:result.schoolRevision,expectedPersonRevision:item.personRevision,confirmSyntheticOnly:confirmInput.checked};
+          submit.disabled=true;email.disabled=true;confirmInput.disabled=true;state.textContent="Checking the registered email and login…";
+          let created=false,attempted=false,staging=false;
+          try{
+            const review=async()=>{
+              assertCurrent();
+              const evidence=await execute("review_demo_student_email",payload);assertCurrent();
+              if(evidence.schoolId!==schoolId||evidence.personId!==item.personId||evidence.personRevision!==item.personRevision||evidence.schoolRevision!==result.schoolRevision||evidence.accessEnabled!==false)throw Error("Review scope changed.");
+              return evidence.state;
+            };
+            const outcome=await review();
+            const messages={verified_login:"Existing verified login found. No membership or access granted.",email_unverified:"Existing login found; complete email verification. Do not recreate it.",disabled:"Existing login is disabled. Review in System Users.",identity_review:"Existing identity needs reconciliation.",unavailable:"Login lookup unavailable."};
+            if(outcome==="verified_login"){
+              state.textContent="Verified registered login found. Staging will link the official student record but leave school sign-in suspended.";
+              if(!confirm("Stage "+exactEmail+" for the registered synthetic student "+item.displayName+" in "+schoolId+"? School access remains blocked."))return;
+              assertCurrent();staging=true;attempted=true;
+              const evidence=await execute("stage_demo_student_identity",{...payload,reason:"Stage reviewed synthetic student for official registration and demo setup."});assertCurrent();
+              if(evidence.schoolId!==schoolId||evidence.personId!==item.personId||evidence.personRevision!==item.personRevision+1||
+                 evidence.schoolRevision!==result.schoolRevision||evidence.state!=="staged"||evidence.accessEnabled!==false)throw Error("Staging outcome could not be verified.");
+              state.textContent="Official student identity linked. School membership remains suspended. Reload to review the staged account.";
+              form.hidden=true;return;
+            }
+            if(outcome!=="missing_login"){state.textContent=messages[outcome]||"Review required.";return;}
+            state.textContent="No login exists for the exact registered email.";
+            if(!confirm("Create a new synthetic student login for "+exactEmail+" in "+schoolId+" and request a password setup email? No membership or school access will be granted."))return;
+            if(await review()!=="missing_login")throw Error("Login status changed. Review before retrying.");
+            attempted=true;
+            const createdAccount=(await usersApi({action:"create",email:exactEmail,displayName:item.displayName,reason:"Prepare synthetic student login for school "+schoolId+" after official registration review."})).data?.account;
+            created=true;assertCurrent();
+            if(!createdAccount?.uid||createdAccount.email?.toLowerCase()!==exactEmail)throw Error("Account result needs review.");
+            await sendPasswordResetEmail(auth,exactEmail);assertCurrent();
+            state.textContent="Login created; password setup email request accepted. Delivery and mailbox verification are not confirmed. No school membership granted.";
+          }catch(error){
+            if(current())state.textContent=staging?"Student staging outcome unconfirmed. Reload and review the canonical person and membership before retrying.":created?"Login created but setup outcome unconfirmed. Use existing account recovery, not recreation.":attempted?"Login creation unconfirmed. Check System Users before retrying.":error?.message||"Preparation review unavailable.";
+          }finally{if(current()){email.disabled=false;confirmInput.disabled=false;submit.disabled=attempted;}}
+        });
+        card.append(form);
+      }
+      host.append(card);
+    }
+    batchButton.disabled=batchRows.length===0;
+    batchButton.addEventListener("click",async()=>{
+      if(busy||!current()||batchButton.disabled)return;
+      let rows;
+      try{
+        rows=normalizeDemoStudentBatch(batchRows.filter(entry=>entry.batchPick.checked).map(entry=>({
+          personId:entry.item.personId,email:entry.email.value,confirmSyntheticOnly:entry.confirmInput.checked
+        })),result.students);
+      }catch(error){batchStatus.textContent=error?.message||"Check the selected students.";return;}
+      const descriptions={not_started:"Not started",reviewing:"Checking registration and login",rechecking:"Rechecking exact identity",missing_login:"No login found",verified_login:"Verified login exists — use individual staging",email_unverified:"Existing login; verify email",disabled:"Existing login disabled",identity_review:"Identity conflict — review",unavailable:"Lookup unavailable",review_unconfirmed:"Review unconfirmed",login_unconfirmed:"Account creation unconfirmed — check System Users",email_unconfirmed:"Login created; password setup request unconfirmed",prepared:"Login created; password setup requested (delivery unconfirmed)"};
+      const controls=[...host.querySelectorAll("button,input")];
+      for(const control of controls)control.disabled=true;
+      button.disabled=true;
+      try{
+        const outcome=await prepareDemoStudentBatch(rows,{
+          checkScope:assertCurrent,
+          review:async row=>{
+            const evidence=await execute("review_demo_student_email",{schoolId,personId:row.personId,email:row.email,
+              expectedSchoolRevision:result.schoolRevision,expectedPersonRevision:row.expectedPersonRevision,confirmSyntheticOnly:true});
+            assertCurrent();
+            if(evidence.schoolId!==schoolId||evidence.personId!==row.personId||evidence.personRevision!==row.expectedPersonRevision||
+              evidence.schoolRevision!==result.schoolRevision||evidence.accessEnabled!==false)throw Error("Review scope changed.");
+            return evidence.state;
+          },
+          confirmCreate:missing=>confirm("Create "+missing.length+" new synthetic student logins for "+schoolId+" and request password setup emails?\n"+
+            missing.map(row=>row.displayName+" · "+row.email).join("\n")+"\nNo school access will be granted."),
+          createLogin:async row=>(await usersApi({action:"create",email:row.email,displayName:row.displayName,
+            reason:"Prepare synthetic student login for school "+schoolId+" after official registration review."})).data?.account,
+          sendSetup:row=>{assertCurrent();return sendPasswordResetEmail(auth,row.email);},
+          onChange:results=>{if(!current())return;for(const item of results){
+            const entry=batchRows.find(row=>row.item.personId===item.row.personId);
+            if(entry)entry.state.textContent=descriptions[item.state]||"Review required";
+          }}
+        });
+        if(current())batchStatus.textContent=(outcome.cancelled?"Creation cancelled. ":outcome.stopped?"Batch stopped; review the row outcomes before retrying. ":"Batch review finished. ")+
+          "Reload student preparation before another operation. Existing accounts were not reset; no memberships granted.";
+      }catch(error){if(current())batchStatus.textContent=(error?.message||"Batch outcome unconfirmed.")+" Reload and reconcile before retrying.";}
+      finally{if(current())button.disabled=false;}
+    });
+  }catch(error){if(current())host.textContent=error?.message||"Student preparation review unavailable.";}
+  finally{if(current())button.disabled=false;}
+}
+byId("owner-demo-students")?.addEventListener("click",()=>void loadDemoStudentPreparation());
+
+
+
 async function loadStandardSetup(schoolId=selected?.schoolId){
   const turn=selectionEpoch;
   const host=byId("owner-setup-readiness"),form=byId("owner-activate-standard");
@@ -577,14 +878,23 @@ function renderSchoolList(){
 }
 for(const id of ["owner-school-search","owner-school-state"])byId(id).addEventListener(id.endsWith("search")?"input":"change",renderSchoolList);
 async function refresh(prefer=selected?.schoolId){
-  const records=await execute("list");
-  if(!Array.isArray(records.schools))throw Error("Institution directory unavailable.");
-  schools=records.schools;
-  const preferred=schools.some(school=>school.schoolId===prefer)?prefer:schools[0]?.schoolId;
-  choose(preferred,true);renderSchoolList();workspace.hidden=false;
+  const turn=workspaceEpoch;
+  if(!currentWorkspace(turn)||registryLoading)throw Error("Verified platform workspace required.");
+  registryLoading=true;byId("owner-registry-reload").disabled=true;
+  try{
+    const records=await execute("list");
+    if(!currentWorkspace(turn))throw Error("Workspace changed.");
+    if(!Array.isArray(records.schools))throw Error("Institution directory unavailable.");
+    schools=records.schools;registryReady=true;
+    const preferred=prefer?(schools.some(school=>school.schoolId===prefer)?prefer:null):schools[0]?.schoolId;
+    choose(preferred,true);renderSchoolList();workspace.hidden=false;
+    if(prefer&&!preferred)say("Requested school is not in the returned registry. Choose an institution explicitly.");
+    return true;
+  }finally{if(currentWorkspace(turn)){registryLoading=false;byId("owner-registry-reload").disabled=busy;}}
 }
 async function submit(form,action,fields){
-  if(busy)return null;
+  if(!admitted()||!registryReady||registryLoading||busy)return null;
+  const turn=workspaceEpoch;
   if(scopedForms().includes(form)&&(!selected||form.dataset.schoolId!==fields.schoolId||
      form.dataset.selectionEpoch!==String(selectionEpoch)||form.dataset.scopeReady!=="true")){
     say("Wait for the selected school's form to load before recording a change.");return null;
@@ -596,15 +906,21 @@ async function submit(form,action,fields){
   say("Checking owner privileges and recording the action…");
   try {
     const response=await execute(action,fields);
+    if(!currentWorkspace(turn))return null;
     const message="School operation recorded: "+action.replaceAll("_"," ")+".";
     form.reset();
-    try{await refresh(response.schoolId||fields.schoolId);say(message);}catch{say(message+" School list could not refresh. Reload before the next change.");}
+    try{await refresh(response.schoolId||fields.schoolId);if(!currentWorkspace(turn))return null;say(message);}catch{
+      if(currentWorkspace(turn)){clearRegistry();say(message+" Registry refresh failed. Reload and review before another change.");}
+      return null;
+    }
     return response;
-  }catch(error){say(error?.message||"The change was not recorded. No local permission was granted.");return null;}
-  finally{
-    busy=false;buttons.forEach(button=>button.disabled=false);
-    for(const scoped of scopedForms())setFormReady(scoped,scoped.dataset.scopeReady==="true");
-    updateCutoverAvailability();
+  }catch(error){
+    if(currentWorkspace(turn)){clearRegistry();say("School operation not confirmed. Reload the registry and review the recorded state before retrying.");}
+    return null;
+  }finally{
+    if(currentWorkspace(turn)){busy=false;buttons.forEach(button=>button.disabled=false);
+      for(const scoped of scopedForms())setFormReady(scoped,scoped.dataset.scopeReady==="true");
+      byId("owner-registry-reload").disabled=false;updateCutoverAvailability();}
   }
 }
 function schoolSlug(value){
@@ -624,7 +940,7 @@ function showOnboardingStep(step){
 }
 function closeOnboarding(){const host=byId("owner-onboarding");if(host)host.hidden=true;}
 function enterSchoolAssist(target="school-admin.html"){
-  const schoolId=selected?.schoolId;if(!schoolId)return;
+  const schoolId=selected?.schoolId;if(!schoolId||!admitted()||!registryReady||busy)return;
   try{
     sessionStorage.setItem("Adminerva_platform_view_school",schoolId);
     sessionStorage.setItem("Adminerva_platform_view_role","schooladmin");
@@ -635,7 +951,7 @@ function enterSchoolAssist(target="school-admin.html"){
   location.href=url.href;
 }
 function enterSchoolPreview(role="schooladmin"){
-  const schoolId=onboardingSchoolId||selected?.schoolId;if(!schoolId)return;
+  const schoolId=onboardingSchoolId||selected?.schoolId;if(!schoolId||!admitted()||!registryReady||busy)return;
   try{
     sessionStorage.setItem("Adminerva_platform_view_school",schoolId);
     sessionStorage.setItem("Adminerva_platform_view_role",role);
@@ -659,6 +975,7 @@ byId("owner-pilot-jump")?.addEventListener("click",()=>{
   setTimeout(()=>focusable?.focus?.(),250);
 });
 byId("owner-onboarding-start")?.addEventListener("click",()=>{
+  if(!admitted()||!registryReady||busy)return;
   onboardingSchoolId="";const form=byId("owner-create");form?.reset();
   if(form?.elements.schoolId)form.elements.schoolId.dataset.manual="false";
   showOnboardingStep(1);form?.elements.displayName?.focus();
@@ -948,22 +1265,37 @@ byId("owner-resume").addEventListener("submit",event=>{
   void submit(f,"resume",{schoolId:selected.schoolId,expectedRevision:selected.revision,
     reason:String(d.get("reason")||"").trim()});
 });
-try {
-  await auth.authStateReady();
-  if(!auth.currentUser?.emailVerified){
-    say("Sign in with a verified Platform Administrator account.");
-    const link=document.createElement("a");link.href="login.html";link.textContent="Sign in";
-    status.append(" ",link);
-  }else{
-    const requestedSchoolId=new URL(location.href).searchParams.get("schoolId")||"";
-    await refresh(requestedSchoolId);
-    say("Owner school registry loaded. School-specific private academic records are never displayed here.");
-  }
-}catch(error){
-  workspace.hidden=false;
-  actions.hidden=true;
-  const message=error?.message||"The School Registry backend could not verify platform authority.";
-  say(message+" You can still open the school-registration workflow; saving requires the platform backend to be available.");
-  const onboardingStart=byId("owner-onboarding-start");
-  if(onboardingStart)onboardingStart.disabled=false;
+function clearRegistry(){
+  ++workspaceEpoch;++selectionEpoch;registryReady=false;registryLoading=false;busy=false;selected=null;schools=[];schoolAdmins=[];governanceRoles=[];schoolGovernanceAssignments=[];governanceRoleEdit=null;governanceLifecycleChange=null;latestReadiness=null;latestCutoverPackage=null;onboardingSchoolId="";
+  workspace.hidden=true;actions.hidden=true;closeOnboarding();
+  for(const id of ["owner-schools","owner-admin-list","owner-audit-list","owner-governance-catalog-list","owner-governance-assignment-list","owner-governance-role-select","owner-demo-review-result","owner-demo-candidate-result","owner-demo-student-result","owner-resume-readiness","owner-setup-readiness","owner-readiness"])byId(id)?.replaceChildren();
+  for(const id of ["owner-current","owner-current-status","owner-pilot-summary","owner-admin-summary","owner-setup-summary","owner-state-summary","owner-audit-status","owner-admin-list-status","owner-governance-status","owner-cutover-package-status","owner-cutover-decisions-status","owner-onboarding-summary"])if(byId(id))byId(id).textContent="";
+  resetSchoolForms();cancelGovernanceRoleEdit({quiet:true});
+  for(const id of ["owner-create","owner-onboarding-admin","owner-governance-lifecycle-form"])byId(id)?.reset();
+  const lifecycle=byId("owner-governance-lifecycle-dialog");if(lifecycle?.open)lifecycle.close();
+  byId("owner-school-search").value="";byId("owner-school-count").textContent="Directory not loaded.";
+  byId("owner-registry-reload").disabled=!admitted();
 }
+// Workspace lifecycle starts here.
+let initialRoutePending=true;
+async function reloadRegistry(prefer){
+ if(!admitted()||busy||registryLoading)return;
+ const turn=workspaceEpoch;
+ try{
+  await refresh(prefer);
+  if(currentWorkspace(turn)&&(!prefer||selected))say("School Registry loaded. School-specific private academic records are never displayed here.");
+ }catch{
+  if(currentWorkspace(turn)){clearRegistry();say("School Registry unavailable. Verify access and reload before making any changes.");}
+ }
+}
+function reconcileWorkspace(){
+ const user=auth.currentUser,uid=user?.emailVerified&&platformWorkspaceAdmitted(byId("adminerva-nav")?.dataset,user.uid)?user.uid:"";
+ if(uid&&uid===workspaceOwner)return;
+ workspaceOwner=uid;clearRegistry();
+ if(!uid){say(user?"Waiting for verified platform workspace access…":"Sign in with a verified Platform Administrator account.");return;}
+ const prefer=initialRoutePending?new URL(location.href).searchParams.get("schoolId")||undefined:undefined;
+ initialRoutePending=false;void reloadRegistry(prefer);
+}
+byId("owner-registry-reload").addEventListener("click",()=>void reloadRegistry(selected?.schoolId));
+document.addEventListener("adminerva:role-ready",reconcileWorkspace);
+onAuthStateChanged(auth,()=>{workspaceOwner="";reconcileWorkspace();});

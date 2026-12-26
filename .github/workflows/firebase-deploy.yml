@@ -11,6 +11,10 @@ on:
         description: "Redeploy only the two Class TV functions from main"
         type: boolean
         default: false
+      demo_vault_only:
+        description: "Deploy only the reviewed demo credential vault from main"
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths:
@@ -42,13 +46,20 @@ jobs:
           BEFORE: ${{ github.event.before }}
           CLASS_TV_ONLY: ${{ inputs.class_tv_only }}
           NATIVE_HANDOFF_ONLY: ${{ inputs.native_handoff_only }}
+          DEMO_VAULT_ONLY: ${{ inputs.demo_vault_only }}
         shell: bash
         run: |
           set -euo pipefail
           scope=full
           class_tv_indexes=false
           class_tv_profile=false
-          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "${NATIVE_HANDOFF_ONLY:-false}" == true ]]; then
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "${DEMO_VAULT_ONLY:-false}" == true ]]; then
+            if [[ "$GITHUB_REF" != refs/heads/main || "${NATIVE_HANDOFF_ONLY:-false}" == true || "${CLASS_TV_ONLY:-false}" == true ]]; then
+              echo "::error::Demo vault redeploy requires main and no other narrow scope."
+              exit 1
+            fi
+            scope=demo_vault
+          elif [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "${NATIVE_HANDOFF_ONLY:-false}" == true ]]; then
             if [[ "$GITHUB_REF" != refs/heads/main || "${CLASS_TV_ONLY:-false}" == true ]]; then
               echo "::error::Native handoff redeploy requires main and no other narrow scope."
               exit 1
@@ -94,7 +105,12 @@ jobs:
               new="$(sed '/^\/\/ Native sign-in stays fail-closed/,/^\/\/ Teacher Open\/Close writes/{ /^\/\/ Teacher Open\/Close writes/!d; }' <<< "$new")"
               [[ "$old" == "$new" ]]
             }
-            if native_auth_only; then
+            if [[ -z "$changes" ]]; then
+              # Workflow-only edits must not retry unrelated production changes.
+              scope=configuration_only
+            elif [[ "$changes" == "functions/demo-credential-vault.js" ]]; then
+              scope=demo_vault
+            elif native_auth_only; then
               scope=native_handoff
             elif [[ "$changes" == "functions/.env.reporeview-e7ca4" ]] &&
                tv_env_only; then
@@ -124,14 +140,24 @@ jobs:
               scope=studio_submission_guards
             elif [[ "$changes" == "functions/studio-assessment-variants.js" ]]; then
               scope=legacy_studio_resubmit
-            elif [[ "$changes" == "functions/platform-operations-deployments.js" ]]; then
+            elif [[ "$changes" == "functions/platform-operations-monitor.js" || "$changes" == "functions/platform-operations-deployments.js" || "$changes" == "$(printf '%s\n' functions/platform-governance-read.js functions/platform-operations-deployments.js)" ]]; then
               scope=operations_deployment_evidence
+            elif [[ "$changes" == "$(printf '%s\n' functions/platform-governance-read.js functions/platform-operations-deployments.js functions/platform-operations-insights.js functions/platform-operations-monitor.js)" || "$changes" == "functions/platform-operations-insights.js" || "$changes" == "$(printf '%s\n' functions/platform-operations-insights.js functions/platform-operations-monitor.js)" ]]; then
+              scope=operations_receipt_integrity
             elif [[ "$changes" == "$(printf '%s\n' functions/index.js functions/platform-operations-insights.js functions/platform-operations-monitor.js)" ]]; then
               scope=operations_scheduler_receipts
+            elif [[ "$changes" == "$(printf '%s\n' functions/platform-operations-model.js functions/platform-operations-monitor.js functions/platform-operations.js)" ]]; then
+              scope=operations_deployment_evidence
+            elif [[ "$changes" == "$(printf '%s\n' functions/platform-governance-read.js functions/platform-operations.js functions/school-onboarding-readiness.js)" ]]; then
+              scope=institution_oversight
+            elif [[ "$changes" == "$(printf '%s\n' functions/people-directory.js functions/platform-governance-read.js functions/platform-operations.js)" ]]; then
+              scope=institution_data_governance
             elif [[ -n "$changes" ]] && [[ -z "$(printf '%s\n' "$changes" | grep -Ev '^functions/platform-(operations|cloud-metrics|billing-metrics|directory-metrics|governance-read)\.js$' || true)" ]]; then
               scope=platform_operations
             elif [[ "$changes" == "functions/pilot-studio-research.js" ]]; then
               scope=operations_research
+            elif [[ "$changes" == "$(printf '%s\n' functions/people-directory.js functions/pilot-studio-research.js functions/platform-directory-metrics.js functions/platform-schools.js functions/public-school-enrollment.js functions/scheduled-announcements.js functions/school-announcements.js functions/school-practice-season-service.js)" ]]; then
+              scope=demo_publication_fences
             elif [[ "$changes" == "functions/platform-schools.js" ]]; then
               scope=platform_schools
             elif [[ "$changes" == "functions/people-directory.js" ]]; then
@@ -168,13 +194,16 @@ jobs:
           echo "class_tv_indexes=$class_tv_indexes" >> "$GITHUB_OUTPUT"
           echo "class_tv_profile=$class_tv_profile" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-node@v4
+        if: steps.deploy_scope.outputs.scope != 'configuration_only'
         with:
           node-version: "22"
           cache: npm
           cache-dependency-path: functions/package-lock.json
       - name: Install backend dependencies
+        if: steps.deploy_scope.outputs.scope != 'configuration_only'
         run: npm ci --prefix functions
       - name: Prepare Firebase service account
+        if: steps.deploy_scope.outputs.scope != 'configuration_only'
         env:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_REPOREVIEW_E7CA4 }}
         shell: bash
@@ -200,6 +229,28 @@ jobs:
           else
             echo "Retryable exam fanout already installed; normal deployment can proceed."
           fi
+      - name: Deploy demo credential vault only
+        if: steps.deploy_scope.outputs.scope == 'demo_vault'
+        run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:platformDemoCredentials --non-interactive
+      - name: Verify vault runtime binding and anonymous denial
+        if: steps.deploy_scope.outputs.scope == 'demo_vault'
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v gcloud >/dev/null
+          gcloud auth activate-service-account --key-file="$GOOGLE_APPLICATION_CREDENTIALS" --quiet >/dev/null
+          runtime="$(gcloud functions describe platformUsers --gen2 --project=reporeview-e7ca4 --region=asia-southeast1 --format='value(serviceConfig.serviceAccountEmail)')"
+          [[ "$runtime" =~ ^[a-zA-Z0-9._-]+@[a-zA-Z0-9.-]+\.gserviceaccount\.com$ ]]
+          gcloud functions describe platformDemoCredentials --gen2 --project=reporeview-e7ca4 --region=asia-southeast1 --format=json | jq -e --arg runtime "$runtime" '.state == "ACTIVE" and .serviceConfig.serviceAccountEmail == $runtime and any(.serviceConfig.secretEnvironmentVariables[]?; .key == "ADMINERVA_DEMO_VAULT_KEY" and .secret == "ADMINERVA_DEMO_VAULT_KEY")' >/dev/null
+          body="$(mktemp)"
+          trap 'rm -f "$body"' EXIT
+          code="$(curl --silent --show-error --max-time 20 --output "$body" --write-out '%{http_code}' -H 'Content-Type: application/json' --data '{"data":{"action":"status","targetUid":"vault-readiness-probe"}}' https://asia-southeast1-reporeview-e7ca4.cloudfunctions.net/platformDemoCredentials)"
+          if [[ "$code" != 401 ]]; then
+            echo "::error::Vault anonymous probe expected HTTP 401, received $code."
+            exit 1
+          fi
+          jq -e '.error.status == "UNAUTHENTICATED"' "$body" >/dev/null
+          echo "Vault runtime, secret binding metadata and unauthenticated denial verified. Authenticated account acceptance remains required."
       - name: Deploy native sign-in callable only
         if: steps.deploy_scope.outputs.scope == 'native_handoff'
         run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:nativeClientHandoff --non-interactive
@@ -254,6 +305,9 @@ jobs:
       - name: Deploy legacy Studio revision service
         if: steps.deploy_scope.outputs.scope == 'legacy_studio_resubmit'
         run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:studioAssessmentVariant --non-interactive
+      - name: Deploy scheduled receipt integrity consumers
+        if: steps.deploy_scope.outputs.scope == 'operations_receipt_integrity'
+        run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:platformOperations,functions:platformOperationsMonitoring,functions:platformDiagnosticRetention,functions:pilotResearchRetention,functions:monitoringMaintenance,functions:schoolFileRetentionCleanup,functions:scheduledAnnouncements --non-interactive
       - name: Deploy Operations Center and scheduled receipt consumers
         if: steps.deploy_scope.outputs.scope == 'operations_scheduler_receipts'
         run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:platformOperations,functions:platformOperationsMonitoring --non-interactive
@@ -261,16 +315,22 @@ jobs:
         if: steps.deploy_scope.outputs.scope == 'operations_deployment_evidence'
         run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:platformOperations,functions:platformOperationsMonitoring --non-interactive
       - name: Deploy Operations Center callable only
-        if: steps.deploy_scope.outputs.scope == 'platform_operations'
+        if: steps.deploy_scope.outputs.scope == 'platform_operations' || steps.deploy_scope.outputs.scope == 'institution_oversight' || steps.deploy_scope.outputs.scope == 'institution_data_governance'
         run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:platformOperations --non-interactive
+      - name: Deploy shared school onboarding readiness callable
+        if: steps.deploy_scope.outputs.scope == 'institution_oversight'
+        run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:schoolOnboardingReadiness --non-interactive
       - name: Deploy research module consumers
         if: steps.deploy_scope.outputs.scope == 'operations_research'
         run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:platformPilotResearchOverview,functions:schoolPilotResearch,functions:pilotResearchRetention --non-interactive
+      - name: Deploy demo preparation and publication callable consumers
+        if: steps.deploy_scope.outputs.scope == 'demo_publication_fences'
+        run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:platformSchools,functions:peopleDirectory,functions:acceptSchoolInvitation,functions:platformOperations,functions:platformPilotResearchOverview,functions:schoolPilotResearch,functions:pilotResearchRetention,functions:publicSchoolEnrollment,functions:schoolAnnouncements,functions:platformAnnouncements,functions:scheduledAnnouncements,functions:schoolPracticeSeasonSession,functions:schoolPracticeHub,functions:schoolPracticeMissionStart,functions:schoolPracticeMissionSubmit,functions:schoolPracticePreferences,functions:practicePlatformLeaderboard --non-interactive
       - name: Deploy platform school registry only
         if: steps.deploy_scope.outputs.scope == 'platform_schools'
         run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:platformSchools --non-interactive
       - name: Deploy school directory and invitation acceptance callable consumers
-        if: steps.deploy_scope.outputs.scope == 'school_directory'
+        if: steps.deploy_scope.outputs.scope == 'institution_data_governance' || steps.deploy_scope.outputs.scope == 'school_directory'
         run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:peopleDirectory,functions:acceptSchoolInvitation --non-interactive
       - name: Deploy historical assessment recovery callable only
         if: steps.deploy_scope.outputs.scope == 'historical_repository_recovery'

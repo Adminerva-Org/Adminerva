@@ -338,7 +338,7 @@ async function researchCoverage({db,request,authority,now}){
   if(Object.keys(input).some(key=>!["action","schoolId","reason"].includes(key)))deny("invalid-argument","Choose one school for the coverage check.");
   const schoolId=checkedSchoolId(input.schoolId),reason="Routine cohort evidence availability review";
   const root="schools/"+schoolId+"/",school=await db.doc("platform_schools/"+schoolId).get();
-  if(!school.exists||!["active","pilot"].includes(school.data().state))deny("not-found","Choose an active school.");
+  if(!school.exists||school.data().tenantPurpose==="demo"||!["active","pilot"].includes(school.data().state))deny("not-found","Choose an active non-demo school.");
   const config=(await db.doc(root+"research_studies/home_invitation").get()).data();
   if(!config||config.authorizationConfirmed!==true||!Array.isArray(config.offeringIds)||!config.offeringIds.length)
     return {state:"not_configured",schoolId};
@@ -407,7 +407,7 @@ async function platformPilotResearchOverview({db,request,now=Date.now}){
   const schools=await db.collection("platform_schools").limit(MAX_SCHOOLS+1).get();
   if(schools.size>MAX_SCHOOLS)
     deny("resource-exhausted","The school registry exceeds pilot overview limits; add pagination before reporting.");
-  const visible=schools.docs.filter(doc=>["draft","pilot","active"].includes(doc.data()?.state));
+  const visible=schools.docs.filter(doc=>doc.data()?.tenantPurpose!=="demo"&&["draft","pilot","active"].includes(doc.data()?.state));
   const cutoff=now(),since=cutoff-30*DAY_MS;
   const results=[];
   for(const school of visible){
@@ -442,7 +442,7 @@ async function platformPilotResearchOverview({db,request,now=Date.now}){
   const legacyValues=await Promise.all(legacyNames.map(name=>optionalCoverage(async()=>boundedCount((await db.collection(name).count().get()).data()?.count))));
   return {generatedAt:cutoff,schools:results,scope:"aggregate_only",
     legacySourceCounts:Object.fromEntries(legacyNames.map((name,index)=>[name,legacyValues[index].value])),
-    note:"School and legacy source totals are counted separately because historical data can overlap with canonical projections. Pilot event totals use exact 30-day counts. Detailed process distributions are bounded to a recent 500-event sample per school with explicit coverage. No code, grades, names or participant identifiers are returned."};
+    note:"Demonstration tenants are excluded from institutional school summaries. School and legacy source totals are counted separately because historical data can overlap with canonical projections. Pilot event totals use exact 30-day counts. Detailed process distributions are bounded to a recent 500-event sample per school with explicit coverage. No code, grades, names or participant identifiers are returned."};
 }
 
 async function cleanupPilotResearch({db,Timestamp,now=Date.now,maxPerSchool=400}){

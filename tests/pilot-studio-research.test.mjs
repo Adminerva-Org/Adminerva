@@ -244,3 +244,13 @@ test("published-task consistency counts stable learner-task pairs and never mist
  assert.equal(assessmentConsistency({...input,states:{...states,student_grades:"unavailable"}}).state,"unavailable");
  assert.doesNotMatch(JSON.stringify(result),/outsider|studentUid|submissionId/);
 });
+
+
+test("institutional research overview and targeted coverage exclude demo tenants",async()=>{
+ const db=database();
+ db.records.set("platform_admins/platform_admin_001",{role:"platform_admin",status:"active"});
+ db.records.set("platform_schools/"+SCHOOL,{state:"active",tenantPurpose:"demo",displayName:"Synthetic school"});
+ const result=await platformPilotResearchOverview({db,request:request("platform_admin_001"),now:()=>FIXED});
+ assert.deepEqual(result.schools,[]);
+ await assert.rejects(platformPilotResearchOverview({db,request:request("platform_admin_001",{action:"research_coverage",schoolId:SCHOOL}),now:()=>FIXED}),/non-demo school/);
+});

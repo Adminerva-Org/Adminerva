@@ -9,7 +9,7 @@
   <link rel="stylesheet" href="css/v4-people-ux.css?v=4.0.0">
   
   <script src="https://cdn.tailwindcss.com"></script>
-<link rel="stylesheet" href="css/adminerva-ui.css?v=4680baee5fd1">
+<link rel="stylesheet" href="css/adminerva-ui.css?v=504fd038d9d9">
   <style>
     .pa-shell{max-width:1060px;margin:0 auto;padding:1rem}
     .pa-header{display:flex;align-items:center;justify-content:space-between;gap:1rem;flex-wrap:wrap;margin-bottom:1.25rem}
@@ -32,7 +32,7 @@
     @media(max-width:720px){.pa-layout,.pa-academic-grid{grid-template-columns:minmax(0,1fr)}#pa-person-search,.pa-legacy-request-controls{grid-template-columns:minmax(0,1fr)!important}.pa-shell{padding:.75rem}.pa-cards{grid-template-columns:repeat(2,minmax(0,1fr))}.pa-tabs{margin-left:-.75rem;margin-right:-.75rem;padding:0 .75rem;scroll-snap-type:x proximity}.pa-tabs button{scroll-snap-align:start;flex:0 0 auto}}
     @media(max-width:480px){.pa-cards{grid-template-columns:minmax(0,1fr)}.pa-row{align-items:stretch}.pa-row>.pa-action,.pa-row>button.pa-action{width:100%}}
   </style>
-  <link rel="stylesheet" href="css/school-admin-workflow.css?v=4680baee5fd1">
+  <link rel="stylesheet" href="css/school-admin-workflow.css?v=504fd038d9d9">
 </head>
 <body id="pageBody" class="hidden" style="background:#f1f5f9;color:#0f172a;font-family:system-ui,sans-serif">
 <div id="adminerva-nav" data-module="admin" data-page="people-v4"></div>
@@ -194,7 +194,7 @@
             <a id="pa-person-detail-records-action" class="pa-action" href="school-student-records.html" style="display:none;align-items:center;text-decoration:none;background:#1d4ed8">Student Records / 201 File</a>
           </div>
           <p id="pa-person-detail-account-readiness" class="pa-muted" role="status" style="margin-top:.75rem">Account readiness unavailable.</p>
-          <p id="pa-staff-appointment-unavailable" class="pa-muted" hidden>Staff appointments require an actual School Administrator account in an Active or Pilot school. Directory records and pending invitations can be prepared separately.</p>
+          <p id="pa-staff-appointment-unavailable" class="pa-muted" hidden>Staff appointments require an actual School Administrator in an Active or Pilot school, or a designated demo draft. A personnel appointment does not grant login access.</p>
           <section id="pa-staff-appointment-card" class="pa-card" style="margin-top:1rem" hidden>
             <h3 style="font-weight:750">Staff appointment</h3>
             <p class="pa-muted">Official personnel classification and management designation. This controls announcement audiences; it does not grant administrative or departmental access.</p>
@@ -332,6 +332,21 @@
         <p id="pa-invite-help" class="pa-muted">The invitation is tied to this school person record. Acceptance links the verified account to that person; it still does not create an enrollment or teaching assignment.</p>
         <div id="pa-invitation-result" role="status" aria-live="polite"></div>
       </form>
+      <section class="pa-card" style="max-width:760px;margin-top:1rem">
+        <h2 style="font-weight:750;font-size:1.1rem">Prepare multiple staff accounts</h2>
+        <p class="pa-muted">Select up to 12 existing unlinked staff profiles. Use exact, distinct email addresses. Pending invitations do not grant access; draft schools remain closed.</p>
+        <button id="pa-batch-staff-load" type="button" class="pa-action">Load staff profiles / start new batch</button>
+        <p id="pa-batch-staff-status" class="pa-muted" role="status">Load existing unlinked staff profiles to begin.</p>
+        <form id="pa-batch-staff-form" hidden>
+          <fieldset id="pa-batch-staff-fields" style="display:grid;gap:.6rem;min-width:0">
+            <div id="pa-batch-staff-rows" style="display:grid;gap:.6rem"></div>
+            <button id="pa-batch-staff-add" type="button" class="pa-action" style="background:#475569">Add staff row</button>
+            <label id="pa-batch-staff-provision-wrap" hidden><input id="pa-batch-staff-provision" type="checkbox" disabled> Also create new logins and request password setup emails (System Admin Assist only).</label>
+            <button type="submit" class="pa-action">Review &amp; prepare batch</button>
+          </fieldset>
+        </form>
+        <div id="pa-batch-staff-results" aria-live="polite" style="display:grid;gap:.4rem;margin-top:.6rem;overflow-wrap:anywhere"></div>
+      </section>
       <section id="pa-legacy-requests-panel" class="pa-card" hidden style="max-width:760px;margin-top:1rem">
         <div style="display:flex;gap:.75rem;align-items:flex-start;justify-content:space-between;flex-wrap:wrap">
           <div>
@@ -507,12 +522,12 @@
     </section>
   </section>
 </main>
-<script defer src="js/core/release-footer.js?v=4680baee5fd1"></script>
-<script src="js/core/adminerva-loader.js?v=4680baee5fd1"></script>
-<script defer src="js/core/adminerva-nav.js?v=4680baee5fd1"></script>
-<script type="module" src="js/core/auth-guard-v4-pilot.js?v=4680baee5fd1"></script>
+<script defer src="js/core/release-footer.js?v=504fd038d9d9"></script>
+<script src="js/core/adminerva-loader.js?v=504fd038d9d9"></script>
+<script defer src="js/core/adminerva-nav.js?v=504fd038d9d9"></script>
+<script type="module" src="js/core/auth-guard-v4-pilot.js?v=504fd038d9d9"></script>
 <script type="module" src="js/school-admin/legacy-directory-adoption.mjs?v=20261120-assist-context"></script>
-<script type="module" src="js/school-admin/people-access.mjs?v=4680baee5fd1"></script>
-<script type="module" src="js/school-admin/workflow-shell.mjs?v=4680baee5fd1"></script>
+<script type="module" src="js/school-admin/people-access.mjs?v=504fd038d9d9"></script>
+<script type="module" src="js/school-admin/workflow-shell.mjs?v=504fd038d9d9"></script>
 </body>
 </html>

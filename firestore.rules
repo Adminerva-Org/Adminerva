@@ -1,8 +1,19 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    function signedIn() {
+    // Server-owned demo designation remains restrictive after retirement.
+    // Anonymous public reads retain their existing visibility.
+    function demoIdentityRestricted() {
+      let path = /databases/$(database)/documents/platform_test_accounts/$(request.auth.uid);
+      return exists(path) && get(path).data.get("kind","") == "demo";
+    }
+    // Raw identity is used only when the surrounding predicate already checks
+    // the demo restriction (legacyMcsAllowed). It never grants access alone.
+    function hasAuthEmail() {
       return request.auth != null && request.auth.token.email is string;
+    }
+    function signedIn() {
+      return hasAuthEmail() && !demoIdentityRestricted();
     }
     function hasVerifiedEmail() {
       return signedIn() && request.auth.token.email_verified == true;
@@ -15,21 +26,22 @@ service cloud.firestore {
     // v4_only, flat legacy collections stop granting browser authority.
     function legacyMcsAllowed() {
       let path = /databases/$(database)/documents/platform_schools/mcs-manila;
-      return !exists(path) || get(path).data.get("compatibilityMode","legacy_allowed") != "v4_only";
+      return (request.auth == null || !demoIdentityRestricted()) &&
+        (!exists(path) || get(path).data.get("compatibilityMode","legacy_allowed") != "v4_only");
     }
     // Verified Firebase Auth identity, never the browser's simulated role.
     // Migrate this temporary email mapping to Firebase custom claims later.
     function isAdmin() {
-      let email = signedIn() ? request.auth.token.email.lower() : "";
+      let email = hasAuthEmail() ? request.auth.token.email.lower() : "";
       let path = /databases/$(database)/documents/staff_access/$(email);
-      return legacyMcsAllowed() && signedIn() && request.auth.token.email_verified == true &&
+      return legacyMcsAllowed() && hasAuthEmail() && request.auth.token.email_verified == true &&
         (email == "babaynike2013@gmail.com" ||
           (exists(path) && get(path).data.role == "admin" && get(path).data.status == "active" && get(path).data.email == email));
     }
     function isTeacher() {
-      let email = signedIn() ? request.auth.token.email.lower() : "";
+      let email = hasAuthEmail() ? request.auth.token.email.lower() : "";
       let path = /databases/$(database)/documents/staff_access/$(email);
-      return legacyMcsAllowed() && signedIn() && request.auth.token.email_verified == true &&
+      return legacyMcsAllowed() && hasAuthEmail() && request.auth.token.email_verified == true &&
         (exists(path) ? (get(path).data.role == "teacher" && get(path).data.status == "active" && get(path).data.email == email)
           : email == "josephsixson@mcstayuman.edu.ph");
     }
@@ -84,7 +96,7 @@ service cloud.firestore {
         isAdmin();
     }
     function serverOwned(name) {
-      return name in ["academic_access_preparations","teaching_roster","student_access","practice_sessions","practice_browser_sessions","practice_attempts","practice_awards","practice_verified_progress","practice_class_progress","practice_security_events","system_private","school_ai_results","school_ai_usage","practice_public_rankings","practice_season_scores","practice_season_progress","practice_season_awards","practice_season_attempts","practice_class_season_rankings","studio_assessment_variants","studio_assessment_variant_registry","platform_test_accounts","platform_account_diagnostics","platform_agency","platform_operations","platform_operations_incidents","platform_operations_audit","native_client_handoffs","native_client_handoff_rate_limits"];
+      return name in ["academic_access_preparations","teaching_roster","student_access","practice_sessions","practice_browser_sessions","practice_attempts","practice_awards","practice_verified_progress","practice_class_progress","practice_security_events","system_private","school_ai_results","school_ai_usage","practice_public_rankings","practice_season_scores","practice_season_progress","practice_season_awards","practice_season_attempts","practice_class_season_rankings","studio_assessment_variants","studio_assessment_variant_registry","platform_test_accounts","platform_account_diagnostics","platform_agency","platform_operations","platform_operations_incidents","platform_operations_audit","native_client_handoffs","native_client_handoff_rate_limits","native_device_credentials"];
     }
     function monitoringCollection(name) {
       return name in ["activity_preferences", "activity_events", "issue_diagnostics", "analytics_rosters", "analytics_views", "monitoring_control", "monitoring_status"];
@@ -97,21 +109,22 @@ service cloud.firestore {
     // Server-owned native pairing credentials and rate controls.
     match /native_client_handoffs/{handoffId} { allow read, write: if false; }
     match /native_client_handoff_rate_limits/{quotaId} { allow read, write: if false; }
+    match /native_device_credentials/{credentialId} { allow read, write: if false; }
     match /school_ai_results/{record=**} { allow read, write: if false; }
     match /school_ai_usage/{record=**} { allow read, write: if false; }
     // Public visibility is explicit opt-in. Only backend handlers may publish scores.
     match /practice_public_rankings/{recordId} { allow read: if legacyMcsAllowed(); allow write: if false; }
     match /practice_season_scores/{uid} {
-      allow read: if legacyMcsAllowed() && signedIn() && request.auth.uid == uid;
+      allow read: if legacyMcsAllowed() && hasAuthEmail() && request.auth.uid == uid;
       allow write: if false;
       match /mission_state/{missionId} { allow read, write: if false; }
     }
     match /practice_season_progress/{uid}/courses/{courseId} {
-      allow read: if legacyMcsAllowed() && signedIn() && request.auth.uid == uid;
+      allow read: if legacyMcsAllowed() && hasAuthEmail() && request.auth.uid == uid;
       allow write: if false;
     }
     match /practice_season_awards/{uid}/missions/{missionId} {
-      allow read: if legacyMcsAllowed() && signedIn() && request.auth.uid == uid;
+      allow read: if legacyMcsAllowed() && hasAuthEmail() && request.auth.uid == uid;
       allow write: if false;
     }
     match /practice_season_attempts/{attemptId} { allow read, write: if false; }
@@ -222,7 +235,7 @@ service cloud.firestore {
         data.expiresAt <= request.time + duration.value(31, "d");
     }
     function mayReadIssue(issue) {
-      return legacyMcsAllowed() && signedIn() && (
+      return legacyMcsAllowed() && hasAuthEmail() && (
         isAdmin() ||
         (isTeacher() && issue.get("audience", "admin") == "teacher" && mayTeachSection(issue.get("section",null))) ||
         issue.get("reporterUid", "") == request.auth.uid ||
@@ -236,17 +249,18 @@ service cloud.firestore {
     function ownsStudentProfile(studentId) {
       let student=get(/databases/$(database)/documents/students/$(studentId)).data;
       let access=/databases/$(database)/documents/student_access/$(request.auth.uid);
-      return legacyMcsAllowed() && hasVerifiedEmail() &&
+      return legacyMcsAllowed() && hasAuthEmail() && request.auth.token.email_verified == true &&
         student.get("status","active") == "active" &&
         (
-          verifiedEmailMatches(student.get("email","")) ||
+          (student.get("email","") is string && student.get("email","") != "" &&
+            student.get("email","").lower() == request.auth.token.email.lower()) ||
           (exists(access) && studentId in get(access).data.get("studentIds",[]))
         );
     }
     function mayReadStudentAssessment(data) {
       let path=/databases/$(database)/documents/student_access/$(request.auth.uid);
       let sections=exists(path)?get(path).data.get("sections",[]):[];
-      return legacyMcsAllowed() && signedIn() && !isInstructor() && exists(path) &&
+      return legacyMcsAllowed() && hasAuthEmail() && !isInstructor() && exists(path) &&
         (data.get("sectionIds",[]).hasAny(sections) || data.get("targetSections",[]).hasAny(sections));
     }
 
@@ -256,7 +270,7 @@ service cloud.firestore {
       // expensive legacy administrator lookup. This preserves authority while
       // keeping large evidence validations inside Firestore's expression budget.
       allow read, write: if !serverOwned(collection) && !monitoringCollection(collection) &&
-        !personalCollection(collection) && collection != "assessment_evidence" &&
+        !personalCollection(collection) && collection != "push_devices" && collection != "assessment_evidence" &&
         collection != "commit_reclaims" && collection != "student_grades" &&
         collection != "assessments" && collection != "assessment_private" &&
         !(collection in ["practice_profiles","practice_scores","practice_boards","practice_rankings",
@@ -287,7 +301,7 @@ service cloud.firestore {
     match /schools/{schoolId}/{record=**} { allow read, write: if false; }
 
     match /student_access/{ownerUid} {
-      allow get: if legacyMcsAllowed() && signedIn() && (request.auth.uid == ownerUid || isAdmin());
+      allow get: if legacyMcsAllowed() && hasAuthEmail() && (request.auth.uid == ownerUid || isAdmin());
       allow list: if isAdmin();
       allow create, update, delete: if false;
     }
@@ -316,9 +330,9 @@ service cloud.firestore {
           data.diff(resource.data).affectedKeys().hasOnly(["status","revision","approvedRole","studentId","reason","decidedBy","updatedAt"]) &&
           audit.before == resource.data && audit.after == data && audit.actorUid == request.auth.uid && audit.createdAt == request.time && decisionMatches(data);
       }
-      allow get: if legacyMcsAllowed() && signedIn() && (request.auth.uid == ownerUid || isAdmin());
+      allow get: if legacyMcsAllowed() && hasAuthEmail() && (request.auth.uid == ownerUid || isAdmin());
       allow list: if isAdmin();
-      allow create: if legacyMcsAllowed() && signedIn() && request.auth.token.email_verified == true && request.auth.uid == ownerUid &&
+      allow create: if legacyMcsAllowed() && hasAuthEmail() && request.auth.token.email_verified == true && request.auth.uid == ownerUid &&
         validRequest(request.resource.data) && request.resource.data.email == request.auth.token.email.lower() &&
         request.resource.data.status == "pending" && request.resource.data.revision == 0 && request.resource.data.createdAt == request.time &&
         request.resource.data.keys().hasOnly(["ownerUid","email","displayName","requestedRole","status","revision","createdAt","updatedAt"]);
@@ -328,7 +342,7 @@ service cloud.firestore {
          (isAdmin() && auditedDecision()));
       allow delete: if false;
       match /revisions/{revision} {
-        allow read: if legacyMcsAllowed() && signedIn() && (request.auth.uid == ownerUid || isAdmin());
+        allow read: if legacyMcsAllowed() && hasAuthEmail() && (request.auth.uid == ownerUid || isAdmin());
         allow create: if isAdmin() && request.resource.data.keys().hasOnly(["before","after","actorUid","createdAt"]) &&
           request.resource.data.actorUid == request.auth.uid && request.resource.data.createdAt == request.time &&
           request.resource.data.before == get(/databases/$(database)/documents/account_requests/$(ownerUid)).data &&
@@ -378,15 +392,15 @@ service cloud.firestore {
           request.resource.data.updatedAt == request.time && request.resource.data.studentId is string &&
           ((isInstructor() && request.resource.data.studentId == "") || ownsStudentProfile(request.resource.data.studentId));
       }
-      allow get: if legacyMcsAllowed() && signedIn() && (request.auth.uid == ownerUid || isAdmin());
+      allow get: if legacyMcsAllowed() && hasAuthEmail() && (request.auth.uid == ownerUid || isAdmin());
       allow list: if isAdmin();
-      allow create, update: if legacyMcsAllowed() && signedIn() && request.auth.token.email_verified == true &&
+      allow create, update: if legacyMcsAllowed() && hasAuthEmail() && request.auth.token.email_verified == true &&
         request.auth.uid == ownerUid && validPreference();
       allow delete: if isAdmin();
     }
     match /activity_events/{eventId} {
       allow read, delete: if isAdmin();
-      allow create: if legacyMcsAllowed() && signedIn() && request.auth.token.email_verified == true &&
+      allow create: if legacyMcsAllowed() && hasAuthEmail() && request.auth.token.email_verified == true &&
         request.resource.data.keys().hasOnly(["ownerUid", "studentId", "sessionId", "page", "action", "activeSeconds", "createdAt", "expiresAt"]) &&
         request.resource.data.ownerUid == request.auth.uid &&
         get(/databases/$(database)/documents/activity_preferences/$(request.auth.uid)).data.enabled == true &&
@@ -400,7 +414,7 @@ service cloud.firestore {
     }
     match /issue_diagnostics/{issueId} {
       allow read, delete: if isAdmin();
-      allow create: if legacyMcsAllowed() && signedIn() && request.resource.data.keys().hasOnly(["ownerUid", "pages", "actions", "createdAt", "expiresAt"]) &&
+      allow create: if legacyMcsAllowed() && hasAuthEmail() && request.resource.data.keys().hasOnly(["ownerUid", "pages", "actions", "createdAt", "expiresAt"]) &&
         request.resource.data.ownerUid == request.auth.uid &&
         getAfter(/databases/$(database)/documents/issues/$(issueId)).data.reporterUid == request.auth.uid &&
         getAfter(/databases/$(database)/documents/issues/$(issueId)).data.audience == "admin" &&
@@ -476,12 +490,12 @@ service cloud.firestore {
         request.resource.data.diff(resource.data).affectedKeys()
           .hasOnly(["section", "updatedAt", "sectionUpdatedByUid"]) &&
         request.resource.data.get("sectionUpdatedByUid","") == request.auth.uid;
-      allow read: if legacyMcsAllowed() && hasVerifiedEmail() && resource.data.email is string &&
+      allow read: if legacyMcsAllowed() && hasAuthEmail() && request.auth.token.email_verified == true && resource.data.email is string &&
         verifiedEmailMatches(resource.data.email);
       // Do not permit students to change identity, section, or role information.
       // githubToken remains writable for compatibility with the existing OAuth flow;
       // migrate that token to a secure backend in a later release.
-      allow update: if legacyMcsAllowed() && hasVerifiedEmail() && resource.data.email is string &&
+      allow update: if legacyMcsAllowed() && hasAuthEmail() && request.auth.token.email_verified == true && resource.data.email is string &&
         verifiedEmailMatches(resource.data.email) &&
         resource.data.get("status","active") == "active" &&
         request.resource.data.email == resource.data.email &&
@@ -491,7 +505,7 @@ service cloud.firestore {
     }
 
     match /teachers/{teacherId} {
-      function ownTeacher() { return legacyMcsAllowed() && signedIn() && request.auth.token.email_verified == true && resource.data.email.lower() == request.auth.token.email.lower(); }
+      function ownTeacher() { return legacyMcsAllowed() && hasAuthEmail() && request.auth.token.email_verified == true && resource.data.email.lower() == request.auth.token.email.lower(); }
       function validTeacherConnection() {
         let data=request.resource.data;
         return data.get("githubToken","") is string && data.get("githubToken","").size() <= 1000 &&
@@ -696,8 +710,7 @@ service cloud.firestore {
       return validTeacherEvidenceCommits(commits) && commits.size() > 0;
     }
     function ownV2Evidence(data) {
-      return signedIn() &&
-        data.studentId is string && ownsStudentProfile(data.studentId) &&
+      return data.studentId is string && ownsStudentProfile(data.studentId) &&
         data.assessmentId is string &&
         exists(/databases/$(database)/documents/assessments/$(data.assessmentId)) &&
         get(/databases/$(database)/documents/assessments/$(data.assessmentId)).data.get("schemaVersion",1) == 2 &&
@@ -714,8 +727,7 @@ service cloud.firestore {
     // the roster link changes later. Students may revise only the fields
     // explicitly permitted by the update rule below.
     function ownExistingV2Evidence(data,before) {
-      return signedIn() &&
-        data.studentId is string && ownsStudentProfile(data.studentId) &&
+      return data.studentId is string && ownsStudentProfile(data.studentId) &&
         data.assessmentId is string &&
         exists(/databases/$(database)/documents/assessments/$(data.assessmentId)) &&
         get(/databases/$(database)/documents/assessments/$(data.assessmentId)).data.get("schemaVersion",1) == 2 &&
@@ -844,15 +856,16 @@ service cloud.firestore {
       // their create alternative before spending the evidence validation budget.
       allow create: if request.resource.data.keys().hasOnly(["studentId","assessmentId","section","repository",
           "selectedCommits","checkpointSha","status","submittedAt","updatedAt"]) &&
-        ownV2Evidence(request.resource.data) &&
         request.resource.data.status == "submitted" &&
+        ownV2Evidence(request.resource.data) &&
         evidenceId == request.resource.data.studentId + "_" + request.resource.data.assessmentId &&
         request.resource.data.submittedAt == request.time &&
         request.resource.data.updatedAt == request.time;
-      allow update: if ownExistingV2Evidence(request.resource.data,resource.data) &&
+      allow update: if request.resource.data.status in ["submitted","withdrawn"] &&
         (resource.data.status == "reopened" ||
           (resource.data.status in ["submitted","withdrawn"] &&
             (resource.data.get("source","") != "teacher_discovered" || resource.data.get("reopenedBy",null) is string))) &&
+        ownExistingV2Evidence(request.resource.data,resource.data) &&
         evidenceAudit(evidenceId) &&
         request.resource.data.studentId == resource.data.studentId &&
         request.resource.data.assessmentId == resource.data.assessmentId &&
@@ -862,11 +875,13 @@ service cloud.firestore {
         request.resource.data.diff(resource.data).affectedKeys()
           .hasOnly(["selectedCommits","checkpointSha","status","submittedAt","updatedAt","revision"]);
       allow update: if instructorEvidenceChange(evidenceId);
-      allow create: if mayTeachEvidence(request.resource.data.studentId,request.resource.data.assessmentId) && request.resource.data.keys().hasOnly([
+      allow create: if request.resource.data.status == "needs_review" &&
+        request.resource.data.source == "teacher_discovered" &&
+        request.resource.data.keys().hasOnly([
         "studentId","assessmentId","section","repository","selectedCommits","checkpointSha",
         "status","source","discoveredBy","recordedAt","updatedAt","discoveryCutoff","discoveryNote"]) &&
         evidenceId == request.resource.data.studentId + "_" + request.resource.data.assessmentId &&
-        request.resource.data.status == "needs_review" && request.resource.data.source == "teacher_discovered" &&
+        mayTeachEvidence(request.resource.data.studentId,request.resource.data.assessmentId) &&
         request.resource.data.discoveredBy == request.auth.uid && request.resource.data.recordedAt == request.time &&
         request.resource.data.updatedAt == request.time &&
         request.resource.data.get("discoveryCutoff","") is string &&
@@ -1348,7 +1363,7 @@ service cloud.firestore {
           data.get("variantId","") == get(variantPath).data.variantId);
     }
     function studioEvidenceStudent(data) {
-      return signedIn() && data.studentId is string &&
+      return data.studentId is string &&
         ownsStudentProfile(data.studentId) &&
         data.ownerUid == request.auth.uid &&
         data.section == get(/databases/$(database)/documents/students/$(data.studentId)).data.section &&
@@ -1388,13 +1403,13 @@ service cloud.firestore {
     match /studio_submissions/{evidenceId} {
       // A missing head can be checked by an authenticated student without
       // making another learner's existing submission readable.
-      allow get: if signedIn() &&
-        !exists(/databases/$(database)/documents/studio_submissions/$(evidenceId));
-      allow read: if mayTeachSection(resource.data.section) ||
+      allow get: if !exists(/databases/$(database)/documents/studio_submissions/$(evidenceId)) &&
+        signedIn();
+      allow read: if ownsStudentProfile(resource.data.studentId) ||
+        mayTeachSection(resource.data.section) ||
         (isTeacher() && resource.data.get("assessmentId","") is string &&
           get(/databases/$(database)/documents/assessments/$(resource.data.assessmentId)).data.get("ownerUid","") == request.auth.uid) ||
-        mayReviewAssessmentSection(resource.data.get("section",""),resource.data.get("assessmentId","")) ||
-        (signedIn() && ownsStudentProfile(resource.data.studentId));
+        mayReviewAssessmentSection(resource.data.get("section",""),resource.data.get("assessmentId",""));
       allow create: if studioEvidenceStudent(request.resource.data) &&
         studioHeadValid(evidenceId,request.resource.data) && request.resource.data.revision == 1;
       allow update: if (
@@ -1486,7 +1501,7 @@ service cloud.firestore {
     // Missing audience on legacy records means admin until migrated.
     match /issues/{issueId} {
       allow read: if mayReadIssue(resource.data);
-      allow create: if legacyMcsAllowed() && signedIn() &&
+      allow create: if legacyMcsAllowed() && hasAuthEmail() &&
         request.resource.data.keys().hasOnly([
           "title", "description", "category", "priority", "images",
           "urlContext", "reporterEmail", "reporterUid", "reporterRole",
@@ -1621,11 +1636,17 @@ service cloud.firestore {
           data.userAgent is string && data.userAgent.size() <= 3000 &&
           data.updatedAt == request.time;
       }
-      allow read: if signedIn() && resource.data.ownerUid == request.auth.uid;
+      function existingBrowserDevice() {
+        return !resource.data.keys().hasAny(["transport"]);
+      }
+      // Excluded from the administrator wildcard as well. Native records
+      // are server-owned and cannot be converted into legacy
+      // browser registrations (which carry detailed push message content).
+      allow read: if signedIn() && existingBrowserDevice() && resource.data.ownerUid == request.auth.uid;
       allow create: if signedIn() && validPushDevice();
-      allow update: if signedIn() && resource.data.ownerUid == request.auth.uid &&
+      allow update: if signedIn() && existingBrowserDevice() && resource.data.ownerUid == request.auth.uid &&
         request.resource.data.ownerUid == resource.data.ownerUid && validPushDevice();
-      allow delete: if signedIn() && resource.data.ownerUid == request.auth.uid;
+      allow delete: if signedIn() && existingBrowserDevice() && resource.data.ownerUid == request.auth.uid;
     }
 
     function practiceMissionIds(courseId) {
@@ -1673,7 +1694,7 @@ service cloud.firestore {
           data.leaderboardOptIn is bool && data.updatedAt == request.time;
       }
       allow read: if legacyMcsAllowed() && (mayTeachSection(resource.data.section) || (signedIn() && request.auth.uid == uid));
-      allow create, update: if legacyMcsAllowed() && signedIn() && request.auth.uid == uid && validPracticeProfile();
+      allow create, update: if legacyMcsAllowed() && hasAuthEmail() && request.auth.uid == uid && validPracticeProfile();
       allow delete: if false;
     }
     match /practice_scores/{studentId} {

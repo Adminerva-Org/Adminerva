@@ -424,9 +424,10 @@ function checkedObjectiveScores(source,questions,key,answers,rubric){
 function choiceReleaseAllowed(task,now=Date.now()){
  if(!isObjectiveSource(task?.submissionSource))return true;
  if(task.lifecycle==="closed")return true;
- if(task.lifecycle==="archived"||task.lifecycle==="cancelled")return false;
+ if((task.lifecycle||"active")!=="active")return false;
  const due=task.dueAt?.toMillis?.();
- return Number.isFinite(due)&&now>due&&task.allowLateSubmissions!==true;
+ return Number.isFinite(now)&&Number.isFinite(due)&&now>due&&
+  (task.allowLateSubmissions===undefined||task.allowLateSubmissions===false);
 }
 function assertChoiceRelease(task,now=Date.now()){
  if(!choiceReleaseAllowed(task,now))

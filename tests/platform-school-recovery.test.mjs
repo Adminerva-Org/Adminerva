@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {createRequire} from "node:module";
 import vm from "node:vm";
+import {platformWorkspaceAdmitted,platformScopedRequest} from "../js/core/platform-operations-attention.mjs";
 
 const require=createRequire(import.meta.url);
 const source=readFileSync(new URL("../functions/platform-schools.js",import.meta.url),"utf8");
@@ -123,15 +124,15 @@ function uiFixture(){
     requests.push(data);
     if(data.action==="get_cutover_decisions"||data.action==="grant_school_admin")
       return await new Promise((resolve,reject)=>pending.push({data,resolve,reject}));
-    return {data:{roles:[],schools:[]}};
+    return {data:{roles:[],schools:["alpha-school","beta-school"].map(schoolId=>({schoolId,displayName:schoolId,state:"draft",revision:1,compatibilityMode:"legacy_allowed"}))}};
   };
-  const context=vm.createContext({document:{getElementById:id=>nodes.get(id),querySelectorAll:()=>[],createElement:()=>makeNode()},
-    app:{},auth:{},getFunctions:()=>({}),httpsCallable:(_functions,name)=>name==="platformSchools"?call:
+  nodes.get("adminerva-nav").dataset={verifiedAccountUid:"owner-user",platformAdmin:"true"};
+  const context=vm.createContext({platformWorkspaceAdmitted,platformScopedRequest,document:{getElementById:id=>nodes.get(id),querySelectorAll:()=>[],createElement:()=>makeNode()},
+    app:{},auth:{currentUser:{uid:"owner-user",emailVerified:true}},getFunctions:()=>({}),httpsCallable:(_functions,name)=>name==="platformSchools"?call:
       async()=>({data:{ready:false,blockers:[],checks:[]}}),setTimeout(){}});
   const uiSource=readFileSync(new URL("../js/core/owner-school-registry.mjs",import.meta.url),"utf8")
-    .replace(/^import .*;\r?$/gm,"").split("try {\n  await auth.authStateReady();")[0]
-    .split("try {\r\n  await auth.authStateReady();")[0];
-  vm.runInContext(uiSource+"\nglobalThis.ui={choose,submit,renderSchoolList,setSchools:value=>{schools=value},selected:()=>selected};",context);
+    .replace(/^import .*;\r?$/gm,"").split("// Workspace lifecycle starts here.")[0];
+  vm.runInContext(uiSource+"\nworkspaceOwner=\"owner-user\";registryReady=true;globalThis.ui={choose,submit,refresh,clearRegistry,renderSchoolList,setSchools:value=>{schools=value},selected:()=>selected};",context);
   context.ui.setSchools(["alpha-school","beta-school"].map(schoolId=>({schoolId,displayName:schoolId,state:"draft",revision:1,compatibilityMode:"legacy_allowed"})));
   return {ui:context.ui,nodes,requests,pending};
 }
@@ -173,6 +174,11 @@ test("owner mutations reject mismatched form scope and veto school switches unti
   assert.equal(f.ui.selected().schoolId,"alpha-school");
   f.pending.find(request=>request.data.action==="grant_school_admin").reject(Error("Access denied"));
   await saving;
+  assert.equal(f.ui.selected(),null);
+  assert.equal(f.nodes.get("owner-content").hidden,true);
+  await f.ui.submit(form,"grant_school_admin",{schoolId:"alpha-school"});
+  assert.equal(f.requests.filter(request=>request.action==="grant_school_admin").length,1);
+  await f.ui.refresh("beta-school");
   f.ui.choose("beta-school");
   assert.equal(f.ui.selected().schoolId,"beta-school");
 });
@@ -197,4 +203,19 @@ test("filtering the institution directory does not change selected school or for
  f.ui.renderSchoolList();
  assert.match(f.nodes.get("owner-school-count").textContent,/0 matching/);
  assert.equal(f.ui.selected().schoolId,"alpha-school");
+});
+
+
+test("registry discards pending school evidence and blocks writes after workspace authority changes",async()=>{
+ const f=uiFixture();f.ui.choose("alpha-school");
+ const form=f.nodes.get("owner-cutover-decisions"),pending=f.pending.find(x=>x.data.action==="get_cutover_decisions");
+ f.nodes.get("adminerva-nav").dataset.platformViewSchool="alpha-school";f.ui.clearRegistry();
+ pending.resolve({data:{decisions:{privacyPolicyReference:"Private policy reference"}}});await settle();
+ assert.equal(form.elements.privacyPolicyReference.value,"");assert.equal(form.elements.privacyPolicyReference.disabled,true);
+ await f.ui.submit(f.nodes.get("owner-grant"),"grant_school_admin",{schoolId:"alpha-school"});
+ assert.equal(f.requests.some(x=>x.action==="grant_school_admin"),false);
+ assert.equal(f.nodes.get("owner-content").hidden,true);
+});
+test("registry missing exact deep-link target does not select an unrelated school",async()=>{
+ const f=uiFixture();await f.ui.refresh("missing-school");assert.equal(f.ui.selected(),null);assert.equal(f.nodes.get("owner-actions").hidden,true);
 });

@@ -513,3 +513,62 @@ test("governance review destinations are admitted only to the platform workspace
  const previous=globalThis.location;try{globalThis.location={href:"https://example.test/login.html"};assert.equal(sessionDestination("platform-governance.html?view=access",{platformAdmin:true}),"platform-governance.html?view=access");assert.equal(sessionDestination("platform-governance.html",{schoolAdmin:true}),"school-admin.html");}finally{globalThis.location=previous;}
  const guard=readFileSync("js/core/auth-guard-v4-pilot.js","utf8");assert.ok(guard.includes('(!access.platformAdmin||platformSchoolView)'));
 });
+
+
+test("continuity tools use the existing platform governance workspace",()=>{
+ for(const view of ["permission","session","recovery","backup","disaster","history","rollback"]){
+  assert.equal(nav("platform-governance.html","?view="+view,"",{isPlatformOwner:true}).activeWorkspaceId,"platform-governance");
+  assert.notEqual(nav("platform-governance.html","?view="+view,"",{isSchoolAdmin:true}).activeWorkspaceId,"platform-governance");
+ }
+});
+
+
+test("resource governance views retain platform-only navigation",()=>{
+ for(const view of ["integrations","dependencies","capacity","budget"]){
+  assert.equal(nav("platform-governance.html","?view="+view,"",{isPlatformOwner:true}).activeWorkspaceId,"platform-governance");
+  assert.notEqual(nav("platform-governance.html","?view="+view,"",{isSchoolAdmin:true}).activeWorkspaceId,"platform-governance");
+ }
+ assert.equal(nav("platform-governance.html","?view=integrations&workspace=platform-integrations","",{isPlatformOwner:true}).activeWorkspaceId,"platform-integrations");
+});
+
+
+test("institution resource and lifecycle reviews are platform governance only",()=>{
+ for(const view of ["institution","quotas","trends","deployments"]){
+  assert.equal(nav("platform-governance.html","?view="+view,"",{isPlatformOwner:true}).activeWorkspaceId,"platform-governance");
+  assert.notEqual(nav("platform-governance.html","?view="+view,"",{isSchoolAdmin:true}).activeWorkspaceId,"platform-governance");
+ }
+});
+
+
+test("institutional oversight views are admitted only in platform governance",()=>{
+ for(const view of ["scorecard","health","modules","comparison"]){
+  assert.equal(nav("platform-governance.html","?view="+view,"",{isPlatformOwner:true}).activeWorkspaceId,"platform-governance");
+  assert.notEqual(nav("platform-governance.html","?view="+view,"",{isSchoolAdmin:true}).activeWorkspaceId,"platform-governance");
+ }
+});
+
+
+test("institution data governance routes are platform-only",()=>{
+ for(const view of ["integrity","identity","privacy","retention"]){
+  assert.equal(nav("platform-governance.html","?view="+view,"",{isPlatformOwner:true}).activeWorkspaceId,"platform-governance");
+  assert.notEqual(nav("platform-governance.html","?view="+view,"",{isSchoolAdmin:true}).activeWorkspaceId,"platform-governance");
+ }
+});
+
+
+test("compliance and operations reviews retain platform governance authority",()=>{
+ for(const view of ["compliance","jobs","rollout","support"]){
+  assert.equal(nav("platform-governance.html","?view="+view,"",{isPlatformOwner:true}).activeWorkspaceId,"platform-governance");
+  assert.notEqual(nav("platform-governance.html","?view="+view,"",{isSchoolAdmin:true}).activeWorkspaceId,"platform-governance");
+ }
+ assert.equal(nav("platform-governance.html","?view=support&workspace=platform-support","",{isPlatformOwner:true}).activeWorkspaceId,"platform-support");
+});
+
+
+test("integration workspace opens implemented governance review by default",()=>{
+ const model=nav("platform-governance.html","?view=integrations&workspace=platform-integrations","",{isPlatformOwner:true});
+ const workspace=model.workspaces.find(w=>w.id==="platform-integrations");
+ assert.equal(workspace.route,"platform-governance.html?view=integrations&workspace=platform-integrations");
+ assert.equal(model.activeWorkspaceId,"platform-integrations");
+ assert.ok(!nav("platform-governance.html","?view=integrations&workspace=platform-integrations","",{isSchoolAdmin:true}).workspaces.some(w=>w.id==="platform-integrations"));
+});

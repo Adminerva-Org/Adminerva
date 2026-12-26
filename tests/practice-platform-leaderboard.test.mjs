@@ -72,3 +72,21 @@ test("Global Games leaderboard includes every active student membership, includi
   assert.equal("ownerUid" in result.rows[0],false);
   assert.equal(result.rows.some(row=>row.alias==="Suspended Six"),false);
 });
+
+
+test("demo designation excludes synthetic scores even while a prior board is cached",async()=>{
+ const schools=[{state:"active"},{state:"draft"}],readPaths=[];
+ const collections=new Map([
+ ["schools/real-school/memberships",snap([doc("real",{schoolId:"real-school",status:"active",roles:["student"]})])],
+ ["schools/demo-school/memberships",snap([doc("demo",{schoolId:"demo-school",status:"active",roles:["student"]})])],
+ ["schools/demo-school/practice_season_scores",snap([doc("demo",{schoolId:"demo-school",ownerUid:"demo",season:"s",alias:"Synthetic",optIn:true,points:999,completedCount:10})])]
+ ]);
+ const db={collection:path=>({get:async()=>{readPaths.push(path);return path==="platform_schools"?snap([doc("real-school",schools[0]),doc("demo-school",schools[1])]):collections.get(path)||snap([]);}})};
+ const service=createSchoolPracticeSeasonService({db,Timestamp:{fromMillis:value=>value},resolveUser:async()=>({}),seasonRules:async()=>({PRACTICE_SEASON:"s"}),now:()=>1000});
+ assert.equal((await service.publicLeaderboard()).rows.length,2);
+ schools[1].tenantPurpose="demo";readPaths.length=0;
+ const result=await service.publicLeaderboard();
+ assert.equal(result.rows.length,1);
+ assert.equal(result.rows.some(row=>row.alias==="Synthetic"),false);
+ assert.ok(!readPaths.some(path=>path.startsWith("schools/demo-school/")));
+});

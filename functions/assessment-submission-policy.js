@@ -9,10 +9,13 @@ function deriveSubmissionPolicy(type){
 }
 function singleSubmission(task){return task?.submissionPolicy?.version===1&&task.submissionPolicy.mode==="single";}
 function courseworkResubmission(task,head,hasGrade,now=Date.now()){
+ const opens=task?.opensAt?.toMillis?.(),due=task?.dueAt?.toMillis?.();
  return task?.submissionPolicy?.version===1&&task.submissionPolicy.mode==="coursework"&&
   head?.status==="submitted"&&!hasGrade&&!task.choiceResultsReleasedAt&&
   task.published===true&&(task.lifecycle||"active")==="active"&&
-  task.manualOpenRequired!==true&&Number.isSafeInteger(head.currentVersion)&&head.currentVersion<30&&
-  now>=task.opensAt?.toMillis?.()&&(task.allowLateSubmissions===true||now<=task.dueAt?.toMillis?.());
+  task.manualOpenRequired!==true&&Number.isSafeInteger(head.currentVersion)&&head.currentVersion>=1&&head.currentVersion<30&&
+  Number.isFinite(now)&&Number.isFinite(opens)&&Number.isFinite(due)&&opens<due&&
+  (task.allowLateSubmissions===undefined||typeof task.allowLateSubmissions==="boolean")&&
+  now>=opens&&(task.allowLateSubmissions===true||now<=due);
 }
 module.exports={deriveSubmissionPolicy,singleSubmission,courseworkResubmission};
