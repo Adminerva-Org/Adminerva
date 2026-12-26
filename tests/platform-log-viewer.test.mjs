@@ -709,8 +709,29 @@ test("governance review switching clears evidence and requires a fresh audited r
  assert.match(change,/\$\("pg-comparison"\)\.value="";\$\("pg-reason"\)\.value=""/);
  assert.doesNotMatch(change,/\bapi\(|localStorage|sessionStorage/);
  assert.match(client,/beginContentLoading\(\$\("pg-loading"\),\{count:3\}\)/);
- assert.match(client,/function clear\(\)\{stopReviewLoading\(\);/);
+ assert.match(client,/function clear\(\)\{dismissMaintenanceDecision\(\);stopReviewLoading\(\);/);
  assert.match(client,/if\(turn!==epoch\|\|uid!==owner\)return;\s*if\(!admitted\(\)\)\{roleChanged\(\);return;\}/);
  assert.match(page,/id="pg-loading" class="pg-loading" hidden/);
  assert.match(page,/id="pg-title" tabindex="-1"/);
+});
+
+test("maintenance decision confirmation is contextual and never enables execution",async()=>{
+ const {maintenanceDecision,validMaintenanceReason}=await import("../js/core/platform-governance-context.mjs");
+ assert.equal(maintenanceDecision("maintenance_plan").mutation,false);
+ for(const planAction of ["draft","submit","approve","cancel","record_notice","record_readiness","record_closeout"]){
+  const d=maintenanceDecision("change_maintenance_plan",{planAction,revision:3});
+  assert.equal(d.mutation,true);assert.match(d.context,/Reviewed revision 3/);
+ }
+ assert.match(maintenanceDecision("change_maintenance_plan",{planAction:"approve",revision:3}).context,/no execution/);
+ assert.equal(maintenanceDecision("change_maintenance_plan",{planAction:"execute",revision:3}),null);
+ assert.equal(maintenanceDecision("change_maintenance_plan",{planAction:"approve",revision:-1}),null);
+ assert.equal(validMaintenanceReason("   short   "),false);
+ assert.equal(validMaintenanceReason("x".repeat(301)),false);
+ assert.equal(validMaintenanceReason("  Verify planning evidence  "),true);
+ const client=read("js/core/platform-governance.mjs"),page=read("platform-governance.html");
+ assert.match(page,/id="pg-decision-dialog" aria-labelledby="pg-decision-title"/);
+ assert.match(client,/pending\.epoch!==epoch\|\|pending\.owner!==owner\|\|!admitted\(\)\|\|busy\|\|view!=="deployments"\|\|!pending\.host\.isConnected/);
+ assert.match(client,/dismissMaintenanceDecision\(\);void pending\.execute\(reason\)/);
+ assert.match(client,/action==="change_maintenance_plan"\?\{confirm:true\}:\{\}/);
+ assert.doesNotMatch(client,/\b(?:prompt|confirm)\(/);
 });
