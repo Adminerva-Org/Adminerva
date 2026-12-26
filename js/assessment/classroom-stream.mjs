@@ -572,7 +572,7 @@ async function refresh(){
     select.replaceChildren(new Option("Choose a classroom",""));
     for(const item of offerings)select.add(new Option(label(item),item.offeringId));
     select.value=choice;
-    if(!offerings.length){loadedOffering="";posts=[];classwork=[];rosterStudents=[];preparationPlans=[];officialMeetings=[];teachingTeam=[];primaryTeacherUid="";primaryNeedsReview=false;renderPosts();renderPreparation();renderMaterials();renderClasswork();renderRoster();renderParticipation();renderOfficialSchedule();say("No active class is assigned to this teacher account.",true);return;}
+    if(!offerings.length){restoreDraft("");await loadPosts();say("No active class is assigned to this teacher account.",true);return;}
     if(!choice){
       const unavailable=Boolean(previous||requestedOfferingId||requestedSchoolId&&requestedSchoolId!==schoolId);
       resetClassroomFilters();restoreDraft("");await loadPosts();
@@ -581,7 +581,11 @@ async function refresh(){
     if(previous!==select.value)resetClassroomFilters();
     requestedOfferingId=choice;requestedSchoolId=schoolId;
     syncOfferingUrl(choice);restoreDraft(choice);if(await loadPosts())say("Classroom ready for "+label(current())+".");
-  }catch(error){loadedOffering="";posts=[];classwork=[];rosterStudents=[];preparationPlans=[];renderPosts();renderPreparation();renderMaterials();renderClasswork();renderRoster();renderParticipation();say(error?.message||"Classroom could not load.",true);}
+  }catch(error){
+    // Do not retain prior roster, teacher or schedule details after scope failure.
+    offerings=[];select.replaceChildren(new Option("Choose a classroom",""));restoreDraft("");await loadPosts();
+    say(error?.message||"Classroom could not load.",true);
+  }
   finally{setBusy(false);}
 }
 async function writeStream(action,details,success,{after=null,confirmReceipt=null,composer=false}={}){
