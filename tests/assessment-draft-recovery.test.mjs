@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
+import {validateQuestionEnhancement,constrainQuestionProposal,inspectQuestionDrafts,shouldPreselectLearningSupport,resolveReviewedLearningSupport,normalizeQuestionSetRequest,questionSetPayload,validateQuestionSet,summarizeQuestionSet,normalizeRubricGenerationRequest,rubricGenerationPayload,validateRubricGeneration} from "../js/assessment/question-ai-enhancement.mjs";
 import {
   assessmentDraftKey,draftPayload,sameDraftPayload,readDeviceAssessmentDraft,
   writeDeviceAssessmentDraft,preserveRecoveryAssessmentDraft,readRecoveryAssessmentDraft,
@@ -131,11 +132,25 @@ test("delayed response saves cannot acquire another school or login scope",async
  assert.match(source,/Submission confirmed; assignment refresh failed/);
 });
 
+test("matching drafts retain partial selected IDs under existing school and login scope",()=>{
+ const scope={...context,source:"matching"},db=storage(),payload={answers:[{questionId:"p2",optionId:"b"},{questionId:"p1",optionId:"a"}]};
+ assert.equal(writeDeviceAssessmentDraft(db,scope,{payload,pending:true,revision:4,submissionVersion:1}),true);
+ const stored=readDeviceAssessmentDraft(db,scope);
+ assert.equal(stored.revision,4);assert.equal(stored.submissionVersion,1);
+ assert.equal(sameDraftPayload("matching",stored.payload,payload),true);
+ assert.equal(readDeviceAssessmentDraft(db,{...scope,schoolId:"other"}),null);
+ assert.equal(readDeviceAssessmentDraft(db,{...scope,source:"multiple_choice"}),null);
+ assert.throws(()=>draftPayload("matching",{answers:[payload.answers[0],payload.answers[0]]}));
+ assert.equal(preserveRecoveryAssessmentDraft(db,scope,stored),true);
+ clearDeviceAssessmentDraft(db,scope);
+ assert.deepEqual(readRecoveryAssessmentDraft(db,scope).payload,stored.payload);
+});
+
 test("explicit device/cloud choice pauses autosave and keeps the chosen response when storage fills",()=>{
  const source=readFileSync("js/student/v4-assessments.mjs","utf8");
  const start=source.indexOf("  function offerDraftConflict("),end=source.indexOf("  async function restoreGeneralCloudDraft(",start);
  assert.ok(start>=0&&end>start);
- const scope={...context,source:"multiple_choice"},device={answers:[{questionId:"p1",optionId:"a"}]},cloud={answers:[{questionId:"p1",optionId:"b"}]};
+ const scope={...context,source:"matching"},device={answers:[{questionId:"p1",optionId:"a"}]},cloud={answers:[{questionId:"p1",optionId:"b"}]};
  const callbacks=[],backups=[],scheduled=[],enabled=[],messages=[],applied=[],cancelled=[];
  const node=()=>({addEventListener(event,cb){callbacks.push(cb);}});
  const conflict=new Function("setDraftInputsEnabled","showDraftStatus","node","preserveRecoveryAssessmentDraft","deviceDraftStorage","applyGeneralPayload","draftPayload","writeDeviceAssessmentDraft","recoveryChoices","scheduleGeneralCloudDraft","clearTimeout",source.slice(start,end)+";return offerDraftConflict;")(
@@ -148,4 +163,100 @@ test("explicit device/cloud choice pauses autosave and keeps the chosen response
  conflict(session,{payload:device,pending:true},cloud);
  callbacks[2]();
  assert.equal(session.conflict,false);assert.equal(session.memoryDraft.pending,true);assert.deepEqual(session.memoryDraft.payload,device);assert.deepEqual(backups.at(-1).payload,cloud);assert.equal(scheduled.length,1);
+});
+
+
+test("AI question review rejects normalized duplicate options, including after preserving the correct answer",()=>{
+ const original={prompt:"Choose one",options:["Café","Other","Third"],correctIndex:0};
+ assert.throws(()=>validateQuestionEnhancement({prompt:"Choose one",options:["Café","Cafe\u0301","Third"],correctIndex:0},3),/duplicate/);
+ assert.throws(()=>validateQuestionEnhancement({prompt:"Choose one",options:["New York","New  York","Third"],correctIndex:0},3),/duplicate/);
+ const proposal={prompt:"Choose one",options:["Replacement","Cafe\u0301","Third"],correctIndex:0};
+ assert.throws(()=>constrainQuestionProposal(original,proposal,"distractors"),/duplicate/);
+ assert.deepEqual(constrainQuestionProposal(original,{...proposal,options:["Replacement","Second","Fourth"]},"distractors").options,["Café","Second","Fourth"]);
+ const findings=inspectQuestionDrafts([{id:"q1",prompt:"Café?",options:["One","Two"],correctIndex:0},{id:"q2",prompt:"Cafe\u0301?",options:["One","Two"],correctIndex:0}]);
+ assert.match(findings[0].message,/duplicates question 1/);
+});
+test("AI learning support abstentions never delete teacher content",()=>{
+ const before={hint:"Teacher hint",correctFeedback:"Teacher feedback",incorrectFeedback:"Try again",hintEnabled:true};
+ assert.equal(shouldPreselectLearningSupport(before.hint,""),false);
+ assert.equal(shouldPreselectLearningSupport(before.hint,"   "),false);
+ assert.equal(shouldPreselectLearningSupport(before.hint,before.hint),false);
+ assert.equal(shouldPreselectLearningSupport(before.hint,"New hint"),true);
+ assert.throws(()=>resolveReviewedLearningSupport(before,[{key:"hint",selected:true,value:""}]),/cannot clear/);
+ assert.throws(()=>resolveReviewedLearningSupport(before,[{key:"hint",selected:false,value:""}]),/Select at least one/);
+ assert.throws(()=>resolveReviewedLearningSupport(before,[{key:"hintEnabled",selected:true,value:"false"}]),/cannot clear/);
+ assert.deepEqual(resolveReviewedLearningSupport(before,[{key:"hint",selected:false,value:""},{key:"correctFeedback",selected:true,value:"New feedback"}]),{hint:"Teacher hint",correctFeedback:"New feedback",incorrectFeedback:"Try again"});
+});
+test("assessment AI review requires explicit key choice and emits draft input after support or identification acceptance",()=>{
+ const source=readFileSync(new URL("../js/repo-review/teacher-assessment-library.mjs",import.meta.url),"utf8");
+ assert.match(source,/key\.value="keep";key\.disabled=/);
+ assert.match(source,/\(mode==="all"\|\|mode==="key"\)&&key\.value!=="keep"/);
+ assert.match(source,/resolveReviewedLearningSupport\(before,fields\.map/);
+ assert.match(source,/resolveReviewedLearningSupport\(original\.support,chosen\.map/);
+ assert.match(source,/answers\.querySelector\("textarea"\)\?\.dispatchEvent/);
+});
+
+
+test("question-set generation enforces the requested distribution and objective references",()=>{
+ const request={topic:"Fractions",objectives:["Compare fractions","Solve problems"],counts:{foundational:1,intermediate:1,advanced:0}};
+ const rows=[{prompt:"Which fraction equals one half?",options:["1/2","1/3","1/4","2/3"],correctIndex:0,level:"foundational",objectiveIndex:0},{prompt:"Which expression represents the problem?",options:["1+2","1-2","1/2+1/4","1/2-1/4"],correctIndex:2,level:"intermediate",objectiveIndex:1}];
+ const valid=validateQuestionSet({questions:rows},request);
+ assert.equal(valid.length,2);
+ assert.deepEqual(summarizeQuestionSet(valid,2),{count:2,levels:{foundational:1,intermediate:1,advanced:0},objectives:[1,1]});
+ assert.throws(()=>validateQuestionSet({questions:rows.slice(0,1)},request),/question count/);
+ assert.throws(()=>validateQuestionSet({questions:[rows[0],{...rows[1],level:"advanced"}]},request),/difficulty distribution/);
+ assert.throws(()=>validateQuestionSet({questions:[rows[0],{...rows[1],objectiveIndex:2}]},request),/unknown learning objective/);
+ assert.throws(()=>validateQuestionSet({questions:rows},request,[" WHICH FRACTION EQUALS ONE HALF? "]),/duplicates/);
+ assert.throws(()=>validateQuestionSet({questions:[rows[0],{...rows[1],prompt:rows[0].prompt}]},request),/duplicates/);
+ assert.throws(()=>validateQuestionSet({questions:[rows[0],{...rows[1],correctIndex:4}]},request),/answer key/);
+ assert.throws(()=>normalizeQuestionSetRequest({...request,counts:{foundational:12,intermediate:1,advanced:0}}),/1–12/);
+ assert.throws(()=>normalizeQuestionSetRequest({...request,counts:{foundational:"1",intermediate:1,advanced:0}}),/whole question counts/);
+ assert.throws(()=>normalizeQuestionSetRequest({...request,objectives:["Same"," same "]}),/distinct/);
+ assert.match(questionSetPayload(request).contents[0].parts[0].text,/not measured difficulty/);
+ assert.deepEqual(summarizeQuestionSet(valid.slice(1),2).objectives,[0,1]);
+});
+test("generated questions remain private, explicitly reviewed and append-only",()=>{
+ const source=readFileSync(new URL("../js/repo-review/teacher-assessment-library.mjs",import.meta.url),"utf8");
+ assert.match(source,/I reviewed this question and its proposed key; add it/);
+ assert.match(source,/snapshot\(\)!==fingerprint/);
+ assert.match(source,/const chosen=questions\.filter\(\(_,index\)=>selected\[index\]\.checked\)/);
+ assert.match(source,/appendChoiceQuestion\(\{id:choiceId\(\),prompt:q\.prompt,points:1,options,correctOptionId:options\[q\.correctIndex\]\.id\},true\)/);
+});
+
+
+test("True/False generation preserves strict Boolean keys and canonical options",()=>{
+ const request={format:"true_false",topic:"Science",objectives:[],counts:{foundational:2,intermediate:0,advanced:0}};
+ const rows=[{prompt:"Water freezes at zero degrees Celsius under standard pressure.",isTrue:true,level:"foundational",objectiveIndex:-1},{prompt:"The Moon is a star.",isTrue:false,level:"foundational",objectiveIndex:-1}];
+ const valid=validateQuestionSet({questions:rows},request);
+ assert.deepEqual(valid.map(row=>row.correctIndex),[0,1]);
+ assert.deepEqual(valid[0].options,["True","False"]);
+ for(const value of ["false",0,null,undefined])assert.throws(()=>validateQuestionSet({questions:[rows[0],{...rows[1],isTrue:value}]},request),/explicit Boolean/);
+ assert.match(questionSetPayload(request).contents[0].parts[0].text,/single unambiguous factual statement/);
+});
+test("Identification generation validates accepted answers under initial matching settings",()=>{
+ const request={format:"identification",topic:"Science",objectives:[],counts:{foundational:1,intermediate:0,advanced:0}};
+ const row={prompt:"Name the process by which liquid becomes gas.",acceptedAnswers:["Vaporization","Vaporisation"],level:"foundational",objectiveIndex:-1};
+ assert.deepEqual(validateQuestionSet({questions:[row]},request)[0].acceptedAnswers,row.acceptedAnswers);
+ for(const answers of [[],[" "],["Answer"," answer "],["a","b","c","d","e","f"]])assert.throws(()=>validateQuestionSet({questions:[{...row,acceptedAnswers:answers}]},request),/accepted answers|nonempty|duplicate/);
+ assert.match(questionSetPayload(request).contents[0].parts[0].text,/genuinely equivalent/);
+});
+test("AI rubric proposals enforce exact totals and canonical criterion syntax",()=>{
+ const request={task:"Compare two sources",count:2,total:30};
+ const criteria=[{name:"Evidence quality",points:20},{name:"Clarity",points:10}];
+ assert.deepEqual(validateRubricGeneration({criteria},request),criteria);
+ assert.throws(()=>validateRubricGeneration({criteria:criteria.slice(0,1)},request),/criterion count/);
+ assert.throws(()=>validateRubricGeneration({criteria:[criteria[0],{name:" evidence  QUALITY ",points:10}]},request),/Duplicate/);
+ for(const points of ["10",null,0,101,10.5])assert.throws(()=>validateRubricGeneration({criteria:[criteria[0],{name:"Clarity",points}]},request),/Invalid rubric/);
+ for(const name of ["A | B","A\nB"," "])assert.throws(()=>validateRubricGeneration({criteria:[criteria[0],{name,points:10}]},request),/Invalid rubric/);
+ assert.throws(()=>validateRubricGeneration({criteria:[criteria[0],{name:"Clarity",points:11}]},request),/requested total/);
+ assert.throws(()=>normalizeRubricGenerationRequest({...request,total:201}),/total points/);
+ assert.match(rubricGenerationPayload(request).contents[0].parts[0].text,/Avoid subjective traits/);
+});
+test("new generation formats reuse private editor gates and rubric replacement requires consent",()=>{
+ const source=readFileSync(new URL("../js/repo-review/teacher-assessment-library.mjs",import.meta.url),"utf8");
+ assert.match(source,/if\(identification&&!identificationDraftReady\)return/);
+ assert.match(source,/acceptedAnswers:q.acceptedAnswers,matching:\{version:1,ignoreCase:true,normalizeWhitespace:true\}/);
+ assert.match(source,/authorize replacing my current private rubric/);
+ assert.match(source,/if\(!reviewed.checked\)throw Error/);
+ assert.match(source,/parseRubric\(text\);rubric.value=text/);
 });

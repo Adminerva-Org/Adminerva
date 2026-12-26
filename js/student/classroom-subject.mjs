@@ -331,6 +331,8 @@ function assignmentCard(task,statusRow,grade){
     make("h3","text-lg font-extrabold mt-1 text-slate-900",task.title),
     make("p","text-xs text-slate-500 mt-1",(task.postedAt?"Posted "+date(task.postedAt)+" · ":"")+"Due "+date(task.dueAt)));
   top.append(identity,badge(state.unknown&&streamData?.availability.statusLoading?"Checking status…":state.label,state.tone));card.append(top);
+  const topics=linkedAssignmentTopics(task,streamData?.posts||[],current?.offeringId);
+  if(topics.length)card.append(make("p","text-xs font-bold text-cyan-800 mt-2 break-words","Related material topics: "+topics.join(" · ")));
   if(task.description)card.append(make("p","text-sm text-slate-700 mt-3 line-clamp-3",task.description));
   if(statusRow?.status==="reopened"){
     const box=make("div","mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950");
@@ -355,6 +357,9 @@ function postCard(post,pinned=false){
   top.append(identity);if(pinned)top.append(badge("Pinned","blue"));card.append(top);
   if(post.body)card.append(make("p","whitespace-pre-wrap text-sm text-slate-700 mt-3 leading-6",post.body));
   if(post.linkUrl)try{const url=new URL(post.linkUrl);if(["http:","https:"].includes(url.protocol)){const link=make("a","inline-block mt-4 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-bold text-cyan-800",post.kind==="material"?"Open learning resource ↗":"Open shared link ↗");link.href=url.href;link.target="_blank";link.rel="noopener noreferrer";card.append(link);}}catch{}
+  const related=!legacyMode&&streamData?.availability.assignments!==false?linkedMaterialTask(post,streamData?.tasks||[],current?.offeringId):null;
+  if(related){const group=make("div","mt-3 rounded-lg border border-slate-200 bg-white p-3");group.append(make("p","text-xs font-bold text-slate-600","Related classwork"));
+    const link=make("a","block min-h-[44px] py-2 text-sm font-bold text-indigo-800 underline break-words",related.title||"Open related assessment");link.href=taskHref(related);group.append(link);card.append(group);}
   if(!legacyMode&&post.postId){
     const owned=ownedPostControls(post);if(owned)card.append(owned);
     const comments=Array.isArray(post.comments)?post.comments:[];
@@ -436,6 +441,14 @@ function renderStream(posts,tasks,statuses,grades,availability={},cursor=null){
   el("subjectMaterialsLink").disabled=!current||availability.posts===false;
   paintStream();
 }
+function linkedMaterialTask(post,tasks,offeringId){
+  if(!offeringId||post?.kind!=="material"||!post.relatedTaskId)return null;
+  return tasks.find(task=>task.taskId===post.relatedTaskId&&task.offeringId===offeringId)||null;
+}
+function linkedAssignmentTopics(task,posts,offeringId){
+  if(!offeringId||task?.offeringId!==offeringId)return [];
+  return [...new Set(posts.filter(post=>post.kind==="material"&&post.relatedTaskId===task.taskId&&typeof post.topicLabel==="string").map(post=>post.topicLabel.trim()).filter(Boolean))].sort((a,b)=>a.localeCompare(b));
+}
 function materialTopicChoices(posts){
   return [...new Set(posts.filter(post=>post.kind==="material").map(post=>typeof post.topicLabel==="string"?post.topicLabel.trim():"").filter(Boolean))].sort((a,b)=>a.localeCompare(b));
 }
@@ -463,11 +476,11 @@ function paintStream(){
   const matches=values=>subjectSearchMatches(values,term);
   const historyAvailable=Boolean(nextPostCursor&&!legacyMode&&current&&availability.posts!==false&&!["task","grade","action","waiting"].includes(filter));
   older.hidden=!historyAvailable;older.disabled=busy||discussionBusy;
-  const visiblePosts=posts.filter(post=>(filter==="all"||filter===post.kind)&&materialTopicMatches(post,topic)&&matches([post.title,post.body,post.topicLabel,post.authorName]));
+  const visiblePosts=posts.filter(post=>(filter==="all"||filter===post.kind)&&materialTopicMatches(post,topic)&&matches([post.title,post.body,post.topicLabel,post.authorName,linkedMaterialTask(post,tasks,current?.offeringId)?.title]));
   for(const post of visiblePosts.filter(item=>item.pinned))pinnedHost.append(postCard(post,true));
   const items=[];
   for(const post of visiblePosts.filter(item=>!item.pinned))items.push({time:post.createdAt||0,type:"post",post});
-  for(const task of tasks){const state=stateFor(task,statuses.get(task.taskId),grades.get(task.taskId));if(subjectTaskMatches(filter,state)&&matches([task.title,task.description,task.instructions]))items.push({time:task.postedAt||task.opensAt||0,type:"task",task});}
+  for(const task of tasks){const state=stateFor(task,statuses.get(task.taskId),grades.get(task.taskId));if(subjectTaskMatches(filter,state)&&matches([task.title,task.description,task.instructions,...linkedAssignmentTopics(task,posts,current?.offeringId)]))items.push({time:task.postedAt||task.opensAt||0,type:"task",task});}
   if(filter==="all"||filter==="grade")for(const grade of grades.values()){const task=tasks.find(task=>task.taskId===grade.taskId);if(matches([task?.title,grade.feedback]))items.push({time:grade.publishedAt||0,type:"grade",grade,task});}
   items.sort((a,b)=>["action","waiting"].includes(filter)?(Number(statuses.get(a.task.taskId)?.status==="reopened"?statuses.get(a.task.taskId)?.revisionDueAt:a.task.dueAt)||Number.MAX_SAFE_INTEGER)-(Number(statuses.get(b.task.taskId)?.status==="reopened"?statuses.get(b.task.taskId)?.revisionDueAt:b.task.dueAt)||Number.MAX_SAFE_INTEGER):b.time-a.time);
   const statusFilter=["action","waiting"].includes(filter),unknownStatus=statusFilter&&tasks.some(task=>stateFor(task,statuses.get(task.taskId),grades.get(task.taskId)).unknown);

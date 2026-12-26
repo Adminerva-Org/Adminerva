@@ -415,3 +415,16 @@ test("student material topics filter existing published resource posts without n
  assert.equal(match(posts[3],"__none__"),true);assert.equal(match(posts[4],"topic:Private"),false);
  assert.ok(source.includes("known+\" of \"+tasks.length+\" listed assignments have confirmed status."));
 });
+
+test("material assessment navigation joins only the current authorized assignment list",()=>{
+ const source=readFileSync(new URL("../js/student/classroom-subject.mjs",import.meta.url),"utf8");
+ const start=source.indexOf("function linkedMaterialTask("),end=source.indexOf("function materialTopicChoices(",start);
+ const ctx=vm.createContext({});vm.runInContext(source.slice(start,end),ctx);
+ const resolve=vm.runInContext("linkedMaterialTask",ctx),topics=vm.runInContext("linkedAssignmentTopics",ctx);
+ const task={taskId:"a",offeringId:"x",title:"Quiz"},foreign={taskId:"a",offeringId:"other",title:"Foreign"};
+ const post={kind:"material",relatedTaskId:"a",topicLabel:"Week 2"};
+ assert.equal(resolve(post,[foreign,task],"x"),task);assert.equal(resolve(post,[foreign],"x"),null);assert.equal(resolve(post,[],"x"),null);assert.equal(resolve({...post,kind:"post"},[task],"x"),null);
+ assert.deepEqual(Array.from(topics(task,[post,post,{...post,topicLabel:"Week 1"}],"x")),["Week 1","Week 2"]);
+ assert.deepEqual(Array.from(topics(foreign,[post],"x")),[]);
+ assert.ok(source.includes("link.href=taskHref(related)"));
+});
