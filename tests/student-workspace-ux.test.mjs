@@ -375,3 +375,22 @@ test("subject title switcher uses compact names without losing verified offering
   assert.ok(source.includes('if(busy||discussionBusy||!auth.currentUser)return;'));
   assert.ok(source.includes('button.setAttribute("aria-current","true")'));
 });
+
+test("subject stream action filters reuse authoritative assignment states and exclude uncertainty",()=>{
+ const source=readFileSync(new URL("../js/student/classroom-subject.mjs",import.meta.url),"utf8");
+ const start=source.indexOf("function subjectTaskMatches("),end=source.indexOf("function renderUpcoming(",start);
+ const match=vm.runInNewContext(source.slice(start,end)+"\nsubjectTaskMatches;");
+ const now=1700000000000;
+ assert.equal(match("action",schoolAssignmentState({windowStatus:"open"},null,null,now)),false);
+ assert.equal(match("action",schoolAssignmentState({windowStatus:"open"},{},null,now)),true);
+ assert.equal(match("action",schoolAssignmentState({},{status:"reopened",revisionDueAt:now+10000},{awarded:0},now)),true);
+ assert.equal(match("waiting",schoolAssignmentState({windowStatus:"upcoming"},{},null,now)),true);
+ assert.equal(match("action",schoolAssignmentState({},{submitted:true},{awarded:0},now)),false);
+ const searchStart=source.indexOf("function subjectSearchMatches("),searchEnd=source.indexOf("function filterSubjectChoices(",searchStart);
+ const search=vm.runInNewContext(source.slice(searchStart,searchEnd)+"\nsubjectSearchMatches;");
+ assert.equal(search(["English","Section B"],"english b"),true);assert.equal(search(["English","Section B"],"math"),false);
+ assert.ok(source.includes("link.href=taskHref(task)"));
+ assert.ok(source.includes("availability.statusLoading"));
+ assert.ok(source.includes("picker.scope.assertLease(lease)"));
+ const html=readFileSync(new URL("../student-subject.html",import.meta.url),"utf8");assert.ok(html.includes('id="subjectNextActions"'));assert.ok(html.includes('id="subjectStreamClear"'));
+});
