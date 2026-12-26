@@ -424,9 +424,8 @@ function ownershipLabel(value){return value?.state==="assigned"?(value.uid===own
 async function changeOwnership(row,action){
  if(!current()||busy)return;
  if(action==="release"){openEvidenceForm(row,"release");return;}
- const reason=prompt(action==="claim"?"Explain why you are claiming this incident (12–300 characters).":"Explain why this owner is being released (12–300 characters).");
- if(!reason||reason.trim().length<12||reason.trim().length>300)return;
- await mutate("change_incident_ownership",{incidentId:row.id,revision:row.revision,ownershipAction:action,reason:reason.trim()});
+ if(action!=="claim")return;
+ await mutate("change_incident_ownership",{incidentId:row.id,revision:row.revision,ownershipAction:action,reason:"Administrator self-assigned incident"});
 }
 function renderReminderPreference(result){
  const p=result?.preference;
@@ -440,8 +439,7 @@ async function manageReminderPreference(save=false){
  if(save&&!Number.isSafeInteger(reminderPreference?.revision))return;
  const enabled=save?!reminderPreference.enabled:null,revision=reminderPreference?.revision;
  if(save&&!confirm(enabled?"Opt in to generic in-app reminders for assigned high or critical incidents? No push or email.":"Opt out of new incident reminders? Existing inbox items remain."))return;
- const reason=save?prompt("Reason for changing your reminder preference (12–300 characters)."):"";
- if(save&&(!reason||reason.trim().length<12||reason.trim().length>300))return;
+ const reason=enabled?"Enabled own in-app incident reminders":"Disabled own in-app incident reminders";
  const turn=epoch,uid=owner;busy=true;updateButtons();
  try{const result=await call(save?"update_escalation_preference":"escalation_preference",save?{enabled,revision,confirm:true,reason:reason.trim()}:{});if(turn===epoch&&uid===owner&&valid())renderReminderPreference(result);}
  catch{if(turn===epoch&&uid===owner&&valid()){reminderPreference=null;$("opc-reminder-status").textContent="Preference not confirmed. Reload before changing it.";}}
@@ -449,7 +447,7 @@ async function manageReminderPreference(save=false){
 }
 async function loadReminderReport(){
  if(!valid()||busy)return;
- const reason=prompt("Reason for reviewing aggregate reminder evidence (12–300 characters).");if(!reason||reason.trim().length<12||reason.trim().length>300)return;
+ const reason="Routine platform operations review";
  const turn=epoch,uid=owner,host=$("opc-reminder-report");busy=true;updateButtons();host.replaceChildren();$("opc-reminder-report-status").textContent="Loading bounded current-revision evidence…";
  try{
   const r=await call("reminder_effectiveness",{reason:reason.trim()});
@@ -465,13 +463,13 @@ async function loadReminderReport(){
  finally{if(turn===epoch){busy=false;updateButtons();}}
 }
 $("opc-reminder-report-load").addEventListener("click",()=>void loadReminderReport());
-async function manageReminderPolicy(save=false){
+async function manageReminderPolicy(save=false,decision=null){
  if(!valid()||busy||save&&!Number.isSafeInteger(reminderPolicy?.revision))return;
- const cooldownMinutes=Number($("opc-escalation-minutes").value),manualEnabled=$("opc-escalation-enabled").checked,revision=reminderPolicy?.revision;
+ const cooldownMinutes=decision?.cooldownMinutes??Number($("opc-escalation-minutes").value),manualEnabled=decision?.manualEnabled??$("opc-escalation-enabled").checked,revision=reminderPolicy?.revision;
  if(save&&(!Number.isSafeInteger(cooldownMinutes)||cooldownMinutes<30||cooldownMinutes>1440)){status("Use a cooldown of 30–1440 minutes.");return;}
- if(save&&!confirm("Change the platform-wide manual incident reminder policy? Automatic delivery remains disabled."))return;
- const reason=save?prompt("Explain the platform reminder policy change (12–300 characters)."):"";
- if(save&&(!reason||reason.trim().length<12||reason.trim().length>300))return;
+ if(save&&!decision){openEvidenceForm({revision},"reminder_policy",{manualEnabled,cooldownMinutes});return;}
+ const reason=decision?.reason??"";
+ if(save&&(decision.revision!==revision||reason.trim().length<12||reason.trim().length>300))return;
  const turn=epoch,uid=owner;busy=true;updateButtons();
  try{
   const result=await call(save?"update_escalation_policy":"escalation_policy",save?{manualEnabled,cooldownMinutes,revision,confirm:true,reason:reason.trim()}:{});if(turn!==epoch||uid!==owner||!valid())return;
@@ -492,7 +490,7 @@ async function acknowledgeReminder(row){
 }
 async function queueReminder(row){
  if(!current()||busy||!confirm("Queue one generic in-app reminder for this incident's current assigned owner? Delivery requires their verified opt-in. No school details, push or email."))return;
- const reason=prompt("Explain the reminder (12–300 characters; no personal data).");if(!reason||reason.trim().length<12||reason.trim().length>300)return;
+ const reason="Requested generic in-app incident reminder";
  const turn=epoch,uid=owner;busy=true;updateButtons();
  try{
   const result=await call("queue_incident_reminder",{incidentId:row.id,revision:row.revision,confirm:true,reason:reason.trim()});
@@ -548,18 +546,38 @@ async function mutate(action,fields){
  }finally{if(turn===epoch){busy=false;updateButtons();}}
 }
 function openIncident(row,service=null){if(!current()||busy||!available("incidents"))return;selectedPattern=row||null;selectedService=service||null;$("opc-incident-form").reset();$("opc-title").value=row?(row.module+" "+row.action).slice(0,150):service?("Dependency check: "+service.id.replaceAll("_"," ")).slice(0,150):"";$("opc-description").value=row?"Investigate recurring recorded diagnostic pattern.":service?("Manual probe reported "+service.state+". "+service.note).slice(0,750):"";if(service)$("opc-severity").value=service.state==="unavailable"?"high":"medium";$("opc-evidence").textContent=row?"Server will recheck signature "+row.key+" before saving.":"";$("opc-dialog").showModal();}
-async function transition(row,action){if(!current()||busy)return;if(action==="resolve"){openEvidenceForm(row,"resolve");return;}const routine=["acknowledge","investigate"].includes(action),note=routine?(action==="acknowledge"?"Incident acknowledged":"Investigation started"):prompt("Incident "+action+" note (12–500 characters; no personal data)");if(!note||note.trim().length<12||note.trim().length>500){status("A resolution or reopening note is required.");return;}await mutate("change_incident",{incidentId:row.id,revision:row.revision,transition:action,note:note.trim()});}
-function openEvidenceForm(row,action){
- if(!current()||busy||!["release","resolve"].includes(action)||!Number.isSafeInteger(row.revision))return;
- reviewedAction={id:row.id,revision:row.revision,action,epoch,uid:owner};
+async function transition(row,action){
+ if(!current()||busy)return;
+ if(["resolve","reopen"].includes(action)){openEvidenceForm(row,action);return;}
+ if(!["acknowledge","investigate"].includes(action))return;
+ await mutate("change_incident",{incidentId:row.id,revision:row.revision,transition:action,note:action==="acknowledge"?"Incident acknowledged":"Investigation started"});
+}
+function openEvidenceForm(row,action,fields={}){
+ if(!current()||busy||$("opc-evidence-dialog").open||!Number.isSafeInteger(row.revision))return;
+ const decisions={
+  resolve:["Record resolution evidence","Resolution decision and remediation","Record the reported resolution and verification limits.",500],
+  release:["Release ownership with handover","Reason for releasing ownership","Release responsibility without assigning another administrator.",300],
+  reopen:["Reopen incident","Reopening observation","Reopen the current incident cycle; record why the previous resolution needs review.",500],
+  plan:["Plan preventive action","Preventive action","Record a plan against the current resolved incident.",500],
+  complete:["Record preventive completion","Completion observation and remaining limitations","Record operator-reported completion, not independent verification or incident resolution.",500],
+  monitoring:["Save monitoring policy","Policy change reason","Change scheduled monitoring and automation for the platform.",300],
+  reminder_policy:["Save reminder policy","Policy change reason","Change manual in-app reminder policy. Automatic delivery remains disabled.",300]
+ };
+ if(!Object.hasOwn(decisions,action))return;
+ const [title,label,help,max]=decisions[action];
+ const policy=action==="monitoring"||action==="reminder_policy";
+ if(!policy&&(typeof row.id!=="string"||!row.id))return;
+ if(["plan","complete"].includes(action)&&!Number.isSafeInteger(fields.preventionRevision))return;
+ reviewedAction={id:row.id,revision:row.revision,action,epoch,uid:owner,fields:{...fields}};
  $("opc-evidence-form").reset();
- $("opc-evidence-heading").textContent=action==="resolve"?"Record resolution evidence":"Release ownership with handover";
- $("opc-evidence-target").textContent="Incident "+row.id+" · revision "+row.revision+" · "+row.status;
- $("opc-evidence-note-label").textContent=action==="resolve"?"Resolution decision and remediation":"Reason for releasing ownership";
- $("opc-evidence-note").maxLength=action==="resolve"?500:300;
+ $("opc-evidence-heading").textContent=title;
+ $("opc-evidence-target").textContent=policy?(action==="monitoring"?"Monitoring policy":"Manual reminder policy")+" · revision "+row.revision+" · "+(action==="monitoring"?"Hourly checks: "+(fields.automatedChecks?"on":"off")+" · Automatic incidents: "+(fields.automaticIncidents?"on":"off")+" · Daily digest: "+(fields.dailyDigest?"on":"off"):(fields.manualEnabled?"Manual reminders permitted":"Manual reminders paused")+" · "+fields.cooldownMinutes+" minute cooldown"):"Incident "+row.id+" · revision "+row.revision+" · "+row.status+(["plan","complete"].includes(action)?" · prevention revision "+fields.preventionRevision:"");
+ $("opc-evidence-consequence").textContent=help;
+ $("opc-evidence-note-label").textContent=label;
+ $("opc-evidence-note").maxLength=max;
  for(const [id,show] of [["opc-resolution-fields",action==="resolve"],["opc-handover-fields",action==="release"]]){$(id).hidden=!show;$(id).disabled=!show;}
  $("opc-evidence-form-status").textContent="";
- updateButtons();$("opc-evidence-dialog").showModal();
+ updateButtons();$("opc-evidence-dialog").showModal();$("opc-evidence-note").focus();
 }
 $("opc-evidence-cancel").addEventListener("click",()=>{if(!busy)$("opc-evidence-dialog").close();});
 $("opc-evidence-dialog").addEventListener("cancel",e=>{if(busy)e.preventDefault();});
@@ -567,22 +585,30 @@ $("opc-evidence-dialog").addEventListener("close",()=>{if(!$("opc-evidence-dialo
 $("opc-evidence-form").addEventListener("submit",async e=>{
  e.preventDefault();const row=reviewedAction;if(!row||!current()||busy||row.epoch!==epoch||row.uid!==owner)return;
  const note=$("opc-evidence-note").value.trim();
- if(note.length<12||note.length>(row.action==="release"?300:500)){$("opc-evidence-form-status").textContent="Provide a complete decision or reason.";return;}
+ if(note.length<12||note.length>(["release","monitoring","reminder_policy"].includes(row.action)?300:500)){$("opc-evidence-form-status").textContent="Provide a complete decision or reason.";return;}
  if(row.action==="resolve"){
   const causeState=$("opc-cause-state").value,causeNote=$("opc-cause-note").value.trim(),verification=$("opc-verification-method").value,verificationNote=$("opc-verification-note").value.trim();
   if((causeState!=="unknown"&&causeNote.length<12)||verificationNote.length<12){$("opc-evidence-form-status").textContent="Describe the reported cause, observed check or verification limitation.";return;}
   await mutate("change_incident",{incidentId:row.id,revision:row.revision,transition:"resolve",note,resolutionReview:{causeState,causeNote,verification,verificationNote}});
- }else{
+ }else if(row.action==="release"){
   const nextAction=$("opc-handover-next").value.trim();if(nextAction.length<12){$("opc-evidence-form-status").textContent="Record the next action for the incoming owner.";return;}
   await mutate("change_incident_ownership",{incidentId:row.id,revision:row.revision,ownershipAction:"release",reason:note,nextAction});
+ }else if(row.action==="reopen"){
+  await mutate("change_incident",{incidentId:row.id,revision:row.revision,transition:"reopen",note});
+ }else if(["plan","complete"].includes(row.action)){
+  await mutate("change_preventive_action",{incidentId:row.id,revision:row.revision,preventionRevision:row.fields.preventionRevision,preventionAction:row.action,note,confirm:true});
+ }else if(row.action==="monitoring"){
+  if(policyRevision!==row.revision){$("opc-evidence-form-status").textContent="Policy changed. Cancel and refresh before reviewing again.";return;}
+  await mutate("update_monitoring",{reason:note,revision:row.revision,...row.fields});
+ }else if(row.action==="reminder_policy"){
+  if(reminderPolicy?.revision!==row.revision){$("opc-evidence-form-status").textContent="Policy changed. Cancel and reload before reviewing again.";return;}
+  $("opc-evidence-dialog").close();reviewedAction=null;
+  await manageReminderPolicy(true,{...row.fields,revision:row.revision,reason:note});
  }
 });
-async function changePrevention(row,p,action){
- if(!current()||busy||!Number.isSafeInteger(p?.revision))return;
- const note=prompt(action==="plan"?"Describe the preventive action (12–500 characters; no private data).":"Record completion observation and remaining limitations (12–500 characters).");
- if(!note||note.trim().length<12||note.trim().length>500)return;
- if(!confirm(action==="plan"?"Record this preventive action against the current resolved incident?":"Record operator-reported completion? This is not independent verification or incident resolution."))return;
- await mutate("change_preventive_action",{incidentId:row.id,revision:row.revision,preventionRevision:p.revision,preventionAction:action,note:note.trim(),confirm:true});
+function changePrevention(row,p,action){
+ if(!Number.isSafeInteger(p?.revision)||!["plan","complete"].includes(action))return;
+ openEvidenceForm(row,action,{preventionRevision:p.revision});
 }
 function appendContinuityEvidence(host,result){
  const resolution=result.resolutionReview,handover=result.handoverReview;
@@ -648,7 +674,7 @@ window.addEventListener("popstate",()=>{
 });
 $("opc-access").addEventListener("submit",e=>{e.preventDefault();void refresh();});
 $("opc-window").addEventListener("change",()=>{if(valid()){savePreferences();void refresh();}});
-$("opc-policy-save").addEventListener("click",()=>{const enabled=$("opc-checks").checked;const policyReason=prompt("Explain the monitoring policy change (12–300 characters). This changes scheduled collection and automation.");if(!policyReason||policyReason.trim().length<12||policyReason.trim().length>300)return;void mutate("update_monitoring",{reason:policyReason.trim(),revision:policyRevision,automatedChecks:enabled,automaticIncidents:enabled&&$("opc-auto").checked,dailyDigest:enabled&&$("opc-digest").checked});});
+$("opc-policy-save").addEventListener("click",()=>{const enabled=$("opc-checks").checked;openEvidenceForm({revision:policyRevision},"monitoring",{automatedChecks:enabled,automaticIncidents:enabled&&$("opc-auto").checked,dailyDigest:enabled&&$("opc-digest").checked});});
 $("opc-checks").addEventListener("change",()=>{if(!$("opc-checks").checked){$("opc-auto").checked=false;$("opc-digest").checked=false;}});
 $("opc-incident-filter").addEventListener("change",()=>{if(detailView&&current())renderIncidents();});
 $("opc-new").addEventListener("click",()=>openIncident(null));

@@ -57,9 +57,11 @@ export function staffInvitationReview(row,record,invitationId){
     return {blocked:"Staff profile changed, is inactive or already linked. Review the person record."};
   if(!Array.isArray(record.invitations)||record.invitations.length>=50)
     return {blocked:"Invitation history is unavailable or incomplete. Review the person record."};
-  if(record.invitations.some(item=>item.invitationId!==invitationId||item.requestedRole!==row.role||item.status!=="pending"))
+  const revoked=record.invitations.filter(item=>item.status==="revoked"&&item.recoverableDemoRevocation===true&&item.requestedRole===row.role&&Number.isSafeInteger(item.revision)&&item.revision>0);
+  const others=record.invitations.filter(item=>!revoked.includes(item));
+  if(others.some(item=>item.invitationId!==invitationId||item.requestedRole!==row.role||item.status!=="pending"))
     return {blocked:"Conflicting invitation history. Review the existing invitation on this staff profile."};
-  return {invitation:record.invitations.length?"Matching pending invitation (reuse or renew)":"No existing invitation on this profile"};
+  return {invitation:revoked.length?"Reviewed revoked history — explicit demo recovery required":others.length?"Matching pending invitation (reuse or renew)":"No existing invitation on this profile",...(revoked.length?{reviewedRevocations:revoked.map(item=>({invitationId:item.invitationId,revision:item.revision}))}:{})};
 }
 export async function prepareStaffBatch(rows,{checkScope,review,confirmReview,invite,createLogin,sendSetup,provision=false,reviewOnly=false,onChange=()=>{}}){
   const results=rows.map(row=>({row,state:"not_started",invitationConfirmed:false,loginConfirmed:false,emailRequestConfirmed:false}));
@@ -96,7 +98,7 @@ export async function prepareStaffBatch(rows,{checkScope,review,confirmReview,in
     try{
       checkScope();
       update(item,"invitation_unconfirmed");
-      const result=await invite(item.row);
+      const result=await invite(item.row,item.review);
       if(result?.status!=="pending"||!result.invitationId)throw Error("Invitation not confirmed.");
       item.invitationConfirmed=true;
       checkScope();

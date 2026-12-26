@@ -55,7 +55,7 @@ test("canonical Assessment Studio separates archived blueprint restore from depl
   assert.match(library,/openBlueprintLifecycle\(item,"archive"\)/);
   assert.match(library,/await perform\(action,\{resourceId:item\.id,expectedRevision:item\.contentRevision,reason\}\)/);
   assert.match(library,/performScoped\(scopedAssessmentApi,action,details\)/);
-  assert.match(shell,/teacher-assessment-library\.mjs\?v=20261227-ai-explicit-key/);
+  assert.match(shell,/teacher-assessment-library\.mjs\?v=20261227-preview-key-visibility/);
 });
 
 test("blueprint archival automatically audits the action and retains original history",()=>{
@@ -273,7 +273,7 @@ test("identification authoring and deployment negotiate a separate school capabi
  assert.match(library,/Private preparation · deployment pending/);
  assert.match(library,/identificationDeploymentReady=identificationDraftReady&&deployed\.identificationDeploymentVersion===1/);
  assert.match(library,/item\.defaultSubmissionSource==="identification"&&!identificationDeploymentReady/);
- assert.match(library,/\["multiple_choice","identification"\]\.includes\(item\.defaultSubmissionSource\)/);
+ assert.match(library,/\["multiple_choice","identification","matching"\]\.includes\(item\.defaultSubmissionSource\)/);
  assert.match(shell,/<option value="identification" disabled>Identification in Adminerva<\/option>/);
  assert.match(library,/row\.readIdentification/);
 });
@@ -507,10 +507,45 @@ test("class deployment selection shares bounded eligibility and preserves cross-
  const guardStart=library.indexOf("     if(!fields.some(f=>f.accept.checked&&!f.accept.disabled)"),guardEnd=library.indexOf("     // Narrow wording changes",guardStart);
  assert.ok(guardStart>=0&&guardEnd>guardStart);
  const proposed=new Function("fields","key","original",library.slice(guardStart,guardEnd)+";return proposedKey;");
- const values=[{accept:{checked:true,disabled:false}}];
+ const values=[{accept:{checked:true,disabled:false},value:{value:"Revised prompt"},before:"Original prompt"}];
  assert.equal(proposed(values,{value:"keep"},original),0);
  assert.equal(proposed([],{value:"1"},original),1);
  assert.throws(()=>proposed([],{value:"keep"},original),/Select at least one change/);
  assert.throws(()=>proposed([{accept:{checked:true,disabled:true}}],{value:"keep"},original),/Select at least one change/);
  assert.match(library,/if\(!fields.some\(f=>f.accept.checked&&f.value.value!==original\[f.key\]\)\)throw Error\("Select at least one changed detail/);
+});
+
+ test("authoring jump selectors share stable draft navigation and avoid point-edit rebuilds",()=>{
+ const start=library.indexOf("function syncQuestionJump("),end=library.indexOf("function updateChoiceTotal(",start);
+ assert.ok(start>=0&&end>start);
+ class Option{constructor(text,value){this.textContent=text;this.value=value;}}
+ const {syncQuestionJump,jumpToDraftQuestion}=new Function("Option",library.slice(start,end)+";return {syncQuestionJump,jumpToDraftQuestion};")(Option);
+ let rebuilds=0;
+ const jump={options:[],value:"",replaceChildren(...nodes){this.options=nodes;rebuilds++;}};
+ const row=id=>({dataset:{questionId:id},scrollIntoView(){this.scrolled=true;},querySelector(){return {focus:()=>{this.focused=true;}};}});
+ const a=row("a"),b=row("b"),c=row("c");
+ syncQuestionJump(jump,[a,b]);assert.equal(jump.disabled,false);assert.deepEqual(jump.options.map(o=>o.value),["","a","b"]);
+ jump.value="b";syncQuestionJump(jump,[a,b]);assert.equal(rebuilds,1);assert.equal(jump.value,"b");
+ syncQuestionJump(jump,[b,a,c]);assert.deepEqual(jump.options.map(o=>o.value),["","b","a","c"]);assert.equal(jump.value,"b");assert.equal(jump.options[1].textContent,"Question 1");
+ jumpToDraftQuestion({children:[b,a,c]},jump);assert.equal(b.focused,true);assert.equal(b.scrolled,true);
+ syncQuestionJump(jump,[a,c]);assert.equal(jump.value,"");
+ syncQuestionJump(jump,[]);assert.equal(jump.disabled,true);
+ assert.match(library,/syncQuestionJump\(el\("tl-choice-jump"\),rows\)/);
+ assert.match(library,/syncQuestionJump\(el\("tl-identification-jump"\),rows\)/);
+ assert.match(shell,/for="tl-identification-jump"/);
+});
+
+ test("teacher preview hides answer keys until explicitly revealed and resets per assessment",()=>{
+ const start=library.indexOf("function setPreviewAnswerKeyVisible("),end=library.indexOf("function showPreview(",start);
+ assert.ok(start>=0&&end>start);
+ const markers=[{hidden:false},{hidden:false}],toggle={hidden:false,dataset:{matching:"false"},setAttribute(key,value){this[key]=value;}},list={hidden:false,querySelectorAll:()=>markers};
+ const el=id=>id==="tl-preview-key-toggle"?toggle:list;
+ const set=new Function("el",library.slice(start,end)+";return setPreviewAnswerKeyVisible;")(el);
+ set(false);assert.equal(markers.every(m=>m.hidden),true);assert.equal(list.hidden,false);assert.equal(toggle["aria-expanded"],"false");
+ set(true);assert.equal(markers.every(m=>!m.hidden),true);assert.equal(toggle.textContent,"Hide teacher answer key");assert.equal(toggle["aria-expanded"],"true");
+ toggle.dataset.matching="true";set(false);assert.equal(list.hidden,true);set(true);assert.equal(list.hidden,false);
+ toggle.hidden=true;toggle.dataset.matching="false";set(true);assert.equal(markers.every(m=>m.hidden),true);assert.equal(list.hidden,false);
+ assert.match(library,/setPreviewAnswerKeyVisible\(false\);\s*previewDialog.showModal\(\)/);
+ assert.match(shell,/id="tl-preview-key-toggle"[^>]*aria-expanded="false"/);
+ assert.match(library,/marker.dataset.previewKey=""/);
 });

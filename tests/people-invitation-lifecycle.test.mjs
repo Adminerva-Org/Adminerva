@@ -271,3 +271,23 @@ test("reload recovery reviews existing preparations without opening confirmation
  assert.ok(results.every(row=>!row.invitationConfirmed&&!row.loginConfirmed&&!row.emailRequestConfirmed));
  await assert.rejects(prepareStaffBatch(rows,{reviewOnly:true,checkScope(){},invite:()=>assert.fail("No review cannot write")}),/read-only review/);
 });
+
+test("demo revoked history recovery is exact, revision-bound and rejects cross-person or prior admission",()=>{
+ const {assertBatchStaffInvitationHistory}=require("../functions/people-directory.js");
+ const row={schoolId:"demo",personId:"p",email:"a@example.test",requestedRole:"teacher",status:"revoked",revision:2};
+ const snap=(id,data)=>({size:1,docs:[{id,data:()=>data}]});
+ const input={schoolId:"demo",personId:"p",email:"a@example.test",invitationId:"exact",role:"teacher",personMatches:snap("exact",row),emailMatches:snap("exact",row),recoveryRevisions:new Map([["exact",2]])};
+ assert.doesNotThrow(()=>assertBatchStaffInvitationHistory(input));
+ assert.throws(()=>assertBatchStaffInvitationHistory({...input,recoveryRevisions:new Map([["exact",1]])}),/Conflicting/);
+ for(const altered of [{...row,personId:"other"},{...row,schoolId:"other"},{...row,acceptedByUid:"prior"},{...row,demoAdmissionReview:{status:"prepared_only"}},{...row,requestedRole:"registrar"}])
+   assert.throws(()=>assertBatchStaffInvitationHistory({...input,emailMatches:snap("exact",altered)}),/Conflicting/);
+ const record={person:{personId:"p",kind:"staff",status:"active",revision:1,accountLinked:false},invitations:[{invitationId:"exact",status:"revoked",requestedRole:"teacher",revision:2,recoverableDemoRevocation:true}]};
+ assert.deepEqual(staffInvitationReview({personId:"p",role:"teacher",expectedPersonRevision:1},record,"exact").reviewedRevocations,[{invitationId:"exact",revision:2}]);
+ assert.ok(staffInvitationReview({personId:"p",role:"teacher",expectedPersonRevision:1},{...record,invitations:[{...record.invitations[0],recoverableDemoRevocation:false}]},"exact").blocked);
+});
+test("person inspection dialogs live outside hidden tab panels and close before tab shortcut",()=>{
+ const client=readFileSync(new URL("../js/school-admin/people-access.mjs",import.meta.url),"utf8"),html=readFileSync(new URL("../people-access.html",import.meta.url),"utf8");
+ assert.ok(html.indexOf('<dialog id="pa-person-detail-dialog"')>html.indexOf('id="pa-access"'));
+ assert.match(client,/if\(detail\?\.open&&detail\.contains\(button\)\)/);
+ assert.match(client,/\+\+detailRun;detail\.close\(\);\s*}\s*setTab\(tab\)/);
+});

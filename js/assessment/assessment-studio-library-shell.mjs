@@ -76,7 +76,7 @@ if(host){
     #schoolAssessmentStudioHost .tl-choice-settings{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:.5rem;margin:.6rem 0 1rem}
     #schoolAssessmentStudioHost .tl-choice-setting{display:flex;align-items:flex-start;gap:.6rem;border:1px solid #cbd5e1;border-radius:9px;background:#fff;padding:.7rem;cursor:pointer;font-size:.8rem}
     #schoolAssessmentStudioHost .tl-choice-setting input{width:1.1rem;height:1.1rem;flex-shrink:0;accent-color:#2563eb;margin-top:.15rem}
-    #schoolAssessmentStudioHost #tl-choice-jump{width:min(100%,220px);margin:0;min-height:40px;padding:.45rem .7rem}
+    #schoolAssessmentStudioHost :is(#tl-choice-jump,#tl-identification-jump){width:min(100%,220px);margin:0;min-height:44px;padding:.45rem .7rem}
     @media(min-width:900px){#schoolAssessmentStudioHost .tl-choice-layout{grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:1.25rem}}
     @media(max-width:700px){#schoolAssessmentStudioHost #tl-editor-dialog.tl-choice-mode{max-width:100vw}}
     #schoolAssessmentStudioHost .tl-choice-option .tl-input{margin:.15rem 0;min-width:0}
@@ -231,6 +231,7 @@ if(host){
                   <option value="text">Written response</option>
                   <option value="multiple_choice">Multiple choice</option>
                   <option value="identification" disabled>Identification · private draft</option>
+                   <option value="matching" disabled>Matching Type · private draft</option>
                   <option value="link">Submission link</option>
                   <option value="studio">Adminerva Studio</option>
                   <option value="github">GitHub / Repository</option>
@@ -261,7 +262,8 @@ if(host){
           </section>
 
           <section class="tl-section" id="tl-choice-editor" hidden>
-            <div class="flex flex-wrap items-center justify-between gap-2"><h3 class="font-extrabold text-slate-900">2. Questions &amp; answer key</h3><button type="button" class="tl-action alt" id="tl-ai-quality">Quality inspection</button></div>
+            <div class="flex flex-wrap items-center justify-between gap-2"><h3 class="font-extrabold text-slate-900">2. Questions &amp; answer key</h3><div class="flex flex-wrap gap-2"><button type="button" class="tl-action alt" id="tl-ai-question-set">Generate question set with AI</button><button type="button" class="tl-action alt" id="tl-ai-quality">Quality inspection</button></div></div>
+            <section id="tl-ai-question-set-panel" class="rounded-lg border border-indigo-200 bg-indigo-50 p-3 space-y-3 mt-2" hidden aria-label="Review AI generated question set"></section>
             <section id="tl-ai-quality-panel" class="rounded-lg border border-indigo-200 bg-indigo-50 p-3 space-y-3 mt-2" hidden aria-label="Question quality findings"></section>
             <p class="mt-1 mb-3 text-xs text-slate-600">Select one correct answer for each question using the check control. Points are calculated automatically. The answer key stays private.</p>
             <fieldset class="mb-3"><legend class="text-sm font-extrabold text-slate-800">General settings</legend>
@@ -273,7 +275,7 @@ if(host){
             </fieldset>
             <div class="flex flex-wrap items-center justify-between gap-2 mb-3"><label class="text-sm font-bold text-slate-700" for="tl-choice-jump">Go to question</label><select id="tl-choice-jump" class="tl-input" aria-label="Go to question"></select></div>
             <div id="tl-choice-questions" class="space-y-3"></div>
-            <button type="button" class="tl-action alt mt-3" id="tl-choice-add">Add question</button>
+            <div class="flex flex-wrap gap-2 mt-3"><button type="button" class="tl-action alt" id="tl-choice-add">Add question</button><button type="button" class="tl-action alt" id="tl-true-false-add" title="Start with two editable options; select the correct answer">Add True / False</button></div>
             <p id="tl-choice-total" class="sr-only" aria-live="polite"></p>
           </section>
           <section class="tl-section" id="tl-identification-editor" hidden>
@@ -282,11 +284,26 @@ if(host){
               <p id="tl-identification-total" class="text-sm font-bold" aria-live="polite"></p>
             </div>
             <p id="tl-identification-description" class="mt-1 mb-3 text-xs text-slate-600">Prepare private questions and accepted answers. Deployment is not yet enabled for this school.</p>
+            <button type="button" class="tl-action alt mb-3" id="tl-ai-identification-set">Generate identification questions with AI</button>
+            <section id="tl-ai-identification-set-panel" class="rounded-lg border border-indigo-200 bg-indigo-50 p-3 space-y-3 mb-3" hidden aria-label="Review generated identification questions"></section>
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-3"><label class="text-sm font-bold text-slate-700" for="tl-identification-jump">Go to question</label><select id="tl-identification-jump" class="tl-input" aria-label="Go to identification question" disabled></select></div>
             <div id="tl-identification-questions" class="space-y-3"></div>
             <button type="button" class="tl-action alt mt-3" id="tl-identification-add">Add question</button>
           </section>
+          <section class="tl-section" id="tl-matching-editor" hidden>
+            <h3 class="font-extrabold text-slate-900">2. Matching groups &amp; answer key</h3>
+            <p class="text-xs text-slate-600 my-2">Private preparation only. Set a shared answer bank, match each prompt, and assign raw points. Deployment is not available.</p>
+            <div class="flex flex-wrap gap-3 my-3">
+              <label class="flex gap-2 items-center"><input type="checkbox" name="matchingShuffleQuestions"> Shuffle prompts within groups</label>
+              <label class="flex gap-2 items-center"><input type="checkbox" name="matchingShuffleChoices"> Shuffle each answer bank</label>
+            </div>
+            <div id="tl-matching-groups" class="space-y-3"></div>
+            <button type="button" class="tl-action alt mt-3" id="tl-matching-add">Add matching group</button>
+            <p id="tl-matching-total" class="text-sm font-bold mt-2" aria-live="polite"></p>
+          </section>
           <section class="tl-section" id="tl-rubric-section">
-            <h3 class="font-extrabold text-slate-900">2. Rubric</h3>
+            <div class="flex flex-wrap items-center justify-between gap-2"><h3 class="font-extrabold text-slate-900">2. Rubric</h3><button type="button" class="tl-action alt" id="tl-ai-rubric">Generate rubric with AI</button></div>
+            <section id="tl-ai-rubric-panel" class="rounded-lg border border-indigo-200 bg-indigo-50 p-3 space-y-3 mt-2" hidden aria-label="Review AI rubric proposal"></section>
             <p class="mt-1 mb-3 text-xs text-slate-500">Use one criterion per line in the format <strong>Criterion | points</strong>.</p>
             <label class="text-sm font-bold text-slate-700">Published evaluation criteria
               <textarea name="rubric" class="tl-input font-mono text-sm" rows="7" maxlength="4000" placeholder="Task requirements | 10&#10;Correctness | 10&#10;Clarity | 5"></textarea>
@@ -354,7 +371,8 @@ if(host){
         <header class="bg-slate-800 px-5 py-5 text-white"><h2 id="tl-preview-heading" class="text-xl font-extrabold"></h2><p id="tl-preview-meta" class="mt-1 text-xs text-slate-300"></p></header>
         <div class="tl-dialog-body">
           <section class="tl-section"><h3 class="font-extrabold">Student view details</h3><p id="tl-preview-description" class="mt-2 whitespace-pre-wrap text-sm text-slate-700"></p><p id="tl-preview-instructions" class="mt-3 whitespace-pre-wrap text-sm text-slate-700"></p></section>
-          <section class="tl-section"><h3 id="tl-preview-rubric-title" class="font-extrabold">Rubric</h3><ul id="tl-preview-rubric" class="mt-2 list-disc pl-5 text-sm text-slate-700"></ul></section>
+          <section id="tl-preview-matching" class="tl-section" hidden><h3 class="font-extrabold">Student interaction preview</h3><p class="text-xs text-slate-600 my-2">Preview only: selections are not submitted or graded.</p><div id="tl-preview-matching-response"></div></section>
+          <section class="tl-section"><div class="flex flex-wrap items-center justify-between gap-2"><h3 id="tl-preview-rubric-title" class="font-extrabold">Rubric</h3><button id="tl-preview-key-toggle" type="button" class="tl-action alt min-h-11" aria-expanded="false" aria-controls="tl-preview-rubric" hidden>Show teacher answer key</button></div><ul id="tl-preview-rubric" class="mt-2 list-disc pl-5 text-sm text-slate-700"></ul></section>
           <p id="tl-preview-personalization" class="mt-3 text-xs text-slate-500"></p>
         </div>
         <footer class="tl-dialog-footer"><button type="button" id="tl-preview-close" class="tl-action alt">Close</button></footer>
@@ -398,6 +416,7 @@ if(host){
                 <option value="text">Written response in Adminerva</option>
                 <option value="multiple_choice">Multiple choice in Adminerva</option>
                 <option value="identification" disabled>Identification in Adminerva</option>
+                 <option value="matching" disabled>Matching Type in Adminerva</option>
                 <option value="link">Submission link</option>
                 <option value="studio">Adminerva Studio project</option>
                 <option value="github">GitHub / repository evidence</option>
@@ -484,5 +503,5 @@ if(host){
 
   `;
 
-  await import("../repo-review/teacher-assessment-library.mjs?v=20261227-ai-explicit-key");
+  await import("../repo-review/teacher-assessment-library.mjs?v=20261227-preview-key-visibility");
 }

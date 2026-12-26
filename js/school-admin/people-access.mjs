@@ -3,7 +3,7 @@ import {sendPasswordResetEmail} from "https://www.gstatic.com/firebasejs/10.13.0
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs";
 import {staffOnboardingReadiness} from "./staff-onboarding-readiness.mjs?v=20261218";
-import {STAFF_BATCH_LIMIT,normalizeStaffBatch,prepareStaffBatch,staffAliases,staffInvitationReview,isMissingStaffLogin} from "./staff-invitation-batch.mjs?v=20261227-inline";
+import {STAFF_BATCH_LIMIT,normalizeStaffBatch,prepareStaffBatch,staffAliases,staffInvitationReview,isMissingStaffLogin} from "./staff-invitation-batch.mjs?v=20261227-recovery2";
 const api=httpsCallable(getFunctions(app,"asia-southeast1"),"peopleDirectory");
 const platformUserApi=httpsCallable(getFunctions(app,"asia-southeast1"),"platformUsers");
 const rosterSourceApi=httpsCallable(getFunctions(app,"asia-southeast1"),"schoolRosterSource");
@@ -61,6 +61,12 @@ function setTab(name,{remember=true}={}) {
     location.href="school-classes.html";return;
   }
   const target=tabNames.has(name)?name:"overview";
+  // Close person modal before hiding a tab or navigating to another workspace.
+  const detail=get("pa-person-detail-dialog");
+  if(detail?.open&&target!==activeTab()){
+    if(pendingWrite){say("Finish the current person operation before leaving.");return;}
+    ++detailRun;detail.close();
+  }
   if(target!=="invites"&&staffBatchConfirmation)settleStaffBatchConfirmation(false);
   for(const button of document.querySelectorAll("[data-tab]")){
     const active=button.dataset.tab===target;
@@ -89,6 +95,11 @@ directoryTabs.forEach(button=>{
 document.querySelectorAll("[data-pa-open-tab]").forEach(button=>{
   button.addEventListener("click",()=>{
     const tab=button.dataset.paOpenTab;
+    const detail=get("pa-person-detail-dialog");
+    if(detail?.open&&detail.contains(button)){
+      if(pendingWrite){say("Finish the current person operation before leaving.");return;}
+      ++detailRun;detail.close();
+    }
     setTab(tab);
     const target=button.dataset.paFocus?get(button.dataset.paFocus):null;
     requestAnimationFrame(()=>{
@@ -366,7 +377,7 @@ function renderStaffBatchResults(results){
     for(const message of [item.review?.invitation,item.review?.login,item.review?.blocked,item.error])if(message){const detail=document.createElement("span");detail.style.display="block";detail.textContent=message;line.append(detail);}
     if(item.state==="review_blocked"||item.state==="invitation_unconfirmed"||item.state==="review_unavailable"){
       const link=document.createElement("button");link.type="button";link.className="pa-action";link.style.marginTop=".4rem";link.textContent="Inspect staff record";
-      link.addEventListener("click",()=>{if(!pendingWrite){try{assertStaffBatchContext();void openPersonDetail(item.row);}catch{}}});line.append(link);
+      link.addEventListener("click",()=>{if(!pendingWrite){try{assertStaffBatchContext();void openPersonDetail(item.row).catch(()=>staffBatchRunStatus("Person record could not open. Refresh and review before retrying."));}catch{staffBatchRunStatus("School context changed. Reload staff before inspecting a record.");}}});line.append(link);
     }
     host.append(line);
   }
@@ -387,9 +398,9 @@ function confirmStaffBatchInPage(reviewed,{provision,schoolId}){
   if(staffBatchConfirmation)throw Error("A staff confirmation is already pending.");
   const panel=get("pa-batch-staff-confirm-panel"),list=get("pa-batch-staff-confirm-list");
   get("pa-batch-staff-confirm-summary").textContent="Prepare "+eligible.length+" of "+reviewed.length+" staff accounts for "+schoolId+"?";
-  get("pa-batch-staff-confirm-help").textContent=(provision?"Create missing logins only and request password setup emails. Existing accounts will not be reset.":"Record invitations only; no logins will be created.")+" Blocked rows will be skipped. No school access will be granted.";
+  get("pa-batch-staff-confirm-help").textContent=(provision?"Create missing logins only and request password setup emails. Existing accounts will not be reset.":"Record invitations only; no logins will be created.")+" Blocked rows will be skipped. Reviewed demo revocations may be reissued only for the same person; prior audit history stays intact. No school access will be granted.";
   list.replaceChildren();
-  for(const item of eligible){const li=document.createElement("li");li.textContent=item.row.displayName+" · "+item.row.email;list.append(li);}
+  for(const item of eligible){const li=document.createElement("li");li.textContent=item.row.displayName+" · "+item.row.email+(item.review?.reviewedRevocations?" · reissue after reviewed revocation":"");list.append(li);}
   get("pa-batch-staff-confirm-accept").textContent="Prepare "+eligible.length+" eligible staff";
   staffBatchRunStatus("Review finished. Confirm the selected accounts below to start preparation.");
   return new Promise(resolve=>{
@@ -423,7 +434,7 @@ async function runStaffBatch(reviewOnly){
         if(ok){checkScope();staffBatchRunStatus("Confirmation accepted. Preparing eligible staff sequentially…");}
         return ok;
       },
-      invite:row=>perform("invite",{personId:row.personId,email:row.email,role:row.role,expectedPersonRevision:row.expectedPersonRevision,batchPreparation:true}),
+      invite:(row,review)=>perform("invite",{personId:row.personId,email:row.email,role:row.role,expectedPersonRevision:row.expectedPersonRevision,batchPreparation:true,...(review?.reviewedRevocations?{reviewedRevocations:review.reviewedRevocations}:{})}),
       createLogin:async row=>(await platformUserApi({action:"create",email:row.email,displayName:row.displayName,reason:"Prepare explicitly invited "+row.role+" login for school "+staffBatchLease.schoolId+"."})).data?.account,
       sendSetup:row=>sendPasswordResetEmail(auth,row.email),
       onChange:results=>{

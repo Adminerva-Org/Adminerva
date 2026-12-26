@@ -105,7 +105,7 @@ function createPlatformOperationsService({db,auth,diagnostics,FieldValue,fetcher
     if(input.schoolId||input.platformViewSchool||input.platformAssistMode||input.platformTestMode||input.assignedUid!==undefined)fail("invalid-argument","Use the platform incident workspace and self-claim or release only.");
     const id=docId(input.incidentId),action=input.ownershipAction;
     if(!["claim","release"].includes(action)||incidentOwner(uid).state!=="assigned")fail("invalid-argument","Choose a valid ownership action.");
-    const note=required(input.reason,"Ownership reason",12,300),at=now(),ref=db.doc(INCIDENTS+"/"+id);
+    const note=action==="claim"?"Administrator self-assigned incident":required(input.reason,"Ownership release reason",12,300),at=now(),ref=db.doc(INCIDENTS+"/"+id);
     if(input.nextAction!==undefined&&action!=="release")fail("invalid-argument","Handover instructions belong to ownership release.");
     const nextAction=input.nextAction===undefined?null:required(input.nextAction,"Handover next action",12,500);
     let changed;
@@ -159,7 +159,7 @@ function createPlatformOperationsService({db,auth,diagnostics,FieldValue,fetcher
   async function updateEscalationPreference(uid,input){
     noEscalationScope(input);
     if(typeof input.enabled!=="boolean"||input.confirm!==true)fail("invalid-argument","Explicitly confirm your own in-app reminder preference.");
-    const reason=required(input.reason,"Preference change reason",12,300),ref=preferenceRef(uid);
+    const reason=input.enabled?"Enabled own in-app incident reminders":"Disabled own in-app incident reminders",ref=preferenceRef(uid);
     let preference;
     await db.runTransaction(async tx=>{
       const [grant,demo,doc]=await Promise.all([tx.get(db.doc("platform_admins/"+uid)),tx.get(db.doc("platform_test_accounts/"+uid)),tx.get(ref)]);
@@ -233,7 +233,7 @@ function createPlatformOperationsService({db,auth,diagnostics,FieldValue,fetcher
   // Explicit bounded report; no polling, owner names, notification keys or inbox contents.
   async function readReminderEffectiveness(uid,input){
     noEscalationScope(input);
-    const reason=required(input.reason,"Review reason",12,300),at=now();
+    const reason=ROUTINE_PURPOSE,at=now();
     const [grant,demo]=await Promise.all([db.doc("platform_admins/"+uid).get(),db.doc("platform_test_accounts/"+uid).get()]);
     if(!explicitGrant(grant)||!nonDemo(demo))fail("permission-denied","An active explicit Platform Administrator grant is required.");
     const snap=await db.collection(INCIDENTS).orderBy("updatedAt","desc").limit(51).get();
@@ -290,7 +290,7 @@ function createPlatformOperationsService({db,auth,diagnostics,FieldValue,fetcher
   async function queueIncidentReminder(uid,input){
     noEscalationScope(input);
     if(input.confirm!==true)fail("invalid-argument","Confirm the generic in-app reminder.");
-    const id=docId(input.incidentId),reason=required(input.reason,"Reminder reason",12,300),ref=db.doc(INCIDENTS+"/"+id);
+    const id=docId(input.incidentId),reason="Requested generic in-app incident reminder",ref=db.doc(INCIDENTS+"/"+id);
     const observed=await ref.get();
     if(!observed.exists)fail("not-found","The incident no longer exists.");
     const candidate=observed.data(),recipient=incidentOwner(candidate?.assignedUid);
@@ -394,7 +394,7 @@ function createPlatformOperationsService({db,auth,diagnostics,FieldValue,fetcher
   }
   async function readMaintenancePlan(uid,input){
     checkMaintenanceInput(input);
-    const reason=required(input.reason,"Review reason",12,300),at=now();
+    const reason=ROUTINE_PURPOSE,at=now();
     const [grant,demo,doc]=await Promise.all([db.doc("platform_admins/"+uid).get(),db.doc("platform_test_accounts/"+uid).get(),maintenanceRef().get()]);
     if(!explicitGrant(grant)||!nonDemo(demo))fail("permission-denied","An active explicit Platform Administrator grant is required.");
     await db.collection("platform_operations_audit").add(audit({action:"maintenance_plan_viewed",uid,reason}));
@@ -403,7 +403,7 @@ function createPlatformOperationsService({db,auth,diagnostics,FieldValue,fetcher
   async function changeMaintenancePlan(uid,input){
     checkMaintenanceInput(input);
     if(input.confirm!==true||!["draft","submit","approve","cancel","record_notice","record_readiness","record_closeout"].includes(input.planAction))fail("invalid-argument","Confirm a planning-only maintenance action.");
-    const reason=required(input.reason,"Planning decision reason",12,300),at=now(),ref=maintenanceRef();
+    const reason=input.planAction==="cancel"?required(input.reason,"Cancellation reason",12,300):"Confirmed maintenance planning: "+input.planAction,at=now(),ref=maintenanceRef();
     let result;
     await db.runTransaction(async tx=>{
       const [grant,demo,doc]=await Promise.all([tx.get(db.doc("platform_admins/"+uid)),tx.get(db.doc("platform_test_accounts/"+uid)),tx.get(ref)]);
@@ -548,7 +548,7 @@ function createPlatformOperationsService({db,auth,diagnostics,FieldValue,fetcher
      case "governance_access":{
        // These reviews are global; do not silently interpret a school-scoped request as global.
        if(input.schoolId||input.platformViewSchool||input.platformAssistMode||input.platformTestMode)fail("invalid-argument","Exit the school workspace before reviewing platform governance.");
-       const action=input.action,reason=action==="governance_access"?ROUTINE_PURPOSE:required(input.reason,"Investigation reason",12,300);
+       const action=input.action,reason=ROUTINE_PURPOSE;
        const result=action==="governance_audit"?await readPlatformAudit(db):action==="governance_security"?await readSecurityEvents(db):await readPrivilegedAccess(db,auth);
        await db.collection("platform_operations_audit").add(audit({action:action+"_viewed",uid,reason}));
        return result;
@@ -557,7 +557,7 @@ function createPlatformOperationsService({db,auth,diagnostics,FieldValue,fetcher
      case "governance_session":
      case "governance_recovery":{
        if(input.schoolId||input.platformViewSchool||input.platformAssistMode||input.platformTestMode)fail("invalid-argument","Exit the school workspace before reviewing platform governance.");
-       const reason=required(input.reason,"Investigation reason",12,300),mode=input.action.slice("governance_".length);
+       const reason=ROUTINE_PURPOSE,mode=input.action.slice("governance_".length);
        const result=await inspectAccount(db,auth,{targetUid:input.targetUid,reviewSchoolId:input.reviewSchoolId,mode,now:now()});
        await db.collection("platform_operations_audit").add({...audit({action:input.action+"_viewed",uid,schoolId:result.schoolId||"",reason}),targetUid:result.uid});
        return result;
@@ -567,7 +567,7 @@ function createPlatformOperationsService({db,auth,diagnostics,FieldValue,fetcher
      case "governance_config_history":
      case "governance_rollback_preview":{
        if(input.schoolId||input.platformViewSchool||input.platformAssistMode||input.platformTestMode)fail("invalid-argument","Exit the school workspace before reviewing platform governance.");
-       const reason=required(input.reason,"Investigation reason",12,300),action=input.action,at=now();
+       const reason=ROUTINE_PURPOSE,action=input.action,at=now();
        const schoolReview=["governance_backup","governance_disaster"].includes(action);
        if(!schoolReview&&input.reviewSchoolId!==undefined)fail("invalid-argument","Monitoring configuration is platform-wide.");
        const result=schoolReview?await readContinuityReview(db,{reviewSchoolId:input.reviewSchoolId,mode:action.slice("governance_".length),now:at}):action==="governance_config_history"?await readMonitoringHistory(db,at):await previewMonitoringRollback(db,{auditId:input.auditId,expectedRevision:input.expectedRevision,now:at});
@@ -579,7 +579,7 @@ function createPlatformOperationsService({db,auth,diagnostics,FieldValue,fetcher
      case "governance_capacity":
      case "governance_budget":{
        if(input.schoolId||input.reviewSchoolId!==undefined||input.platformViewSchool||input.platformAssistMode||input.platformTestMode)fail("invalid-argument","Exit the school workspace before reviewing platform governance.");
-       const reason=required(input.reason,"Investigation reason",12,300),action=input.action,at=now();
+       const reason=ROUTINE_PURPOSE,action=input.action,at=now();
        const result=action==="governance_capacity"?await readCapacityReview(cloudMetrics,at):action==="governance_budget"?await readBudgetReview(db,billingMetrics,at):await readIntegrationReview(db,cloudMetrics,billingMetrics,at);
        await db.collection("platform_operations_audit").add(audit({action:action+"_viewed",uid,reason}));
        return result;
@@ -589,7 +589,7 @@ function createPlatformOperationsService({db,auth,diagnostics,FieldValue,fetcher
      case "governance_trends":
      case "governance_deployment_readiness":{
        if(input.schoolId||input.platformViewSchool||input.platformAssistMode||input.platformTestMode)fail("invalid-argument","Exit the school workspace before reviewing platform governance.");
-       const reason=required(input.reason,"Investigation reason",12,300),action=input.action,at=now(),schoolReview=["governance_institution_usage","governance_institution_quotas"].includes(action);
+       const reason=ROUTINE_PURPOSE,action=input.action,at=now(),schoolReview=["governance_institution_usage","governance_institution_quotas"].includes(action);
        if(!schoolReview&&input.reviewSchoolId!==undefined)fail("invalid-argument","This review is platform-wide.");
        const result=schoolReview?await readInstitutionResources(db,{reviewSchoolId:input.reviewSchoolId,now:at}):action==="governance_trends"?await readResourceTrends(cloudMetrics,at):await readDeploymentReadiness(db,at);
        await db.collection("platform_operations_audit").add(audit({action:action+"_viewed",uid,schoolId:result.schoolId||"",reason}));
@@ -600,7 +600,7 @@ function createPlatformOperationsService({db,auth,diagnostics,FieldValue,fetcher
      case "governance_school_modules":
      case "governance_school_comparison":{
        if(input.schoolId||input.platformViewSchool||input.platformAssistMode||input.platformTestMode)fail("invalid-argument","Exit the school workspace before reviewing platform governance.");
-       const reason=required(input.reason,"Investigation reason",12,300),action=input.action;
+       const reason=ROUTINE_PURPOSE,action=input.action;
        const result=await readInstitutionOversight(db,{reviewSchoolId:input.reviewSchoolId,comparisonSchoolId:input.comparisonSchoolId,mode:action.slice("governance_school_".length),now:now()});
        await db.collection("platform_operations_audit").add(audit({action:action+"_viewed",uid,schoolId:result.schoolId,resourceId:result.comparisonSchoolId||"",reason}));
        return result;
@@ -610,7 +610,7 @@ function createPlatformOperationsService({db,auth,diagnostics,FieldValue,fetcher
      case "governance_data_privacy":
      case "governance_data_retention":{
        if(input.schoolId||input.platformViewSchool||input.platformAssistMode||input.platformTestMode||input.comparisonSchoolId!==undefined)fail("invalid-argument","Exit the school workspace and select one institution.");
-       const reason=required(input.reason,"Investigation reason",12,300),action=input.action,mode=action.slice("governance_data_".length),options={reviewSchoolId:input.reviewSchoolId,mode,now:now()};
+       const reason=ROUTINE_PURPOSE,action=input.action,mode=action.slice("governance_data_".length),options={reviewSchoolId:input.reviewSchoolId,mode,now:now()};
        const result=["integrity","identity"].includes(mode)?await readDirectoryGovernance(db,request,options):await readPolicyGovernance(db,options);
        await db.collection("platform_operations_audit").add(audit({action:action+"_viewed",uid,schoolId:result.schoolId,reason}));
        return result;
@@ -620,7 +620,7 @@ function createPlatformOperationsService({db,auth,diagnostics,FieldValue,fetcher
      case "governance_rollout":
      case "governance_support":{
        if(input.schoolId||input.platformViewSchool||input.platformAssistMode||input.platformTestMode||input.comparisonSchoolId!==undefined)fail("invalid-argument","Exit the school workspace before reviewing platform governance.");
-       const reason=required(input.reason,"Investigation reason",12,300),action=input.action,at=now(),schoolReview=["governance_compliance","governance_rollout"].includes(action);
+       const reason=ROUTINE_PURPOSE,action=input.action,at=now(),schoolReview=["governance_compliance","governance_rollout"].includes(action);
        if(!schoolReview&&input.reviewSchoolId!==undefined)fail("invalid-argument","This review is platform-wide.");
        const opts={reviewSchoolId:input.reviewSchoolId,now:at};
        const result=action==="governance_compliance"?await readComplianceReadiness(db,opts):action==="governance_rollout"?await readRolloutGovernance(db,opts):action==="governance_jobs"?await readJobExecutionReview(db,at):await readSupportEscalation(db,at);
