@@ -3,7 +3,7 @@ import {sendPasswordResetEmail} from "https://www.gstatic.com/firebasejs/10.13.0
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs";
 import {staffOnboardingReadiness} from "./staff-onboarding-readiness.mjs?v=20261218";
-import {STAFF_BATCH_LIMIT,normalizeStaffBatch,prepareStaffBatch,staffAliases,staffInvitationReview} from "./staff-invitation-batch.mjs?v=20261227-recovery";
+import {STAFF_BATCH_LIMIT,normalizeStaffBatch,prepareStaffBatch,staffAliases,staffInvitationReview,isMissingStaffLogin} from "./staff-invitation-batch.mjs?v=20261227-confirm";
 const api=httpsCallable(getFunctions(app,"asia-southeast1"),"peopleDirectory");
 const platformUserApi=httpsCallable(getFunctions(app,"asia-southeast1"),"platformUsers");
 const rosterSourceApi=httpsCallable(getFunctions(app,"asia-southeast1"),"schoolRosterSource");
@@ -245,6 +245,9 @@ get("pa-create-invite").elements.role.addEventListener("change",()=>{
 
 
 function resetStaffBatch(){
+  const confirmation=get("pa-batch-staff-confirm-dialog");
+  if(confirmation.open)confirmation.close("cancel");
+  get("pa-batch-staff-outcome").textContent="";
   ++staffBatchLoadRun;staffBatchPeople=[];staffBatchLease=null;staffBatchActor=null;
   get("pa-batch-staff-rows").replaceChildren();get("pa-batch-staff-results").replaceChildren();get("pa-batch-staff-picker").replaceChildren();get("pa-batch-alias-base").value="";get("pa-batch-alias-prefix").value="t";get("pa-batch-alias-start").value="1";
   get("pa-batch-staff-form").hidden=true;get("pa-batch-staff-provision").checked=false;
@@ -346,7 +349,7 @@ async function reviewStaffBatchRow(row,provision,checkScope){
   if(review.blocked||!provision)return review;
   let account;
   try{account=(await platformUserApi({action:"lookup",query:row.email})).data?.account;}
-  catch(error){checkScope();if(String(error?.code).replace(/^functions\//,"")==="not-found")return {...review,login:"No login found"};throw error;}
+  catch(error){checkScope();if(isMissingStaffLogin(error))return {...review,login:"No login found (exact account lookup)"};throw error;}
   checkScope();
   if(!account?.uid||account.email?.toLowerCase()!==row.email)throw Error("Exact account lookup not confirmed.");
   if(account.disabled===true)return {...review,blocked:"Existing login is disabled. Review account recovery; no changes made."};
@@ -356,7 +359,7 @@ function renderStaffBatchResults(results){
   const host=get("pa-batch-staff-results");host.replaceChildren();
   for(const item of results){
     const line=document.createElement("p"),name=document.createElement("strong");name.textContent=item.row.displayName+" · ";
-    const labels={reviewed:"Preflight reviewed — no writes yet",review_blocked:"Blocked before any write",review_unavailable:"Read-only review unavailable — no writes started",existing_login:"Invitation confirmed; existing login retained without reset",not_started:"Not started",invitation_unconfirmed:"Invitation outcome unconfirmed — inspect existing invitation before retry",login_unconfirmed:"Login creation unconfirmed — inspect System Users before retry",email_unconfirmed:"Password-setup email request unconfirmed — use account recovery, do not recreate",prepared:"Preparation confirmed; no school access granted"};
+    const labels={review_cancelled:"Review cancelled — no writes started",reviewed:"Preflight reviewed — no writes yet",review_blocked:"Blocked before any write",review_unavailable:"Read-only review unavailable — no writes started",existing_login:"Invitation confirmed; existing login retained without reset",not_started:"Not started",invitation_unconfirmed:"Invitation outcome unconfirmed — inspect existing invitation before retry",login_unconfirmed:"Login creation unconfirmed — inspect System Users before retry",email_unconfirmed:"Password-setup email request unconfirmed — use account recovery, do not recreate",prepared:"Preparation confirmed; no school access granted"};
     line.append(name,document.createTextNode((labels[item.state]||"Review required")+" · "+item.row.email+" · "+(item.invitationConfirmed?"Invitation confirmed":"Invitation not confirmed")+" · "+(item.loginConfirmed?"Login created":"New login not confirmed")+" · "+(item.emailRequestConfirmed?"Email request accepted (delivery not verified)":"Email request not confirmed")));
     for(const message of [item.review?.invitation,item.review?.login,item.review?.blocked,item.error])if(message){const detail=document.createElement("span");detail.style.display="block";detail.textContent=message;line.append(detail);}
     if(item.state==="review_blocked"||item.state==="invitation_unconfirmed"||item.state==="review_unavailable"){
@@ -366,6 +369,29 @@ function renderStaffBatchResults(results){
     host.append(line);
   }
 }
+function staffBatchRunStatus(message){
+  get("pa-batch-staff-status").textContent=message;
+  get("pa-batch-staff-outcome").textContent=message;
+}
+function confirmStaffBatchInPage(reviewed,{provision,schoolId}){
+  const eligible=reviewed.filter(item=>!item.review?.blocked);
+  if(!eligible.length)return Promise.resolve(false);
+  const dialog=get("pa-batch-staff-confirm-dialog"),list=get("pa-batch-staff-confirm-list");
+  get("pa-batch-staff-confirm-summary").textContent="Prepare "+eligible.length+" of "+reviewed.length+" staff accounts for "+schoolId+"?";
+  get("pa-batch-staff-confirm-help").textContent=(provision?"Create missing logins only and request password setup emails. Existing accounts will not be reset.":"Record invitations only; no logins will be created.")+" Blocked rows will be skipped. No school access will be granted.";
+  list.replaceChildren();
+  for(const item of eligible){const li=document.createElement("li");li.textContent=item.row.displayName+" · "+item.row.email;list.append(li);}
+  get("pa-batch-staff-confirm-accept").textContent="Prepare "+eligible.length+" eligible staff";
+  dialog.returnValue="cancel";
+  staffBatchRunStatus("Review finished. Confirm preparation in the dialog to start account changes.");
+  return new Promise((resolve,reject)=>{
+    const closed=()=>{const approved=dialog.returnValue==="prepare";list.replaceChildren();resolve(approved);};
+    dialog.addEventListener("close",closed,{once:true});
+    try{dialog.showModal();}catch(error){dialog.removeEventListener("close",closed);list.replaceChildren();reject(error);}
+  });
+}
+get("pa-batch-staff-confirm-accept").addEventListener("click",()=>get("pa-batch-staff-confirm-dialog").close("prepare"));
+get("pa-batch-staff-confirm-cancel").addEventListener("click",()=>get("pa-batch-staff-confirm-dialog").close("cancel"));
 get("pa-batch-staff-form").addEventListener("submit",async event=>{
   event.preventDefault();if(pendingWrite)return;
   const status=get("pa-batch-staff-status"),fields=get("pa-batch-staff-fields"),load=get("pa-batch-staff-load");
@@ -378,31 +404,39 @@ get("pa-batch-staff-form").addEventListener("submit",async event=>{
   }catch(error){status.textContent=error.message;return;}
   const run=staffBatchLoadRun;
   const checkScope=()=>{if(run!==staffBatchLoadRun)throw Error("Staff batch changed.");assertStaffBatchContext();if(provision&&!batchProvisionAllowed())throw Error("Authority changed.");};
-  pendingWrite=true;fields.disabled=true;load.disabled=true;status.textContent="Checking existing invitations and exact login accounts before any writes…";
+  pendingWrite=true;fields.disabled=true;load.disabled=true;staffBatchRunStatus("Checking existing invitations and exact login accounts before any writes…");
   try{
     const results=await prepareStaffBatch(rows,{checkScope,provision,
       review:row=>reviewStaffBatchRow(row,provision,checkScope),
-      confirmReview:reviewed=>{
-        const eligible=reviewed.filter(item=>!item.review?.blocked);
-        if(!eligible.length)return false;
-        const ok=confirm("Prepare "+eligible.length+" of "+reviewed.length+" staff invitation(s) for "+staffBatchLease.schoolId+"? "+(provision?"Create missing logins only and request password setup emails. Existing accounts will not be reset.":"Record invitations only.")+"\n\nBlocked rows will be skipped. No school access will be granted.");
-        if(ok)status.textContent="Preparing reviewed staff sequentially…";
+      confirmReview:async reviewed=>{
+        const ok=await confirmStaffBatchInPage(reviewed,{provision,schoolId:staffBatchLease.schoolId});
+        if(ok){checkScope();staffBatchRunStatus("Confirmation accepted. Preparing eligible staff sequentially…");}
         return ok;
       },
       invite:row=>perform("invite",{personId:row.personId,email:row.email,role:row.role,expectedPersonRevision:row.expectedPersonRevision,batchPreparation:true}),
       createLogin:async row=>(await platformUserApi({action:"create",email:row.email,displayName:row.displayName,reason:"Prepare explicitly invited "+row.role+" login for school "+staffBatchLease.schoolId+"."})).data?.account,
       sendSetup:row=>sendPasswordResetEmail(auth,row.email),
-      onChange:results=>{if(run===staffBatchLoadRun)renderStaffBatchResults(results);}
+      onChange:results=>{
+        if(run!==staffBatchLoadRun)return;
+        renderStaffBatchResults(results);
+        const active=results.find(item=>["invitation_unconfirmed","login_unconfirmed","email_unconfirmed"].includes(item.state)&&!item.error);
+        if(active){
+          const steps={invitation_unconfirmed:"Recording invitation",login_unconfirmed:"Creating missing login",email_unconfirmed:"Requesting password setup email"};
+          staffBatchRunStatus(steps[active.state]+" for "+active.row.displayName+"…");
+        }
+      }
     });
     if(run===staffBatchLoadRun){
       const count=results.filter(row=>["prepared","existing_login"].includes(row.state)).length;
       const uncertain=results.some(row=>["invitation_unconfirmed","login_unconfirmed","email_unconfirmed"].includes(row.state));
-      const reviewedOnly=results.every(row=>["reviewed","review_blocked","review_unavailable","not_started"].includes(row.state));
-      status.textContent=reviewedOnly?"Read-only review finished or stopped. No writes started; review the results and edit the retained entries.":uncertain?"Stopped after "+count+" confirmed row(s). Inspect the uncertain operation before another batch; entries remain visible.":"Preparation finished: "+count+" confirmed; "+(rows.length-count)+" require review. No school memberships were granted.";
+      const reviewedOnly=results.every(row=>["reviewed","review_blocked","review_unavailable","review_cancelled","not_started"].includes(row.state));
+      const cancelled=results.some(row=>row.state==="review_cancelled");
+      const failed=results.find(row=>row.error);
+      staffBatchRunStatus(reviewedOnly?(cancelled?"Preparation cancelled. No writes started; entries retained.":failed?"Review stopped before writes: "+failed.error:"No eligible staff to prepare. Review blocked rows; no writes started."):uncertain?"Stopped after "+count+" confirmed row(s). "+(failed?failed.row.displayName+": "+failed.error+" ":"")+"Inspect the uncertain operation before another batch.":"Preparation finished: "+count+" confirmed; "+(rows.length-count)+" require review. No school memberships were granted.");
       if(reviewedOnly)fields.disabled=false;
     }
     await Promise.allSettled([loadOverview(),loadInvitePeople()]);
-  }catch(error){if(run===staffBatchLoadRun)status.textContent="Batch outcome requires review. Do not automatically retry.";}
+  }catch(error){if(run===staffBatchLoadRun)staffBatchRunStatus("Batch outcome requires review. Do not automatically retry.");}
   finally{pendingWrite=false;if(run===staffBatchLoadRun){load.disabled=false;}}
 });
 
