@@ -22,7 +22,7 @@ test("release verification waits for the requested manifest version, then proves
   let manifests=0;const app=fixture(path=>path==="site-release.json"&&++manifests===1?new Response(JSON.stringify({version:"0.0.0"})):null);
   const proof=await checkPagesRelease(app.options);
   assert.equal(proof.version,version);assert.equal(proof.manifestAttempts,2);assert.equal(app.elapsed,10000);
-  assert.equal(proof.files.filter(file=>file.matchesCheckout).length,74);
+  assert.equal(proof.files.filter(file=>file.matchesCheckout).length,81);
   for(const path of ["assets/immersive/guide.webp","assets/adminerva-brand-badge-192.png","assets/ui/bell.svg","assets/ui/settings.svg","css/home-layout.css","css/first-paint.css","css/experience-mode.css","js/core/experience-mode.mjs","css/playground-workspace.css","js/core/workspace-experience-preference.mjs"])assert.ok(proof.files.some(file=>file.path===path&&file.matchesCheckout));assert.equal(proof.files.filter(file=>file.contentMarkers).length,20);
   for(const path of ["owner-schools.html","platform-operations.html","platform-logs.html","system-users.html","admin-analytics.html","agency-headquarters.html","patch-notes.html","platform-governance.html"])assert.ok(proof.files.some(file=>file.path===path&&file.contentMarkers&&file.matchesCheckout));
   for(const path of ["js/core/platform-operations.mjs","js/core/platform-operations-visuals.mjs","js/core/platform-operations-attention.mjs","css/platform-operations.css","js/core/platform-logs.mjs","css/platform-logs.css","js/core/platform-users.mjs","js/core/owner-school-registry.mjs","css/platform-admin-workflow.css","js/analytics/admin-analytics.mjs","js/analytics/platform-pilot-research.mjs","js/core/agency-headquarters.mjs","css/agency-headquarters.css","js/core/patch-notes.mjs","js/core/navigation-ia.mjs","js/core/session-destination-v4-pilot.mjs","js/core/auth-guard-v4-pilot.js","site-release.json"])assert.ok(proof.files.some(file=>file.path===path&&file.matchesCheckout));
@@ -119,4 +119,26 @@ test("shared UI refresh regenerates from concurrent main rather than losing a re
     assert.ok(shell.includes("auth-guard-v4-pilot.js?v="+version));
     assert.equal(run(other,"log","-1","--format=%s","origin/main"),"chore(ui): refresh shared shell and access assets [skip ci]");
   }finally{rmSync(root,{recursive:true,force:true});}
+});
+
+
+test("release proof requires new administrator action and governance navigation markers",async()=>{
+ const app=fixture(path=>path==="platform-governance.html"?new Response(local(path).toString().replace('id="pg-tool-picker"','id="legacy-tool-picker"')):null);
+ await assert.rejects(checkPagesRelease(app.options),/missing expected release content: id="pg-tool-picker"/);
+ const action=fixture(path=>path==="platform-operations.html"?new Response(local(path).toString().replace('id="opc-action-filter"','id="legacy-action-filter"')):null);
+ await assert.rejects(checkPagesRelease(action.options),/missing expected release content: id="opc-action-filter"/);
+});
+
+
+test("publication proof rejects stale notification and staff-scope dependencies",async()=>{
+ const dependencies=["js/core/notification-routing.mjs","js/core/notification-history.mjs","js/core/notification-visibility.mjs","js/core/native-notification-badge.mjs","js/core/announcement-notification-feed.mjs","js/core/staff-role.mjs","js/core/staff-session.mjs"];
+ const proof=await checkPagesRelease(fixture().options);
+ for(const path of dependencies){
+  assert.ok(proof.files.some(file=>file.path===path&&file.matchesCheckout));
+ }
+ for(const path of ["js/core/notification-routing.mjs","js/core/notification-history.mjs","js/core/notification-visibility.mjs","js/core/staff-session.mjs"]){
+  const stale=fixture(name=>name===path?new Response("stale dependency"):null);
+  await assert.rejects(checkPagesRelease(stale.options),error=>error.message.includes(path+" SHA-256 differs"));
+  assert.equal(stale.logs.some(log=>log.event==="pages_release_verified"),false);
+ }
 });

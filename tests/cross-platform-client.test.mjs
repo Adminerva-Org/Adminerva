@@ -126,3 +126,14 @@ test("desktop navigation hardening reads current Electron navigation details",()
  assert.match(source,/url\.pathname===APP_PREFIX\+"login\.html"/);
  assert.match(source,/will-redirect/);
 });
+
+test("mobile settings descriptor is exact account and bridge bound, display only",async()=>{
+ const {describeMobileSettings}=await import("../js/core/app-compatibility.mjs");
+ const client={kind:"android",channel:"restricted-pilot",protocol:1,shellVersion:"0.2.4",accountUid:"a",setNotificationBadge:()=>{throw Error("must never invoke");}};
+ assert.deepEqual(describeMobileSettings(client,"a"),{platform:"Android",version:"0.2.4",channel:"School pilot",badge:"Available in this app; device permission may be required"});
+ for(const value of [{...client,accountUid:"b"},{...client,protocol:2},{...client,channel:"public-preview"},{...client,kind:"desktop"},null])assert.equal(describeMobileSettings(value,"a"),null);
+ assert.equal(describeMobileSettings(client,""),null);
+ const info=describeMobileSettings({...client,kind:"ios",shellVersion:"untrusted version",setNotificationBadge:undefined},"a");
+ assert.equal(info.version,"Unknown");assert.equal(info.badge,"Unavailable in this build");
+ assert.ok(!Object.hasOwn(info,"accountUid"));
+});

@@ -7,7 +7,7 @@
   <title>Users · System Admin · Adminerva</title>
   <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
   <link rel="stylesheet" href="css/first-paint.css?v=4.0.0">
-  <link rel="stylesheet" href="css/adminerva-ui.css?v=4680baee5fd1">
+  <link rel="stylesheet" href="css/adminerva-ui.css?v=504fd038d9d9">
   <script defer src="https://cdn.tailwindcss.com"></script>
   <style>
     .pu-shell{max-width:1280px;margin:auto;padding:1rem}
@@ -26,7 +26,7 @@
     [hidden]{display:none!important}
     @media(max-width:640px){.pu-shell{padding:.7rem}}
   </style>
-<link rel="stylesheet" href="css/platform-admin-workflow.css?v=4680baee5fd1"></head>
+<link rel="stylesheet" href="css/platform-admin-workflow.css?v=504fd038d9d9"></head>
 <body id="pageBody" class="hidden bg-slate-50 min-h-screen text-slate-900">
 <div id="adminerva-nav" data-module="admin" data-page="system-users"></div>
 <main class="pu-shell space-y-4">
@@ -67,10 +67,23 @@
     </div>
   </section>
 
+  <section class="pu-panel" id="pu-demo-directory" aria-labelledby="pu-demo-title">
+    <h2 id="pu-demo-title" class="font-extrabold text-lg">Demo accounts</h2>
+    <p class="text-sm text-slate-600 mt-1">Find existing Gmail demo logins, including plus aliases, in the verified platform directory. Matching a mailbox is discovery only; it does not confirm demo-only school access.</p>
+    <div class="flex flex-col sm:flex-row sm:items-end gap-3 mt-3">
+      <label class="text-sm font-bold flex-1 min-w-0">Demo base Gmail address
+        <input id="pu-demo-mailbox" class="pu-input mt-1" type="email" autocomplete="off" spellcheck="false" maxlength="254" placeholder="demo.mailbox@gmail.com">
+      </label>
+      <button id="pu-demo-show" class="pu-btn primary" type="button" disabled>Show demo accounts</button>
+      <button id="pu-demo-clear" class="pu-btn" type="button" hidden>Show all accounts</button>
+    </div>
+    <p id="pu-demo-status" class="text-sm text-slate-600 mt-2" role="status" aria-live="polite">Enter the base Gmail address to find its existing aliases. Passwords cannot be retrieved from Firebase; use Manage for recovery.</p>
+  </section>
+
   <section class="pu-panel overflow-hidden">
     <div class="flex items-center justify-between gap-3 mb-3">
       <div>
-        <h2 class="font-extrabold text-lg">Account directory</h2>
+        <h2 id="pu-directory-title" class="font-extrabold text-lg">Account directory</h2>
         <p class="text-xs text-slate-500">Search loaded accounts; open an account for its ID, memberships and diagnostic history.</p>
       </div>
       <span id="pu-count" class="pu-chip">—</span>
@@ -107,6 +120,28 @@
     </div>
 
     <div id="pu-detail-account" class="grid sm:grid-cols-2 gap-3 mt-4"></div>
+    <section id="pu-vault" class="mt-5 rounded-xl border border-slate-200 p-4" hidden>
+      <h3 class="font-extrabold">Demo password vault</h3>
+      <p class="text-xs text-slate-600 mt-1">Private saved copies for verified synthetic demo accounts only. Firebase cannot retrieve an existing password. Use the recovery controls below first if needed.</p>
+      <p id="pu-vault-status" class="text-sm text-slate-600 mt-2" role="status" aria-live="polite"></p>
+      <button id="pu-vault-check" class="pu-btn mt-3" type="button" disabled>Check vault status</button>
+      <div class="grid sm:grid-cols-[minmax(0,1fr)_auto] gap-2 items-end mt-3">
+        <label class="text-sm font-bold min-w-0">Current demo password
+          <input id="pu-vault-password" class="pu-input mt-1" type="password" autocomplete="off" spellcheck="false" autocapitalize="off" maxlength="1024" disabled>
+        </label>
+        <button id="pu-vault-save" class="pu-btn primary" type="button" disabled>Save password</button>
+      </div>
+      <div class="flex flex-wrap gap-2 mt-3">
+        <button id="pu-vault-reveal" class="pu-btn" type="button" disabled>Reveal password</button>
+        <button id="pu-vault-forget" class="pu-btn warn" type="button" disabled>Remove saved copy</button>
+      </div>
+      <div class="flex flex-wrap gap-2 mt-2">
+        <input id="pu-vault-revealed" class="pu-input" type="text" aria-label="Temporarily revealed demo password" autocomplete="off" spellcheck="false" autocapitalize="off" readonly hidden>
+        <button id="pu-vault-hide" class="pu-btn" type="button" hidden>Hide password</button>
+        <button id="pu-vault-copy" class="pu-btn" type="button" hidden>Copy password</button>
+      </div>
+    </section>
+
 
     <section class="mt-5 rounded-xl border border-slate-200 p-4">
       <h3 class="font-extrabold">Login account lifecycle</h3>
@@ -206,10 +241,10 @@
   </form>
 </dialog>
 
-<script defer src="js/core/release-footer.js?v=4680baee5fd1"></script>
-<script src="js/core/adminerva-loader.js?v=4680baee5fd1"></script>
-<script defer src="js/core/adminerva-nav.js?v=4680baee5fd1"></script>
-<script type="module" src="js/core/auth-guard-v4-pilot.js?v=4680baee5fd1"></script>
-<script type="module" src="js/core/platform-users.mjs?v=20261215-email-onboarding1"></script>
+<script defer src="js/core/release-footer.js?v=504fd038d9d9"></script>
+<script src="js/core/adminerva-loader.js?v=504fd038d9d9"></script>
+<script defer src="js/core/adminerva-nav.js?v=504fd038d9d9"></script>
+<script type="module" src="js/core/auth-guard-v4-pilot.js?v=504fd038d9d9"></script>
+<script type="module" src="js/core/platform-users.mjs?v=20261225-demo-vault3"></script>
 </body>
 </html>

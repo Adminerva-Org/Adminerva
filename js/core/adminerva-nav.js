@@ -89,7 +89,7 @@ const initializeNavigation = () => {
   const v4OnlyTeacher = root.dataset.v4OnlyTeacher === "true";
   const v4OnlyStudent = root.dataset.v4OnlyStudent === "true";
   const platformTestMode = root.dataset.platformTestMode === "true";
-  const {buildNavigationIA,contextualGroupLimit}=await import("./navigation-ia.mjs?v=4680baee5fd1");
+  const {buildNavigationIA,contextualGroupLimit}=await import("./navigation-ia.mjs?v=504fd038d9d9");
   if(turn!==navigationEpoch)return;
   const ia=buildNavigationIA({
     isStudent,isSuperAdmin,isSchoolAdmin,isRegistrar,isPlatformOwner,
@@ -243,6 +243,22 @@ const initializeNavigation = () => {
         #adminerva-nav .av-module-label{padding-inline:.35rem!important}
         #adminerva-nav .av-nav-tools{gap:.2rem!important}
         #adminerva-nav .av-account-trigger{padding-inline:.35rem;font-size:.75rem}
+      }
+      /* Use the existing admitted menus as phone sheets outside Home as well.
+         Keep the dock Home-only; no fixed shortcuts cover assessment or Studio controls. */
+      #adminerva-nav .av-shared-phone-close{display:none}
+      @media(max-width:767px) and (min-height:441px){
+        #adminerva-nav nav:has(.av-module-switcher[open] .av-shared-phone-close,.av-account-menu[open] .av-shared-phone-close){backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
+        #adminerva-nav :is(.av-module-switcher[open] .av-workspace-menu,.av-account-menu[open] .av-account-panel):has(>.av-shared-phone-close){
+          box-sizing:border-box;position:fixed!important;inset:auto 0 0!important;width:100%!important;max-width:none!important;
+          max-height:min(78vh,36rem);max-height:min(78dvh,36rem);margin:0!important;
+          padding:.7rem max(.75rem,env(safe-area-inset-right,0px)) max(.85rem,env(safe-area-inset-bottom,0px)) max(.75rem,env(safe-area-inset-left,0px));
+          border-radius:22px 22px 0 0;overscroll-behavior:contain;overflow:auto;box-shadow:0 -12px 36px #0005;scroll-padding-top:3.5rem;
+        }
+        #adminerva-nav .av-shared-phone-close{display:block;position:sticky;top:0;margin:0 0 .35rem auto;min-height:44px;min-width:64px;border:1px solid #64748b;border-radius:12px;padding:.4rem .75rem;background:#17283c;color:#fff;font-weight:700;z-index:2}
+        #adminerva-nav .av-shared-phone-close:focus-visible{outline:2px solid #67e8f9;outline-offset:2px}
+        #adminerva-nav .av-workspace-menu:has(>.av-shared-phone-close) .av-workspace-filter{min-height:48px;font-size:16px}
+        #adminerva-nav:has(.av-account-menu[open] .av-shared-phone-close) .av-phone-dock{visibility:hidden;pointer-events:none}
       }
       #adminerva-nav details[open]>.av-nav-chevron{transform:rotate(180deg)}
       #adminerva-nav .av-nav-chevron{transition:transform .12s ease}
@@ -515,6 +531,28 @@ const initializeNavigation = () => {
     root.append(dock);
   }
 
+  // Account controls can survive a navigation rerender; do not duplicate their
+  // close action. Remove the presentation affordance if admission was lost.
+  const admittedPhoneNavigation=Boolean(root.dataset.verifiedRole&&root.dataset.verifiedAccountUid);
+  function mountSharedPhoneSheet(selector,panelSelector,label,enabled){
+    const details=root.querySelector(selector),panel=details?.querySelector(panelSelector);
+    if(!panel)return;
+    const existing=panel.querySelector(":scope > .av-shared-phone-close");
+    if(!enabled){existing?.remove();return;}
+    if(existing)return;
+    const close=document.createElement("button");
+    close.type="button";close.className="av-shared-phone-close";close.textContent="Close";
+    close.setAttribute("aria-label",label);
+    panel.prepend(close);
+    close.addEventListener("click",event=>{
+      event.stopPropagation();
+      details.querySelector("summary")?.focus({preventScroll:true});
+      details.open=false;
+    });
+  }
+  mountSharedPhoneSheet(".av-module-switcher",".av-workspace-menu","Close workspace selector",admittedPhoneNavigation&&!phoneHome);
+  mountSharedPhoneSheet(".av-account-menu",".av-account-panel","Close account menu",admittedPhoneNavigation);
+
   const workspaceFilter=root.querySelector("#av-workspace-filter");
   if(workspaceFilter){
     const status=root.querySelector(".av-workspace-filter-status");
@@ -585,8 +623,11 @@ const initializeNavigation = () => {
   import("./announcement-ticker.mjs?v=20261208-comms7").then(module=>module.mountAnnouncementTicker(root)).catch(()=>{});
   if (utilitiesMounted) return;
   utilitiesMounted = true;
+  // Utility peers coordinate in the shell even when Help is unavailable.
+  root.addEventListener("toggle",event=>{if(event.target.tagName==="DETAILS"&&event.target.open)document.dispatchEvent(new CustomEvent("adminerva-menu-open",{detail:"navigation"}));},true);
+  document.addEventListener("adminerva-menu-open",event=>{if(event.detail!=="navigation")root.querySelectorAll("details[open]").forEach(details=>details.open=false);});
   const reportButton = root.querySelector('button[title="Report Issue"]');
-  if (reportButton) import("./information-menu.mjs?v=1.4.0")
+  if (reportButton) import("./information-menu.mjs?v=504fd038d9d9")
     .then(module => {
       module.mountInformationMenu(reportButton, root);
       // The shared support page has data-module="global" for both roles.
@@ -604,10 +645,10 @@ const initializeNavigation = () => {
     const mountPoint = document.createElement("div");
     mountPoint.id = "adminerva-notifications";
     reportButton.parentNode.insertBefore(mountPoint, reportButton);
-    import("./notifications.mjs?v=86454229896b").then(module => module.mountNotificationCenter())
+    import("./notifications.mjs?v=504fd038d9d9").then(module => module.mountNotificationCenter())
       .catch(error => console.warn("Notification center unavailable:", error));
   }
-  import("./account-context-switcher.mjs?v=4680baee5fd1")
+  import("./account-context-switcher.mjs?v=504fd038d9d9")
     .then(module=>module.mountAccountContextSwitcher(root))
     .catch(error=>console.warn("Account context switcher unavailable:",error));
   };

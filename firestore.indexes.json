@@ -677,6 +677,18 @@
   ],
   "fieldOverrides": [
     {
+      "collectionGroup": "native_device_credentials",
+      "fieldPath": "expiresAt",
+      "ttl": true,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "push_devices",
+      "fieldPath": "nativeLeaseExpiresAt",
+      "ttl": true,
+      "indexes": []
+    },
+    {
       "collectionGroup": "display_media_bytes",
       "fieldPath": "image",
       "indexes": []

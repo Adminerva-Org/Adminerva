@@ -102,7 +102,7 @@ test("wide-screen compact workspace retains canonical log controls and responsiv
   assert.match(css,/\.pl-analysis-drawer>summary/);
   assert.match(css,/\.pl-filter-bar\{display:flex;flex-direction:column/);
   assert.match(page,/css\/platform-logs\.css\?v=20261213-investigation2/);
-  assert.match(page,/js\/core\/platform-logs\.mjs\?v=20261213-activity5/);
+  assert.match(page,/js\/core\/platform-logs\.mjs\?v=20261225-resilience2/);
   assert.doesNotMatch(viewer,/setDoc|updateDoc|deleteDoc/);
 });
 
@@ -329,4 +329,280 @@ test("visual environment charts and account windows remain aggregate and disting
  assert.equal(m.authentication.find(row=>row.label==="Sign-in events").value,0);
  assert.equal(m.series[0].browserAccounts,2);
  assert.deepEqual(visualMetrics({sources:{trends:"unavailable"},trends:{activity:{observedAccountWindows:[{hours:1,accounts:9}]}}}).accountWindows,[]);
+});
+
+
+test("action center follows authoritative incident states and exports only aggregate evidence",async()=>{
+ const {operationsWorklist,executiveOperationsReport}=await import("../js/core/platform-operations-attention.mjs");
+ const at=90000000,base={generatedAt:at,sources:{incidents:"available",health:"available",impact:"available",jobs:"available",monitoring:"available"},incidents:[
+ {id:"low",status:"open",severity:"low",updatedAt:at-1,title:"private title",description:"secret incident content"},
+ {id:"critical",status:"investigating",severity:"critical",updatedAt:at-2},
+ {id:"closed",status:"resolved",severity:"high",updatedAt:at-3},
+ {id:"future",status:"open",severity:"high",updatedAt:at+1},
+ {id:"low",status:"open",severity:"high",updatedAt:at-5}
+ ],incidentsTruncated:true,health:{at:at-1,services:[{state:"degraded"}]},impact:{eventsSampled:10,severityCounts:{failure:2,warning:0}},jobs:[{status:"failed",startedAt:at-10}],monitoring:{policy:{revision:2}}};
+ const work=operationsWorklist(base,24);assert.deepEqual(work.followups.map(x=>x.id),["critical","low"]);assert.equal(work.followups[0].next,"Review evidence and resolution");assert.equal(work.snapshot.active,2);assert.equal(work.snapshot.resolved,1);assert.equal(work.snapshot.invalidIncidents,2);assert.equal(work.snapshot.incidentCoverage,"partial");
+ assert.ok(work.alerts.every(x=>x.target!=="opc-incidents"&&x.target!=="opc-coverage"));assert.equal(work.snapshot.jobsAttention,1);assert.equal(work.snapshot.warnings,0);
+ const report=executiveOperationsReport(work.snapshot);assert.match(report,/Diagnostic window: 24 hours/);assert.match(report,/2 validated active/);assert.doesNotMatch(report,/private title|secret incident content|Incident critical/);
+ const absent=operationsWorklist({generatedAt:at},24);assert.equal(absent.snapshot.active,null);assert.equal(absent.snapshot.events,null);assert.match(executiveOperationsReport(absent.snapshot),/Unavailable/);assert.equal(executiveOperationsReport(operationsWorklist({}).snapshot),null);
+ const next=operationsWorklist({...base,incidents:[{id:"critical",status:"resolved",severity:"critical",updatedAt:at}]},24);assert.equal(next.followups.length,0);assert.equal(next.snapshot.resolved,1);
+ const page=read("platform-operations.html");assert.match(page,/id="opc-action-filter"/);assert.match(page,/id="opc-executive-report" readonly/);assert.match(read("js/core/platform-operations.mjs"),/history\(\{id:item.id\}\)/);
+});
+
+
+test("governance selector retains direct review routes and exact incident handoffs",()=>{
+ const page=read("platform-governance.html"),client=read("js/core/platform-governance.mjs"),ops=read("js/core/platform-operations.mjs");
+ assert.match(page,/<details class="opc-panel pg-tool-picker" id="pg-tool-picker">/);
+ const ids=[...page.matchAll(/id="pg-([a-z]+)-tab"/g)].map(m=>m[1]);assert.equal(ids.length,30);assert.equal(new Set(ids).size,30);
+ assert.match(client,/new URLSearchParams\(\{view:"details",incident:c.id\}\)/);
+ assert.match(ops,/pendingIncident=null;void history\(\{id\}\)/);
+ assert.match(ops,/change_incident_ownership/);
+});
+
+
+test("platform dashboard preferences are allowlisted, workspace-bound and never substitute for acceptance",async()=>{
+ const {normalizeOperationsPreferences,filterIncidentFollowups,platformWorkspaceAdmitted,acceptanceReceiptValid}=await import("../js/core/platform-operations-attention.mjs");
+ assert.deepEqual(normalizeOperationsPreferences({windowHours:999,filter:"private-data",ownership:"user",incidentId:"secret"}),{windowHours:24,filter:"all",ownership:"all"});
+ assert.deepEqual(normalizeOperationsPreferences({windowHours:168,filter:"followups",ownership:"mine"}),{windowHours:168,filter:"followups",ownership:"mine"});
+ const rows=[{ownership:{state:"assigned",uid:"a"}},{ownership:{state:"assigned",uid:"b"}},{ownership:{state:"unassigned"}},{ownership:{state:"unknown"}}];
+ assert.deepEqual(filterIncidentFollowups(rows,"mine","a"),[rows[0]]);assert.deepEqual(filterIncidentFollowups(rows,"unassigned","a"),[rows[2]]);
+ const d={verifiedAccountUid:"a",platformAdmin:"true"};assert.equal(platformWorkspaceAdmitted(d,"a"),true);assert.equal(platformWorkspaceAdmitted(d,"b"),false);assert.equal(platformWorkspaceAdmitted({...d,platformViewSchool:"school-a"},"a"),false);assert.equal(platformWorkspaceAdmitted({...d,platformTestMode:"true"},"a"),false);assert.equal(platformWorkspaceAdmitted({...d,platformAssistMode:"true"},"a"),false);
+ const receipt={contract:"platform-operations-acceptance-v1",authoritySource:"platform_admin_grant",observedAt:100,auditRecorded:true};assert.equal(acceptanceReceiptValid(receipt),true);assert.equal(acceptanceReceiptValid({...receipt,auditRecorded:false}),false);assert.equal(acceptanceReceiptValid({...receipt,contract:"older"}),false);
+ const ops=read("js/core/platform-operations.mjs");assert.match(ops,/adminerva:role-ready/);assert.match(ops,/if\(!valid\(\)\|\|busy\)return/);assert.match(read("platform-operations.html"),/id="opc-owner-filter"/);assert.match(read("platform-governance.html"),/id="pg-tool-search"/);
+});
+
+
+test("operations overview avoids hidden detailed rendering and preserves specialized maintenance handoffs",()=>{
+ const ops=read("js/core/platform-operations.mjs"),page=read("platform-operations.html");
+ assert.match(ops,/if\(!detailView\)return;\s*incidentRows=/);
+ assert.match(ops,/worklist\.snapshot\.incidentCoverage==="partial"/);
+ assert.match(ops,/const impact=available\("impact"\)\?data\.impact:null,trends=available\("trends"\)/);
+ assert.match(page,/href="admin-analytics.html#operations"/);
+ assert.match(page,/href="admin-analytics.html#pilot-research"/);
+ assert.match(page,/id="opc-acceptance-guide"/);
+ assert.match(read("admin-analytics.html"),/This page retains the existing specialized legacy maintenance and research workflows/);
+});
+
+
+test("scoped platform requests fail closed before invocation and discard late responses",async()=>{
+ const {platformScopedRequest}=await import("../js/core/platform-operations-attention.mjs");
+ let epoch=1,admitted=false,calls=0,denials=0;
+ const scope={capture:()=>epoch,isCurrent:turn=>admitted&&turn===epoch,onDenied:()=>denials++};
+ const invoke=async fields=>{calls++;return fields;};
+ await assert.rejects(platformScopedRequest(invoke,{action:"list_all"},scope),/Verified platform workspace required/);assert.equal(calls,0);
+ admitted=true;assert.deepEqual(await platformScopedRequest(invoke,{action:"list_all"},scope),{action:"list_all"});assert.equal(calls,1);
+ let resolve;const pending=platformScopedRequest(()=>new Promise(r=>resolve=r),{},scope);epoch++;resolve({privateLink:"old-account"});await assert.rejects(pending,/Workspace changed/);
+ const denied=Object.assign(Error("denied"),{code:"functions/permission-denied"});
+ let reject;const late=platformScopedRequest(()=>new Promise((r,j)=>reject=j),{},scope);epoch++;reject(denied);await assert.rejects(late,/Workspace changed/);assert.equal(denials,0);
+ await assert.rejects(platformScopedRequest(async()=>{throw denied;},{},scope),/denied/);assert.equal(denials,1);
+});
+test("platform users and logs share admission and clear sensitive views; uncertain changes require review",()=>{
+ const users=read("js/core/platform-users.mjs"),logs=read("js/core/platform-logs.mjs"),ops=read("js/core/platform-operations.mjs"),gov=read("js/core/platform-governance.mjs");
+ for(const source of [users,logs,ops,gov]){assert.match(source,/platformWorkspaceAdmitted/);assert.match(source,/adminerva:role-ready/);}
+ for(const source of [users,logs])assert.match(source,/platformScopedRequest/);
+ assert.match(users,/\+\+workspaceEpoch;\+\+listRun;\+\+detailRun/);assert.match(users,/pu-reset-link","pu-create-link/);assert.match(users,/creationNeedsRefresh=true/);assert.match(users,/if\(!current\(turn\)\)return;\s*await sendPasswordResetEmail/);
+ assert.match(logs,/\$\("pl-live-console"\)\.replaceChildren\(\)/);assert.match(logs,/state\.byUid\.has\(state\.selectedUid\)/);assert.match(logs,/system-users\.html#"\+new URLSearchParams\(\{account:state.selectedUid\}\)/);
+ assert.match(read("platform-logs.html"),/id="pl-retry-directory"/);assert.match(ops,/clear\(\);\s*status\(e\?\.code==="functions\/failed-precondition"/);assert.match(ops,/Operation confirmed by backend, but refresh failed/);
+});
+
+
+test("notification reconciliation preserves current routing and staged demo quarantine",()=>{
+ const n=read("js/core/notifications.mjs"),help=read("js/core/information-menu.mjs"),nav=read("js/core/adminerva-nav.js"),css=read("css/adminerva-ui.css"),users=read("js/core/platform-users.mjs"),registry=read("js/core/owner-school-registry.mjs");
+ assert.match(n,/captureNotificationRoute/);assert.match(n,/notificationRouteCurrent/);assert.match(n,/publishNativeUnreadBadge/);assert.match(n,/announcementNotificationRows/);
+ assert.match(n,/platformWorkspaceAdmitted/);assert.match(n,/state\.user\?\.uid===auth\.currentUser\?\.uid/);assert.match(n,/escalation\.removeAttribute\("href"\)/);
+ assert.match(n,/platform-governance\.html\?view=support/);
+ assert.match(help,/!event\.defaultPrevented.*!document\.querySelector\("dialog\[open\]"\)/);
+ assert.match(nav,/Utility peers coordinate in the shell/);
+ assert.match(css,/#av-alert-panel \.av-notification-list\{max-height:none;overflow:visible\}/);
+ assert.match(users,/confirmPreserveSchoolRecords:true/);assert.match(users,/schoolRecordsPreserved!==true/);assert.match(users,/if\(!current\(turn\)\)return;\s*await fetchDetail\(uid\);if\(!current\(turn\)\)return;el\("pu-test-status"\)/);
+ assert.match(registry,/quarantinedStagedMemberships:"Quarantined staged identities/);
+});
+
+
+test("urgent unassigned worklist filters validated high/critical cases without broadcast",async()=>{
+ const {operationsWorklist,filterIncidentFollowups,normalizeOperationsPreferences}=await import("../js/core/platform-operations-attention.mjs");
+ const at=90000000;
+ const records=[
+ {id:"critical",status:"open",severity:"critical",updatedAt:at-1,ownership:{state:"unassigned"}},
+ {id:"low",status:"open",severity:"low",updatedAt:at-2,ownership:{state:"unassigned"}},
+ {id:"assigned",status:"investigating",severity:"high",updatedAt:at-3,ownership:{state:"assigned",uid:"owner"}},
+ {id:"unknown",status:"open",severity:"high",updatedAt:at-4,ownership:{state:"unknown"}}
+ ];
+ const work=operationsWorklist({generatedAt:at,sources:{incidents:"available"},incidents:records,incidentsTruncated:true});
+ assert.equal(work.snapshot.unassignedUrgent,1);assert.equal(work.snapshot.incidentCoverage,"partial");
+ assert.deepEqual(filterIncidentFollowups(work.followups,"unassigned_urgent","owner").map(x=>x.id),["critical"]);
+ assert.equal(normalizeOperationsPreferences({ownership:"unassigned_urgent"}).ownership,"unassigned_urgent");
+ assert.equal(operationsWorklist({generatedAt:at}).snapshot.unassignedUrgent,null);
+});
+
+
+test("review deadlines are advisory current-cycle targets, never inferred from last update",async()=>{
+ const {incidentReviewAge,operationsWorklist,filterIncidentFollowups,executiveOperationsReport}=await import("../js/core/platform-operations-attention.mjs");
+ const start=1000000,at=start+4*3600000,base={id:"case",status:"open",severity:"high",createdAt:start,cycleOpenedAt:start,updatedAt:at-1,ownership:{state:"unassigned"}};
+ assert.deepEqual(incidentReviewAge(base,at),{state:"review_due",ageHours:4,targetHours:4,dueAt:at});
+ assert.equal(incidentReviewAge({...base,cycleOpenedAt:undefined},at).state,"unknown");
+ assert.equal(incidentReviewAge({...base,cycleOpenedAt:start-1},at).state,"unknown");
+ assert.equal(incidentReviewAge({...base,cycleOpenedAt:at+1},at).state,"unknown");
+ assert.equal(incidentReviewAge({...base,cycleOpenedAt:at-3600000},at).state,"within_target");
+ const work=operationsWorklist({generatedAt:at,sources:{incidents:"available"},incidents:[base,{...base,id:"older",cycleOpenedAt:null,ownership:{state:"assigned",uid:"owner"}}],incidentsTruncated:true});
+ assert.equal(work.snapshot.reviewDue,1);assert.equal(work.snapshot.ageUnknown,1);assert.equal(work.snapshot.assigned,1);assert.equal(work.snapshot.unassigned,1);
+ assert.deepEqual(filterIncidentFollowups(work.followups,"review_due","owner").map(x=>x.id),["case"]);
+ assert.match(executiveOperationsReport(work.snapshot),/1 review targets due; 1 cycle ages unknown/);
+ assert.equal(operationsWorklist({generatedAt:at}).snapshot.reviewDue,null);
+});
+
+
+test("continuity aggregates distinguish reopened cycles and missing service and resolution evidence",async()=>{
+ const {operationsWorklist,executiveOperationsReport,incidentRecurrence}=await import("../js/core/platform-operations-attention.mjs");
+ const at=10000000,base={status:"open",severity:"high",createdAt:100,cycleOpenedAt:200,updatedAt:300,serviceId:"firestore",serviceRegistered:true,ownership:{state:"assigned",uid:"private-owner"},handoverReviewState:"recorded"};
+ const records=[{...base,id:"case-a"},{...base,id:"case-b",status:"resolved",resolutionReviewState:"recorded",resolutionVerification:"not_verified"},{...base,id:"case-c",cycleOpenedAt:null,serviceId:"private-service",serviceRegistered:false,status:"resolved",resolutionReviewState:"legacy_unstructured"}];
+ assert.equal(incidentRecurrence(base,at),"reopened_cycle");assert.equal(incidentRecurrence({...base,cycleOpenedAt:100},at),"initial_cycle");assert.equal(incidentRecurrence({...base,cycleOpenedAt:400},at),"unknown");
+ const work=operationsWorklist({generatedAt:at,sources:{incidents:"available"},incidents:records,incidentsTruncated:true});
+ assert.equal(work.snapshot.reopened,2);assert.equal(work.snapshot.recurrenceUnknown,1);assert.equal(work.snapshot.resolutionRecorded,1);assert.equal(work.snapshot.resolutionNotVerified,1);assert.equal(work.snapshot.resolutionUnknown,1);assert.equal(work.snapshot.handoverRecorded,1);assert.equal(work.snapshot.serviceUnknown,1);
+ assert.deepEqual(work.snapshot.serviceGroups,[{serviceId:"firestore",total:2,active:1,reopened:2}]);
+ const report=executiveOperationsReport(work.snapshot);assert.match(report,/2 cases in reopened cycles/);assert.doesNotMatch(report,/private-owner|case-a|private-service/);
+ assert.equal(operationsWorklist({generatedAt:at}).snapshot.reopened,null);
+ const page=read("platform-operations.html");assert.match(page,/id="opc-evidence-dialog"/);assert.match(page,/id="opc-continuity-summary"/);
+});
+
+
+test("preventive queue includes resolved incidents and job reliability rejects ambiguous receipts",async()=>{
+ const {operationsWorklist,executiveOperationsReport,jobReliabilityEvidence}=await import("../js/core/platform-operations-attention.mjs");
+ const at=1000000,receipt={startedAt:100,finishedAt:200,durationMs:100,status:"failed"};
+ assert.deepEqual(jobReliabilityEvidence({history:[receipt]},at),{state:"recorded",returned:0,failed:1,skipped:0,observed:1,firstAt:100,lastAt:200});
+ assert.equal(jobReliabilityEvidence({history:[receipt,receipt]},at).state,"unverified");
+ assert.equal(jobReliabilityEvidence({history:[{...receipt,durationMs:9}]},at).state,"unverified");
+ assert.equal(jobReliabilityEvidence({history:[{...receipt,finishedAt:at+1}]},at).state,"unverified");
+ assert.equal(jobReliabilityEvidence({status:"unavailable",history:[]},at).state,"unavailable");
+ const work=operationsWorklist({generatedAt:at,sources:{incidents:"available",jobs:"available"},incidents:[{id:"resolved-private",status:"resolved",severity:"high",updatedAt:500,preventiveState:"pending"},{id:"open-private",status:"open",severity:"high",updatedAt:500,preventiveState:"completed"},{id:"unknown-private",status:"open",severity:"medium",updatedAt:500}],jobs:[{name:"job",history:[receipt]},{name:"missing",history:[]}]});
+ assert.equal(work.preventionQueue[0].id,"resolved-private");assert.equal(work.snapshot.preventionCompleted,1);assert.equal(work.snapshot.preventionUnknown,1);assert.equal(work.snapshot.jobHistoryFailures,1);assert.equal(work.snapshot.jobHistoryUnknown,1);
+ assert.match(executiveOperationsReport(work.snapshot),/1 pending; 1 completion recorded/);assert.doesNotMatch(executiveOperationsReport(work.snapshot),/resolved-private|open-private|unknown-private/);
+ assert.equal(operationsWorklist({generatedAt:at,sources:{jobs:"available"},jobs:[{history:[]}]}).snapshot.jobHistoryFailures,null);
+ assert.equal(operationsWorklist({generatedAt:at}).snapshot.preventionPending,null);
+ assert.match(read("platform-operations.html"),/platform-governance.html\?view=deployments/);
+});
+
+
+test("maintenance planning is embedded in deployment review and explicitly non-executable",()=>{
+ const source=read("js/core/platform-governance.mjs"),page=read("platform-governance.html");
+ assert.match(page,/id="pg-maintenance-boundary"/);
+ assert.match(source,/planning\.id="pg-maintenance-plan"/);
+ assert.match(source,/plan\.authorUid!==owner/);
+ assert.match(source,/result\.plan\?\.maintenanceExecutable!==false/);
+ assert.match(source,/turn!==epoch\|\|uid!==owner\|\|!admitted\(\)\|\|!host\.isConnected/);
+ assert.match(source,/Date\.parse\(start\.value\+"Z"\)/);
+ assert.match(source,/Approve plan only/);
+});
+
+
+test("maintenance observations use the current plan revision and never advertise actual delivery or execution",()=>{
+ const source=read("js/core/platform-governance.mjs");
+ assert.match(source,/Record communication evidence/);
+ assert.match(source,/noticeSchoolId:school.value.trim\(\)/);
+ assert.match(source,/Neither delivery nor institutional acknowledgement is independently verified/);
+ assert.match(source,/No status confirms active work is safe to interrupt/);
+ assert.match(source,/Record post-window review/);
+ assert.match(source,/Recovery is not independently verified/);
+});
+
+
+test("dashboard incident review metrics are local filters and reminder administration is consolidated",()=>{
+ const page=read("platform-operations.html"),source=read("js/core/platform-operations.mjs");
+ assert.match(page,/id="opc-review-metrics"/);assert.match(page,/id="opc-reminder-tools"/);
+ assert.ok(page.indexOf('id="opc-attention-title"')<page.indexOf('id="opc-reminder-tools"'));
+ const metric=source.slice(source.indexOf("function renderReviewMetrics"),source.indexOf("function renderAttention"));
+ assert.match(metric,/snap\.unassignedUrgent/);assert.match(metric,/snap\.reviewDue/);assert.match(metric,/count===null\?"Unavailable"/);
+ assert.match(metric,/incidentCoverage==="partial"/);assert.match(metric,/renderWorklist\(\)/);
+ assert.doesNotMatch(metric,/await |call\(/);
+});
+
+
+test("weekly resource charts compare same metric and reject missing or invalid windows",async()=>{
+ const {weeklyResourceComparison}=await import("../js/core/platform-operations-visuals.mjs");
+ const m={state:"available",previousDays:7,recentDays:7,previous:20,recent:30};
+ assert.deepEqual(weeklyResourceComparison(m),{state:"comparable",previous:20,recent:30,previousWidth:20/30*100,recentWidth:100,changePercent:50});
+ assert.equal(weeklyResourceComparison({...m,previous:0}).changePercent,null);
+ assert.equal(weeklyResourceComparison({...m,previous:0,recent:0}).previousWidth,0);
+ for(const change of [{previousDays:6},{recentDays:0},{recent:null},{previous:-1},{recent:Infinity},{state:"partial"}])assert.equal(weeklyResourceComparison({...m,...change}).state,"not_comparable");
+});
+test("governance handoffs reach exact resource and readiness sections",()=>{
+ const page=read("platform-governance.html"),ops=read("platform-operations.html"),source=read("js/core/platform-governance.mjs");
+ assert.match(page,/id="pg-workspace-links"/);assert.match(page,/platform-operations.html#opc-acceptance-guide/);
+ assert.match(page,/\.pg-tool-picker a\[hidden\]/);assert.match(page,/\.pg-controls\{display:grid;grid-template-columns:minmax\(0,1fr\)\}/);
+ assert.match(source,/platform-operations.html\?view=details#opc-cloud-metrics/);assert.match(source,/platform-operations.html\?view=details#opc-billing-metrics/);
+ assert.match(ops,/platform-governance.html\?view=deployments/);assert.match(ops,/platform-governance.html\?view=trends/);
+ assert.match(source,/execution remains disabled/);
+});
+
+
+test("budget comparison does not imply remaining funds or invent missing cost",async()=>{
+ const {budgetConsumption}=await import("../js/core/platform-operations-visuals.mjs");
+ const base={coverage:"project_month_to_date_reported_cost",state:"reported",budgetPHP:1000,expectedDays:20,totals:[{currency:"PHP",days:20,net:750}],comparison:"reported_below_budget",reportedBudgetPercent:75};
+ assert.deepEqual(budgetConsumption(base),{state:"below",percent:75,width:75,difference:250});
+ assert.deepEqual(budgetConsumption({...base,totals:[{currency:"PHP",days:20,net:1200}],comparison:"reported_at_or_above_budget",reportedBudgetPercent:120}),{state:"at_or_above",percent:120,width:100,difference:-200});
+ assert.deepEqual(budgetConsumption({...base,totals:[{currency:"PHP",days:20,net:-100}],reportedBudgetPercent:-10}),{state:"net_credit",percent:-10,width:0,difference:1100});
+ for(const change of [{state:"partial"},{budgetPHP:null},{totals:[{currency:"PHP",days:19,net:750}]},{totals:[{currency:"USD",days:20,net:750}]},{totals:[...base.totals,...base.totals]},{reportedBudgetPercent:60},{comparison:"not_comparable"}])assert.equal(budgetConsumption({...base,...change}).state,"not_comparable");
+ const ops=read("platform-operations.html"),gov=read("js/core/platform-governance.mjs");
+ assert.match(ops,/<details id="opc-specialized-tools">[\s\S]*?href="admin-analytics.html#operations"/);assert.match(gov,/Not remaining funds, forecast or a spending limit/);assert.match(gov,/if\(reviewDenied\(e\)\|\|!admitted\(\)\)\{clear\(\)/);
+});
+
+
+test("session readiness evidence distinguishes callable, provider data and unverified production acceptance",async()=>{
+ const {readinessObservation,readinessReport,readinessReportRows}=await import("../js/core/platform-operations-attention.mjs");
+ const at=Date.parse("2026-12-25T08:00:00Z");
+ const backend={contract:"platform-operations-acceptance-v1",authoritySource:"platform_admin_grant",observedAt:at,auditRecorded:true};
+ assert.equal(readinessObservation("backend",backend).state,"contract_confirmed");
+ assert.equal(readinessObservation("backend",{...backend,auditRecorded:false}).state,"unverified");
+ assert.equal(readinessObservation("backend",{...backend,observedAt:Number.MAX_SAFE_INTEGER}).state,"unverified");
+ const sources=Object.fromEntries(["impact","trends","incidents","health","jobs","monitoring"].map(k=>[k,"available"]));
+ assert.equal(readinessObservation("overview",{sources,generatedAt:at}).state,"sources_returned");
+ assert.equal(readinessObservation("overview",{sources:{...sources,jobs:"unavailable"},generatedAt:at}).observed,5);
+ assert.equal(readinessObservation("overview",{sources:{impact:"available"},generatedAt:at}).state,"unverified");
+ const end=Math.floor((at-300000)/3600000)*3600000,start=end-24*3600000;
+ const cloud={scope:"configured_project_only",state:"available",generatedAt:at,windowStartAt:start,windowEndAt:end,bucketSeconds:3600,metrics:["reads","writes","deletes","requests","received","sent","cpu","memory","storage"].map(id=>({id,state:"available",points:Array.from({length:24},(_,i)=>({at:start+(i+1)*3600000,value:0}))}))};
+ assert.equal(readinessObservation("infrastructure",cloud).state,"reported");
+ assert.equal(readinessObservation("infrastructure",{...cloud,bucketSeconds:21600}).state,"unverified");
+ assert.equal(readinessObservation("infrastructure",{...cloud,metrics:cloud.metrics.map((m,i)=>i?m:{...m,points:m.points.slice(1)})}).state,"unverified");
+ assert.equal(readinessObservation("infrastructure",{...cloud,metrics:cloud.metrics.map((m,i)=>i?m:{...m,points:m.points.map((p,j)=>j?p:{...p,at:p.at+1})})}).state,"unverified");
+ const missing={...cloud,state:"partial",metrics:cloud.metrics.map((m,i)=>i?m:{...m,state:"partial",points:m.points.map((p,j)=>j?p:{...p,value:null})})};
+ assert.equal(readinessObservation("infrastructure",missing).state,"partial");
+ assert.equal(readinessObservation("infrastructure", {...missing,state:"available"}).state,"unverified");
+ assert.equal(readinessObservation("infrastructure",{...cloud,metrics:cloud.metrics.slice(1)}).state,"unverified");
+ const partial={...cloud,state:"partial",metrics:cloud.metrics.map((m,i)=>i?m:{...m,state:"permission_denied",points:[]})};
+ assert.deepEqual(readinessObservation("infrastructure",partial),{state:"partial",at,observed:8,expected:9});
+ assert.equal(readinessObservation("infrastructure",{...cloud,state:"partial",metrics:cloud.metrics.map(m=>({...m,state:"permission_denied",points:[]}))}).state,"permission_denied");
+ const billing={scope:"configured_project_usage_cost",state:"reported",generatedAt:at,start:"2026-12-18",endExclusive:"2026-12-25",series:Array.from({length:7},(_,i)=>({day:"2026-12-"+(18+i),currency:"PHP",gross:0,credits:0,net:0})),totals:[{currency:"PHP",days:7,gross:0,credits:0,net:0}]};
+ assert.equal(readinessObservation("billing",billing).state,"reported");
+ assert.equal(readinessObservation("billing",{...billing,series:billing.series.slice(1)}).state,"unverified");
+ assert.equal(readinessObservation("billing",{...billing,series:[...billing.series,billing.series[0]]}).state,"unverified");
+ assert.equal(readinessObservation("billing",{...billing,totals:[{...billing.totals[0],net:1}]}).state,"unverified");
+ const credit={...billing,series:billing.series.map((r,i)=>i?r:{...r,credits:-5,net:-5}),totals:[{currency:"PHP",days:7,gross:0,credits:-5,net:-5}]};
+ assert.equal(readinessObservation("billing",credit).state,"reported");
+ assert.equal(readinessObservation("billing",{...billing,series:billing.series.slice(0,3),totals:[{currency:"PHP",days:3,gross:0,credits:0,net:0}]}).state,"partial");
+ assert.equal(readinessObservation("billing",{...billing,totals:[...billing.totals,...billing.totals]}).state,"unverified");
+ assert.equal(readinessObservation("billing",{scope:billing.scope,state:"not_configured"}).state,"not_configured");
+ const report=readinessReport({backend:readinessObservation("backend",{...backend,uid:"private-user"}),infrastructure:readinessObservation("infrastructure",partial),billing:readinessObservation("billing",billing)});
+ assert.match(report,/Cloud Monitoring observations: partial · 8\/9/);
+ assert.match(report,/Overview source coverage: not run/);
+ assert.match(report,/not production acceptance/);assert.doesNotMatch(report,/private-user/);
+ assert.ok(readinessReportRows({}).every(r=>r.state==="not_run"));
+});
+test("operations readiness uses existing requests and clears session evidence on scope denial",()=>{
+ const page=read("platform-operations.html"),ops=read("js/core/platform-operations.mjs");
+ assert.match(page,/id="opc-readiness-evidence"/);
+ assert.match(ops,/function clear\(\)\{ready=false;readinessEvidence=\{\}/);
+ assert.match(ops,/onDenied:\(\)=>\{\+\+epoch;busy=false;clear\(\)/);
+ assert.match(ops,/recordReadiness\("infrastructure",result\)/);
+ assert.match(ops,/recordReadiness\("billing",result\)/);
+ assert.match(ops,/report=combinedReport\(\)/);
+});
+
+test("continuity and release comparisons retain explicit verification boundaries",()=>{
+ const gov=read("js/core/platform-governance.mjs"),ops=read("platform-operations.html");
+ assert.match(gov,/Administrator access continuity/);
+ assert.match(gov,/Do not revoke your own or another grant based on this summary/);
+ assert.match(gov,/Same commits do not prove compatibility or installed runtime/);
+ assert.match(gov,/ADMINERVA_CLOUD_METRICS_ENABLED=true/);
+ assert.match(gov,/ADMINERVA_BILLING_VIEW/);
+ assert.match(ops,/review administrator access continuity/);
 });

@@ -66,7 +66,7 @@ function createPublicSchoolEnrollmentService({db}){
 
     const schoolRef=db.doc("platform_schools/"+PUBLIC_PILOT_SCHOOL_ID);
     const school=await schoolRef.get();
-    if(!school.exists||school.data().state!=="active"||!standardSchool(school.data()))
+    if(!school.exists||school.data().tenantPurpose==="demo"||school.data().state!=="active"||!standardSchool(school.data()))
       deny("failed-precondition","Online enrollment is not currently open for this school.");
 
     const root="schools/"+PUBLIC_PILOT_SCHOOL_ID+"/";

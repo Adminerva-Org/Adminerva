@@ -99,6 +99,7 @@ function createSchoolAnnouncementsService({db,stamp=()=>FieldValue.serverTimesta
         const membership=member.data();roles=activeRoles(membership);
         if(!["active","pilot"].includes(school.data()?.state)||membership?.schoolId!==ctx.schoolId||!roles.length)
           fail("permission-denied","Your school access has changed.");
+        if(school.data()?.tenantPurpose==="demo")fail("failed-precondition","School communications are disabled for demonstration tenants pending isolated delivery support.");
         canManage=roles.includes("school_admin");
         if(adminAction&&!canManage)fail("permission-denied","Only a School Administrator can manage school announcements.");
         if(!adminAction)roles=await audienceRoles({db,tx,schoolId:ctx.schoolId,uid:ctx.uid,membership,roles});

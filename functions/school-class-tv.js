@@ -64,7 +64,7 @@ async function loadActiveClassTvScope({db, tx, scope, now}) {
     db.doc(prefix + "configuration/profile")
   ]);
   const today = schoolDate(now, profile?.timezone || "Asia/Manila");
-  if (!["active", "pilot"].includes(school?.state) ||
+  if (school?.tenantPurpose==="demo" || !["active", "pilot"].includes(school?.state) ||
       year?.schoolId !== schoolId || year?.status !== "active" ||
       !DATE.test(today) || !optionalYearBoundary(year.startDate) || !optionalYearBoundary(year.endDate) ||
       (year.startDate != null && today < year.startDate) ||

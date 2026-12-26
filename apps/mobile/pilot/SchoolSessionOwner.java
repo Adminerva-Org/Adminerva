@@ -63,6 +63,16 @@ final class SchoolSessionOwner {
     private Dialog dialog;
     private boolean active, disposed, locked;
     private boolean foreground;
+    // Local privacy lock for this admitted view only. Never a Firebase credential.
+    private boolean protectSession, sessionLocked;
+    private long backgroundSince = -1L;
+    private android.app.AlertDialog resumeLockDialog, resumeCloseDialog;
+    private android.os.CancellationSignal resumeBiometric, persistentBiometric;
+    private boolean persistentAttempt;
+    private NativeDeviceKey.Enrollment pendingDeviceKey;
+    private String pendingDeviceUid;
+    private long pendingDeviceExpiry;
+    private static final long LOCK_AFTER_MS = 60000L;
     private Runnable deadline;
 
     SchoolSessionOwner(Activity activity, boolean foreground, java.util.function.Consumer<String> onEnded) {
@@ -74,6 +84,14 @@ final class SchoolSessionOwner {
             && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT);
     }
     boolean isBusy() { return locked || pending != null || view != null || PASSWORD_WORK_PENDING.get(); }
+    static boolean biometricAvailable(Activity activity) {
+        if (android.os.Build.VERSION.SDK_INT < 30) return false;
+        try {
+            android.hardware.biometrics.BiometricManager manager = activity.getSystemService(android.hardware.biometrics.BiometricManager.class);
+            return manager != null && manager.canAuthenticate(android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG)
+                == android.hardware.biometrics.BiometricManager.BIOMETRIC_SUCCESS;
+        } catch (Exception failure) { return false; }
+    }
     // Best-effort lifecycle hints; never reload or confer school authority.
     void setForeground(boolean visible) {
         if (foreground == visible) return;
@@ -82,13 +100,201 @@ final class SchoolSessionOwner {
         if (view == null) return;
         if (!visible) {
             if (active && grant != null && grant.isConfirmed()) {
+                if (protectSession && backgroundSince < 0) backgroundSince = android.os.SystemClock.elapsedRealtime();
                 view.evaluateJavascript("window.dispatchEvent(new Event('adminerva-native-workspace-background'))", null);
             }
             view.setVisibility(View.INVISIBLE);
-        } else if (active && grant != null && grant.isConfirmed() && grant.allowsWorkspace(view.getUrl())) {
+            if (resumeBiometric != null) {
+                android.os.CancellationSignal old = resumeBiometric; resumeBiometric = null; old.cancel();
+                if (resumeLockDialog != null) resumeLockDialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setEnabled(true);
+            }
+        } else if (active) {
+            if (protectSession && backgroundSince >= 0 &&
+                android.os.SystemClock.elapsedRealtime() - backgroundSince >= LOCK_AFTER_MS) sessionLocked = true;
+            backgroundSince = -1L;
+            if (grant == null || !grant.isConfirmed() || !grant.allowsWorkspace(view.getUrl())) return;
+            if (sessionLocked) { showResumeLock(); return; }
             view.setVisibility(View.VISIBLE);
             view.evaluateJavascript("window.dispatchEvent(new Event('adminerva-native-workspace-foreground'))", null);
         }
+    }
+    private boolean resumeLockCurrent(long attempt, WebView owner) {
+        return generation == attempt && owner != null && owner == view && active && foreground &&
+            sessionLocked && grant != null && grant.isConfirmed() && grant.allowsWorkspace(owner.getUrl());
+    }
+    private void showResumeLock() {
+        if (!resumeLockCurrent(generation, view)) return;
+        view.setVisibility(View.INVISIBLE);
+        if (resumeLockDialog != null) return;
+        final long attempt = generation;
+        final WebView owner = view;
+        resumeLockDialog = new android.app.AlertDialog.Builder(activity)
+            .setTitle("Workspace locked")
+            .setMessage("Verify your device to return to this open Adminerva session. Your account and school permissions are unchanged.")
+            .setPositiveButton("Verify device", null)
+            .setNegativeButton("Return to sign-in", null)
+            .setCancelable(false).create();
+        resumeLockDialog.show();
+        resumeLockDialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener(button -> verifyResumeLock(attempt, owner));
+        resumeLockDialog.getButton(android.app.AlertDialog.BUTTON_NEGATIVE).setOnClickListener(button -> {
+            if (!resumeLockCurrent(attempt, owner) || resumeBiometric != null || resumeCloseDialog != null) return;
+            resumeCloseDialog = new android.app.AlertDialog.Builder(activity).setTitle("Close open workspace?")
+                .setMessage("Unsaved work may be lost. You will need to sign in again.")
+                .setNegativeButton("Keep locked", null)
+                .setPositiveButton("Close workspace", (d,w) -> {
+                    if (resumeLockCurrent(attempt, owner)) { NativeDeviceKey.forget(activity); NativePushSession.retire(activity.getApplicationContext()); close("unavailable", "recovery-required"); }
+                }).create();
+            resumeCloseDialog.setOnDismissListener(d -> resumeCloseDialog = null);
+            resumeCloseDialog.show();
+        });
+    }
+    private void verifyResumeLock(long attempt, WebView owner) {
+        if (!resumeLockCurrent(attempt, owner) || resumeBiometric != null || resumeLockDialog == null) return;
+        if (!biometricAvailable(activity)) {
+            resumeLockDialog.setMessage("Device biometrics are unavailable. Retry when available or return to sign-in.");
+            return;
+        }
+        final android.os.CancellationSignal signal = new android.os.CancellationSignal();
+        resumeBiometric = signal;
+        resumeLockDialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setEnabled(false);
+        final java.util.function.Consumer<Boolean> finish = success -> {
+            if (resumeBiometric != signal) return;
+            resumeBiometric = null; signal.cancel();
+            if (!resumeLockCurrent(attempt, owner)) {
+                if (resumeLockDialog != null) resumeLockDialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setEnabled(true);
+                return;
+            }
+            if (!success) {
+                resumeLockDialog.setMessage("Verification was not completed. Retry or return to sign-in.");
+                resumeLockDialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setEnabled(true);
+                return;
+            }
+            sessionLocked = false;
+            backgroundSince = -1L;
+            android.app.AlertDialog old = resumeLockDialog; resumeLockDialog = null; old.dismiss();
+            owner.setVisibility(View.VISIBLE);
+            owner.evaluateJavascript("window.dispatchEvent(new Event('adminerva-native-workspace-foreground'))", null);
+        };
+        ui.postDelayed(() -> finish.accept(false), 30000);
+        try {
+            new android.hardware.biometrics.BiometricPrompt.Builder(activity)
+                .setTitle("Unlock Adminerva workspace")
+                .setSubtitle("Local device verification; school access remains separately authorized")
+                .setAllowedAuthenticators(android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG)
+                .setNegativeButton("Cancel", activity.getMainExecutor(), (d,w) -> finish.accept(false))
+                .build().authenticate(signal, activity.getMainExecutor(), new android.hardware.biometrics.BiometricPrompt.AuthenticationCallback() {
+                    @Override public void onAuthenticationSucceeded(android.hardware.biometrics.BiometricPrompt.AuthenticationResult result) { finish.accept(true); }
+                    @Override public void onAuthenticationError(int code, CharSequence message) { finish.accept(false); }
+                });
+        } catch (Exception failure) { finish.accept(false); }
+    }
+    private JSONObject deviceResumeRequest(String action, String id, JSONObject fields, String bearer) throws Exception {
+        JSONObject data = new JSONObject();
+        data.put("action",action); data.put("clientKind","android");
+        if(id!=null)data.put("credentialId",id);
+        if(fields!=null){
+            java.util.Iterator<String> keys=fields.keys();
+            while(keys.hasNext()){String key=keys.next();data.put(key,fields.get(key));}
+        }
+        JSONObject envelope=new JSONObject();envelope.put("data",data);
+        return passwordRequest(ENDPOINT,envelope,bearer).getJSONObject("result");
+    }
+    void persistentResumeStatus(PluginCall call) {
+        if(disposed||!foreground||isBusy()||!NativeDeviceKey.supported(activity)){call.resolve(new JSObject().put("available",false));return;}
+        final long attempt=generation;
+        network.execute(()->{
+            boolean available=false;
+            try{available=deviceResumeRequest("native_resume_status",null,null,null).optBoolean("available",false);}
+            catch(Exception ignored){}
+            final boolean result=available;
+            ui.post(()->{
+                JSObject reply=new JSObject();
+                boolean current=!disposed&&generation==attempt&&!isBusy();
+                reply.put("available",current&&result&&biometricAvailable(activity));
+                reply.put("saved",current&&NativeDeviceKey.saved(activity)!=null);
+                call.resolve(reply);
+            });
+        });
+    }
+    void forgetPersistentResume(PluginCall call) {
+        if(disposed||!foreground||isBusy()){call.resolve(new JSObject().put("forgotten",false));return;}
+        new android.app.AlertDialog.Builder(activity).setTitle("Forget biometric sign-in?")
+            .setMessage("The device key will be removed. Your next sign-in will require your ordinary Adminerva credentials.")
+            .setNegativeButton("Cancel",(d,w)->call.resolve(new JSObject().put("forgotten",false)))
+            .setPositiveButton("Forget",(d,w)->{
+                if(disposed||!foreground||isBusy()){call.resolve(new JSObject().put("forgotten",false));return;}
+                NativeDeviceKey.forget(activity);call.resolve(new JSObject().put("forgotten",true));
+            }).show();
+    }
+    void resumePersistentSession(PluginCall call) {
+        if(disposed||!foreground||isBusy()||!supported()||!biometricAvailable(activity)||!NativeDeviceKey.supported(activity)){
+            resolve(call,"unavailable",false);return;
+        }
+        NativeDeviceKey.Saved saved=NativeDeviceKey.saved(activity);
+        if(saved==null){resolve(call,"unavailable",false);return;}
+        pending=call; persistentAttempt=true; protectSession=true;
+        final long attempt=++generation;
+        showPasswordProgress(attempt);
+        if(passwordProgress!=null)passwordProgress.setMessage("Checking saved device access…");
+        network.execute(()->{
+            try{
+                JSONObject challenge=deviceResumeRequest("begin_native_resume",saved.id,null,null);
+                String nonce=challenge.optString("nonce");
+                if(!"challenge".equals(challenge.optString("state"))||!nonce.matches("[A-Za-z0-9_-]{43}"))
+                    throw new IllegalStateException("Device challenge unavailable");
+                ui.post(()->{
+                    if(disposed||generation!=attempt||pending!=call)return;
+                    if(!foreground){close("interrupted");return;}
+                    finishPasswordProgress();
+                    promptPersistentSignature(attempt,call,saved,nonce);
+                });
+            }catch(Exception failure){ui.post(()->{if(generation==attempt&&pending==call)close("unavailable");});}
+        });
+    }
+    private void promptPersistentSignature(long attempt,PluginCall call,NativeDeviceKey.Saved saved,String nonce) {
+        try{
+            java.security.Signature signer=NativeDeviceKey.signer(saved);
+            android.os.CancellationSignal signal=new android.os.CancellationSignal();
+            persistentBiometric=signal;
+            ui.postDelayed(()->{if(persistentBiometric==signal&&generation==attempt)close("request-timeout");},30000);
+            new android.hardware.biometrics.BiometricPrompt.Builder(activity)
+                .setTitle("Sign in to Adminerva")
+                .setSubtitle("Verify your saved device key. School access will be checked online.")
+                .setAllowedAuthenticators(android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG)
+                .setNegativeButton("Cancel",activity.getMainExecutor(),(d,w)->{if(persistentBiometric==signal)close("canceled");})
+                .build().authenticate(new android.hardware.biometrics.BiometricPrompt.CryptoObject(signer),signal,
+                    activity.getMainExecutor(),new android.hardware.biometrics.BiometricPrompt.AuthenticationCallback(){
+                    @Override public void onAuthenticationError(int code,CharSequence message){
+                        if(persistentBiometric==signal)close("canceled");
+                    }
+                    @Override public void onAuthenticationSucceeded(android.hardware.biometrics.BiometricPrompt.AuthenticationResult result){
+                        if(persistentBiometric!=signal||generation!=attempt||pending!=call)return;
+                        persistentBiometric=null;
+                        if(!foreground){close("interrupted");return;}
+                        try{
+                            java.security.Signature authenticated=result.getCryptoObject()==null?null:result.getCryptoObject().getSignature();
+                            if(authenticated!=signer)throw new IllegalStateException("Device signature unavailable");
+                            String signature=NativeDeviceKey.sign(authenticated,saved,nonce);
+                            showPasswordProgress(attempt);
+                            if(passwordProgress!=null)passwordProgress.setMessage("Rechecking account and school access…");
+                            network.execute(()->{
+                                try{
+                                    JSONObject fields=new JSONObject().put("nonce",nonce).put("signature",signature);
+                                    JSONObject response=deviceResumeRequest("redeem_native_resume",saved.id,fields,null);
+                                    String uid=response.optString("uid"),token=response.optString("customToken");
+                                    if(!"authorized".equals(response.optString("state"))||!saved.uid.equals(uid)||token.length()<32||token.length()>16384)
+                                        throw new IllegalStateException("Device access unavailable");
+                                    ui.post(()->{
+                                        if(disposed||generation!=attempt||pending!=call)return;
+                                        if(!foreground){close("interrupted");return;}
+                                        try{open(attempt,uid,token);}catch(Exception failure){close("unavailable");}
+                                    });
+                                }catch(Exception failure){ui.post(()->{if(generation==attempt&&pending==call)close("unavailable");});}
+                            });
+                        }catch(Exception failure){close("unavailable");}
+                    }
+                });
+        }catch(Exception failure){close("unavailable");}
     }
     /** Passwords are collected by Android, not the Capacitor renderer. Firebase
      * handles password verification; Adminerva receives a Firebase ID token only.
@@ -99,6 +305,10 @@ final class SchoolSessionOwner {
         if (disposed || !foreground || !SchoolPilotBuild.ENABLED || !supported() || isBusy()) {
             resolve(call, "unavailable", false); return;
         }
+        protectSession = Boolean.TRUE.equals(call.getBoolean("protectSession", false));
+        if (protectSession && !biometricAvailable(activity)) { resolve(call, "unavailable", false); return; }
+        final boolean rememberDevice=Boolean.TRUE.equals(call.getBoolean("rememberDevice",false))&&
+            NativeDeviceKey.supported(activity)&&biometricAvailable(activity);
         pending = call; passwordAttempt = true;
         final long attempt = ++generation;
         android.widget.LinearLayout fields = new android.widget.LinearLayout(activity);
@@ -194,8 +404,30 @@ final class SchoolSessionOwner {
                     String token = result.optString("customToken");
                     if (!"authorized".equals(result.optString("state")) || !uid.equals(result.optString("uid")) || token.length() < 32 || token.length() > 16384)
                         throw new IllegalStateException("Invalid admission");
+                    NativeDeviceKey.Enrollment candidate=null;
+                    long candidateExpiry=0;
+                    if(rememberDevice&&generation==attempt){
+                        try{
+                            candidate=NativeDeviceKey.create(activity);
+                            JSONObject enrollmentFields=new JSONObject().put("expectedUid",uid).put("publicKey",candidate.publicKey);
+                            JSONObject enrolled=deviceResumeRequest("enroll_native_resume",candidate.id,enrollmentFields,idToken);
+                            if(!"enrolled".equals(enrolled.optString("state"))||!candidate.id.equals(enrolled.optString("credentialId")))
+                                throw new IllegalStateException("Device enrollment unavailable");
+                            candidateExpiry=enrolled.optLong("expiresAtMs",0);
+                        }catch(Exception failure){
+                            if(candidate!=null)NativeDeviceKey.removeKey(candidate.id);
+                            candidate=null;
+                        }
+                    }
+                    final NativeDeviceKey.Enrollment staged=candidate;
+                    final long expiry=candidateExpiry;
                     ui.post(() -> {
-                        if (disposed || generation != attempt || pending != call || !foreground) return;
+                        if (disposed || generation != attempt || pending != call || !foreground) {
+                            if(staged!=null)NativeDeviceKey.removeKey(staged.id);
+                            return;
+                        }
+                        pendingDeviceKey=staged;pendingDeviceUid=uid;pendingDeviceExpiry=expiry;
+                        if(rememberDevice&&staged==null)Toast.makeText(activity,"Biometric sign-in setup was unavailable. Ordinary sign-in continues.",Toast.LENGTH_LONG).show();
                         try { open(attempt, uid, token); } catch (Exception failure) { close("workspace-unavailable"); }
                     });
                 } catch (PasswordFailure failure) {
@@ -348,6 +580,8 @@ final class SchoolSessionOwner {
         if (flow == null || verifier == null || !flow.matches("[A-Za-z0-9_-]{43}") || !verifier.matches("[A-Za-z0-9_-]{43}")) {
             call.reject("Invalid authorization reference"); return;
         }
+        protectSession = Boolean.TRUE.equals(call.getBoolean("protectSession", false));
+        if (protectSession && !biometricAvailable(activity)) { resolve(call, "unavailable", false); return; }
         pending = call;
         final long attempt = ++generation;
         network.execute(() -> {
@@ -409,15 +643,29 @@ final class SchoolSessionOwner {
         view.getSettings().setJavaScriptCanOpenWindowsAutomatically(false);
         WebView.setWebContentsDebuggingEnabled(false);
         view.setVisibility(View.INVISIBLE);
-        grant = new MobileGrantBridge(view, ORIGIN, BOOTSTRAP, uid, token, 60000, () -> { if (generation == attempt) close(passwordAttempt && !active ? "workspace-unavailable" : "unavailable"); });
+        grant = new MobileGrantBridge(view, ORIGIN, BOOTSTRAP, uid, token, 60000, () -> {
+            if (generation == attempt) {
+                // Explicit sign-out or account revocation retires the saved key.
+                if(active){NativeDeviceKey.forget(activity);NativePushSession.retire(activity.getApplicationContext());}
+                close(passwordAttempt && !active ? "workspace-unavailable" : "unavailable");
+            }
+        });
         JSONObject config = new JSONObject();
         config.put("kind", "android"); config.put("channel", "restricted-pilot"); config.put("version", SchoolPilotBuild.VERSION);
         grant.attachBadge(count -> generation==attempt && active && MobileUnreadBadge.set(activity,count));
         config.put("badge", "true");
+        if(NativePushSession.supported(activity)){
+            config.put("nativePush","true");
+            attachNativePush(view,attempt,uid);
+        }
+        NativeDeviceKey.Saved savedDevice=NativeDeviceKey.saved(activity);
+        if(pendingDeviceKey!=null&&uid.equals(pendingDeviceUid))config.put("resumeCredential",pendingDeviceKey.id);
+        else if(savedDevice!=null&&uid.equals(savedDevice.uid))config.put("resumeCredential",savedDevice.id);
         config.put("zipPicker", "true");
         config.put("zipSave", "true");
         config.put("documentSave", "true");
         config.put("admissionPicker", "true");
+        config.put("admissionCamera", activity instanceof MainActivity && ((MainActivity)activity).admissionCameraAvailable() ? "true" : "false");
         attachStudioZipPicker(view, attempt);
         config.put("uid", uid); config.put("origin", ORIGIN); config.put("prefix", PREFIX); config.put("bootstrap", BOOTSTRAP);
         WebViewCompat.addDocumentStartJavaScript(view, MobileBridgeScript.make(config), Collections.singleton(ORIGIN));
@@ -453,16 +701,27 @@ final class SchoolSessionOwner {
                 if (BOOTSTRAP.equals(address) && !active) return;
                 if (!grant.isConfirmed() || !grant.allowsWorkspace(address)) { close("unavailable"); return; }
                 if (!active) {
-                    active = true; passwordAttempt = false; ui.removeCallbacks(deadline);
+                    active = true; passwordAttempt = false; persistentAttempt=false; ui.removeCallbacks(deadline);
+                    NativeDeviceKey.forgetOtherAccount(activity,uid);
+                    NativePushSession.retireOtherAccount(activity.getApplicationContext(),uid);
+                    if(pendingDeviceKey!=null){
+                        boolean saved=NativeDeviceKey.remember(activity,pendingDeviceKey,pendingDeviceUid,pendingDeviceExpiry);
+                        if(!saved)NativeDeviceKey.removeKey(pendingDeviceKey.id);
+                        pendingDeviceKey=null;pendingDeviceUid=null;pendingDeviceExpiry=0;
+                        Toast.makeText(activity,saved?"Biometric sign-in enabled for this device.":"Biometric sign-in could not be saved.",Toast.LENGTH_LONG).show();
+                    }
                     if (dialog != null) {
                         FrameLayout content = (FrameLayout) view.getParent();
                         if (content != null && content.getChildCount() > 1) content.removeViewAt(1);
                     }
                     if (foreground) view.setVisibility(View.VISIBLE);
+                    else if (protectSession) backgroundSince = android.os.SystemClock.elapsedRealtime();
                     view.evaluateJavascript("window.dispatchEvent(new Event('adminerva-native-workspace-visible'))",null);
                     PluginCall call = pending; pending = null;
                     if (call != null) resolve(call, "authorized", true);
-                } else if (foreground && view.getVisibility() != View.VISIBLE) {
+                } else if (foreground && sessionLocked) {
+                    showResumeLock();
+                } else if (foreground && !sessionLocked && view.getVisibility() != View.VISIBLE) {
                     // Resume can precede an allowed page's load completion.
                     // Reveal only this validated current workspace; never reload it.
                     view.setVisibility(View.VISIBLE);
@@ -520,7 +779,7 @@ final class SchoolSessionOwner {
     }
     private boolean workspaceBackCurrent(WebView owner, long attempt, long epoch) {
         return owner != null && owner == view && generation == attempt && documentEpoch == epoch &&
-            active && foreground && grant != null && grant.isConfirmed() && grant.allowsWorkspace(owner.getUrl());
+            active && foreground && !sessionLocked && grant != null && grant.isConfirmed() && grant.allowsWorkspace(owner.getUrl());
     }
     // Explicit public documentation links only. Never pass school URLs, tokens,
     // query strings or fragments from the UID-bound WebView to another app.
@@ -574,6 +833,37 @@ final class SchoolSessionOwner {
 
     // Separate origin/main-frame transport; selecting a file cannot delay sign-out.
     // Only the system document picker can supply the URI. No persistent URI grant.
+    private void attachNativePush(WebView owner,long attempt,String uid){
+        WebViewCompat.addWebMessageListener(owner,"AdminervaNativePushTransport",Collections.singleton(ORIGIN),
+            (sender,message,sourceOrigin,isMainFrame,reply)->{
+                if(sender!=owner||!isMainFrame||sourceOrigin==null||
+                   !"https".equals(sourceOrigin.getScheme())||!"adminerva-org.github.io".equals(sourceOrigin.getHost())||
+                   (sourceOrigin.getPort()!=-1&&sourceOrigin.getPort()!=443)||
+                   generation!=attempt||owner!=view||!active||!foreground||sessionLocked||
+                   grant==null||!grant.isConfirmed()||!grant.allowsWorkspace(owner.getUrl()))return;
+                final long epoch=documentEpoch;
+                String raw=message.getData();
+                if(raw==null||raw.length()>20000)return;
+                try{
+                    JSONObject request=new JSONObject(raw);
+                    String id=request.optString("id"),action=request.optString("action");
+                    if(!id.matches("[0-9]{1,12}")||!uid.equals(request.optString("uid")))return;
+                    String path=Uri.parse(owner.getUrl()).getEncodedPath();
+                    boolean settings=(PREFIX+"settings.html").equals(path)||(PREFIX+"student-settings.html").equals(path)||(PREFIX+"school-student-settings.html").equals(path);
+                    java.util.function.Consumer<String> respond=state->{
+                        if(generation!=attempt||documentEpoch!=epoch||owner!=view)return;
+                        try{reply.postMessage(new JSONObject().put("id",id).put("state",state).toString());}catch(Exception ignored){}
+                    };
+                    if("status".equals(action)&&settings){respond.accept(NativePushSession.status(activity,uid));return;}
+                    String bearer=request.optString("bearer","");
+                    if("enable".equals(action)&&settings&&!zipPending&&!backPending){
+                        NativePushSession.register(activity,uid,bearer,()->generation==attempt&&documentEpoch==epoch,respond);
+                    }else if("disable".equals(action)){
+                        NativePushSession.disable(activity.getApplicationContext(),uid,bearer,respond);
+                    }
+                }catch(Exception ignored){}
+            });
+    }
     private void attachStudioZipPicker(WebView owner, long attempt) {
         WebViewCompat.addWebMessageListener(owner, "AdminervaStudioFileTransport", Collections.singleton(ORIGIN),
             (sender, message, sourceOrigin, isMainFrame, reply) -> {
@@ -585,13 +875,16 @@ final class SchoolSessionOwner {
                 if (raw.startsWith("save:") || raw.startsWith("write:") || raw.startsWith("cancel:")) {
                     handleZipSave(owner, attempt, raw, reply); return;
                 }
+                if (raw.matches("capture-admission:[0-9]{1,12}")) {
+                    captureAdmissionPhoto(owner, attempt, raw.substring(18), reply); return;
+                }
                 if (raw.matches("pick-admission:[0-9]{1,12}")) {
                     pickAdmissionDocument(owner, attempt, raw.substring(15), reply); return;
                 }
                 if (!raw.matches("pick:[0-9]{1,12}")) return;
                 String id = raw.substring(5);
                 final long epoch = documentEpoch;
-                if (!foreground || !studioZipContext(owner, attempt, epoch) || zipPending
+                if (!foreground || sessionLocked || !studioZipContext(owner, attempt, epoch) || zipPending
                     || !(activity instanceof MainActivity)) {
                     replyZip(reply, id, "unavailable", null); return;
                 }
@@ -639,7 +932,7 @@ final class SchoolSessionOwner {
         }
         if ("save".equals(action)) {
             final String format = allowedSaveFormat(owner, attempt, epoch, parts[2]);
-            if (!foreground || zipPending || !(activity instanceof MainActivity) || format == null) {
+            if (!foreground || sessionLocked || zipPending || !(activity instanceof MainActivity) || format == null) {
                 replyZip(reply, id, "unavailable", null); return;
             }
             final long request = ++zipRequest;
@@ -726,7 +1019,7 @@ final class SchoolSessionOwner {
     }
     private void pickAdmissionDocument(WebView owner, long attempt, String id, androidx.webkit.JavaScriptReplyProxy reply) {
         final long epoch = documentEpoch;
-        if (!foreground || !admissionPickContext(owner, attempt, epoch) || zipPending || !(activity instanceof MainActivity)) {
+        if (!foreground || sessionLocked || !admissionPickContext(owner, attempt, epoch) || zipPending || !(activity instanceof MainActivity)) {
             replyZip(reply, id, "unavailable", null); return;
         }
         final long request = ++zipRequest;
@@ -757,6 +1050,95 @@ final class SchoolSessionOwner {
             });
         });
         if (!opened) { ui.removeCallbacks(expiry); zipPending = false; replyZip(reply, id, "unavailable", null); }
+    }
+    private void captureAdmissionPhoto(WebView owner, long attempt, String id, androidx.webkit.JavaScriptReplyProxy reply) {
+        final long epoch = documentEpoch;
+        if (!foreground || sessionLocked || !admissionPickContext(owner, attempt, epoch) || zipPending || !(activity instanceof MainActivity)) {
+            replyZip(reply, id, "unavailable", null); return;
+        }
+        final long request = ++zipRequest;
+        zipPending = true;
+        final Runnable expiry = () -> {
+            if (request != zipRequest || generation != attempt) return;
+            ++zipRequest; zipPending = false;
+            if (admissionPickContext(owner, attempt, epoch)) replyZip(reply, id, "unavailable", null);
+        };
+        ui.postDelayed(expiry, 120000);
+        boolean opened = ((MainActivity)activity).captureAdmissionPhoto(file -> {
+            if (!zipWriteCurrent(attempt, epoch, request)) {
+                if (file != null) file.delete();
+                if (generation == attempt && zipRequest == request) { ui.removeCallbacks(expiry); zipPending = false; }
+                return;
+            }
+            if (file == null || !admissionPickContext(owner, attempt, epoch)) {
+                if (file != null) file.delete();
+                ui.removeCallbacks(expiry); zipPending = false;
+                if (admissionPickContext(owner, attempt, epoch)) replyZip(reply, id, file == null ? "canceled" : "unavailable", null);
+                return;
+            }
+            try {
+                fileReader.execute(() -> {
+                    String encoded;
+                    try { encoded = normalizeAdmissionPhoto(file, attempt, epoch, request); }
+                    finally { file.delete(); }
+                    ui.post(() -> {
+                        if (generation != attempt || zipRequest != request) return;
+                        ui.removeCallbacks(expiry); zipPending = false;
+                        if (admissionPickContext(owner, attempt, epoch))
+                            replyZip(reply, id, encoded == null ? "invalid" : "selected", encoded);
+                    });
+                });
+            } catch (Exception failure) {
+                file.delete(); ui.removeCallbacks(expiry); zipPending = false;
+                if (admissionPickContext(owner, attempt, epoch)) replyZip(reply, id, "unavailable", null);
+            }
+        });
+        if (!opened) { ui.removeCallbacks(expiry); zipPending = false; replyZip(reply, id, "unavailable", null); }
+    }
+    private String normalizeAdmissionPhoto(java.io.File file, long attempt, long epoch, long request) {
+        if (!zipWriteCurrent(attempt, epoch, request) || file.length() <= 0 || file.length() > 32L * 1024 * 1024) return null;
+        android.graphics.Bitmap bitmap = null, rotated = null, scaled = null;
+        try {
+            android.graphics.BitmapFactory.Options options = new android.graphics.BitmapFactory.Options();
+            options.inJustDecodeBounds = true;
+            android.graphics.BitmapFactory.decodeFile(file.getPath(), options);
+            if (options.outWidth <= 0 || options.outHeight <= 0 || !"image/jpeg".equals(options.outMimeType)) return null;
+            options.inSampleSize = 1;
+            while (Math.max(options.outWidth, options.outHeight) / options.inSampleSize > 3600) options.inSampleSize *= 2;
+            options.inJustDecodeBounds = false;
+            bitmap = android.graphics.BitmapFactory.decodeFile(file.getPath(), options);
+            if (bitmap == null || !zipWriteCurrent(attempt, epoch, request)) return null;
+            android.media.ExifInterface exif = new android.media.ExifInterface(file.getPath());
+            int orientation = exif.getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION, android.media.ExifInterface.ORIENTATION_NORMAL);
+            android.graphics.Matrix matrix = new android.graphics.Matrix();
+            switch (orientation) {
+                case 2: matrix.setScale(-1, 1); break;
+                case 3: matrix.setRotate(180); break;
+                case 4: matrix.setScale(1, -1); break;
+                case 5: matrix.setRotate(90); matrix.postScale(-1, 1); break;
+                case 6: matrix.setRotate(90); break;
+                case 7: matrix.setRotate(-90); matrix.postScale(-1, 1); break;
+                case 8: matrix.setRotate(-90); break;
+                default: break;
+            }
+            rotated = android.graphics.Bitmap.createBitmap(bitmap, 0, 0, bitmap.getWidth(), bitmap.getHeight(), matrix, true);
+            float factor = Math.min(1f, 1800f / Math.max(rotated.getWidth(), rotated.getHeight()));
+            scaled = android.graphics.Bitmap.createScaledBitmap(rotated, Math.max(1, Math.round(rotated.getWidth()*factor)), Math.max(1, Math.round(rotated.getHeight()*factor)), true);
+            for (int quality : new int[]{85,65,45}) {
+                if (!zipWriteCurrent(attempt, epoch, request)) return null;
+                ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+                if (!scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, quality, bytes)) return null;
+                byte[] data = bytes.toByteArray();
+                if (data.length <= 2 * 1024 * 1024 && documentSignature(data, "jpg"))
+                    return android.util.Base64.encodeToString(data, android.util.Base64.NO_WRAP);
+            }
+            return null;
+        } catch (Exception | OutOfMemoryError failure) { return null; }
+        finally {
+            if (scaled != null && scaled != rotated && scaled != bitmap) scaled.recycle();
+            if (rotated != null && rotated != bitmap) rotated.recycle();
+            if (bitmap != null) bitmap.recycle();
+        }
     }
     private String readAdmissionDocument(Uri uri, long attempt, long epoch, long request) {
         final int max = 2 * 1024 * 1024;
@@ -818,6 +1200,14 @@ final class SchoolSessionOwner {
         ++generation;
         passwordAttempt = false;
         finishPasswordProgress();
+        persistentAttempt=false;
+        if(persistentBiometric!=null){android.os.CancellationSignal old=persistentBiometric;persistentBiometric=null;old.cancel();}
+        if(pendingDeviceKey!=null){NativeDeviceKey.removeKey(pendingDeviceKey.id);pendingDeviceKey=null;}
+        pendingDeviceUid=null;pendingDeviceExpiry=0;
+        protectSession = false; sessionLocked = false; backgroundSince = -1L;
+        if (resumeBiometric != null) { android.os.CancellationSignal old = resumeBiometric; resumeBiometric = null; old.cancel(); }
+        if (resumeCloseDialog != null) { android.app.AlertDialog old = resumeCloseDialog; resumeCloseDialog = null; old.dismiss(); }
+        if (resumeLockDialog != null) { android.app.AlertDialog old = resumeLockDialog; resumeLockDialog = null; old.dismiss(); }
         if (passwordDialog != null) { android.app.AlertDialog old = passwordDialog; passwordDialog = null; old.dismiss(); }
         ++zipRequest; zipPending = false; backPending = false;
         clearZipDestination();

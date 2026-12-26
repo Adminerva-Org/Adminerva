@@ -76,7 +76,14 @@ jobs:
           npx cap sync android
           cd android
           chmod +x gradlew
-          ./gradlew :app:compileReleaseJavaWithJavac --no-daemon
+          ./gradlew :app:compileReleaseJavaWithJavac :app:compileDebugJavaWithJavac --no-daemon
+          # The debug-only FCM diagnostic must never add the messaging SDK
+          # to the signed/release dependency graph.
+          ./gradlew :app:dependencies --configuration releaseRuntimeClasspath --no-daemon > release-dependencies.txt
+          if grep -q 'com.google.firebase:firebase-messaging:' release-dependencies.txt; then
+            echo "FCM SDK unexpectedly included in release" >&2
+            exit 1
+          fi
       - name: Assemble and inspect first-install release APK (no publication)
         run: |
           set -euo pipefail
