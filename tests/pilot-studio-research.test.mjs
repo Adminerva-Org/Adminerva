@@ -261,7 +261,7 @@ test("pilot retention uses one cutoff and preserves renewed or unverified record
  const item=(id,overrides={})=>({id,ref:{path:parent+"/"+id},updateTime:ts(10),data:()=>({schoolId:SCHOOL,expiresAt:ts(cutoff-1)}),...overrides});
  const good=item("good"),renewed=item("renewed"),wrong=item("wrong",{data:()=>({schoolId:"another-school",expiresAt:ts(cutoff-1)})}),malformed=item("malformed",{updateTime:null}),outside=item("outside",{ref:{path:"schools/another-school/pilot_research_events/outside"}});
  const rows=[good,renewed,wrong,malformed,outside],removed=[],cutoffs=[];let clockCalls=0;
- const db={collection(path){
+ const db={doc:()=>({get:async()=>({exists:false})}),collection(path){
   if(path==="platform_schools")return {orderBy:()=>({limit:()=>({get:async()=>({docs:[school]})})})};
   return {where:(_field,_op,at)=>{cutoffs.push(at.toMillis());return {limit:()=>({get:async()=>({docs:path===parent?rows:[]})})};}};
  },batch(){const deletes=[];return {delete(ref,precondition){assert.equal(precondition.lastUpdateTime.toMillis(),10);deletes.push(ref.path);},async commit(){
@@ -269,9 +269,42 @@ test("pilot retention uses one cutoff and preserves renewed or unverified record
   removed.push(...deletes);
  }};}};
  const result=await cleanupPilotResearch({db,Timestamp,now:()=>{clockCalls++;return cutoff;}});
- assert.deepEqual(result,{removed:1,truncated:true,examined:5,changedOrMissing:1,unverified:3});
- assert.deepEqual(removed,[good.ref.path]);assert.deepEqual(cutoffs,[cutoff,cutoff]);assert.equal(clockCalls,1);
+ assert.deepEqual(result,{removed:1,truncated:true,examined:5,changedOrMissing:1,unverified:3,schoolsScanned:1,reachedEnd:true,checkpointAdvanced:false,checkpointConflict:false});
+ assert.deepEqual(removed,[good.ref.path]);assert.deepEqual(cutoffs,[cutoff,cutoff]);assert.ok(clockCalls>1);
  await assert.rejects(cleanupPilotResearch({db,Timestamp,maxPerSchool:401}),/limit/);
  const failed={...db,batch(){return {delete(){},commit:async()=>{throw Object.assign(Error("unavailable"),{code:14});}};}};
  await assert.rejects(cleanupPilotResearch({db:failed,Timestamp,now:()=>cutoff}),/unavailable/);
+});
+
+test("research retention resumes by school ID, wraps and does not advance partial schools",async()=>{
+ const {cleanupPilotResearch}=require("../functions/pilot-studio-research.js");
+ const ids=["school-a","school-b","school-c"],rows=new Map(),cursorPath="platform_operations/pilot_research_retention_cursor";
+ let clock=FIXED,advanceOnDelete=false,conflictOnDelete=false,scans=[];
+ for(const id of ids)for(const sub of ["pilot_research_events","pilot_research_quotas"]){
+  const path="schools/"+id+"/"+sub+"/row";rows.set(path,{schoolId:id,expiresAt:ts(FIXED-1)});
+ }
+ const snap=path=>({id:path.split("/").at(-1),ref:{path},exists:rows.has(path),updateTime:ts(10),data:()=>rows.get(path)});
+ const db={doc:path=>({path,get:async()=>snap(path)}),
+  collection(path){
+   if(path==="platform_schools")return {orderBy:()=>({limit:size=>{
+    const get=after=>async()=>({docs:ids.filter(id=>!after||id>after).slice(0,size).map(id=>({id,ref:{path:"platform_schools/"+id}}))});
+    return {get:get(null),startAfter:after=>({get:get(after)})};
+   }})};
+   return {where:()=>({limit:size=>({get:async()=>{scans.push(path);return {docs:[...rows.keys()].filter(k=>k.startsWith(path+"/")).slice(0,size).map(snap)};}})})};
+  },
+  batch(){const pending=[];return {delete(ref,precondition){assert.equal(precondition.lastUpdateTime.toMillis(),10);pending.push(ref.path);},async commit(){for(const path of pending)rows.delete(path);if(advanceOnDelete)clock+=100;if(conflictOnDelete)rows.set(cursorPath,{schema:"pilot_research_retention_cursor_v1",revision:5,afterSchoolId:"school-z"});}};},
+  runTransaction:async fn=>fn({get:async ref=>snap(ref.path),set:(ref,value)=>rows.set(ref.path,value)})
+ };
+ const run=options=>cleanupPilotResearch({db,Timestamp,now:()=>clock,maxSchoolsPerRun:1,maxPerSchool:2,maxCandidates:4,...options});
+ let result=await run();assert.equal(result.removed,2);assert.equal(result.reachedEnd,false);assert.equal(rows.get(cursorPath).afterSchoolId,"school-a");
+ result=await run();assert.equal(result.removed,2);assert.equal(rows.get(cursorPath).afterSchoolId,"school-b");
+ result=await run();assert.equal(result.removed,2);assert.equal(rows.get(cursorPath).afterSchoolId,"school-c");
+ result=await run();assert.equal(result.reachedEnd,true);assert.equal(rows.get(cursorPath).afterSchoolId,null);
+ rows.set("schools/school-a/pilot_research_events/row",{schoolId:"school-a",expiresAt:ts(FIXED-1)});
+ rows.set("schools/school-a/pilot_research_quotas/row",{expiresAt:ts(FIXED-1)});
+ advanceOnDelete=true;result=await run({maxRuntimeMs:100});
+ assert.equal(result.removed,1);assert.equal(result.reachedEnd,false);assert.equal(rows.get(cursorPath).afterSchoolId,null);assert.ok(rows.has("schools/school-a/pilot_research_quotas/row"));
+ advanceOnDelete=false;conflictOnDelete=true;result=await run();assert.equal(result.checkpointConflict,true);assert.equal(rows.get(cursorPath).afterSchoolId,"school-z");
+ rows.set(cursorPath,{schema:"invalid",revision:1,afterSchoolId:null});scans=[];
+ await assert.rejects(run(),/checkpoint requires review/);assert.equal(scans.length,0);
 });
