@@ -27,6 +27,9 @@ jobs:
       - name: Validate objective scoring and recovery
         run: |
           node --test tests/multiple-choice-assessment.test.mjs tests/assessment-draft-recovery.test.mjs js/core/assessment-reflection-preview.test.mjs js/core/assessment-reflection-narrative.test.mjs
+          node --test tests/school-crud-completion.test.mjs tests/student-workspace-ux.test.mjs
+          node --check js/student/matching-response.mjs
+          node --check js/assessment/matching-editor.mjs
           node --check functions/matching-assessment.js
           node --check functions/school-assessment-submissions.js
           node --check functions/school-assessments.js
