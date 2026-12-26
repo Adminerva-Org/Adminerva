@@ -456,3 +456,22 @@ test("class deployment selection shares bounded eligibility and preserves cross-
  assert.match(source,/if\(linked\?\.card\.hidden\)\{queueSearch\.value="";queueFilter\.value="all";filterQueue\(\);\}/);
  assert.match(markup,/id="gbV4QueueClear"[^>]*hidden/);
 });
+
+ test("objective response navigation uses local answer state and respects draft locks",()=>{
+ const source=readFileSync(new URL("../js/student/v4-assessments.mjs",import.meta.url),"utf8");
+
+ const start=source.indexOf("  function objectiveFieldAnswered("),end=source.indexOf("  function renderChoiceFields(",start);
+ assert.ok(start>=0&&end>start);
+ const radio={dataset:{questionId:"q1"},checked:true,querySelector(s){return s.includes("radio")&&this.checked?{}:null;}};
+ const text={dataset:{questionId:"q2"},answer:{value:" "},querySelector(s){return s.includes("identification")?this.answer:null;}};
+ const fields=[radio,text],choiceFields={querySelectorAll:()=>fields};
+ const choiceProgress={},choiceJump={},choiceNavigator={options:[],replaceChildren(...options){this.options=options;}};
+ class Option{constructor(text,value){this.textContent=text;this.value=value;}}
+ const run=new Function("choiceFields","choiceProgress","choiceJump","choiceNavigator","Option","let choiceNavigationEnabled=true;"+source.slice(start,end)+";return {updateChoiceProgress,enable:value=>{choiceNavigationEnabled=value;updateChoiceProgress();}};")(choiceFields,choiceProgress,choiceJump,choiceNavigator,Option);
+ run.updateChoiceProgress();assert.equal(choiceProgress.textContent,"1 of 2 answered");assert.equal(choiceNavigator.options[1].textContent,"Question 1 · Answered");assert.equal(choiceNavigator.options[2].textContent,"Question 2 · Unanswered");assert.equal(choiceJump.hidden,false);
+ text.answer.value="answer";run.updateChoiceProgress();assert.equal(choiceProgress.textContent,"2 of 2 answered");assert.equal(choiceJump.hidden,true);assert.equal(choiceJump.disabled,true);
+ radio.checked=false;run.updateChoiceProgress();assert.equal(choiceJump.hidden,false);assert.equal(choiceJump.disabled,false);
+ run.enable(false);assert.equal(choiceJump.disabled,true);assert.equal(choiceNavigator.disabled,true);
+ run.enable(true);assert.equal(choiceNavigator.disabled,false);assert.equal(choiceJump.disabled,false);
+ assert.match(source,/if\(!choiceNavigationEnabled\|\|!field\)return/);assert.match(source,/choiceNavigator\.setAttribute\("aria-label","Go to question"\)/);
+});
