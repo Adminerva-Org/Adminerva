@@ -245,16 +245,24 @@ test("demo vault requires explicit recent owner authority, staged binding and au
   [root+"invitations/"+invitationId,{schoolId,personId,requestedRole:"teacher",status:"demo_staged",stagedUid:target,email,
     demoAdmissionReview:{status:"staged",uid:target,personId,role:"teacher"}}]
  ]);
- const ref=path=>({path,get:async()=>snapshot(path)}),snapshot=path=>({exists:docs.has(path),data:()=>docs.get(path)});
+ const ref=path=>({path,get:async()=>snapshot(path)}),snapshot=path=>({id:path.split("/").at(-1),exists:docs.has(path),data:()=>docs.get(path)});
  let auditId=0,failAudit=false,key={id:"test-key",key:randomBytes(32)};
- const db={doc:ref,collection:path=>({doc:()=>ref(path+"/event"+(++auditId))}),runTransaction:async cb=>{
-  const writes=[],out=await cb({get:async r=>snapshot(r.path),set:(r,value)=>writes.push([r.path,value]),
+ const query=(path,filters=[])=>({doc:()=>ref(path+"/event"+(++auditId)),where:(k,op,v)=>query(path,[...filters,[k,v]]),limit:n=>({path,filters,n,query:true})});
+ const read=r=>{
+  if(!r.query)return snapshot(r.path);
+  const prefix=r.path+"/",found=[...docs].filter(([p,d])=>p.startsWith(prefix)&&!p.slice(prefix.length).includes("/")&&r.filters.every(([k,v])=>d[k]===v)).slice(0,r.n).map(([p])=>snapshot(p));
+  return {docs:found,size:found.length};
+ };
+ const db={doc:ref,collection:query,runTransaction:async cb=>{
+  const writes=[],out=await cb({get:async r=>read(r),set:(r,value)=>writes.push([r.path,value]),delete:r=>writes.push([r.path,undefined]),
    create:(r,value)=>{if(failAudit)throw Error("Synthetic audit unavailable");writes.push([r.path,value]);}});
-  for(const [path,value] of writes)docs.set(path,value);
+  for(const [path,value] of writes){if(value===undefined)docs.delete(path);else docs.set(path,value);}
   return out;
  }};
  const users=new Map([[owner,{uid:owner,email:"owner@example.test",emailVerified:true}],[other,{uid:other,email:"other@example.test",emailVerified:true}],[target,{uid:target,email,emailVerified:true}]]);
- const auth={getUser:async uid=>users.get(uid)},service=createDemoCredentialVault({db,auth,FieldValue:{serverTimestamp:()=>now},resolveKey:async()=>key,clock:()=>now});
+ let authUpdates=[],authFailure=false,holdAuth=null;
+ users.get(target).providerData=[{providerId:"password"}];
+ const auth={getUser:async uid=>users.get(uid),updateUser:async (uid,fields)=>{authUpdates.push({uid,fields});if(holdAuth)await holdAuth;if(authFailure)throw Error("Synthetic Auth failure");return users.get(uid);}},service=createDemoCredentialVault({db,auth,FieldValue:{serverTimestamp:()=>now},resolveKey:async()=>key,clock:()=>now});
  const request=(action,extra={},actor=owner,auth_time=now/1000)=>({auth:{uid:actor,token:{email_verified:true,email:users.get(actor)?.email,auth_time}},data:{targetUid:target,schoolId,action,...extra}});
  const run=(action,extra={},actor=owner)=>service(request(action,extra,actor));
  const synthetic="Synthetic only! 123";
@@ -291,6 +299,35 @@ test("demo vault requires explicit recent owner authority, staged binding and au
  docs.set("platform_test_accounts/"+target,designation);
  docs.set("platform_admins/"+owner,{...grant,status:"archived"});
  await assert.rejects(run("status"),/Explicit System Administrator/);
+ const set={password:"New synthetic passphrase!",confirm:true,expectedRevision:2};
+ await assert.rejects(run("set_password",set),/Explicit System Administrator/);
+ docs.set("platform_admins/"+owner,grant);
+ await assert.rejects(run("set_password",{...set,password:"short"}),/at least 12/);
+ docs.set("staff_access/"+email,{active:true});
+ await assert.rejects(run("set_password",set),/not exclusive/);
+ docs.delete("staff_access/"+email);
+ failAudit=true;await assert.rejects(run("set_password",set),/Synthetic audit unavailable/);failAudit=false;
+ assert.equal(authUpdates.length,0);
+ await run("save",{password:synthetic,confirm:true,expectedRevision:0},other);
+ let release;holdAuth=new Promise(resolve=>{release=resolve;});
+ const resetting=run("set_password",set);
+ while(authUpdates.length===0)await new Promise(resolve=>setImmediate(resolve));
+ assert.equal((await run("status")).resetPending,true);
+ await assert.rejects(run("reveal",{confirm:true,expectedRevision:1},other),/unconfirmed/);
+ await assert.rejects(run("set_password",{...set,expectedRevision:1},other),/unconfirmed/);
+ release();const reset=await resetting;holdAuth=null;
+ assert.equal(reset.passwordSet,true);assert.equal(reset.revision,3);assert.equal(reset.password,undefined);
+ assert.deepEqual(authUpdates,[{uid:target,fields:{password:set.password}}]);
+ assert.equal((await run("reveal",{confirm:true,expectedRevision:3})).password,set.password);
+ assert.equal((await run("status",{},other)).currentCopy,false);
+ await assert.rejects(run("reveal",{confirm:true,expectedRevision:1},other),/stale/);
+ assert.equal(JSON.stringify([...docs.values()]).includes(set.password),false);
+ authFailure=true;
+ await assert.rejects(run("set_password",{...set,expectedRevision:3}),/outcome is unconfirmed/);
+ assert.equal((await run("status")).resetPending,true);
+ await assert.rejects(run("reveal",{confirm:true,expectedRevision:4}),/unconfirmed/);
+ await assert.rejects(run("set_password",{...set,expectedRevision:4}),/unconfirmed/);
+ assert.equal(authUpdates.length,2);
 });
 
 
