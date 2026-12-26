@@ -57,6 +57,7 @@
     <p id="v4AssignmentsStatus" class="text-sm text-slate-600 mt-3" role="status" aria-live="polite">Checking verified school assignments…</p>
     <div id="v4AssignmentFilters" hidden aria-label="Filter school assignments">
       <label>Search tasks<input id="v4AssignmentSearch" type="search" placeholder="Title or subject" autocomplete="off"></label>
+      <button id="v4AssignmentClearSearch" type="button" hidden class="min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold">Clear search</button>
       <div id="v4AssignmentViews" role="group" aria-label="Assignment views" class="flex flex-wrap gap-1.5 w-full">
         <button type="button" data-task-view="action" data-label="Active" aria-pressed="true">Active</button>
         <button type="button" data-task-view="waiting" data-label="Upcoming" aria-pressed="false">Upcoming</button>
@@ -68,6 +69,7 @@
       <p id="v4AssignmentFilterCount" role="status" aria-live="polite"></p>
     </div>
     <p id="v4AssignmentNoMatches" hidden class="text-sm text-slate-600 mt-2">No tasks match these filters. Try another search or choose All tasks.</p>
+    <button id="v4AssignmentShowAll" type="button" hidden class="mt-2 min-h-11 rounded-lg border border-indigo-300 bg-white px-3 text-sm font-semibold text-indigo-800">Show all assignments</button>
     <div id="v4AssignmentsList" class="grid gap-3 mt-4"></div>
   </section>
       <section id="legacyAssignmentsSection" class="mt-6">
@@ -390,7 +392,7 @@
     <script defer src="js/core/release-footer.js?v=504fd038d9d9"></script>
 <script src="js/core/adminerva-loader.js?v=504fd038d9d9"></script>
     <script type="module" src="js/core/auth-guard-v4-pilot.js?v=504fd038d9d9"></script>
-    <script type="module" src="js/student/v4-assessments.mjs?v=20261226-matching-integration"></script>
+    <script type="module" src="js/student/v4-assessments.mjs?v=20261226-matching-navigation"></script>
     <script type="module" src="js/student/assessments.js?v=504fd038d9d9"></script>
     <script type="module" src="js/student/submission-receipts.mjs?v=504fd038d9d9"></script>
     <script type="module" src="js/student/assessment-evidence.mjs?v=504fd038d9d9"></script>

@@ -502,5 +502,5 @@ if(host){
 
   `;
 
-  await import("../repo-review/teacher-assessment-library.mjs?v=20261226-matching-deployment-ux");
+  await import("../repo-review/teacher-assessment-library.mjs?v=20261226-matching-navigation");
 }

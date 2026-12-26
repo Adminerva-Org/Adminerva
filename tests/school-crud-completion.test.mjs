@@ -55,7 +55,7 @@ test("canonical Assessment Studio separates archived blueprint restore from depl
   assert.match(library,/openBlueprintLifecycle\(item,"archive"\)/);
   assert.match(library,/await perform\(action,\{resourceId:item\.id,expectedRevision:item\.contentRevision,reason\}\)/);
   assert.match(library,/performScoped\(scopedAssessmentApi,action,details\)/);
-  assert.match(shell,/teacher-assessment-library\.mjs\?v=20261218-academic-integration/);
+  assert.match(shell,/teacher-assessment-library\.mjs\?v=20261226-matching-navigation/);
 });
 
 test("blueprint archival automatically audits the action and retains original history",()=>{
@@ -396,4 +396,36 @@ test("class deployment selection shares bounded eligibility and preserves cross-
  assert.match(library,/focus\(\{preventScroll:true\}\)/);
  assert.match(library,/if\(deployAttempted\|\|pendingWrite\|\|!deployReady\)return/);
  assert.match(shell,/id="tl-deploy-selected"[^>]* hidden/);
+});
+
+ test("student assessment search counts match visible search scope and resets locally",()=>{
+ const source=readFileSync(new URL("../js/student/v4-assessments.mjs",import.meta.url),"utf8");
+ const markup=readFileSync(new URL("../student-assessments.html",import.meta.url),"utf8");
+
+ const begin=source.indexOf('  let taskView="action";'),end=source.indexOf("  let githubCommits=",begin);
+ assert.ok(begin>=0&&end>begin);
+ const control=(view,label)=>({dataset:{taskView:view,label},setAttribute(k,v){this[k]=v;},addEventListener(k,fn){this[k]=fn;},focus(){this.focused=true;}});
+ const search=control(),clear=control(),showAll=control(),count=control(),empty=control(),filters=control();
+ search.value="";
+ const views=[control("action","Active"),control("completed","Completed"),control("all","All")];
+ const rows=[{dataset:{filterGroups:"action",searchText:"math"}},{dataset:{filterGroups:"completed",searchText:"math"}},{dataset:{filterGroups:"action",searchText:"english"}}];
+ const list={querySelectorAll:()=>rows};
+ const run=new Function("taskSearch","clearTaskSearch","showAllTasks","taskViews","filterCount","noMatches","filters","list",source.slice(begin,end)+";return {applyTaskFilters,resetTaskFilters};")(search,clear,showAll,views,count,empty,filters,list);
+ run.applyTaskFilters();assert.equal(count.textContent,"2 of 3 tasks");
+ search.value="math";search.input();assert.equal(views[0].textContent,"Active (1)");assert.equal(views[2].textContent,"All (2)");
+ assert.deepEqual(rows.map(r=>r.hidden),[false,true,true]);assert.equal(clear.hidden,false);
+ search.value="nothing";search.input();assert.equal(empty.hidden,false);assert.equal(showAll.hidden,false);
+ showAll.click();assert.equal(search.value,"");assert.equal(count.textContent,"3 of 3 tasks");assert.equal(views[2].focused,true);assert.equal(showAll.hidden,true);
+ search.value="math";search.input();clear.click();assert.equal(search.value,"");assert.equal(search.focused,true);assert.equal(views[2]["aria-pressed"],"true");
+ run.resetTaskFilters(true);assert.equal(clear.hidden,true);assert.equal(showAll.hidden,true);
+ assert.match(markup,/id="v4AssignmentClearSearch"[^>]*hidden/);assert.match(markup,/id="v4AssignmentShowAll"[^>]*hidden/);
+});
+
+ test("question reorder keeps keyboard focus on an available move control",()=>{
+ const start=library.indexOf("function moveChoiceQuestion"),end=library.indexOf("function appendChoiceQuestion",start);
+ let moved=[];let target={disabled:false,focus(){moved.push("same")}},other={disabled:false,focus(){moved.push("other")}},prompt={focus(){moved.push("prompt")}};
+ let row={parentElement:{insertBefore(){}},nextElementSibling:{},previousElementSibling:{},querySelector:s=>s.includes("move-down")?target:s.includes("move-up")?other:prompt,scrollIntoView(){}};
+ const move=new Function("pendingWrite","updateChoiceTotal",library.slice(start,end)+";return moveChoiceQuestion;")(false,()=>{});
+ move(row,1);target.disabled=true;move(row,1);other.disabled=true;move(row,1);
+ assert.deepEqual(moved,["same","other","prompt"]);
 });

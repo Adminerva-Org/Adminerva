@@ -172,7 +172,10 @@ function moveChoiceQuestion(row,direction){
  if(direction<0)host.insertBefore(row,sibling);
  else host.insertBefore(sibling,row);
  updateChoiceTotal();
- row.querySelector("[data-choice-prompt]").focus({preventScroll:true});
+ const same=row.querySelector(direction<0?"[data-choice-move-up]":"[data-choice-move-down]");
+ const opposite=row.querySelector(direction<0?"[data-choice-move-down]":"[data-choice-move-up]");
+ const focusTarget=same&&!same.disabled?same:opposite&&!opposite.disabled?opposite:row.querySelector("[data-choice-prompt]");
+ focusTarget?.focus({preventScroll:true});
  row.scrollIntoView({block:"nearest"});
 }
 function appendChoiceQuestion(question={},deferTotal=false,afterRow=null){
