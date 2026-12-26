@@ -28,7 +28,7 @@ function fixture({state="pending",storedGeneration,mutateBeforeClaim,failDelete=
   delete:async opts=>{assert.equal(row.state,"expiring");assert.equal(opts.ifGenerationMatch,"12345");deletes.push(opts);
    if(failDelete)throw Object.assign(Error("changed"),{code:412});object=null;}};}});
  const run=createSchoolFileRetentionJob({db,bucket,Timestamp:{now:()=>ts(200)},FieldValue:{serverTimestamp:()=>ts(200)}});
- return {run,row:()=>row,audit,deletes,replaceObject:()=>{object={...object,generation:"67890"};}};
+ return {run,row:()=>row,audit,deletes,replaceObject:()=>{object={...object,generation:"67890"};},removeObject:()=>{object=null;}};
 }
 test("attachment expiry claims exact record before conditional storage deletion",async()=>{
  const f=fixture();assert.deepEqual(await f.run(),{examined:1,expired:1,skipped:0,failed:0,truncated:false});
@@ -53,4 +53,10 @@ test("attachment path must bind the exact school, report and record",()=>{
  assert.equal(safePath(row,{id,ref:{path:docPath}}),path);
  assert.equal(safePath(row,{id,ref:{path:docPath.replace("school-a","school-b")}}),null);
  assert.equal(safePath(row,{id,ref:{path:"unrelated/one/attachments/"+id}}),null);
+});
+
+test("missing pending object remains eligible rather than certifying absence",async()=>{
+ const f=fixture();f.removeObject();
+ assert.equal((await f.run()).skipped,1);assert.equal(f.row().state,"pending");
+ assert.equal(f.deletes.length,0);assert.equal(f.audit.length,0);
 });
