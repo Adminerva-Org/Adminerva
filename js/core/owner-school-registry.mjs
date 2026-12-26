@@ -72,6 +72,7 @@ function choose(id,afterWrite=false){
   for(const button of schoolList.querySelectorAll("button"))
     button.setAttribute("aria-pressed",String(button.dataset.schoolId===id));
   actions.hidden=!selected;
+  byId("owner-open-selected").hidden=!selected;
   if(!selected)return;
   byId("owner-state-summary").textContent=selected.state||"Unknown";
   byId("owner-admin-summary").textContent="Checking…";
@@ -924,11 +925,13 @@ function renderSchoolList(){
     const name=document.createElement("strong");name.textContent=school.displayName;
     const meta=document.createElement("span");meta.className="own-muted";
     meta.textContent=school.state+" · "+school.schoolId+" · "+(school.tenantPurpose==="demo"?"demo":isLegacyProvisioning(school)?"legacy migration":"standard");
-    button.append(name,meta);button.addEventListener("click",()=>{if(!busy&&selected?.schoolId!==school.schoolId){choose(school.schoolId);byId("owner-school-count").textContent=visible.length+" matching · "+schools.length+" loaded";}});
+    button.append(name,meta);button.addEventListener("click",()=>{if(!busy&&selected?.schoolId!==school.schoolId){choose(school.schoolId);byId("owner-school-count").textContent=visible.length+" matching · "+schools.length+" loaded";if(selected?.schoolId===school.schoolId&&matchMedia("(max-width: 960px)").matches)byId("owner-current").focus();}});
     item.append(button);schoolList.append(item);
   }
   if(!visible.length){const blank=document.createElement("p");blank.className="own-muted";blank.textContent=schools.length?"No matching institutions.":"No schools have been provisioned.";schoolList.append(blank);}
 }
+byId("owner-open-selected").addEventListener("click",()=>{if(admitted()&&registryReady&&selected&&!actions.hidden)byId("owner-current").focus();});
+byId("owner-return-directory").addEventListener("click",()=>{if(admitted()&&registryReady)byId("owner-school-search").focus();});
 for(const id of ["owner-school-search","owner-school-state"])byId(id).addEventListener(id.endsWith("search")?"input":"change",renderSchoolList);
 async function refresh(prefer=selected?.schoolId){
   const turn=workspaceEpoch;
@@ -1326,6 +1329,7 @@ function clearRegistry(){
   resetSchoolForms();cancelGovernanceRoleEdit({quiet:true});
   for(const id of ["owner-create","owner-onboarding-admin","owner-governance-lifecycle-form"])byId(id)?.reset();
   const lifecycle=byId("owner-governance-lifecycle-dialog");if(lifecycle?.open)lifecycle.close();
+  byId("owner-open-selected").hidden=true;
   byId("owner-school-search").value="";byId("owner-school-count").textContent="Directory not loaded.";
   byId("owner-registry-reload").disabled=!admitted();
 }
