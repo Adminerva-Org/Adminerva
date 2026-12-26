@@ -89,7 +89,7 @@ const initializeNavigation = () => {
   const v4OnlyTeacher = root.dataset.v4OnlyTeacher === "true";
   const v4OnlyStudent = root.dataset.v4OnlyStudent === "true";
   const platformTestMode = root.dataset.platformTestMode === "true";
-  const {buildNavigationIA,contextualGroupLimit}=await import("./navigation-ia.mjs?v=7dfbc28f3739");
+  const {buildNavigationIA,contextualGroupLimit,compactPlatformNavigation}=await import("./navigation-ia.mjs?v=20261227-platform-catalog1");
   if(turn!==navigationEpoch)return;
   const ia=buildNavigationIA({
     isStudent,isSuperAdmin,isSchoolAdmin,isRegistrar,isPlatformOwner,
@@ -97,8 +97,9 @@ const initializeNavigation = () => {
     verifiedRole:root.dataset.verifiedAccountUid?root.dataset.verifiedRole:"",platformViewSchool:root.dataset.platformViewSchool,platformAssistMode:root.dataset.platformAssistMode==="true",
     verifiedSchoolId:root.dataset.verifiedRole?root.dataset.verifiedSchoolId:"",
   });
-  const {groups,currentArea,currentPage,currentRoute,workspaceRoute,homeRoute,homeLabel,roleLabel,
+  const {currentArea,currentPage,currentRoute,workspaceRoute,homeRoute,homeLabel,roleLabel,
     workspaceSections,activeWorkspaceId,breadcrumbs}=ia;
+  const groups=compactPlatformNavigation(ia.groups,activeWorkspaceId,currentRoute);
   currentRole=ia.systemDefault?"platformowner":ia.studentView?"student":ia.schoolAdminView?"schooladmin":
     ia.registrarView?"registrar":"teacher";
   const escapeHTML = value => String(value??"").replace(/[&<>"']/g, char =>
