@@ -334,19 +334,25 @@ function identificationResponseSummary(questions,key,rubric,responses,{readOnly=
  const items=frozen.questions.map((q,index)=>({questionId:q.id,number:index+1,points:q.points,
   acceptedAnswers:[...frozen.key[index].acceptedAnswers],matching:frozen.key[index].matching,
   correct:0,unanswered:0,groups:new Map()}));
+ let total=0,min=null,max=null;const distribution=new Map();
  for(const answers of responses){
+  let score=0;
   const selected=new Map(normalizeIdentificationAnswers(frozen.questions,answers).map(row=>[row.questionId,row.text]));
   for(const [index,item] of items.entries()){
    const text=selected.get(item.questionId),entry=frozen.key[index],outcome=identificationOutcome(text,entry);
-   if(outcome==="Correct"){item.correct++;continue;}
+   if(outcome==="Correct"){item.correct++;score+=item.points;continue;}
    if(outcome==="Unanswered"){item.unanswered++;continue;}
    const canonical=identificationMatchValue(text,entry.matching);
    if(!item.groups.has(canonical))item.groups.set(canonical,{value:canonical,count:0,variants:new Map()});
    const group=item.groups.get(canonical);group.count++;
    group.variants.set(text,(group.variants.get(text)||0)+1);
   }
+  total+=score;min=min===null?score:Math.min(min,score);max=max===null?score:Math.max(max,score);
+  distribution.set(score,(distribution.get(score)||0)+1);
  }
- return {responses:responses.length,items:items.map(({groups,...item})=>({...item,
+ return {responses:responses.length,maximum:frozen.rubric.reduce((sum,row)=>sum+row.points,0),
+  mean:responses.length?total/responses.length:null,min,max,
+  distribution:[...distribution].sort((a,b)=>a[0]-b[0]).map(([score,count])=>({score,count})),items:items.map(({groups,...item})=>({...item,
   unmatched:[...groups.values()].map(({variants,...group})=>({...group,variants:[...variants].map(([text,count])=>({text,count}))}))
    .sort((a,b)=>b.count-a.count||(a.value<b.value?-1:a.value>b.value?1:0))}))};
 }
@@ -386,9 +392,11 @@ function previewIdentificationAcceptance(questions,key,rubric,responses,selectio
 }
 // Generic objective dispatch: callers select format once, while criteria,
 // capacities and downstream grade ledger remain identical.
-function isObjectiveSource(source){return source===SOURCE||source===IDENTIFICATION_SOURCE;}
-function objectiveQuestions(task){return task?.submissionSource===IDENTIFICATION_SOURCE?task.identificationQuestions:task?.multipleChoiceQuestions;}
-function objectiveKey(source,privateTask){return source===IDENTIFICATION_SOURCE?privateTask?.identificationKey:privateTask?.multipleChoiceKey;}
+// Lazy format dispatch avoids a circular initialization dependency: matching reuses choice primitives.
+const MATCHING_SOURCE="matching";
+function isObjectiveSource(source){return source===SOURCE||source===IDENTIFICATION_SOURCE||source===MATCHING_SOURCE;}
+function objectiveQuestions(task){return task?.submissionSource===MATCHING_SOURCE?task.matchingGroups:task?.submissionSource===IDENTIFICATION_SOURCE?task.identificationQuestions:task?.multipleChoiceQuestions;}
+function objectiveKey(source,privateTask){return source===MATCHING_SOURCE?privateTask?.matchingKey:source===IDENTIFICATION_SOURCE?privateTask?.identificationKey:privateTask?.multipleChoiceKey;}
 function projectIdentificationQuestions(questions){
  if(!Array.isArray(questions))return [];
  return questions.map(publicIdentificationQuestion);
@@ -396,16 +404,19 @@ function projectIdentificationQuestions(questions){
 function freezeObjectiveQuestions(source,input){
  if(source===SOURCE)return freezeQuestions(input);
  if(source===IDENTIFICATION_SOURCE)return freezeIdentificationQuestions(input);
+ if(source===MATCHING_SOURCE)return require("./matching-assessment.js").freezeMatchingQuestions(input);
  fail("Unsupported objective assessment format.");
 }
 function normalizeObjectiveAnswers(source,questions,input){
  if(source===SOURCE)return normalizeAnswers(questions,input);
  if(source===IDENTIFICATION_SOURCE)return normalizeIdentificationAnswers(questions,input);
+ if(source===MATCHING_SOURCE)return require("./matching-assessment.js").normalizeMatchingAnswers(questions,input);
  fail("Unsupported objective assessment format.");
 }
 function checkedObjectiveScores(source,questions,key,answers,rubric){
  if(source===SOURCE)return checkedChoiceScores(questions,key,answers,rubric);
  if(source===IDENTIFICATION_SOURCE)return checkedIdentificationScores(questions,key,answers,rubric);
+ if(source===MATCHING_SOURCE)return require("./matching-assessment.js").checkedMatchingScores(questions,key,answers,rubric);
  fail("Unsupported objective assessment format.");
 }
 // A teacher may check private drafts at any time, but releasing results must
@@ -422,4 +433,4 @@ function assertChoiceRelease(task,now=Date.now()){
  if(!choiceReleaseAllowed(task,now))
   throw new TenantAccessError("failed-precondition","Close the objective assessment or wait until its submission window ends before publishing grades.");
 }
-module.exports={SOURCE,IDENTIFICATION_SOURCE,isObjectiveSource,objectiveQuestions,objectiveKey,projectIdentificationQuestions,freezeObjectiveQuestions,normalizeObjectiveAnswers,checkedObjectiveScores,normalizeIdentificationMatching,identificationMatchValue,normalizeIdentificationQuestions,freezeIdentificationQuestions,normalizeIdentificationAnswers,scoreIdentificationAnswers,checkedIdentificationScores,identificationResponseSummary,previewIdentificationAcceptance,normalizeLearningSupport,hasLearningSupport,hintsAllowed,projectChoiceHints,hasChoiceContent,normalizeChoiceContent,normalizeChoiceSettings,choicePresentation,normalizeQuestions,questionRubric,freezeQuestions,normalizeAnswers,scoreAnswers,checkedChoiceScores,summarizeChoiceResponses,choiceReleaseAllowed,assertChoiceRelease,assertChoiceAuthoringCapacity,assertChoiceGradeCapacity,CHOICE_CONTENT_BUDGET_BYTES,MAX_DEPLOYMENT_POINTS};
+module.exports={SOURCE,IDENTIFICATION_SOURCE,MATCHING_SOURCE,isObjectiveSource,objectiveQuestions,objectiveKey,projectIdentificationQuestions,freezeObjectiveQuestions,normalizeObjectiveAnswers,checkedObjectiveScores,normalizeIdentificationMatching,identificationMatchValue,normalizeIdentificationQuestions,freezeIdentificationQuestions,normalizeIdentificationAnswers,scoreIdentificationAnswers,checkedIdentificationScores,identificationResponseSummary,previewIdentificationAcceptance,normalizeLearningSupport,hasLearningSupport,hintsAllowed,projectChoiceHints,hasChoiceContent,normalizeChoiceContent,normalizeChoiceSettings,choicePresentation,normalizeQuestions,questionRubric,freezeQuestions,normalizeAnswers,scoreAnswers,checkedChoiceScores,summarizeChoiceResponses,choiceReleaseAllowed,assertChoiceRelease,assertChoiceAuthoringCapacity,assertChoiceGradeCapacity,CHOICE_CONTENT_BUDGET_BYTES,MAX_DEPLOYMENT_POINTS};

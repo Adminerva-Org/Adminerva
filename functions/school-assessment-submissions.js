@@ -14,8 +14,8 @@ const {studentAccountUids,studentRecordUidAllowed}=require("./student-account-hi
 
 function deny(code,message){throw new TenantAccessError(code,message)}
 const hash=(...values)=>createHash("sha256").update(JSON.stringify(values)).digest("hex");
-const {SOURCE:CHOICE_SOURCE,IDENTIFICATION_SOURCE,isObjectiveSource,objectiveQuestions,objectiveKey,normalizeObjectiveAnswers,checkedObjectiveScores}=require("./multiple-choice-assessment.js");
-const GENERAL_SOURCES=new Set(["text","link",CHOICE_SOURCE,IDENTIFICATION_SOURCE]);
+const {SOURCE:CHOICE_SOURCE,IDENTIFICATION_SOURCE,MATCHING_SOURCE,isObjectiveSource,objectiveQuestions,objectiveKey,normalizeObjectiveAnswers,checkedObjectiveScores}=require("./multiple-choice-assessment.js");
+const GENERAL_SOURCES=new Set(["text","link",CHOICE_SOURCE,IDENTIFICATION_SOURCE,MATCHING_SOURCE]);
 const {singleSubmission,courseworkResubmission}=require("./assessment-submission-policy.js");
 
 function normalizePayload(source,input={},questions){
@@ -126,7 +126,8 @@ function createSchoolAssessmentSubmissionService({db}){
     for(const row of existing){
       const data=row.doc.data();
       if(data.schoolId!==ctx.schoolId||data.taskId!==taskId||data.offeringId!==offeringId||
-         data.personId!==personId||!studentRecordUidAllowed(personData,ctx.uid,data.studentUid))
+         data.personId!==personId||!studentRecordUidAllowed(personData,ctx.uid,data.studentUid)||
+         (source===MATCHING_SOURCE&&data.submissionSource!==source))
         deny("data-loss","A submission in this recovered account history does not match the canonical student.");
     }
     if(existing.length>1)
