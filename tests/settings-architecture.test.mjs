@@ -161,3 +161,40 @@ test("account preference feedback distinguishes pending, confirmed, partial and 
  assert.ok(prefs.includes('submit.removeAttribute("aria-busy")'));
  for(const state of ["saving","saved","attention","error"])assert.ok(css.includes('[data-av-state="'+state+'"]'));
 });
+
+test("account preferences keep pending and completed feedback bound to the captured save",async()=>{
+ const source=read("js/settings/account-preferences.mjs");
+ const start=source.indexOf('preferenceForm.addEventListener("submit",async event=>{');
+ const end=source.indexOf('  root.querySelector("[data-clear-interface]")',start);
+ assert.ok(start>=0&&end>start);
+ const handler=source.slice(start,end);
+ const exercise=new Function("mode", `return (async()=>{
+   let owner="u",authVersion=1,preferenceRevision=0,savingPreferences=false,muted=new Set(),callback;
+   const attrs=new Map(),states=[],preferenceSubmit={disabled:false,textContent:"Save preferences",setAttribute:(k,v)=>attrs.set(k,v),removeAttribute:k=>attrs.delete(k)};
+   const auth={currentUser:{uid:"u"}},preferenceForm={addEventListener:(name,fn)=>callback=fn};
+   const options={querySelectorAll:()=>[]},pushOptions=[],pushMaster={checked:true};
+   const root={querySelector:()=>({checked:true,value:"comfortable"})};
+   const localStorage={setItem(){if(mode==="localFailure")throw Error("storage")}},window={},document={documentElement:{dataset:{}},dispatchEvent(){}},CustomEvent=class{},Notification=undefined;
+   let resolve,reject;
+   const savePushPreferences=()=>new Promise((yes,no)=>{resolve=yes;reject=no});
+   const showPreferenceStatus=(state,message)=>states.push({state,message});
+   ${handler}
+   const pending=callback({preventDefault(){}});
+   if(mode!=="localFailure"){
+     if(states.at(-1).state!=="saving"||!preferenceSubmit.disabled||attrs.get("aria-busy")!=="true")throw Error("pending");
+     if(mode==="edit")preferenceRevision++;
+     if(mode==="switch"){owner="other";auth.currentUser.uid="other";authVersion++;}
+     if(mode==="failure")reject(Error("network"));else resolve();
+   }
+   await pending;
+   if(preferenceSubmit.disabled||attrs.has("aria-busy")||preferenceSubmit.textContent!=="Save preferences")throw Error("final cleanup");
+   return {states};
+ })()`);
+ for(const [mode,state] of [["success","saved"],["edit","attention"],["failure","attention"],["localFailure","error"],["switch","saving"]]){
+   const {states}=await exercise(mode);
+   assert.equal(states.at(-1).state,state,mode);
+   if(mode==="switch")assert.equal(states.length,1,"retired account must not receive final feedback");
+   if(mode==="edit")assert.match(states.at(-1).message,/New changes still need saving/);
+   if(mode==="failure")assert.match(states.at(-1).message,/cloud push settings not saved/);
+ }
+});
