@@ -375,3 +375,16 @@ test("subject title switcher uses compact names without losing verified offering
   assert.ok(source.includes('if(busy||discussionBusy||!auth.currentUser)return;'));
   assert.ok(source.includes('button.setAttribute("aria-current","true")'));
 });
+
+test("teacher Classroom prioritizes the existing action queue and keeps local filters scoped",()=>{
+ const html=readFileSync(new URL("../teacher-classroom.html",import.meta.url),"utf8");
+ const source=readFileSync(new URL("../js/assessment/classroom-stream.mjs",import.meta.url),"utf8");
+ assert.ok(html.indexOf('id="teacherClassroomActionQueuePanel"')<html.indexOf('id="teacherClassroomPreparationCount"'));
+ assert.ok(html.includes('id="teacherClassroomRosterSearch"'));
+ assert.ok(html.includes('id="teacherClassroomFilterClear"'));
+ assert.ok(source.includes('const visible=students.filter(row=>!term||String(row.name||"").toLowerCase().includes(term))'));
+ assert.ok(source.includes('const students=rosterStudents.filter(row=>row.status==="active")'));
+ assert.ok(source.includes('keepDraft();resetClassroomFilters();syncOfferingUrl(select.value)'));
+ assert.ok(source.includes('finally{endStream();endRoster();}'));
+ assert.ok(source.includes('loadedOffering!==current()?.offeringId||!student?.personId'));
+});
