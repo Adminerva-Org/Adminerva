@@ -594,8 +594,9 @@ test("operations readiness uses existing requests and clears session evidence on
  assert.match(page,/id="opc-readiness-evidence"/);
  assert.match(ops,/function clear\(\)\{ready=false;loadedOverview=null;overviewRendered=false;detailsRendered=false;readinessEvidence=\{\}/);
  assert.match(ops,/onDenied:\(\)=>\{\+\+epoch;busy=false;clear\(\)/);
- assert.match(ops,/recordReadiness\("infrastructure",result\)/);
- assert.match(ops,/recordReadiness\("billing",result\)/);
+ assert.match(ops,/action==="billing_metrics"\?"billing":action==="infrastructure_metrics"\?"infrastructure":null/);
+ assert.match(ops,/recordReadiness\(kind,result\.state==="ready"\?result\.value:null\)/);
+ assert.match(ops,/readinessEvidence=\{\};observationStore\.clear\(\)/);
  assert.match(ops,/report=combinedReport\(\)/);
 });
 
@@ -646,13 +647,45 @@ test("operations adopts canonical experience feedback and places action work bef
  const page=read("platform-operations.html"),ops=read("js/core/platform-operations.mjs"),css=read("css/platform-operations.css");
  assert.ok(page.indexOf('id="opc-attention-title"')<page.indexOf('id="opc-integrations"'));
  assert.ok(page.indexOf('id="opc-integrations"')<page.indexOf('id="opc-visuals"'));
- assert.match(ops,/import \{setApplicationState\} from "\.\/application-state\.mjs"/);
+ assert.match(ops,/import \{setApplicationState,beginContentLoading\} from "\.\/application-state\.mjs\?v=20261227-ux1"/);
  assert.match(ops,/setApplicationState\(\$\("opc-status"\),state,value\)/);
  assert.match(ops,/status\("Loading audited diagnostic sample…","loading"\)/);
  assert.match(ops,/status\("Saving…","saving"\)/);
  assert.match(ops,/missing\.length\?"attention":"ready"\)/);
  assert.match(page,/id="opc-status" data-av-state="loading" role="status"/);
  assert.match(css,/#opc-status\[data-av-state=error\]/);
+});
+
+test("same-sample provider observations reuse one request and discard late results on clear",async()=>{
+ const {createOperationsObservationStore}=await import("../js/core/platform-operations-attention.mjs");
+ let admitted=true,calls=0,resolve,reject,settled=[];
+ const store=createOperationsObservationStore({request:()=>{calls++;return new Promise((a,b)=>{resolve=a;reject=b;});},isCurrent:()=>admitted,onSettled:(action,result)=>settled.push([action,result.state])});
+ const first=[],second=[];
+ store.subscribe("billing_metrics",e=>first.push(e));
+ assert.equal(calls,0);assert.equal(first.at(-1).state,"idle");
+ let pending=store.load("billing_metrics");assert.equal(calls,1);
+ store.subscribe("billing_metrics",e=>second.push(e));
+ assert.equal(second.at(-1).state,"loading");
+ assert.equal(await store.load("billing_metrics"),false);assert.equal(calls,1);
+ resolve({generatedAt:123});assert.equal(await pending,true);
+ assert.deepEqual(first.at(-1),second.at(-1));assert.equal(settled.length,1);
+ const late=[];store.subscribe("billing_metrics",e=>late.push(e));assert.equal(late.at(-1).value.generatedAt,123);assert.equal(calls,1);
+ pending=store.load("billing_metrics");assert.equal(calls,2);reject(Error("provider unavailable"));assert.equal(await pending,false);assert.equal(first.at(-1).state,"error");
+ pending=store.load("billing_metrics");const oldResolve=resolve;store.clear();
+ const next=[];store.subscribe("billing_metrics",e=>next.push(e));
+ const nextPending=store.load("billing_metrics");oldResolve({generatedAt:999});assert.equal(await pending,false);
+ assert.equal(next.at(-1).state,"loading");resolve({generatedAt:456});assert.equal(await nextPending,true);assert.equal(next.at(-1).value.generatedAt,456);
+ admitted=false;assert.equal(await store.load("directory_metrics"),false);assert.equal(calls,4);
+ await assert.rejects(store.load("create_incident"),/Unknown operations observation/);
+});
+test("provider loaders reuse canonical skeleton and explicitly request refresh",()=>{
+ const ops=read("js/core/platform-operations.mjs");
+ assert.match(ops,/endLoading=beginContentLoading\(output,\{count\}\)/);
+ assert.match(ops,/if\(endLoading\)\{endLoading\(\);endLoading=null;\}/);
+ assert.match(ops,/void observationStore\.load\(action\)/);
+ assert.match(ops,/observationStore\.subscribe\(action,entry=>/);
+ assert.match(ops,/readinessObservation\("billing",result\)\.state/);
+ assert.match(ops,/readinessObservation\("infrastructure",result\)\.state/);
 });
 
 test("governance same-workspace navigation carries only compatible draft target context",async()=>{
