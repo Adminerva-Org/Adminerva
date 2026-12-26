@@ -584,15 +584,10 @@ function renderImportCourseMapping(){
       }
       selectLabel.append(select);
 
-      const reasonLabel=document.createElement("label");reasonLabel.textContent="Enrollment reason";
-      const reason=document.createElement("input");reason.className="pa-field";reason.minLength=12;reason.maxLength=140;
-      reason.placeholder="Explain this reviewed roster-to-course enrollment";reason.required=true;
-      reasonLabel.append(reason);
-
       const button=document.createElement("button");button.type="submit";button.className="pa-action";
       button.textContent="Enroll "+group.rows.length+" reviewed student"+(group.rows.length===1?"":"s");
       button.disabled=!importCommitted||group.rows.length>80;
-      form.append(selectLabel,reasonLabel,button);
+      form.append(selectLabel,button);
       if(group.rows.length>80){
         const limit=document.createElement("p");limit.className="pa-muted";
         limit.textContent="This section group exceeds the 80-student reviewed bulk limit. Use the Classes bulk enrollment tool in smaller groups.";
@@ -605,9 +600,8 @@ function renderImportCourseMapping(){
       form.addEventListener("submit",event=>{
         event.preventDefault();
         if(pendingWrite||!importCommitted)return;
-        const offeringId=String(select.value||""),reasonText=String(reason.value||"").trim();
+        const offeringId=String(select.value||""),reasonText="Reviewed roster-to-course enrollment";
         if(!offeringId){statusNode.textContent="Choose an exact course offering for "+group.hint+".";return;}
-        if(reasonText.length<12){statusNode.textContent="Enter an enrollment reason of at least 12 characters.";return;}
         const personIds=[...new Set(group.rows.map(item=>item.personId))];
         if(personIds.length>80){statusNode.textContent="This reviewed group exceeds the safe bulk enrollment limit.";return;}
         if(!confirm("Enroll "+personIds.length+" reviewed student(s) from section hint “"+group.hint+"” into the selected course offering? Existing active enrollments will be skipped and ended history will not be restored."))return;
@@ -1285,10 +1279,6 @@ get("pa-suspension-form").addEventListener("submit",event=>{
   if(!accessChange||pendingWrite)return;
   const form=event.currentTarget,change=accessChange;
   const reason=String(new FormData(form).get("reason")||"").trim();
-  const restoring=change.action==="restore_access";
-  if(!confirm(restoring?
-    "Restore this account for the current school after its linked identity is revalidated?":
-    "Suspend this account for the current school? Existing grades and evidence will be preserved."))return;
   void submitForm(form,change.action,{
     targetUid:change.targetUid,expectedRevision:change.expectedRevision,reason
   }).then(result=>{
