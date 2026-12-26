@@ -277,7 +277,7 @@ test("student post edit checks revision, archive uses explicit confirmation, and
 
 test("student classroom lists each enrolled offering without subject-name priority or merged counts",()=>{
   const source=readFileSync(new URL("../js/student/classroom.mjs",import.meta.url),"utf8");
-  const start=source.indexOf("function groupSubjects("),end=source.indexOf("function say(",start);
+  const start=source.indexOf("function groupSubjects("),end=source.indexOf("function clearAgenda(",start);
   assert.ok(start>=0&&end>start);
   const context=vm.createContext({
     profile:{classes:[
@@ -374,4 +374,36 @@ test("subject title switcher uses compact names without losing verified offering
   assert.ok(source.includes('q.set("schoolId",picker.scope.current.schoolId)'));
   assert.ok(source.includes('if(busy||discussionBusy||!auth.currentUser)return;'));
   assert.ok(source.includes('button.setAttribute("aria-current","true")'));
+});
+
+import {projectAgenda} from "../js/student/classroom-agenda.mjs";
+test("weekly student agenda uses exact offering identity and separates scheduled deadlines from pending work",()=>{
+  const now=1700000000000,classes=[{offeringId:"a",subject:"Work Immersion"},{offeringId:"b",subject:"Computer Programming 4"}];
+  const slot={day:"mon",startTime:"08:00",endTime:"09:00",room:"Room A"};
+  const schedules=[{offeringId:"b",meetings:[{...slot,day:"tue"},slot,slot,{...slot,startTime:"99:00"}]},
+    {offeringId:"a",meetings:[{...slot,startTime:"07:00"}]},{offeringId:"foreign",meetings:[slot]}];
+  const tasks=[{taskId:"x",offeringId:"a",title:"Journal",dueAt:now+5000},{taskId:"y",offeringId:"b",title:"Quiz",dueAt:now+2000},
+    {taskId:"x",offeringId:"a",dueAt:now+5000},{taskId:"past",offeringId:"a",dueAt:now-1},{taskId:"closed",offeringId:"b",dueAt:now+1,lifecycle:"closed"},
+    {taskId:"foreign",offeringId:"foreign",dueAt:now+1}];
+  const result=projectAgenda(classes,schedules,tasks,now);
+  assert.deepEqual(result.meetings.map(x=>[x.row.offeringId,x.day,x.startTime]),[["a","mon","07:00"],["b","mon","08:00"],["b","tue","08:00"]]);
+  assert.deepEqual(result.deadlines.map(x=>x.taskId),["y","x"]);
+  assert.equal(result.deadlines[0].row.subject,"Computer Programming 4");
+  const html=readFileSync(new URL("../student-classroom.html",import.meta.url),"utf8");
+  assert.ok(html.includes("Includes scheduled work, even if already submitted."));
+  assert.ok(html.includes('id="classroomAgenda"'));
+});
+
+test("student subject search matches only existing offering labels and distinguishes loading",()=>{
+ const source=readFileSync(new URL("../js/student/classroom.mjs",import.meta.url),"utf8");
+ const start=source.indexOf("function subjectMatches("),end=source.indexOf("function resetSubjectSearch(",start);
+ const match=vm.runInNewContext(source.slice(start,end)+"\nsubjectMatches;");
+ const item={subject:"Work Immersion",classes:[{section:"St. Carlo",term:"Semester 2"}]};
+ assert.equal(match(item,"immersion carlo"),true);assert.equal(match(item,"programming"),false);
+ assert.ok(source.includes('subjectsState==="ready"'));
+ assert.ok(source.includes('context.uid!==auth.currentUser?.uid'));
+ assert.ok(source.includes('scheduleLoading:true'));
+ const html=readFileSync(new URL("../student-classroom.html",import.meta.url),"utf8");
+ assert.ok(html.includes('id="classroomSubjectSearch"'));
+ assert.ok(html.indexOf("Upcoming scheduled deadlines")<html.indexOf("Weekly class schedule"));
 });
