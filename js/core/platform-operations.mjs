@@ -424,9 +424,8 @@ function ownershipLabel(value){return value?.state==="assigned"?(value.uid===own
 async function changeOwnership(row,action){
  if(!current()||busy)return;
  if(action==="release"){openEvidenceForm(row,"release");return;}
- const reason=prompt(action==="claim"?"Explain why you are claiming this incident (12–300 characters).":"Explain why this owner is being released (12–300 characters).");
- if(!reason||reason.trim().length<12||reason.trim().length>300)return;
- await mutate("change_incident_ownership",{incidentId:row.id,revision:row.revision,ownershipAction:action,reason:reason.trim()});
+ if(action!=="claim")return;
+ await mutate("change_incident_ownership",{incidentId:row.id,revision:row.revision,ownershipAction:action,reason:"Administrator self-assigned incident"});
 }
 function renderReminderPreference(result){
  const p=result?.preference;
@@ -440,8 +439,7 @@ async function manageReminderPreference(save=false){
  if(save&&!Number.isSafeInteger(reminderPreference?.revision))return;
  const enabled=save?!reminderPreference.enabled:null,revision=reminderPreference?.revision;
  if(save&&!confirm(enabled?"Opt in to generic in-app reminders for assigned high or critical incidents? No push or email.":"Opt out of new incident reminders? Existing inbox items remain."))return;
- const reason=save?prompt("Reason for changing your reminder preference (12–300 characters)."):"";
- if(save&&(!reason||reason.trim().length<12||reason.trim().length>300))return;
+ const reason=enabled?"Enabled own in-app incident reminders":"Disabled own in-app incident reminders";
  const turn=epoch,uid=owner;busy=true;updateButtons();
  try{const result=await call(save?"update_escalation_preference":"escalation_preference",save?{enabled,revision,confirm:true,reason:reason.trim()}:{});if(turn===epoch&&uid===owner&&valid())renderReminderPreference(result);}
  catch{if(turn===epoch&&uid===owner&&valid()){reminderPreference=null;$("opc-reminder-status").textContent="Preference not confirmed. Reload before changing it.";}}
@@ -449,7 +447,7 @@ async function manageReminderPreference(save=false){
 }
 async function loadReminderReport(){
  if(!valid()||busy)return;
- const reason=prompt("Reason for reviewing aggregate reminder evidence (12–300 characters).");if(!reason||reason.trim().length<12||reason.trim().length>300)return;
+ const reason="Routine platform operations review";
  const turn=epoch,uid=owner,host=$("opc-reminder-report");busy=true;updateButtons();host.replaceChildren();$("opc-reminder-report-status").textContent="Loading bounded current-revision evidence…";
  try{
   const r=await call("reminder_effectiveness",{reason:reason.trim()});
@@ -492,7 +490,7 @@ async function acknowledgeReminder(row){
 }
 async function queueReminder(row){
  if(!current()||busy||!confirm("Queue one generic in-app reminder for this incident's current assigned owner? Delivery requires their verified opt-in. No school details, push or email."))return;
- const reason=prompt("Explain the reminder (12–300 characters; no personal data).");if(!reason||reason.trim().length<12||reason.trim().length>300)return;
+ const reason="Requested generic in-app incident reminder";
  const turn=epoch,uid=owner;busy=true;updateButtons();
  try{
   const result=await call("queue_incident_reminder",{incidentId:row.id,revision:row.revision,confirm:true,reason:reason.trim()});
