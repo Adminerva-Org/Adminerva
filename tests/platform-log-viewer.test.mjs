@@ -706,7 +706,7 @@ test("governance review switching clears evidence and requires a fresh audited r
  const change=client.slice(client.indexOf("function changeReview("),client.indexOf('document.querySelector("main.opc").addEventListener'));
  assert.match(change,/!admitted\(\)\|\|busy/);
  assert.match(change,/\+\+epoch;clear\(\);selectView\(route.view\)/);
- assert.match(change,/\$\("pg-comparison"\)\.value="";\$\("pg-reason"\)\.value=""/);
+ assert.match(change,/\$\("pg-comparison"\)\.value=""/);
  assert.doesNotMatch(change,/\bapi\(|localStorage|sessionStorage/);
  assert.match(client,/beginContentLoading\(\$\("pg-loading"\),\{count:3\}\)/);
  assert.match(client,/function clear\(\)\{dismissMaintenanceDecision\(\);stopReviewLoading\(\);/);
@@ -731,7 +731,21 @@ test("maintenance decision confirmation is contextual and never enables executio
  const client=read("js/core/platform-governance.mjs"),page=read("platform-governance.html");
  assert.match(page,/id="pg-decision-dialog" aria-labelledby="pg-decision-title"/);
  assert.match(client,/pending\.epoch!==epoch\|\|pending\.owner!==owner\|\|!admitted\(\)\|\|busy\|\|view!=="deployments"\|\|!pending\.host\.isConnected/);
- assert.match(client,/dismissMaintenanceDecision\(\);void pending\.execute\(reason\)/);
+ assert.match(client,/dismissMaintenanceDecision\(\);void pending\.execute\(pending\.decision\.requiresReason\?reason:/);
  assert.match(client,/action==="change_maintenance_plan"\?\{confirm:true\}:\{\}/);
  assert.doesNotMatch(client,/\b(?:prompt|confirm)\(/);
+});
+
+test("routine admin reviews no longer require typed reasons",async()=>{
+ const {maintenanceDecision}=await import("../js/core/platform-governance-context.mjs");
+ for(const planAction of ["draft","submit","approve","record_notice","record_readiness","record_closeout"])assert.equal(maintenanceDecision("change_maintenance_plan",{planAction,revision:1}).requiresReason,false);
+ assert.equal(maintenanceDecision("change_maintenance_plan",{planAction:"cancel",revision:1}).requiresReason,true);
+ assert.equal(maintenanceDecision("maintenance_plan").requiresReason,false);
+ const page=read("platform-governance.html"),gov=read("js/core/platform-governance.mjs"),ops=read("js/core/platform-operations.mjs");
+ assert.doesNotMatch(page,/id="pg-reason(?:-wrap)?"/);
+ assert.doesNotMatch(gov,/\$\("pg-reason"\)/);
+ assert.match(gov,/if\(action==="maintenance_plan"\)\{void execute/);
+ assert.match(gov,/pending\.decision\.requiresReason&&!validMaintenanceReason\(reason\)/);
+ for(const promptText of ["Explain why you are claiming","Reason for changing your reminder preference","Reason for reviewing aggregate reminder evidence","Explain the reminder"])assert.ok(!ops.includes(promptText));
+ assert.match(ops,/Explain the platform reminder policy change/);
 });
