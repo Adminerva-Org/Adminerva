@@ -508,6 +508,12 @@ test("vault sets new demo password directly and never sends a manual save reques
   assert.equal(el("pu-vault-save").textContent,"Change password");
   assert.equal(el("pu-vault-reveal").disabled,false);
   assert.match(el("pu-vault-status").textContent,/New login password set/);
+  vault.configure({target:{uid:targetUid},visible:true,legacy:true,operatorGrant:"active",memberships:[{schoolId,schoolState:"draft",productionAuthorized:false,status:"active",roles:["school_admin"]}]});
+  el("pu-vault-check").click();await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(el("pu-vault-save").hidden,true);
+  assert.equal(el("pu-vault-save").disabled,true);
+  assert.equal(el("pu-vault-password").disabled,true);
+  assert.match(el("pu-vault-status").textContent,/Use Password recovery above/);
   vault.reset();
  }finally{
   if(oldDocument===undefined)delete globalThis.document;else globalThis.document=oldDocument;
