@@ -687,3 +687,51 @@ test("provider loaders reuse canonical skeleton and explicitly request refresh",
  assert.match(ops,/readinessObservation\("billing",result\)\.state/);
  assert.match(ops,/readinessObservation\("infrastructure",result\)\.state/);
 });
+
+test("governance same-workspace navigation carries only compatible draft target context",async()=>{
+ const {governanceRoute,governanceContext}=await import("../js/core/platform-governance-context.mjs");
+ const url="https://example.test/Adminerva/platform-governance.html?view=scorecard";
+ const views=["audit","scorecard","health","privacy","permission","session"];
+ assert.deepEqual(governanceRoute("?view=health",url,views),{view:"health",href:"/Adminerva/platform-governance.html?view=health"});
+ for(const href of ["?view=unknown","?view=health&school=school-a","?view=health&view=privacy","?view=health&workspace=platform-integrations","?view=health#target","https://other.test/Adminerva/platform-governance.html?view=health","platform-operations.html?view=health"]){
+  assert.equal(governanceRoute(href,url,views),null,href);
+ }
+ assert.deepEqual(governanceContext({needsSchool:true,exact:true,school:"school-a",target:"account_1",reason:"private reason",evidence:{secret:true}},{needsSchool:true,exact:false}),{school:"school-a",target:""});
+ assert.deepEqual(governanceContext({needsSchool:true,exact:true,school:"school-a",target:"account_1"},{needsSchool:false,exact:true}),{school:"",target:"account_1"});
+ assert.deepEqual(governanceContext({needsSchool:true,exact:true,school:"../school",target:"a/b"},{needsSchool:true,exact:true}),{school:"",target:""});
+ assert.deepEqual(governanceContext({needsSchool:false,exact:false,school:"school-a",target:"account_1"},{needsSchool:true,exact:true}),{school:"",target:""});
+});
+test("governance review switching clears evidence and requires a fresh audited request",()=>{
+ const page=read("platform-governance.html"),client=read("js/core/platform-governance.mjs");
+ const change=client.slice(client.indexOf("function changeReview("),client.indexOf('document.querySelector("main.opc").addEventListener'));
+ assert.match(change,/!admitted\(\)\|\|busy/);
+ assert.match(change,/\+\+epoch;clear\(\);selectView\(route.view\)/);
+ assert.match(change,/\$\("pg-comparison"\)\.value="";\$\("pg-reason"\)\.value=""/);
+ assert.doesNotMatch(change,/\bapi\(|localStorage|sessionStorage/);
+ assert.match(client,/beginContentLoading\(\$\("pg-loading"\),\{count:3\}\)/);
+ assert.match(client,/function clear\(\)\{dismissMaintenanceDecision\(\);stopReviewLoading\(\);/);
+ assert.match(client,/if\(turn!==epoch\|\|uid!==owner\)return;\s*if\(!admitted\(\)\)\{roleChanged\(\);return;\}/);
+ assert.match(page,/id="pg-loading" class="pg-loading" hidden/);
+ assert.match(page,/id="pg-title" tabindex="-1"/);
+});
+
+test("maintenance decision confirmation is contextual and never enables execution",async()=>{
+ const {maintenanceDecision,validMaintenanceReason}=await import("../js/core/platform-governance-context.mjs");
+ assert.equal(maintenanceDecision("maintenance_plan").mutation,false);
+ for(const planAction of ["draft","submit","approve","cancel","record_notice","record_readiness","record_closeout"]){
+  const d=maintenanceDecision("change_maintenance_plan",{planAction,revision:3});
+  assert.equal(d.mutation,true);assert.match(d.context,/Reviewed revision 3/);
+ }
+ assert.match(maintenanceDecision("change_maintenance_plan",{planAction:"approve",revision:3}).context,/no execution/);
+ assert.equal(maintenanceDecision("change_maintenance_plan",{planAction:"execute",revision:3}),null);
+ assert.equal(maintenanceDecision("change_maintenance_plan",{planAction:"approve",revision:-1}),null);
+ assert.equal(validMaintenanceReason("   short   "),false);
+ assert.equal(validMaintenanceReason("x".repeat(301)),false);
+ assert.equal(validMaintenanceReason("  Verify planning evidence  "),true);
+ const client=read("js/core/platform-governance.mjs"),page=read("platform-governance.html");
+ assert.match(page,/id="pg-decision-dialog" aria-labelledby="pg-decision-title"/);
+ assert.match(client,/pending\.epoch!==epoch\|\|pending\.owner!==owner\|\|!admitted\(\)\|\|busy\|\|view!=="deployments"\|\|!pending\.host\.isConnected/);
+ assert.match(client,/dismissMaintenanceDecision\(\);void pending\.execute\(reason\)/);
+ assert.match(client,/action==="change_maintenance_plan"\?\{confirm:true\}:\{\}/);
+ assert.doesNotMatch(client,/\b(?:prompt|confirm)\(/);
+});
