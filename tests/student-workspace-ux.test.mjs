@@ -384,7 +384,7 @@ test("teacher Classroom prioritizes the existing action queue and keeps local fi
  assert.ok(html.includes('id="teacherClassroomFilterClear"'));
  assert.ok(source.includes('const visible=students.filter(row=>!term||String(row.name||"").toLowerCase().includes(term))'));
  assert.ok(source.includes('const students=rosterStudents.filter(row=>row.status==="active")'));
- assert.ok(source.includes('keepDraft();resetClassroomFilters();syncOfferingUrl(select.value)'));
+ assert.ok(source.includes('keepDraft();resetClassroomFilters();requestedOfferingId=select.value'));
  assert.ok(source.includes('finally{endStream();endRoster();}'));
  assert.ok(source.includes('loadedOffering!==current()?.offeringId||!student?.personId'));
 });
@@ -418,4 +418,21 @@ test("teacher Classroom does not report complete review or material coverage fro
  assert.ok(source.includes("Linked preparation could not load."));
  assert.ok(source.includes("No materials in the loaded posts."));
  assert.ok(source.includes('el("teacherClassroomLink").addEventListener("invalid"'));
+});
+
+test("Classroom handoffs preserve verified school and offering and do not silently select another class",()=>{
+ const source=readFileSync(new URL("../js/assessment/classroom-stream.mjs",import.meta.url),"utf8");
+ const start=source.indexOf("function classroomDestination("),end=source.indexOf("function verifiedClassroom(",start);
+ const ctx=vm.createContext({URLSearchParams});vm.runInContext(source.slice(start,end),ctx);
+ const choose=vm.runInContext("initialClassroomChoice",ctx),href=vm.runInContext("classroomDestination",ctx);
+ const items=[{offeringId:"a"},{offeringId:"b"}];
+ assert.equal(choose(items,"","b","school-a","school-a"),"b");
+ assert.equal(choose(items,"","retired","school-a","school-a"),"");
+ assert.equal(choose(items,"","b","school-b","school-a"),"");
+ assert.equal(choose(items,"retired","","","school-a"),"");
+ assert.equal(choose(items,"","","","school-a"),"");
+ assert.equal(choose([items[0]],"","","","school-a"),"a");
+ assert.equal(href("school-gradebook.html","school-a",{view:"review",offeringId:"a",task:"t"}),"school-gradebook.html?schoolId=school-a&view=review&offeringId=a&task=t");
+ assert.equal(href("class-record.html","",{offering:"a"}),"");
+ assert.ok(source.includes('loadedOffering===item.offeringId'));
 });

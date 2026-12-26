@@ -9,7 +9,8 @@ const analyticsApi=httpsCallable(functions,"schoolTeacherAnalytics");
 const streamApi=httpsCallable(functions,"schoolClassroomStream");
 const assessmentApi=httpsCallable(functions,"schoolAssessments");
 const academicsApi=httpsCallable(functions,"schoolAcademics");
-const initialOfferingId=String(new URLSearchParams(location.search).get("offeringId")||"");
+const initialRoute=new URLSearchParams(location.search);
+let requestedOfferingId=String(initialRoute.get("offeringId")||""),requestedSchoolId=String(initialRoute.get("schoolId")||"");
 const el=id=>document.getElementById(id);
 const form=el("teacherClassroomForm"),select=el("teacherClassroomOffering");
 let picker=null,offerings=[],posts=[],classwork=[],rosterStudents=[],busy=false,epoch=0,loadedOffering="",editing=null,composerOffering="";
@@ -26,7 +27,8 @@ function date(value){return value?new Date(value).toLocaleString():"";}
 function label(item){return [item?.subject,item?.section,item?.term,item?.year].filter(Boolean).join(" · ");}
 function current(){return offerings.find(item=>item.offeringId===select.value)||null;}
 function syncOfferingUrl(offeringId){
-  const url=new URL(location.href);
+  const url=new URL(location.href),schoolId=picker?.scope.current?.schoolId;
+  if(schoolId)url.searchParams.set("schoolId",schoolId);else url.searchParams.delete("schoolId");
   if(offeringId)url.searchParams.set("offeringId",offeringId);else url.searchParams.delete("offeringId");
   if(url.href!==location.href){
     history.replaceState(history.state,"",url.pathname+url.search+url.hash);
@@ -38,7 +40,7 @@ function readComposer(){const data={};for(const name of fields){const field=el("
 function fillComposer(data={}){for(const name of fields){const field=el("teacherClassroom"+name),value=data[name.toLowerCase()];if(name==="Pinned")field.checked=Boolean(value);else field.value=value??(name==="Kind"?"announcement":"");}}
 function draftKey(id){
   const uid=auth.currentUser?.uid,schoolId=picker?.scope.current?.schoolId;
-  return uid&&schoolId&&id?"adminerva:classroom-draft:"+uid+":"+schoolId+":"+id:"";
+  return uid&&schoolId&&picker?.scope.current?.uid===uid&&id?"adminerva:classroom-draft:"+uid+":"+schoolId+":"+id:"";
 }
 function draftHasContent(data){return Boolean(data.title||data.body||data.link||data.pinned||data.kind&&data.kind!=="announcement");}
 function draftFeedback(state,message){draftState=state;draftMessage=message;setApplicationState(el("teacherClassroomDraftStatus"),state,message);}
@@ -96,7 +98,7 @@ function syncControls(){
   el("teacherClassroomParticipationSave").disabled=!participationReady;
   for(const control of el("teacherClassroomPosts").querySelectorAll("button,input,textarea"))control.disabled=busy;
 }
-function setBusy(value){busy=value;syncControls();}
+function setBusy(value){busy=value;syncControls();updateClassLinks();}
 async function scoped(api,action,details={}){
   const lease=picker.scope.lease();
   if(auth.currentUser?.uid!==lease.uid)throw Error("Sign in again before continuing.");
@@ -220,13 +222,40 @@ function renderOfficialSchedule(){
       [scheduleDayNames[meeting.day]||meeting.day,meeting.startTime+"–"+meeting.endTime,meeting.room||""].filter(Boolean).join(" · ")));
   }
 }
+// Only verified current context can create class-specific handoffs. Route values
+// are navigation hints, not grants; destination workspaces verify access again.
+function classroomDestination(page,schoolId,fields={}){
+  if(!schoolId)return "";
+  const params=new URLSearchParams({schoolId});
+  for(const [key,value] of Object.entries(fields))if(value)params.set(key,String(value));
+  return page+"?"+params.toString();
+}
+function initialClassroomChoice(items,previous,requested,requestedSchool,verifiedSchool){
+  const has=id=>Boolean(id&&items.some(item=>item.offeringId===id));
+  if(requestedSchool&&requestedSchool!==verifiedSchool)return "";
+  if(previous)return has(previous)?previous:"";
+  if(requested)return has(requested)?requested:"";
+  return items.length===1?items[0].offeringId:"";
+}
+function verifiedClassroom(){
+  const scope=picker?.scope.current,item=current();
+  return scope&&scope.uid===auth.currentUser?.uid&&scope?.roles?.includes("teacher")&&item&&loadedOffering===item.offeringId?{schoolId:scope.schoolId,offeringId:item.offeringId}:null;
+}
+function setHandoff(id,href){
+  const link=el(id);
+  if(href){link.href=href;link.removeAttribute("aria-disabled");link.removeAttribute("tabindex");}
+  else{link.removeAttribute("href");link.setAttribute("aria-disabled","true");link.setAttribute("tabindex","-1");}
+}
 function updateClassLinks(){
-  const item=current(),offeringId=item?.offeringId||"",query=offeringId?"&offeringId="+encodeURIComponent(offeringId):"";
-  el("teacherClassroomSubmissionsLink").href="school-gradebook.html?view=submissions"+query;
-  el("teacherClassroomGradesLink").href="school-gradebook.html?view=results"+query;
-  el("teacherClassroomRecordLink").href=offeringId?"class-record.html?offering="+encodeURIComponent(offeringId):"class-record.html";
-  el("teacherClassroomAssessmentLink").href=offeringId?"assessment-studio.html?offeringId="+encodeURIComponent(offeringId):"assessment-studio.html";
-  el("teacherClassroomPlanLink").href=offeringId?"lesson-planner.html?offeringId="+encodeURIComponent(offeringId):"lesson-planner.html";
+  const context=verifiedClassroom(),schoolId=context?.schoolId,offeringId=context?.offeringId;
+  const target=(page,fields)=>!busy&&context?classroomDestination(page,schoolId,fields):"";
+  setHandoff("teacherClassroomSubmissionsLink",target("school-gradebook.html",{view:"submissions",offeringId}));
+  setHandoff("teacherClassroomGradesLink",target("school-gradebook.html",{view:"results",offeringId}));
+  setHandoff("teacherClassroomRecordLink",target("class-record.html",{offering:offeringId}));
+  setHandoff("teacherClassroomAssessmentLink",target("assessment-studio.html",{offeringId}));
+  setHandoff("teacherClassroomPlanLink",target("lesson-planner.html",{offeringId}));
+  setHandoff("teacherClassroomScheduleLink",target("schedule.html",{}));
+  el("teacherClassroomContext").textContent=context?[picker.scope.current.name||schoolId,label(current())].filter(Boolean).join(" · "):"No verified classroom selected.";
 }
 const metricTone={
   slate:["bg-slate-50","border-slate-200","text-slate-900","text-slate-700"],
@@ -243,9 +272,7 @@ function metricCard(label,value,tone="slate"){
   return card;
 }
 function gradebookTaskHref(item,view="review"){
-  return "school-gradebook.html?"+new URLSearchParams({
-    view,offeringId:item.offeringId,task:item.taskId
-  }).toString();
+  return classroomDestination("school-gradebook.html",verifiedClassroom()?.schoolId,{view,offeringId:item.offeringId,task:item.taskId});
 }
 function renderActionQueue(){
   const panel=el("teacherClassroomActionQueuePanel"),host=el("teacherClassroomActionQueue"),
@@ -305,7 +332,7 @@ function renderPreparation(){
     const row=make("div","rounded-lg border border-dashed border-cyan-200 bg-white/70 p-3");
     row.append(make("p","text-xs text-cyan-950","No saved lesson plan is linked to this class yet."));
     const link=make("a","inline-block mt-2 text-xs font-extrabold text-cyan-800 underline","Start planning for this class →");
-    link.href=el("teacherClassroomPlanLink").href;row.append(link);host.append(row);return;
+    link.href=classroomDestination("lesson-planner.html",verifiedClassroom()?.schoolId,{offeringId:loadedOffering});row.append(link);host.append(row);return;
   }
   for(const plan of preparationPlans.slice(0,4)){
     const row=make("div","flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 rounded-lg border border-cyan-100 bg-white p-3");
@@ -313,8 +340,7 @@ function renderPreparation(){
     text.append(make("strong","block text-sm text-slate-900",plan.courseWeek||plan.subject||"Lesson plan"),
       make("span","block text-xs text-slate-500 mt-1",[plan.academicTerm,plan.dateRange,plan.version?"v"+plan.version:""].filter(Boolean).join(" · ")));
     const link=make("a","shrink-0 text-xs font-extrabold text-cyan-800 underline","Open plan");
-    const q=new URLSearchParams({savedPlan:plan.planId,offeringId:current()?.offeringId||""});
-    link.href="lesson-planner.html?"+q.toString();row.append(text,link);host.append(row);
+    link.href=classroomDestination("lesson-planner.html",verifiedClassroom()?.schoolId,{savedPlan:plan.planId,offeringId:loadedOffering});row.append(text,link);host.append(row);
   }
 }
 function renderMaterials(){
@@ -393,7 +419,7 @@ function renderClasswork(){
     text.append(make("span","block text-xs text-slate-500 mt-1",[item.assessmentType,state,item.dueAt?"Due "+date(item.dueAt):""].filter(Boolean).join(" · ")));
     if(item.canReview===true){
       const link=make("a","shrink-0 text-xs font-bold text-indigo-700 underline","Review");
-      link.href="school-gradebook.html?view=review&offeringId="+encodeURIComponent(item.offeringId)+"&task="+encodeURIComponent(item.taskId);
+      link.href=gradebookTaskHref(item);
       top.append(text,link);
     }else{
       const reviewer=teachingTeam.find(teacher=>teacher.uid===item.reviewerUid),
@@ -422,8 +448,8 @@ function renderClasswork(){
         const recordLink=make("a","shrink-0 text-xs font-extrabold underline "+(record.status==="linked"?"text-emerald-800":record.status==="archived"?"text-amber-800":"text-blue-700"),
           record.status==="linked"?"Open record":record.status==="archived"?"Review archived link":"Link to record");
         recordLink.href=record.status==="unlinked"?
-          "class-record.html?"+new URLSearchParams({offering:item.offeringId,assessment:item.taskId,source:"school"}).toString():
-          "class-record.html?offering="+encodeURIComponent(item.offeringId);
+          classroomDestination("class-record.html",verifiedClassroom()?.schoolId,{offering:item.offeringId,assessment:item.taskId,source:"school"}):
+          classroomDestination("class-record.html",verifiedClassroom()?.schoolId,{offering:item.offeringId});
         recordRow.append(recordText,recordLink);
       }else{
         const owner=teachingTeam.find(teacher=>teacher.role==="primary");
@@ -541,13 +567,20 @@ async function refresh(){
   if(editing&&!confirm("Discard unsaved post edits and reload the classroom?"))return;
   keepDraft();editing=null;setBusy(true);say("Loading your assigned classrooms…");
   try{
-    const result=await scoped(analyticsApi,"scope");offerings=result.offerings||[];const previous=select.value;select.replaceChildren();
+    const result=await scoped(analyticsApi,"scope");offerings=result.offerings||[];const previous=select.value;
+    const schoolId=picker.scope.current.schoolId,choice=initialClassroomChoice(offerings,previous,requestedOfferingId,requestedSchoolId,schoolId);
+    select.replaceChildren(new Option("Choose a classroom",""));
     for(const item of offerings)select.add(new Option(label(item),item.offeringId));
-    if(offerings.some(item=>item.offeringId===previous))select.value=previous;
-    else if(initialOfferingId&&offerings.some(item=>item.offeringId===initialOfferingId))select.value=initialOfferingId;
+    select.value=choice;
     if(!offerings.length){loadedOffering="";posts=[];classwork=[];rosterStudents=[];preparationPlans=[];officialMeetings=[];teachingTeam=[];primaryTeacherUid="";primaryNeedsReview=false;renderPosts();renderPreparation();renderMaterials();renderClasswork();renderRoster();renderParticipation();renderOfficialSchedule();say("No active class is assigned to this teacher account.",true);return;}
+    if(!choice){
+      const unavailable=Boolean(previous||requestedOfferingId||requestedSchoolId&&requestedSchoolId!==schoolId);
+      resetClassroomFilters();restoreDraft("");await loadPosts();
+      say(unavailable?"The requested classroom is not available in the verified school. Choose an assigned classroom explicitly.":"Choose an assigned classroom to continue.",unavailable);return;
+    }
     if(previous!==select.value)resetClassroomFilters();
-    syncOfferingUrl(select.value);restoreDraft(select.value);if(await loadPosts())say("Classroom ready for "+label(current())+".");
+    requestedOfferingId=choice;requestedSchoolId=schoolId;
+    syncOfferingUrl(choice);restoreDraft(choice);if(await loadPosts())say("Classroom ready for "+label(current())+".");
   }catch(error){loadedOffering="";posts=[];classwork=[];rosterStudents=[];preparationPlans=[];renderPosts();renderPreparation();renderMaterials();renderClasswork();renderRoster();renderParticipation();say(error?.message||"Classroom could not load.",true);}
   finally{setBusy(false);}
 }
@@ -613,7 +646,8 @@ el("teacherClassroomCancelEdit").addEventListener("click",()=>{if(!busy)restoreD
 select.addEventListener("change",async()=>{
   if(busy){select.value=composerOffering;return;}
   if(editing&&!confirm("Discard unsaved changes to this post?")){select.value=composerOffering;return;}
-  keepDraft();resetClassroomFilters();syncOfferingUrl(select.value);restoreDraft(select.value);setBusy(true);say("Loading classroom…");
+  keepDraft();resetClassroomFilters();requestedOfferingId=select.value;requestedSchoolId=picker.scope.current?.schoolId||"";
+  syncOfferingUrl(select.value);restoreDraft(select.value);setBusy(true);say(select.value?"Loading classroom…":"Choose an assigned classroom.");
   try{if(await loadPosts())say("Classroom ready for "+label(current())+".");}finally{setBusy(false);}
 });
 el("teacherClassroomRefresh").addEventListener("click",()=>void refresh());
@@ -648,7 +682,9 @@ picker=createTenantSchoolPicker({host:el("teacherClassroomSchoolSwitcher"),statu
   if(busy||editing)throw Error("Finish or cancel the current classroom action before switching schools.");
   keepDraft();resetClassroomFilters();++epoch;offerings=[];posts=[];nextPostCursor=null;commentDrafts.clear();classwork=[];rosterStudents=[];loadedOffering="";canPost=false;canComment=false;composerOffering="";composerDraftKey="";draftFeedback("ready","Choose a classroom first.");
   classworkError="";classworkHealthError="";rosterError="";classworkHealth=new Map();classworkSummary=null;preparationPlans=[];officialMeetings=[];teachingTeam=[];primaryTeacherUid="";primaryNeedsReview=false;mutedPersonIds=new Set();classroomSettings={participationMode:"teacher_only",revision:0};
-  syncOfferingUrl("");select.replaceChildren();fillComposer();renderPosts();renderPreparation();renderMaterials();renderClasswork();renderRoster();renderParticipation();renderOfficialSchedule();updateClassLinks();syncControls();
+  requestedOfferingId="";requestedSchoolId="";
+  const url=new URL(location.href);url.searchParams.delete("schoolId");url.searchParams.delete("offeringId");history.replaceState(history.state,"",url.pathname+url.search+url.hash);
+  select.replaceChildren();fillComposer();renderPosts();renderPreparation();renderMaterials();renderClasswork();renderRoster();renderParticipation();renderOfficialSchedule();updateClassLinks();syncControls();
 },onReady:scope=>{if(scope.current?.roles.includes("teacher"))void refresh();else say("Teacher access is required.",true);}});
 renderClasswork();renderRoster();renderParticipation();updateClassLinks();syncControls();
 await auth.authStateReady();
