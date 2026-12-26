@@ -254,3 +254,24 @@ test("institutional research overview and targeted coverage exclude demo tenants
  assert.deepEqual(result.schools,[]);
  await assert.rejects(platformPilotResearchOverview({db,request:request("platform_admin_001",{action:"research_coverage",schoolId:SCHOOL}),now:()=>FIXED}),/non-demo school/);
 });
+
+test("pilot retention uses one cutoff and preserves renewed or unverified records",async()=>{
+ const {cleanupPilotResearch}=require("../functions/pilot-studio-research.js");
+ const cutoff=FIXED,school={id:SCHOOL,ref:{path:"platform_schools/"+SCHOOL}},parent="schools/"+SCHOOL+"/pilot_research_events";
+ const item=(id,overrides={})=>({id,ref:{path:parent+"/"+id},updateTime:ts(10),data:()=>({schoolId:SCHOOL,expiresAt:ts(cutoff-1)}),...overrides});
+ const good=item("good"),renewed=item("renewed"),wrong=item("wrong",{data:()=>({schoolId:"another-school",expiresAt:ts(cutoff-1)})}),malformed=item("malformed",{updateTime:null}),outside=item("outside",{ref:{path:"schools/another-school/pilot_research_events/outside"}});
+ const rows=[good,renewed,wrong,malformed,outside],removed=[],cutoffs=[];let clockCalls=0;
+ const db={collection(path){
+  if(path==="platform_schools")return {orderBy:()=>({limit:()=>({get:async()=>({docs:[school]})})})};
+  return {where:(_field,_op,at)=>{cutoffs.push(at.toMillis());return {limit:()=>({get:async()=>({docs:path===parent?rows:[]})})};}};
+ },batch(){const deletes=[];return {delete(ref,precondition){assert.equal(precondition.lastUpdateTime.toMillis(),10);deletes.push(ref.path);},async commit(){
+  if(deletes.includes(renewed.ref.path))throw Object.assign(Error("version changed"),{code:9});
+  removed.push(...deletes);
+ }};}};
+ const result=await cleanupPilotResearch({db,Timestamp,now:()=>{clockCalls++;return cutoff;}});
+ assert.deepEqual(result,{removed:1,truncated:true,examined:5,changedOrMissing:1,unverified:3});
+ assert.deepEqual(removed,[good.ref.path]);assert.deepEqual(cutoffs,[cutoff,cutoff]);assert.equal(clockCalls,1);
+ await assert.rejects(cleanupPilotResearch({db,Timestamp,maxPerSchool:401}),/limit/);
+ const failed={...db,batch(){return {delete(){},commit:async()=>{throw Object.assign(Error("unavailable"),{code:14});}};}};
+ await assert.rejects(cleanupPilotResearch({db:failed,Timestamp,now:()=>cutoff}),/unavailable/);
+});
