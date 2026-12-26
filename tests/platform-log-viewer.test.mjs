@@ -654,3 +654,30 @@ test("operations adopts canonical experience feedback and places action work bef
  assert.match(page,/id="opc-status" data-av-state="loading" role="status"/);
  assert.match(css,/#opc-status\[data-av-state=error\]/);
 });
+
+test("governance same-workspace navigation carries only compatible draft target context",async()=>{
+ const {governanceRoute,governanceContext}=await import("../js/core/platform-governance-context.mjs");
+ const url="https://example.test/Adminerva/platform-governance.html?view=scorecard";
+ const views=["audit","scorecard","health","privacy","permission","session"];
+ assert.deepEqual(governanceRoute("?view=health",url,views),{view:"health",href:"/Adminerva/platform-governance.html?view=health"});
+ for(const href of ["?view=unknown","?view=health&school=school-a","?view=health&view=privacy","?view=health&workspace=platform-integrations","?view=health#target","https://other.test/Adminerva/platform-governance.html?view=health","platform-operations.html?view=health"]){
+  assert.equal(governanceRoute(href,url,views),null,href);
+ }
+ assert.deepEqual(governanceContext({needsSchool:true,exact:true,school:"school-a",target:"account_1",reason:"private reason",evidence:{secret:true}},{needsSchool:true,exact:false}),{school:"school-a",target:""});
+ assert.deepEqual(governanceContext({needsSchool:true,exact:true,school:"school-a",target:"account_1"},{needsSchool:false,exact:true}),{school:"",target:"account_1"});
+ assert.deepEqual(governanceContext({needsSchool:true,exact:true,school:"../school",target:"a/b"},{needsSchool:true,exact:true}),{school:"",target:""});
+ assert.deepEqual(governanceContext({needsSchool:false,exact:false,school:"school-a",target:"account_1"},{needsSchool:true,exact:true}),{school:"",target:""});
+});
+test("governance review switching clears evidence and requires a fresh audited request",()=>{
+ const page=read("platform-governance.html"),client=read("js/core/platform-governance.mjs");
+ const change=client.slice(client.indexOf("function changeReview("),client.indexOf('document.querySelector("main.opc").addEventListener'));
+ assert.match(change,/!admitted\(\)\|\|busy/);
+ assert.match(change,/\+\+epoch;clear\(\);selectView\(route.view\)/);
+ assert.match(change,/\$\("pg-comparison"\)\.value="";\$\("pg-reason"\)\.value=""/);
+ assert.doesNotMatch(change,/\bapi\(|localStorage|sessionStorage/);
+ assert.match(client,/beginContentLoading\(\$\("pg-loading"\),\{count:3\}\)/);
+ assert.match(client,/function clear\(\)\{stopReviewLoading\(\);/);
+ assert.match(client,/if\(turn!==epoch\|\|uid!==owner\)return;\s*if\(!admitted\(\)\)\{roleChanged\(\);return;\}/);
+ assert.match(page,/id="pg-loading" class="pg-loading" hidden/);
+ assert.match(page,/id="pg-title" tabindex="-1"/);
+});
