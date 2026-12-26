@@ -24,7 +24,8 @@ export function buildReflectionWorkingText(summary,input){
   ["Submission rows without result",summary.ungradedEvidence],["Unmatched published results",summary.unverifiedPublished],
   ["Other grade states",summary.otherGradeState]
  ];
- if(metrics.some(([,n])=>!Number.isSafeInteger(n)||n<0||n>100)||
+ const limit=summary.receiptRowLimit;
+ if(![100,200].includes(limit)||metrics.some(([,n])=>!Number.isSafeInteger(n)||n<0||n>limit)||
     (summary.meanPublishedPercentage!==null&&(!Number.isFinite(summary.meanPublishedPercentage)||summary.meanPublishedPercentage<0||summary.meanPublishedPercentage>100)))
   throw Error("Invalid evidence summary.");
  return [

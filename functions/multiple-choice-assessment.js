@@ -73,6 +73,36 @@ function choicePresentation(questions,settings,identity,{includeQuestions=true}=
   options:(config.shuffleChoices?ranked(q.options,seed,["options",q.id]):q.options).map(publicOption)
  })):[],order:ordered.map(q=>canonicalIndex.get(q.id))};
 }
+// Teacher-authored support stays in the private frozen key, never publicQuestion.
+function normalizeLearningSupport(value){
+ if(value===undefined||value===null)return {};
+ if(typeof value!=="object"||Array.isArray(value))fail("Invalid question hints or feedback.");
+ const out={};
+ for(const name of ["hint","correctFeedback","incorrectFeedback"]){
+  if(value[name]===undefined)continue;
+  if(typeof value[name]!=="string"||value[name].length>500)fail("Question hints and feedback must be at most 500 characters each.");
+  if(value[name].trim())out[name]=value[name].trim();
+ }
+ if(value.hintEnabled!==undefined&&typeof value.hintEnabled!=="boolean")fail("Invalid hint setting.");
+ if(out.hint&&value.hintEnabled===true)out.hintEnabled=true;
+ return out;
+}
+function hasLearningSupport(questions){
+ return Array.isArray(questions)&&questions.some(q=>Object.keys(normalizeLearningSupport(q.learningSupport)).length);
+}
+function hintsAllowed(task){
+ // Fail closed for exams/quizzes, custom/unknown purposes and manual exams.
+ return task?.manualOpenRequired!==true&&["formative","assignment","practice"].includes(String(task?.assessmentType||"").trim().toLowerCase());
+}
+function projectChoiceHints(questions,key,task){
+ if(!hintsAllowed(task)||!Array.isArray(key)||key.length!==questions.length)return questions;
+ const byId=new Map(key.map(row=>[row.questionId,row]));
+ if(byId.size!==questions.length||questions.some(q=>!byId.has(q.id)))return questions;
+ return questions.map(q=>{
+  const support=normalizeLearningSupport(byId.get(q.id).learningSupport);
+  return support.hintEnabled&&support.hint?{...q,hint:support.hint}:q;
+ });
+}
 function normalizeQuestions(input){
  if(!Array.isArray(input)||input.length<1)fail("Add at least one multiple-choice question.");
  const questionIds=new Set();
@@ -93,8 +123,10 @@ function normalizeQuestions(input){
   if(!ids.has(question.correctOptionId))fail("Select exactly one correct answer for Question "+(index+1)+".");
   if(!Number.isSafeInteger(question.points)||question.points<1||question.points>100)
    fail("Question "+(index+1)+" must have 1–100 whole points.");
+  const learningSupport=normalizeLearningSupport(question.learningSupport);
   return {id:question.id,prompt:cleanText(question.prompt,2000,"Question "+(index+1)),options,
-   points:question.points,correctOptionId:question.correctOptionId,...normalizeChoiceContent(question,"Question "+(index+1))};
+   points:question.points,correctOptionId:question.correctOptionId,...normalizeChoiceContent(question,"Question "+(index+1)),
+   ...(Object.keys(learningSupport).length?{learningSupport}:{})};
  });
 }
 function assertChoiceAuthoringCapacity(questions){
@@ -114,7 +146,7 @@ function questionRubric(questions){
 function freezeQuestions(input){
  const questions=normalizeQuestions(input);
  return {questions:questions.map(publicQuestion),
-  key:questions.map(({id,correctOptionId})=>({questionId:id,correctOptionId})),
+  key:questions.map(({id,correctOptionId,learningSupport})=>({questionId:id,correctOptionId,...(learningSupport?{learningSupport}:{})})),
   rubric:questionRubric(questions)};
 }
 function normalizeAnswers(questions,input){
@@ -138,28 +170,256 @@ function scoreAnswers(questions,key,answers,rubric){
     !Array.isArray(rubric)||rubric.length!==questions.length)fail("Frozen question or answer key is unavailable.");
  const frozen=freezeQuestions(questions.map((question,index)=>{
   if(key[index]?.questionId!==question.id)fail("Frozen answer key does not match the question set.");
-  return {...question,correctOptionId:key[index].correctOptionId};
+  return {...question,correctOptionId:key[index].correctOptionId,learningSupport:key[index].learningSupport};
  }));
  if(JSON.stringify(frozen.rubric)!==JSON.stringify(rubric.map(({name,points})=>({name,points}))))
   fail("Frozen question points do not match the deployed rubric.");
  const selected=new Map(normalizeAnswers(frozen.questions,answers).map(answer=>[answer.questionId,answer.optionId]));
  return frozen.questions.map((question,index)=>{
   const option=selected.get(question.id),correct=option===frozen.key[index].correctOptionId;
+  const support=frozen.key[index].learningSupport||{};
+  const feedback=correct?support.correctFeedback:support.incorrectFeedback;
+  const outcome=option===undefined?"Unanswered":correct?"Correct":"Incorrect";
   return {awardedPoints:correct?question.points:0,pendingPoints:0,
-   comment:option===undefined?"Unanswered":correct?"Correct":"Incorrect"};
+   comment:feedback?outcome+" · "+feedback:outcome};
  });
+}
+// Shared normalized score breakdown for manual and submission-triggered checks.
+function checkedChoiceScores(questions,key,answers,rubric){
+ return normalizedObjectiveScores(scoreAnswers(questions,key,answers,rubric),rubric);
+}
+// Read-only analysis of latest verified responses, in original question order.
+function summarizeChoiceResponses(questions,key,rubric,responses){
+ if(!responses.length)checkedChoiceScores(questions,key,[],rubric);
+ const items=questions.map((q,i)=>({questionId:q.id,number:i+1,points:q.points,
+  options:q.options.map(o=>({optionId:o.id,count:0,correct:o.id===key[i]?.correctOptionId})),unanswered:0,correct:0}));
+ let total=0,min=null,max=null;const distribution=new Map();
+ for(const answers of responses){
+  const score=checkedChoiceScores(questions,key,answers,rubric).awarded;
+  total+=score;min=min===null?score:Math.min(min,score);max=max===null?score:Math.max(max,score);
+  distribution.set(score,(distribution.get(score)||0)+1);
+  const selected=new Map(answers.map(a=>[a.questionId,a.optionId]));
+  for(const item of items){
+   const option=item.options.find(o=>o.optionId===selected.get(item.questionId));
+   if(!option)item.unanswered++;
+   else{option.count++;if(option.correct)item.correct++;}
+  }
+ }
+ return {responses:responses.length,maximum:rubric.reduce((sum,r)=>sum+Number(r.points),0),
+  mean:responses.length?total/responses.length:null,min,max,
+  distribution:[...distribution].sort((a,b)=>a[0]-b[0]).map(([score,count])=>({score,count})),items};
+}
+// Identification is an objective response format, not a new assessment store.
+// Public questions, private key and existing grade criteria use the same
+// stable item IDs, deployment snapshot and rubric contract as choice items.
+const IDENTIFICATION_SOURCE="identification";
+const MAX_IDENTIFICATION_ANSWER_LENGTH=500;
+const MAX_IDENTIFICATION_VARIANTS=100;
+function normalizeIdentificationMatching(value){
+ if(value===undefined||value===null)return {version:1,ignoreCase:true,normalizeWhitespace:true};
+ if(typeof value!=="object"||Array.isArray(value)||
+    Object.keys(value).some(key=>!["version","ignoreCase","normalizeWhitespace"].includes(key))||
+    (value.version!==undefined&&value.version!==1)||
+    ["ignoreCase","normalizeWhitespace"].some(key=>value[key]!==undefined&&typeof value[key]!=="boolean"))
+  fail("Invalid identification matching settings.");
+ return {version:1,ignoreCase:value.ignoreCase!==false,normalizeWhitespace:value.normalizeWhitespace!==false};
+}
+function identificationMatchValue(text,matching){
+ if(typeof text!=="string"||text.length>MAX_IDENTIFICATION_ANSWER_LENGTH)fail("Identification responses must be text of at most 500 characters.");
+ const policy=normalizeIdentificationMatching(matching);
+ // Do not remove accents, punctuation, symbols, internal word boundaries,
+ // units or zero-width characters. Only the explicit matching policy applies.
+ let value=text.normalize("NFC");
+ if(policy.normalizeWhitespace)value=value.replace(/[ \t\r\n]+/g," ").replace(/^ +| +$/g,"");
+ if(policy.ignoreCase)value=value.toLowerCase();
+ return value;
+}
+function normalizeIdentificationQuestions(input){
+ if(!Array.isArray(input)||!input.length)fail("Add at least one identification question.");
+ const ids=new Set();
+ return input.map((question,index)=>{
+  const label="Question "+(index+1);
+  if(!question||!validId(question.id)||ids.has(question.id))fail("Question IDs must be valid and unique.");
+  ids.add(question.id);
+  if(!Number.isSafeInteger(question.points)||question.points<1||question.points>100)fail(label+" must have 1–100 whole points.");
+  const matching=normalizeIdentificationMatching(question.matching);
+  if(!Array.isArray(question.acceptedAnswers)||question.acceptedAnswers.length<1||question.acceptedAnswers.length>MAX_IDENTIFICATION_VARIANTS)
+   fail(label+" needs 1–100 accepted answers.");
+  const seen=new Set(),acceptedAnswers=question.acceptedAnswers.map(answer=>{
+   if(typeof answer!=="string"||!answer.trim()||answer.length>MAX_IDENTIFICATION_ANSWER_LENGTH)fail(label+" has an empty or oversized accepted answer.");
+   // Preserve authored text exactly, even with strict whitespace matching.
+   const canonical=identificationMatchValue(answer,matching);
+   if(!canonical||seen.has(canonical))fail(label+" has duplicate accepted answers under its matching settings.");
+   seen.add(canonical);return answer;
+  });
+  const support=normalizeLearningSupport(question.learningSupport);
+  return {id:question.id,prompt:cleanText(question.prompt,2000,label),points:question.points,
+   ...normalizeChoiceContent(question,label),matching,acceptedAnswers,
+   ...(Object.keys(support).length?{learningSupport:support}:{})};
+ });
+}
+function publicIdentificationQuestion(q){
+ return {id:q.id,prompt:q.prompt,points:q.points,...normalizeChoiceContent(q,"Question")};
+}
+function freezeIdentificationQuestions(input){
+ const questions=normalizeIdentificationQuestions(input);
+ assertChoiceAuthoringCapacity(questions);
+ return {questions:questions.map(publicIdentificationQuestion),
+  key:questions.map(({id,matching,acceptedAnswers,learningSupport})=>({questionId:id,matching,acceptedAnswers,...(learningSupport?{learningSupport}:{})})),
+  rubric:questionRubric(questions)};
+}
+function normalizeIdentificationAnswers(questions,input){
+ if(!Array.isArray(questions)||!questions.length||!Array.isArray(input)||input.length>questions.length)
+  fail("Invalid identification response.");
+ const ids=new Set(questions.map(q=>q.id)),seen=new Map();
+ if(ids.size!==questions.length)fail("The frozen identification question set is invalid.");
+ for(const answer of input){
+  if(!answer||!ids.has(answer.questionId)||seen.has(answer.questionId)||
+     typeof answer.text!=="string"||answer.text.length>MAX_IDENTIFICATION_ANSWER_LENGTH||
+     Object.keys(answer).some(key=>!["questionId","text"].includes(key)))
+   fail("Invalid, duplicate or unknown identification response.");
+  seen.set(answer.questionId,answer.text);
+ }
+ // Exact original text is immutable evidence. Matching is a separate step.
+ const result=questions.filter(q=>seen.has(q.id)).map(q=>({questionId:q.id,text:seen.get(q.id)}));
+ if(Buffer.byteLength(JSON.stringify(result),"utf8")>CHOICE_CONTENT_BUDGET_BYTES)
+  fail("Identification responses exceed the assessment storage budget.");
+ return result;
+}
+function verifiedIdentification(questions,key,rubric){
+ if(!Array.isArray(questions)||!Array.isArray(key)||key.length!==questions.length||!Array.isArray(rubric)||rubric.length!==questions.length)
+  fail("Frozen identification question or answer key is unavailable.");
+ const frozen=freezeIdentificationQuestions(questions.map((q,index)=>{
+  const row=key[index];
+  if(row?.questionId!==q.id)fail("Frozen identification key does not match question IDs.");
+  return {...q,matching:row.matching,acceptedAnswers:row.acceptedAnswers,learningSupport:row.learningSupport};
+ }));
+ if(JSON.stringify(frozen.rubric)!==JSON.stringify(rubric.map(({name,points})=>({name,points}))))
+  fail("Frozen identification points do not match the rubric.");
+ return frozen;
+}
+function identificationOutcome(text,key){
+ if(text===undefined||!text.trim())return "Unanswered";
+ if(key.acceptedAnswers.includes(text))return "Correct";
+ const value=identificationMatchValue(text,key.matching);
+ return key.acceptedAnswers.some(answer=>identificationMatchValue(answer,key.matching)===value)?"Correct":"Incorrect";
+}
+function identificationCriteria(frozen,answers){
+ const selected=new Map(normalizeIdentificationAnswers(frozen.questions,answers).map(row=>[row.questionId,row.text]));
+ return frozen.questions.map((q,index)=>{
+  const key=frozen.key[index],outcome=identificationOutcome(selected.get(q.id),key),correct=outcome==="Correct";
+  const support=key.learningSupport||{},feedback=correct?support.correctFeedback:support.incorrectFeedback;
+  return {awardedPoints:correct?q.points:0,pendingPoints:0,comment:feedback?outcome+" · "+feedback:outcome};
+ });
+}
+function scoreIdentificationAnswers(questions,key,answers,rubric){
+ return identificationCriteria(verifiedIdentification(questions,key,rubric),answers);
+}
+function normalizedObjectiveScores(items,rubric){
+ const criteria=items.map((item,index)=>({name:String(rubric[index].name),maximum:Number(rubric[index].points),...item}));
+ assertChoiceGradeCapacity(criteria);
+ return {criteria,awarded:criteria.reduce((sum,item)=>sum+item.awardedPoints,0),
+  pending:criteria.reduce((sum,item)=>sum+item.pendingPoints,0),total:criteria.reduce((sum,item)=>sum+item.maximum,0)};
+}
+function checkedIdentificationScores(questions,key,answers,rubric){
+ return normalizedObjectiveScores(scoreIdentificationAnswers(questions,key,answers,rubric),rubric);
+}
+// Read-only grouping of verified latest responses. Never fuzzy-match or grant
+// points from a similar spelling. Distinct text is grouped only by the teacher's
+// configured normalization and keeps original variants/counts for review.
+function identificationResponseSummary(questions,key,rubric,responses,{readOnly=false}={}){
+ const frozen=verifiedIdentification(questions,key,rubric);
+ const limit=readOnly===true?200:100;
+ if(!Array.isArray(responses)||responses.length>limit)fail("Identification response review exceeds its "+limit+" verified response limit.");
+ const items=frozen.questions.map((q,index)=>({questionId:q.id,number:index+1,points:q.points,
+  acceptedAnswers:[...frozen.key[index].acceptedAnswers],matching:frozen.key[index].matching,
+  correct:0,unanswered:0,groups:new Map()}));
+ for(const answers of responses){
+  const selected=new Map(normalizeIdentificationAnswers(frozen.questions,answers).map(row=>[row.questionId,row.text]));
+  for(const [index,item] of items.entries()){
+   const text=selected.get(item.questionId),entry=frozen.key[index],outcome=identificationOutcome(text,entry);
+   if(outcome==="Correct"){item.correct++;continue;}
+   if(outcome==="Unanswered"){item.unanswered++;continue;}
+   const canonical=identificationMatchValue(text,entry.matching);
+   if(!item.groups.has(canonical))item.groups.set(canonical,{value:canonical,count:0,variants:new Map()});
+   const group=item.groups.get(canonical);group.count++;
+   group.variants.set(text,(group.variants.get(text)||0)+1);
+  }
+ }
+ return {responses:responses.length,items:items.map(({groups,...item})=>({...item,
+  unmatched:[...groups.values()].map(({variants,...group})=>({...group,variants:[...variants].map(([text,count])=>({text,count}))}))
+   .sort((a,b)=>b.count-a.count||(a.value<b.value?-1:a.value>b.value?1:0))}))};
+}
+// Build a proposed replacement key and exact impact, not a write operation.
+// Selections must reference a current unmatched group, not arbitrary text.
+// Callers must bind this preview to the task, question, key revision, verified
+// submission/grade revisions and audit before any actual grade modification.
+function previewIdentificationAcceptance(questions,key,rubric,responses,selections){
+ const frozen=verifiedIdentification(questions,key,rubric);
+ const summary=identificationResponseSummary(questions,key,rubric,responses);
+ if(!Array.isArray(selections)||!selections.length||selections.length>100)fail("Select 1–100 unmatched answer groups.");
+ const nextKey=frozen.key.map(row=>({...row,acceptedAnswers:[...row.acceptedAnswers]}));
+ const seen=new Set();
+ for(const selection of selections){
+  if(!selection||typeof selection.value!=="string")fail("Invalid alternative answer selection.");
+  const index=summary.items.findIndex(item=>item.questionId===selection.questionId);
+  const group=index<0?null:summary.items[index].unmatched.find(item=>item.value===selection.value);
+  const identity=JSON.stringify([selection.questionId,selection.value]);
+  if(seen.has(identity))fail("An unmatched answer selection is duplicated.");
+  if(!group)throw new TenantAccessError("failed-precondition","An unmatched answer selection changed. Refresh the response review.");
+  seen.add(identity);
+  nextKey[index].acceptedAnswers.push(group.variants[0].text);
+ }
+ const updated=verifiedIdentification(questions,nextKey,rubric);
+ const changes=[];
+ let affectedResponses=0,pointsAdded=0;
+ for(const [index,answers] of responses.entries()){
+  const before=normalizedObjectiveScores(identificationCriteria(frozen,answers),rubric);
+  const after=normalizedObjectiveScores(identificationCriteria(updated,answers),rubric);
+  if(after.awarded!==before.awarded){
+   affectedResponses++;pointsAdded+=after.awarded-before.awarded;
+   changes.push({responseIndex:index,before:before.awarded,after:after.awarded,
+    items:after.criteria.map((item,i)=>({questionId:questions[i].id,before:before.criteria[i].awardedPoints,after:item.awardedPoints})).filter(item=>item.before!==item.after)});
+  }
+ }
+ return {key:updated.key,affectedResponses,pointsAdded,changes};
+}
+// Generic objective dispatch: callers select format once, while criteria,
+// capacities and downstream grade ledger remain identical.
+function isObjectiveSource(source){return source===SOURCE||source===IDENTIFICATION_SOURCE;}
+function objectiveQuestions(task){return task?.submissionSource===IDENTIFICATION_SOURCE?task.identificationQuestions:task?.multipleChoiceQuestions;}
+function objectiveKey(source,privateTask){return source===IDENTIFICATION_SOURCE?privateTask?.identificationKey:privateTask?.multipleChoiceKey;}
+function projectIdentificationQuestions(questions){
+ if(!Array.isArray(questions))return [];
+ return questions.map(publicIdentificationQuestion);
+}
+function freezeObjectiveQuestions(source,input){
+ if(source===SOURCE)return freezeQuestions(input);
+ if(source===IDENTIFICATION_SOURCE)return freezeIdentificationQuestions(input);
+ fail("Unsupported objective assessment format.");
+}
+function normalizeObjectiveAnswers(source,questions,input){
+ if(source===SOURCE)return normalizeAnswers(questions,input);
+ if(source===IDENTIFICATION_SOURCE)return normalizeIdentificationAnswers(questions,input);
+ fail("Unsupported objective assessment format.");
+}
+function checkedObjectiveScores(source,questions,key,answers,rubric){
+ if(source===SOURCE)return checkedChoiceScores(questions,key,answers,rubric);
+ if(source===IDENTIFICATION_SOURCE)return checkedIdentificationScores(questions,key,answers,rubric);
+ fail("Unsupported objective assessment format.");
 }
 // A teacher may check private drafts at any time, but releasing results must
 // not reveal item correctness to learners who can still submit in this class.
 function choiceReleaseAllowed(task,now=Date.now()){
- if(task?.submissionSource!==SOURCE)return true;
+ if(!isObjectiveSource(task?.submissionSource))return true;
  if(task.lifecycle==="closed")return true;
- if(task.lifecycle==="archived"||task.lifecycle==="cancelled")return false;
+ if((task.lifecycle||"active")!=="active")return false;
  const due=task.dueAt?.toMillis?.();
- return Number.isFinite(due)&&now>due&&task.allowLateSubmissions!==true;
+ return Number.isFinite(now)&&Number.isFinite(due)&&now>due&&
+  (task.allowLateSubmissions===undefined||task.allowLateSubmissions===false);
 }
 function assertChoiceRelease(task,now=Date.now()){
  if(!choiceReleaseAllowed(task,now))
-  throw new TenantAccessError("failed-precondition","Close the multiple-choice assessment or wait until its submission window ends before publishing grades.");
+  throw new TenantAccessError("failed-precondition","Close the objective assessment or wait until its submission window ends before publishing grades.");
 }
-module.exports={SOURCE,hasChoiceContent,normalizeChoiceContent,normalizeChoiceSettings,choicePresentation,normalizeQuestions,questionRubric,freezeQuestions,normalizeAnswers,scoreAnswers,choiceReleaseAllowed,assertChoiceRelease,assertChoiceAuthoringCapacity,assertChoiceGradeCapacity,CHOICE_CONTENT_BUDGET_BYTES,MAX_DEPLOYMENT_POINTS};
+module.exports={SOURCE,IDENTIFICATION_SOURCE,isObjectiveSource,objectiveQuestions,objectiveKey,projectIdentificationQuestions,freezeObjectiveQuestions,normalizeObjectiveAnswers,checkedObjectiveScores,normalizeIdentificationMatching,identificationMatchValue,normalizeIdentificationQuestions,freezeIdentificationQuestions,normalizeIdentificationAnswers,scoreIdentificationAnswers,checkedIdentificationScores,identificationResponseSummary,previewIdentificationAcceptance,normalizeLearningSupport,hasLearningSupport,hintsAllowed,projectChoiceHints,hasChoiceContent,normalizeChoiceContent,normalizeChoiceSettings,choicePresentation,normalizeQuestions,questionRubric,freezeQuestions,normalizeAnswers,scoreAnswers,checkedChoiceScores,summarizeChoiceResponses,choiceReleaseAllowed,assertChoiceRelease,assertChoiceAuthoringCapacity,assertChoiceGradeCapacity,CHOICE_CONTENT_BUDGET_BYTES,MAX_DEPLOYMENT_POINTS};

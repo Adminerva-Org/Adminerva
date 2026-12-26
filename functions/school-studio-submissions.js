@@ -1,4 +1,5 @@
 "use strict";
+const {singleSubmission}=require("./assessment-submission-policy.js");
 /**
  * Student Studio assessment handoff with immutable server-frozen versions.
  * Independent of live 3.0 Studio/Gradebook until the tenant cutover.
@@ -6,6 +7,7 @@
 const {createHash}=require("node:crypto");
 const {FieldValue,Timestamp}=require("firebase-admin/firestore");
 const {getSchoolContext,TenantAccessError}=require("./tenant-access.js");
+const {assertOfferingGradeWritable}=require("./school-grade-write-fence.js");
 const {rowKey,checkId}=require("./school-academics.js");
 const {digestProject,digestSource}=require("./school-studio-projects.js");
 const {writeSchoolNotification}=require("./school-notifications.js");
@@ -87,7 +89,7 @@ function createSchoolStudioSubmissionService({db}){
    }
    function ungradedResubmissionAllowed(assessment,submission,hasGrade){
     return submission?.status==="submitted"&&!hasGrade&&
-      assessment.manualOpenRequired!==true;
+      assessment.manualOpenRequired!==true&&!singleSubmission(assessment);
    }
    // The only permitted closed-session handoff source is an immutable final receipt.
    function closedExamEpoch(data){
@@ -332,6 +334,7 @@ function createSchoolStudioSubmissionService({db}){
      }
      if(expectedVersion!==undefined&&prior.currentVersion!==expectedVersion)
       deny("failed-precondition","Another submission version was recorded. Check status before submitting again.");
+     if(singleSubmission(assessment))deny("failed-precondition","Quizzes and exams accept only one final submission.");
      if(prior.status!=="reopened"&&!ungradedResubmissionAllowed(assessment,prior,
        await hasSavedGrade(person.data(),ref=>tx.get(ref))))
       deny("failed-precondition","This submission is locked. Your teacher must reopen it before a new submission.");
@@ -378,6 +381,8 @@ function createSchoolStudioSubmissionService({db}){
         variantAlias={ref:nextRef,data:{...data,attempt:version,studentUid:ctx.uid}};
       }
     }
+    // Existing submission receipts return before the write fence.
+    await assertOfferingGradeWritable({db,tx,schoolId:ctx.schoolId,offeringId});
     const versionRef=submissionRef.collection("versions").doc(String(version));
     const artifacts=project.data().artifacts||{},frozenDigest=digestProject(files,artifacts),
       sourceDigest=digestSource(files,project.data().language),when=FieldValue.serverTimestamp();
@@ -424,6 +429,7 @@ function createSchoolStudioSubmissionService({db}){
    await verifySchool(tx,"teacher");
    const [currentTask,grant]=await Promise.all([tx.get(taskRef),tx.get(assignmentRef)]);
    if(!currentTask.exists||currentTask.data().schoolId!==ctx.schoolId||
+      currentTask.data().offeringId!==offeringId||currentTask.data().submissionSource!=="studio"||
       (!ctx.platformOverride&&((currentTask.data().reviewerUid||currentTask.data().ownerUid)!==ctx.uid||
        !grant.exists||grant.data().teacherUid!==ctx.uid||grant.data().offeringId!==offeringId||
        grant.data().schoolId!==ctx.schoolId||grant.data().status!=="active")))
@@ -510,6 +516,8 @@ function createSchoolStudioSubmissionService({db}){
    let revisionStudentUid=null,revisionNotificationUid=null;
    await db.runTransaction(async tx=>{
     const currentTask=await isAuthorized(tx),lifecycle=currentTask.lifecycle||"active";
+    await assertOfferingGradeWritable({db,tx,schoolId:ctx.schoolId,offeringId});
+    if(singleSubmission(currentTask))deny("failed-precondition","Quizzes and exams do not allow ordinary submission reopening.");
     if(["archived","cancelled"].includes(lifecycle))
      deny("failed-precondition","Archived or cancelled assessments cannot request new student revisions.");
     const submission=await tx.get(submissionRef);
