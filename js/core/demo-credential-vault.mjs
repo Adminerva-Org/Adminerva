@@ -13,8 +13,9 @@ export function createDemoVaultControls({el,call,isCurrent,isBusy}){
     const active=Boolean(account&&isCurrent()),eligible=receipt?.eligible===true&&Boolean(scope);
     const blocked=!active||pending||isBusy()||inFlight.has(account?.uid);
     check.disabled=blocked;
-    save.textContent=receipt?.saved&&receipt?.currentCopy!==false?"Change password":"Set & save password";
-    save.disabled=blocked||!eligible||receipt?.canSet!==true||receipt?.resetPending===true;field.disabled=save.disabled;
+    save.textContent=receipt?.resetPending?"Retry pending password":receipt?.saved&&receipt?.currentCopy!==false?"Change password":"Set & save password";
+    save.disabled=blocked||!eligible||(receipt?.resetPending?receipt?.canResume!==true:receipt?.canSet!==true);
+    field.disabled=save.disabled||receipt?.resetPending===true;
     reveal.disabled=blocked||!eligible||receipt?.saved!==true||receipt?.currentCopy===false||receipt?.resetPending===true;
     forget.disabled=blocked||receipt?.saved!==true||receipt?.resetPending===true;
   }
@@ -52,7 +53,7 @@ export function createDemoVaultControls({el,call,isCurrent,isBusy}){
         return phase==="status"?(operatorGrantStatus==="active"?"Your directory record shows an explicit active grant, but the vault denied this session. Sign in again and retry; if denial persists, review server authority evidence.":operatorGrantStatus==="none"||operatorGrantStatus==="archived"?"Your platform access is recognized, but the vault requires an explicit active Platform Administrator grant. Review your own grant through the existing authority workflow; do not grant platform authority to the demo login.":"The vault could not confirm your explicit active Platform Administrator grant or current session. Verify your own account and sign in again.") :
           phase==="check"?"This login could not be verified as exclusive to a designated, never-activated demo school. Review its School memberships and demo preparation; do not change production roles to bypass this check.":
           "Vault authorization or demo eligibility changed. Recheck saved status before continuing.";
-      case "functions/failed-precondition":return phase==="set_password"?"Password update not confirmed. Check vault status before attempting another change. If a pending reset is reported, do not retry.":phase==="status"?"Sign in again as System Administrator and check within five minutes. If the issue persists, saved vault metadata requires review.":"Sign in again or check the saved status. If the demo binding changed, remove the stale saved copy before saving again.";
+      case "functions/failed-precondition":return ["set_password","resume_password"].includes(phase)?"Password update not confirmed. Check vault status. If a pending reset is reported, retry only the same encrypted candidate when the vault permits it.":phase==="status"?"Sign in again as System Administrator and check within five minutes. If the issue persists, saved vault metadata requires review.":"Sign in again or check the saved status. If the demo binding changed, remove the stale saved copy before saving again.";
       case "functions/not-found":return "No saved credential or vault service is available. Check status again.";
       case "functions/invalid-argument":return "The operation was not accepted. Check the selected account and password length.";
       default:return "Vault unavailable or outcome unconfirmed. Check saved status before retrying.";
@@ -69,21 +70,21 @@ export function createDemoVaultControls({el,call,isCurrent,isBusy}){
       if(result?.targetUid!==targetUid||!Number.isSafeInteger(result.revision)||result.revision<0||
         typeof result.saved!=="boolean")throw Error("Invalid receipt");
       if(action==="status"){
-        receipt={revision:result.revision,saved:result.saved,currentCopy:result.currentCopy,resetPending:result.resetPending===true,eligible:false,canSet:false};
+        receipt={revision:result.revision,saved:result.saved,currentCopy:result.currentCopy,resetPending:result.resetPending===true,eligible:false,canSet:false,canResume:false};
         if(scope){
           try{
             const checked=(await call({action:"check",targetUid,...scope})).data;
             if(!still())return;
             if(checked?.targetUid!==targetUid||checked.schoolId!==scope.schoolId||checked.eligible!==true||
               checked.revision!==receipt.revision||checked.saved!==receipt.saved)throw Error("Invalid eligibility");
-            receipt.eligible=true;receipt.canSet=checked.canSet===true;receipt.currentCopy=checked.currentCopy;receipt.resetPending=checked.resetPending===true;
-          }catch(error){if(still())status.textContent=message(error,"check")+(receipt.saved?" You may remove the saved copy.":"");return;}
+            receipt.eligible=true;receipt.canSet=checked.canSet===true;receipt.canResume=checked.canResume===true;receipt.retryAfterMs=checked.retryAfterMs;receipt.currentCopy=checked.currentCopy;receipt.resetPending=checked.resetPending===true;
+          }catch(error){if(still())status.textContent=message(error,"check")+(receipt.saved&&!receipt.resetPending?" You may remove the saved copy.":"");return;}
         }
-      }else if(action==="set_password"||action==="reveal"){
+      }else if(["set_password","resume_password","reveal"].includes(action)){
         if(!scope||result.schoolId!==scope.schoolId||result.saved!==true||
-          result.revision!==receipt.revision+(action==="set_password"?1:0)||
-          (action==="set_password"&&result.passwordSet!==true))throw Error("Invalid receipt");
-        receipt={revision:result.revision,saved:true,eligible:true,currentCopy:true,canSet:receipt.canSet,resetPending:false};
+          result.revision!==receipt.revision+(action==="reveal"?0:1)||
+          (action!=="reveal"&&result.passwordSet!==true))throw Error("Invalid receipt");
+        receipt={revision:result.revision,saved:true,eligible:true,currentCopy:true,canSet:action==="resume_password"||receipt.canSet,canResume:false,resetPending:false};
         if(action==="reveal"){
           if(typeof result.password!=="string"||!result.password)throw Error("Invalid receipt");
           output.value=result.password;output.hidden=false;hide.hidden=false;copy.hidden=false;
@@ -93,8 +94,8 @@ export function createDemoVaultControls({el,call,isCurrent,isBusy}){
         if(result.saved!==false||result.revision!==receipt.revision+1)throw Error("Invalid receipt");
         receipt={revision:result.revision,saved:false,eligible:false};
       }
-      status.textContent=receipt.resetPending?"Password update outcome is unconfirmed. The encrypted candidate is protected; another change or reveal is blocked until the pending reset is reviewed.":
-        action==="set_password"?"New login password set and encrypted copy saved. Reveal or copy it here.":
+      status.textContent=receipt.resetPending?(receipt.canResume?"The previous update was unconfirmed. Retry the same encrypted password here; no new entry is needed.":Number.isSafeInteger(receipt.retryAfterMs)?"The previous update is unconfirmed. Recheck status after "+new Date(receipt.retryAfterMs).toLocaleTimeString()+". Only the same pending password may be retried.":"A pending update requires the initiating administrator. Other changes and reveals are blocked."):
+        ["set_password","resume_password"].includes(action)?"New login password set and encrypted copy saved. Reveal or copy it here.":
         action==="reveal"?"Saved password revealed for 30 seconds. A later external password change may invalidate it.":
         receipt.eligible?(receipt.canSet?(receipt.saved&&receipt.currentCopy!==false?"Saved copy available. Reveal or change it here.":"Enter a new password (at least 12 characters) and select Set & save password. No old password or email link is required."):
           "Direct password setting is not available for this login or backend version. Refresh after the backend release; no manual copy will be saved by this button."):
@@ -110,8 +111,14 @@ export function createDemoVaultControls({el,call,isCurrent,isBusy}){
   }
   check.addEventListener("click",()=>{clearSecret();void request("status");});
   save.addEventListener("click",()=>{
-    if(save.disabled||isBusy()||!isCurrent()||!receipt?.eligible||!field.value)return;
-    if(field.value.length<12){status.textContent="Enter a new password of at least 12 characters.";return;}
+    if(save.disabled||isBusy()||!isCurrent()||!receipt?.eligible)return;
+    if(receipt.resetPending){
+      const turn=epoch,revision=receipt.revision;clearSecret();
+      if(receipt.canResume&&confirm("Retry the same pending demo password update? No different password will be set.")&&turn===epoch&&isCurrent()&&receipt?.revision===revision)
+        void request("resume_password",{confirm:true,expectedRevision:revision});
+      return;
+    }
+    if(!field.value||field.value.length<12){status.textContent="Enter a new password of at least 12 characters.";return;}
     const password=field.value,turn=epoch,revision=receipt.revision;clearSecret();
     if(confirm("Set the actual login password for this exact synthetic demo account and save an encrypted copy? Existing sessions may need to sign in again.")&&
       turn===epoch&&isCurrent()&&receipt?.revision===revision)
