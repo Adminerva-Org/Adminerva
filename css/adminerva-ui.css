@@ -1792,7 +1792,7 @@ body main > header[class*="mb-8"],body main > header[class*="mb-6"] {
 /* Shared operational interaction feedback; status remains text-first. */
 :root{--av-motion-feedback:120ms;--av-motion-standard:180ms}
 .av-settings-savebar .av-settings-status{min-width:0;overflow-wrap:anywhere;margin:0;line-height:1.45}
-.av-settings-savebar .av-settings-status:empty{display:none}
+.av-settings-savebar .av-settings-status:empty{position:absolute;width:1px;height:1px;min-height:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .av-settings-savebar .av-primary-button{margin-inline-start:auto;flex:none;white-space:normal;max-width:100%}
 .av-settings-savebar .av-primary-button[aria-busy="true"]{cursor:wait}
 .av-settings-savebar .av-settings-status[data-av-state="saving"]{font-weight:650;color:#1d4f72}
@@ -1811,3 +1811,10 @@ body main > header[class*="mb-8"],body main > header[class*="mb-6"] {
   html:not([data-motion="reduce"]):not([data-adminerva-reduce-motion="true"]):not([data-adminerva-experience="quick"]) .av-settings-savebar .av-primary-button{transition:filter var(--av-motion-feedback) ease,background-color var(--av-motion-standard) ease}
 }
 @media(max-width:900px){.av-settings-savebar .av-primary-button{margin-inline-start:0}}
+
+/* Keep the live region mounted and suppress existing button transitions too. */
+html:is([data-motion="reduce"],[data-adminerva-reduce-motion="true"],[data-adminerva-experience="quick"]) .av-settings-actions :is(.av-primary-button,.av-secondary-button,.av-secondary-link),
+html:is([data-motion="reduce"],[data-adminerva-reduce-motion="true"],[data-adminerva-experience="quick"]) .av-settings-savebar .av-primary-button{transition:none!important}
+@media(prefers-reduced-motion:reduce){
+  .av-settings-actions :is(.av-primary-button,.av-secondary-button,.av-secondary-link),.av-settings-savebar .av-primary-button{transition:none!important}
+}

@@ -240,6 +240,7 @@ if(root){
     refreshMobileInfo();
     pushStatus.textContent="";
     preferenceSubmit.disabled=!owner||savingPreferences;
+    if(savingPreferences)preferenceSubmit.textContent="Previous save finishing…";
     preferenceRevision=0;
     try{const saved=JSON.parse(localStorage.getItem("Adminerva_notif_preferences_"+owner)||"[]");muted=new Set(Array.isArray(saved)?saved:[]);}catch{muted=new Set();}
     for(const input of options.querySelectorAll("input"))input.checked=!muted.has(input.value);
