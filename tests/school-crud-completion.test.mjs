@@ -429,3 +429,30 @@ test("class deployment selection shares bounded eligibility and preserves cross-
  move(row,1);target.disabled=true;move(row,1);other.disabled=true;move(row,1);
  assert.deepEqual(moved,["same","other","prompt"]);
 });
+
+ test("Gradebook work view counts loaded records and preserves review eligibility",async()=>{
+ const source=readFileSync(new URL("../js/repo-review/v4-gradebook.mjs",import.meta.url),"utf8");
+ const markup=readFileSync(new URL("../school-gradebook.html",import.meta.url),"utf8");
+ const {queueMatches}=await import("../js/repo-review/services/review-queue.mjs");
+
+ const start=source.indexOf("  function queueViewMatches"),end=source.indexOf("  let reflectionNarrative",start);
+ assert.ok(start>=0&&end>start);
+ const control=(value="")=>({value,hidden:false,addEventListener(k,fn){this[k]=fn;},focus(){this.focused=true;}});
+ const queueSearch=control(),queueFilter=control("all"),queueClear=control(),queueEmpty=control(),queueCount=control(),queueTools=control();
+ queueFilter.options=["work","all","ungraded","draft","published","attention"].map(value=>({value,dataset:{label:value}}));
+ const item=(studentUid,gradeStatus,attention,search,reviewable=true)=>({row:{studentUid},gradeStatus,attention,search,reviewable,card:{hidden:false,classList:{toggle(){}}}});
+ const rows=[item("a","ungraded",false,"math"),item("b","draft",true,"math"),item("c","published",false,"math"),item("d","published",true,"english",false)];
+ let nav=0;
+ const build=new Function("queueMatches","view","queueSearch","queueFilter","queueClear","queueEmpty","queueCount","queueTools","clearRecovery","refreshQueueNavigation", "let queueRows=[],reviewRows=[];"+source.slice(start,end)+";return {resetQueue,filterQueue,setRows:r=>queueRows=r,reviewRows:()=>reviewRows};");
+ const run=build(queueMatches,"review",queueSearch,queueFilter,queueClear,queueEmpty,queueCount,queueTools,()=>{},()=>nav++);
+ run.resetQueue();assert.equal(queueFilter.value,"work");run.setRows(rows);run.filterQueue();
+ assert.deepEqual(rows.map(x=>x.card.hidden),[false,false,true,false]);assert.deepEqual(run.reviewRows().map(x=>x.studentUid),["a","b"]);assert.equal(queueCount.textContent,"3 of 4 loaded records");
+ queueSearch.value="math";queueSearch.input();assert.equal(queueFilter.options[0].textContent,"work (2)");assert.equal(queueFilter.options[1].textContent,"all (3)");assert.equal(queueFilter.options[5].textContent,"attention (1)");
+ queueSearch.value="absent";queueSearch.input();assert.equal(queueEmpty.hidden,false);assert.equal(queueClear.hidden,false);
+ queueClear.click();assert.equal(queueSearch.value,"");assert.equal(queueFilter.value,"all");assert.equal(queueCount.textContent,"4 of 4 loaded records");assert.equal(queueFilter.focused,true);assert.equal(queueEmpty.hidden,true);
+ assert.deepEqual(run.reviewRows().map(x=>x.studentUid),["a","b","c"]);
+ run.resetQueue();assert.equal(queueEmpty.hidden,true);assert.equal(queueClear.hidden,true);assert.ok(nav>0);
+ const results=build(queueMatches,"results",queueSearch,queueFilter,queueClear,queueEmpty,queueCount,queueTools,()=>{},()=>{});results.resetQueue();assert.equal(queueFilter.value,"all");
+ assert.match(source,/if\(linked\?\.card\.hidden\)\{queueSearch\.value="";queueFilter\.value="all";filterQueue\(\);\}/);
+ assert.match(markup,/id="gbV4QueueClear"[^>]*hidden/);
+});

@@ -448,9 +448,31 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
   recoveryPreview?.addEventListener("click",()=>void runRecovery());
   recoveryAccept?.addEventListener("click",()=>void runRecovery(true));
   recoveryRetry?.addEventListener("click",()=>{if(busy||recoveryBatch.some(item=>item.status==="ready"))return;recoveryExceptions.clear();recoveryBatch=[];void runRecovery();});
-  function resetQueue(){clearRecovery();queueRows=[];reviewRows=[];queueTools.hidden=true;queueSearch.value="";queueFilter.value="all";}
-  function filterQueue(){const query=queueSearch.value.trim().toLocaleLowerCase(),mode=queueFilter.value;let visible=0;reviewRows=[];for(const item of queueRows){const match=queueMatches(item,query,mode);item.card.hidden=!match;item.card.classList.toggle("hidden",!match);if(match){visible++;if(item.reviewable)reviewRows.push(item.row);}}queueCount.textContent=visible+" / "+queueRows.length;refreshQueueNavigation();}
+  const queueClear=document.getElementById("gbV4QueueClear"),queueEmpty=document.getElementById("gbV4QueueEmpty");
+  function queueViewMatches(item,query,mode){
+    return mode==="work"?(queueMatches(item,query,"ungraded")||queueMatches(item,query,"attention")):queueMatches(item,query,mode);
+  }
+  function resetQueue(){clearRecovery();queueRows=[];reviewRows=[];queueTools.hidden=true;queueSearch.value="";queueFilter.value=view==="review"?"work":"all";queueClear.hidden=true;queueEmpty.hidden=true;}
+  function filterQueue(){
+    const query=queueSearch.value.trim().toLocaleLowerCase(),mode=queueFilter.value;
+    const options=[...queueFilter.options],counts=new Map(options.map(option=>[option.value,0]));
+    let visible=0;reviewRows=[];
+    for(const item of queueRows){
+      for(const option of options)if(queueViewMatches(item,query,option.value))counts.set(option.value,counts.get(option.value)+1);
+      const match=queueViewMatches(item,query,mode);
+      item.card.hidden=!match;item.card.classList.toggle("hidden",!match);
+      if(match){visible++;if(item.reviewable)reviewRows.push(item.row);}
+    }
+    for(const option of options)option.textContent=option.dataset.label+" ("+counts.get(option.value)+")";
+    queueCount.textContent=visible+" of "+queueRows.length+" loaded records";
+    queueClear.hidden=!queueSearch.value&&mode==="all";
+    queueEmpty.hidden=visible!==0||queueRows.length===0;
+    if(!queueEmpty.hidden)queueEmpty.textContent=!query&&mode==="work"?"No ungraded records or flagged exceptions in the loaded queue. Show all to inspect results.":"No loaded records match these filters.";
+    refreshQueueNavigation();
+  }
   queueSearch.addEventListener("input",filterQueue);queueFilter.addEventListener("change",filterQueue);
+  queueClear.addEventListener("click",()=>{queueSearch.value="";queueFilter.value="all";filterQueue();queueFilter.focus();});
+
   let reflectionNarrative=null;
   function clearReflection(){reflectionNarrative?.clear();reflectionNarrative=null;inbox.querySelectorAll("[data-assessment-reflection]").forEach(node=>node.remove());}
   function clearTaskContext(){clearReflection();clearChoiceSummary();updateChoiceGuide(null);choiceCandidates=[];objectivePublication=null;choiceBulk.hidden=true;choiceBulk.disabled=true;choiceCheck.hidden=true;resetQueue();bulkEvaluator?.reset();currentTask=null;currentRow=null;currentSnapshot=null;currentGrade=null;currentPrivateConfig=null;currentConversation=null;currentClassRecordStatus=null;githubVerification=null;reviewNeedsRefresh=false;inbox.replaceChildren();renderClassRecordHandoff();if(bulkPublish){bulkPublish.dataset.ready="false";bulkPublish.disabled=true;bulkPublish.textContent="Publish all drafts (0)";}}
@@ -1012,6 +1034,8 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
       }
       queueTools.hidden=false;filterQueue();
       if(deepLinkRow&&!dialog.open){
+        const linked=queueRows.find(item=>item.row.studentUid===deepLinkRow.studentUid);
+        if(linked?.card.hidden){queueSearch.value="";queueFilter.value="all";filterQueue();}
         pendingStudentDeepLink="";
         await openReview(deepLinkRow);
       }

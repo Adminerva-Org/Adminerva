@@ -1193,3 +1193,22 @@ test("diagnostic retention receipts distinguish bounded completion from follow-u
  await recordJob({db,name:"pilotResearchRetention",run:async()=>valid,now:()=>++clock});
  assert.equal(docs.get("platform_operations/job_pilotResearchRetention").retention,undefined);
 });
+
+test("research and attachment outcomes use separate allowlisted receipt contracts",async()=>{
+ const {readJobs,readJobReceipts}=require("../functions/platform-operations-insights.js");
+ const docs=new Map(),db={doc:path=>({path,get:async()=>({exists:docs.has(path),data:()=>docs.get(path)})}),runTransaction:async fn=>fn({get:async ref=>({data:()=>docs.get(ref.path)}),set:(ref,row)=>docs.set(ref.path,row)})};
+ let clock=1000;
+ const research={removed:2,schoolsScanned:1,examined:4,changedOrMissing:1,unverified:1,truncated:true,reachedEnd:false,checkpointAdvanced:true,checkpointConflict:false,schoolId:"private-school"};
+ const attachment={examined:3,expired:2,skipped:1,failed:0,storagePath:"private-path"};
+ const run=(name,result)=>recordJob({db,name,run:async()=>result,now:()=>++clock});
+ await run("pilotResearchRetention",research);await run("schoolFileRetentionCleanup",attachment);
+ let rows=await readJobs(db,clock);
+ const p=rows.find(x=>x.name==="pilotResearchRetention"),a=rows.find(x=>x.name==="schoolFileRetentionCleanup");
+ assert.equal(p.retentionState,"follow_up_needed");assert.equal(a.retentionState,"reported_only");
+ assert.equal(a.retention.expired,2);assert.doesNotMatch(JSON.stringify([...docs.values(),...rows]),/private-school|private-path/);
+ assert.deepEqual((await readJobReceipts(db,clock)).find(x=>x.name===p.name).latest.retention,p.retention);
+ await run(p.name,{...research,removed:8});await run(a.name,{...attachment,examined:1});
+ rows=await readJobs(db,clock);
+ assert.equal(rows.find(x=>x.name===p.name).retentionState,"not_recorded");
+ assert.equal(rows.find(x=>x.name===a.name).retentionState,"not_recorded");
+});
