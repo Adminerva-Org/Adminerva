@@ -550,3 +550,19 @@ test("vault retry uses the same pending password without accepting another entry
   if(oldConfirm===undefined)delete globalThis.confirm;else globalThis.confirm=oldConfirm;
  }
 });
+
+
+test("System Users prioritizes audited reset-link recovery without a permanent reason field",()=>{
+ const html=readFileSync(new URL("../system-users.html",import.meta.url),"utf8");
+ const ui=readFileSync(new URL("../js/core/platform-users.mjs",import.meta.url),"utf8");
+ assert.ok(html.indexOf('id="pu-reset-password"')<html.indexOf('id="pu-vault-legacy"'));
+ assert.match(html,/<details id="pu-vault-legacy"[^>]*hidden>/);
+ assert.doesNotMatch(html,/id="pu-reason"/);
+ assert.match(ui,/action==="reset_password"\?"Administrator requested a password reset link\.":administrativeReason\(action\)/);
+ assert.match(ui,/const value=prompt\(/);
+ assert.match(ui,/visible:legacyVisible,legacy:true/);
+ assert.match(ui,/url\.origin==="https:\/\/"\+app\.options\.authDomain/);
+ assert.match(ui,/window\.open\(url,"_blank","noopener,noreferrer"\)/);
+ assert.match(ui,/resetTurn!==resetLinkEpoch/);
+ assert.match(ui,/visibilitychange",\(\)=>\{if\(document\.hidden\)clearResetLink\(\)/);
+});
