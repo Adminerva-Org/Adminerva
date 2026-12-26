@@ -294,3 +294,29 @@ test("shared grade write fence preserves locked and officially recorded class gr
  await assert.rejects(check({...locked,officialRecording:null}),{code:"failed-precondition"});
  await check({...locked,submissionFreeze:{...locked.submissionFreeze,state:"returned",returnDecisionRevision:2,returnedByPersonId:"sac"}});
 });
+
+test("objective release and coursework revisions fail closed on malformed persisted policy",()=>{
+ const {deriveSubmissionPolicy,courseworkResubmission}=require("../functions/assessment-submission-policy.js");
+ const task={submissionSource:"multiple_choice",submissionPolicy:deriveSubmissionPolicy("Assignment"),published:true,lifecycle:"active",opensAt:{toMillis:()=>100},dueAt:{toMillis:()=>200},allowLateSubmissions:false};
+ const head={status:"submitted",currentVersion:1};
+ assert.equal(courseworkResubmission(task,head,false,100),true);
+ assert.equal(courseworkResubmission(task,head,false,200),true);
+ assert.equal(courseworkResubmission({...task,allowLateSubmissions:true},head,false,201),true);
+ for(const currentVersion of [0,-1,1.5,NaN,30])assert.equal(courseworkResubmission(task,{...head,currentVersion},false,150),false);
+ for(const dueAt of [undefined,{toMillis:()=>NaN},{toMillis:()=>100},{toMillis:()=>99},{toMillis:()=>"200"}])
+  assert.equal(courseworkResubmission({...task,dueAt,allowLateSubmissions:true},head,false,150),false);
+ for(const opensAt of [undefined,{toMillis:()=>NaN},{toMillis:()=>"100"}])
+  assert.equal(courseworkResubmission({...task,opensAt},head,false,150),false);
+ for(const allowLateSubmissions of ["false",null,1]){
+  assert.equal(courseworkResubmission({...task,allowLateSubmissions},head,false,150),false);
+  assert.equal(choiceReleaseAllowed({...task,allowLateSubmissions},201),false);
+ }
+ assert.equal(courseworkResubmission(task,head,false,Infinity),false);
+ for(const submissionSource of ["multiple_choice","identification"]){
+  assert.equal(choiceReleaseAllowed({...task,submissionSource,lifecycle:"unknown"},201),false);
+  assert.equal(choiceReleaseAllowed({...task,submissionSource,lifecycle:"active"},Infinity),false);
+  assert.equal(choiceReleaseAllowed({...task,submissionSource,lifecycle:"active"},201),true);
+  assert.equal(choiceReleaseAllowed({...task,submissionSource,lifecycle:"closed",allowLateSubmissions:true},150),true);
+  assert.equal(choiceReleaseAllowed({...task,submissionSource,lifecycle:undefined,allowLateSubmissions:undefined},201),true);
+ }
+});
