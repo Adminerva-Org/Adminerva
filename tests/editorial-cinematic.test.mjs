@@ -50,3 +50,14 @@ test('editorial pages reference only existing local static assets or destination
     }
   }
 });
+
+test("workspace search uses all normalized terms and honest bounded result counts",async()=>{
+ const {workspaceQueryTerms,matchesWorkspaceQuery,workspaceResultMessage}=await import("../js/core/workspace-search.mjs");
+ const terms=workspaceQueryTerms("  GRÁDES   class ");
+ assert.deepEqual(terms,["grades","class"]);
+ assert.equal(matchesWorkspaceQuery("Class Record · Grades",terms),true);
+ assert.equal(matchesWorkspaceQuery("Grades",terms),false);
+ assert.equal(workspaceResultMessage(0,{query:true}),"No matching tools. Try another search or clear it.");
+ assert.equal(workspaceResultMessage(1,{query:true}),"1 matching tool.");
+ assert.match(workspaceResultMessage(14,{total:23,query:true}),/Showing 14 of 23/);
+});

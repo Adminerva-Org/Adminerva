@@ -1818,3 +1818,30 @@ html:is([data-motion="reduce"],[data-adminerva-reduce-motion="true"],[data-admin
 @media(prefers-reduced-motion:reduce){
   .av-settings-actions :is(.av-primary-button,.av-secondary-button,.av-secondary-link),.av-settings-savebar .av-primary-button{transition:none!important}
 }
+
+/* Existing Home gallery filter and quick-jump dialog share search feedback.
+   The filter never changes role-controlled hidden state. */
+a.av-home-task[data-av-home-filtered]{display:none!important}
+.av-home-search-clear{min-height:44px;padding:.45rem .8rem;border:1px solid var(--av-border-strong);border-radius:.6rem;background:var(--av-surface);color:var(--av-ink);font-size:.82rem;font-weight:700;cursor:pointer}
+.av-home-search-clear[hidden]{display:none!important}
+.av-home-search-clear:focus-visible{outline:2px solid #08788a;outline-offset:2px}
+.av-home-search-status:not(:empty){overflow-wrap:anywhere;line-height:1.4}
+dialog.av-experience-dialog[open]{display:flex;flex-direction:column;max-height:min(82dvh,680px);min-width:0}
+dialog.av-experience-dialog .av-jump-header{flex:none;gap:.65rem}
+dialog.av-experience-dialog .av-jump-close{min-width:44px;min-height:44px;flex:none}
+dialog.av-experience-dialog .av-jump-search-row{display:flex;align-items:center;gap:.5rem;padding:.5rem 1.1rem;flex:none;min-width:0}
+dialog.av-experience-dialog .av-jump-search-row input{margin:0;width:auto;flex:1;min-width:0;min-height:44px}
+dialog.av-experience-dialog .av-jump-status{padding:.15rem 1.1rem .4rem;margin:0;color:#475569;font-size:.78rem;line-height:1.4;flex:none;overflow-wrap:anywhere}
+dialog.av-experience-dialog .av-jump-results{flex:1 1 auto;min-height:0;max-height:none;overscroll-behavior:contain}
+dialog.av-experience-dialog .av-jump-results a{min-height:44px;overflow-wrap:anywhere}
+dialog.av-experience-dialog footer{flex:none}
+@media(max-width:640px){
+  dialog.av-experience-dialog[open]{position:fixed;inset:auto 0 0;width:100%;max-width:100%;max-height:calc(100dvh - max(12px,env(safe-area-inset-top,0px)));margin:0;border-radius:1rem 1rem 0 0;padding-bottom:env(safe-area-inset-bottom,0px)}
+  dialog.av-experience-dialog .av-jump-header,dialog.av-experience-dialog .av-jump-search-row{padding-inline:.75rem}
+  dialog.av-experience-dialog .av-jump-status{padding-inline:.75rem}
+  dialog.av-experience-dialog .av-jump-results a{gap:.5rem}
+}
+@media(max-height:460px){
+  dialog.av-experience-dialog[open]{max-height:calc(100dvh - 12px)}
+  dialog.av-experience-dialog footer{display:none}
+}
