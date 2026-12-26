@@ -223,7 +223,7 @@ function createDemoCredentialVault({db,auth,FieldValue,resolveKey,clock=Date.now
         tx.set(ref,{binding,envelope,revision:revision+1,passwordGeneration:generation,updatedAt:FieldValue.serverTimestamp()});
         tx.set(resetRef,{state:"pending",generation,ownerUid,schoolId,revision:revision+1,startedAt:FieldValue.serverTimestamp()});
         tx.create(db.collection("platform_audit").doc(),{actorUid:ownerUid,targetUid,schoolId,action:"demo_password_reset_started",revision:revision+1,createdAt:FieldValue.serverTimestamp()});
-        return {targetUid,schoolId,revision:revision+1,binding};
+        return {targetUid,schoolId,revision:revision+1,binding,previousRecord:record,previousReset:resetState};
       }
       const audit={actorUid:ownerUid,targetUid,action:"demo_credential_"+action,
         schoolId:binding?.schoolId||previous?.binding?.schoolId||null,revision:action==="save"||action==="forget"?revision+1:revision,
@@ -248,6 +248,7 @@ function createDemoCredentialVault({db,auth,FieldValue,resolveKey,clock=Date.now
     // Never perform an Auth mutation inside a retryable Firestore transaction.
     // The encrypted candidate and audit intent are committed before Auth changes.
     // Recheck live identities and the exact current binding just before mutation.
+    let authAttempted=false;
     try{
       const freshActor=await liveUser(auth,ownerUid),freshTarget=await liveUser(auth,targetUid);
       const freshValidAfter=Date.parse(freshActor.tokensValidAfterTime||"");
@@ -272,6 +273,7 @@ function createDemoCredentialVault({db,auth,FieldValue,resolveKey,clock=Date.now
           fail("permission-denied","Demo identity changed.");
       });
       requireRecentAuth(request,clock());
+      authAttempted=true;
       await auth.updateUser(targetUid,{password:input.password});
       await db.runTransaction(async tx=>{
         const [lock,stored]=await Promise.all([tx.get(resetRef),tx.get(ref)]);
@@ -281,6 +283,21 @@ function createDemoCredentialVault({db,auth,FieldValue,resolveKey,clock=Date.now
         tx.create(db.collection("platform_audit").doc(),{actorUid:ownerUid,targetUid,schoolId,action:"demo_password_reset_completed",revision:result.revision,createdAt:FieldValue.serverTimestamp()});
       });
     }catch{
+      // A pre-Auth denial has no external side effect. Restore the previous
+      // ciphertext (if any) at a newer revision, never a replayable old revision.
+      if(!authAttempted){
+        try{
+          await db.runTransaction(async tx=>{
+            const [lock,stored]=await Promise.all([tx.get(resetRef),tx.get(ref)]);
+            if(lock.data()?.generation!==generation||lock.data()?.state!=="pending"||stored.data()?.passwordGeneration!==generation||
+               stored.data()?.revision!==result.revision)fail("failed-precondition","Password reset state requires review.");
+            tx.set(ref,{...(result.previousRecord||{retired:true}),revision:result.revision+1,updatedAt:FieldValue.serverTimestamp()});
+            if(result.previousReset)tx.set(resetRef,result.previousReset);else tx.delete(resetRef);
+            tx.create(db.collection("platform_audit").doc(),{actorUid:ownerUid,targetUid,schoolId,action:"demo_password_reset_cancelled",revision:result.revision+1,createdAt:FieldValue.serverTimestamp()});
+          });
+        }catch{fail("failed-precondition","Password update was not attempted but reset state requires review.");}
+        fail("permission-denied","The password update was cancelled before changing the login. Review current eligibility.");
+      }
       // Unknown outcome: leave the encrypted candidate and target fence intact.
       // Do not reveal a potentially incorrect password or retry Auth automatically.
       fail("failed-precondition","Password update outcome is unconfirmed. Review the pending reset before another change.");
