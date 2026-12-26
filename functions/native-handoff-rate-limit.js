@@ -18,7 +18,9 @@ const LIMITS=Object.freeze({
  cancel:Object.freeze({source:240}),
  validate:Object.freeze({source:2400,account:120}),
  password_issue:Object.freeze({account:6}),
- password_validate:Object.freeze({account:120})
+ password_validate:Object.freeze({account:120}),
+ resume_begin:Object.freeze({source:30}),
+ resume_redeem:Object.freeze({source:60})
 });
 class HandoffLimitError extends Error{
  constructor(code,message){super(message);this.code=code;this.name="HandoffLimitError";}

@@ -1746,3 +1746,17 @@ body main > header[class*="mb-8"],body main > header[class*="mb-6"] {
 }
 
 #av-alert-platform-escalation{display:flex;align-items:center;min-height:44px;padding:.5rem .75rem;font-size:.8rem;font-weight:600;color:#115e75;border-bottom:1px solid var(--av-border)}#av-alert-platform-escalation[hidden]{display:none!important}
+
+/* Account settings: neutral mobile capability display and thumb-sized actions. */
+.av-mobile-device-details{display:grid;gap:.45rem;margin:0}
+.av-mobile-device-details>div{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.35fr);gap:.7rem;padding:.65rem .75rem;border:1px solid #e0e7ef;border-radius:.65rem}
+.av-mobile-device-details dt{font-weight:700;font-size:.85rem}
+.av-mobile-device-details dd{margin:0;font-size:.82rem;overflow-wrap:anywhere}
+@media(max-width:640px){
+ .av-mobile-device-details>div{grid-template-columns:1fr;gap:.15rem}
+ [data-account-preferences] .av-settings-savebar{bottom:max(.35rem,env(safe-area-inset-bottom,0px))}
+ [data-account-preferences] :is(.av-settings-actions button,.av-settings-actions a,.av-settings-savebar button,.av-settings-preference-row select){min-height:48px}
+ [data-account-preferences] .av-settings-preference-row select{font-size:16px}
+ [data-account-preferences] .av-settings-preference-row:has(input[type="checkbox"]){flex-direction:row;align-items:center}
+ [data-account-preferences] :is(.av-settings-preference-row,.av-preference-option) input[type="checkbox"]{width:1.35rem;height:1.35rem;flex:none}
+}

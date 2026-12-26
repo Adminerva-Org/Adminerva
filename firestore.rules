@@ -96,7 +96,7 @@ service cloud.firestore {
         isAdmin();
     }
     function serverOwned(name) {
-      return name in ["academic_access_preparations","teaching_roster","student_access","practice_sessions","practice_browser_sessions","practice_attempts","practice_awards","practice_verified_progress","practice_class_progress","practice_security_events","system_private","school_ai_results","school_ai_usage","practice_public_rankings","practice_season_scores","practice_season_progress","practice_season_awards","practice_season_attempts","practice_class_season_rankings","studio_assessment_variants","studio_assessment_variant_registry","platform_test_accounts","platform_account_diagnostics","platform_agency","platform_operations","platform_operations_incidents","platform_operations_audit","native_client_handoffs","native_client_handoff_rate_limits"];
+      return name in ["academic_access_preparations","teaching_roster","student_access","practice_sessions","practice_browser_sessions","practice_attempts","practice_awards","practice_verified_progress","practice_class_progress","practice_security_events","system_private","school_ai_results","school_ai_usage","practice_public_rankings","practice_season_scores","practice_season_progress","practice_season_awards","practice_season_attempts","practice_class_season_rankings","studio_assessment_variants","studio_assessment_variant_registry","platform_test_accounts","platform_account_diagnostics","platform_agency","platform_operations","platform_operations_incidents","platform_operations_audit","native_client_handoffs","native_client_handoff_rate_limits","native_device_credentials"];
     }
     function monitoringCollection(name) {
       return name in ["activity_preferences", "activity_events", "issue_diagnostics", "analytics_rosters", "analytics_views", "monitoring_control", "monitoring_status"];
@@ -109,6 +109,7 @@ service cloud.firestore {
     // Server-owned native pairing credentials and rate controls.
     match /native_client_handoffs/{handoffId} { allow read, write: if false; }
     match /native_client_handoff_rate_limits/{quotaId} { allow read, write: if false; }
+    match /native_device_credentials/{credentialId} { allow read, write: if false; }
     match /school_ai_results/{record=**} { allow read, write: if false; }
     match /school_ai_usage/{record=**} { allow read, write: if false; }
     // Public visibility is explicit opt-in. Only backend handlers may publish scores.
@@ -269,7 +270,7 @@ service cloud.firestore {
       // expensive legacy administrator lookup. This preserves authority while
       // keeping large evidence validations inside Firestore's expression budget.
       allow read, write: if !serverOwned(collection) && !monitoringCollection(collection) &&
-        !personalCollection(collection) && collection != "assessment_evidence" &&
+        !personalCollection(collection) && collection != "push_devices" && collection != "assessment_evidence" &&
         collection != "commit_reclaims" && collection != "student_grades" &&
         collection != "assessments" && collection != "assessment_private" &&
         !(collection in ["practice_profiles","practice_scores","practice_boards","practice_rankings",
@@ -1635,11 +1636,17 @@ service cloud.firestore {
           data.userAgent is string && data.userAgent.size() <= 3000 &&
           data.updatedAt == request.time;
       }
-      allow read: if signedIn() && resource.data.ownerUid == request.auth.uid;
+      function existingBrowserDevice() {
+        return !resource.data.keys().hasAny(["transport"]);
+      }
+      // Excluded from the administrator wildcard as well. Native records
+      // are server-owned and cannot be converted into legacy
+      // browser registrations (which carry detailed push message content).
+      allow read: if signedIn() && existingBrowserDevice() && resource.data.ownerUid == request.auth.uid;
       allow create: if signedIn() && validPushDevice();
-      allow update: if signedIn() && resource.data.ownerUid == request.auth.uid &&
+      allow update: if signedIn() && existingBrowserDevice() && resource.data.ownerUid == request.auth.uid &&
         request.resource.data.ownerUid == resource.data.ownerUid && validPushDevice();
-      allow delete: if signedIn() && resource.data.ownerUid == request.auth.uid;
+      allow delete: if signedIn() && existingBrowserDevice() && resource.data.ownerUid == request.auth.uid;
     }
 
     function practiceMissionIds(courseId) {

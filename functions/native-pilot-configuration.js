@@ -4,6 +4,12 @@ const {activeRoles,platformAuthority,listVerifiedSchools,isDemoIdentityReservati
 // Environment values are server-only. Never export them to a renderer or logs.
 function nativePilotConfiguration(env=process.env,{db}={}){
  const secret=typeof env.ADMINERVA_NATIVE_HANDOFF_RATE_SECRET==="string"?env.ADMINERVA_NATIVE_HANDOFF_RATE_SECRET:"";
+ function exactPilotUids(name){
+  const entries=typeof env[name]==="string"?env[name].split(",").map(v=>v.trim()).filter(Boolean):[];
+  return new Set(entries.length>0&&entries.length<=20&&entries.every(uid=>uid.length<=128&&!/[\/\x00-\x1f\x7f]/.test(uid))?entries:[]);
+ }
+ const pushUids=exactPilotUids("ADMINERVA_NATIVE_PUSH_UIDS"),resumeUids=exactPilotUids("ADMINERVA_NATIVE_RESUME_UIDS");
+ const edge=env.ADMINERVA_NATIVE_EDGE_CONTROLS_VERIFIED==="true"&&Buffer.byteLength(secret,"utf8")>=32;
  const entries=typeof env.ADMINERVA_NATIVE_PILOT_UIDS==="string"?env.ADMINERVA_NATIVE_PILOT_UIDS.split(",").map(v=>v.trim()).filter(Boolean):[];
  const validUids=entries.length>0&&entries.every(uid=>uid.length<=128&&!/[\x00-\x1f\x7f]/.test(uid));
  const accounts=new Set(validUids?entries:[]);
@@ -61,6 +67,11 @@ function nativePilotConfiguration(env=process.env,{db}={}){
     (s.schoolState==="pilot"||(s.schoolState==="active"&&s.productionAuthorized===true))&&
     s.roles.some(r=>["school_admin","registrar","teacher","student"].includes(r)));
   },
+  nativePushEnabled:()=>edge&&env.ADMINERVA_NATIVE_PUSH_REGISTRATION_ENABLED==="true"&&pushUids.size>0&&(enabled||passwordEnabled),
+  nativePushDeliveryEnabled:()=>edge&&env.ADMINERVA_NATIVE_PUSH_REGISTRATION_ENABLED==="true"&&env.ADMINERVA_NATIVE_PUSH_DELIVERY_ENABLED==="true"&&pushUids.size>0&&(enabled||passwordEnabled),
+  nativePushAccountAllowed:(uid,kind)=>kind==="android"&&pushUids.has(uid),
+  persistentResumeEnabled:()=>edge&&passwordEnabled&&env.ADMINERVA_NATIVE_DEVICE_RESUME_ENABLED==="true"&&resumeUids.size>0,
+  persistentResumeAccountAllowed:uid=>resumeUids.has(uid),
   pilotAccountAllowed:uid=>enabled&&typeof uid==="string"&&accounts.has(uid),
   rateSecret:secret
  });

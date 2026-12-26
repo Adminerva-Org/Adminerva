@@ -24,6 +24,44 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 public class PilotHostPlugin extends Plugin {
     private SchoolSessionOwner schoolSession;
     private boolean foreground = true;
+    // Explicit guest-only device verification diagnostic. The result has no
+    // relationship to Firebase identity, role admission or session ownership.
+    private android.os.CancellationSignal biometricTest;
+    private boolean biometricReady(){
+        if(!SchoolPilotBuild.ENABLED || android.os.Build.VERSION.SDK_INT < 30)return false;
+        try{
+            android.hardware.biometrics.BiometricManager manager=getActivity().getSystemService(android.hardware.biometrics.BiometricManager.class);
+            return manager!=null && manager.canAuthenticate(android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG)==android.hardware.biometrics.BiometricManager.BIOMETRIC_SUCCESS;
+        }catch(Exception failure){return false;}
+    }
+    @PluginMethod public void testDeviceBiometrics(PluginCall call){
+        getActivity().runOnUiThread(()->{
+            if(!foreground||updateBlocked()||probeBusy||NativePushProbe.busy()||biometricTest!=null||(schoolSession!=null&&schoolSession.isBusy())||!biometricReady()){
+                JSObject result=new JSObject();result.put("state","unavailable");call.resolve(result);return;
+            }
+            final android.os.CancellationSignal signal=new android.os.CancellationSignal();
+            biometricTest=signal;
+            final android.os.Handler handler=new android.os.Handler(android.os.Looper.getMainLooper());
+            final java.util.function.Consumer<String> finish=state->{
+                if(biometricTest!=signal)return;
+                biometricTest=null;signal.cancel();
+                JSObject result=new JSObject();result.put("state",state);call.resolve(result);
+            };
+            handler.postDelayed(()->finish.accept("unavailable"),30000);
+            try{
+                android.hardware.biometrics.BiometricPrompt prompt=new android.hardware.biometrics.BiometricPrompt.Builder(getActivity())
+                    .setTitle("Test device biometrics")
+                    .setSubtitle("Device verification only — does not sign in to Adminerva")
+                    .setAllowedAuthenticators(android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG)
+                    .setNegativeButton("Cancel",getActivity().getMainExecutor(),(dialog,which)->finish.accept("canceled"))
+                    .build();
+                prompt.authenticate(signal,getActivity().getMainExecutor(),new android.hardware.biometrics.BiometricPrompt.AuthenticationCallback(){
+                    @Override public void onAuthenticationSucceeded(android.hardware.biometrics.BiometricPrompt.AuthenticationResult result){finish.accept("verified");}
+                    @Override public void onAuthenticationError(int code,CharSequence message){finish.accept("unavailable");}
+                });
+            }catch(Exception failure){finish.accept("unavailable");}
+        });
+    }
     private AndroidPilotUpdate updater;
     private AndroidPilotUpdate updater() {
         if(updater==null)updater=new AndroidPilotUpdate(getActivity());
@@ -44,9 +82,20 @@ public class PilotHostPlugin extends Plugin {
         PilotUpdateReceiver.paused(getActivity());
         super.handleOnPause();
     }
+    @PluginMethod public void testNativePushConnection(PluginCall call){
+        getActivity().runOnUiThread(()->{
+            if(!foreground||updateBlocked()||probeBusy||biometricTest!=null||NativePushProbe.busy()||(schoolSession!=null&&schoolSession.isBusy())){
+                JSObject result=new JSObject();result.put("state","unavailable");call.resolve(result);return;
+            }
+            if(!NativePushSession.probeAllowed(getActivity())){call.resolve(new JSObject().put("state","cleanup-pending"));return;}
+            NativePushProbe.start(getActivity(),state->{
+                JSObject result=new JSObject();result.put("state",state);call.resolve(result);
+            });
+        });
+    }
     @PluginMethod public void configureUnreadBadge(PluginCall call){
         getActivity().runOnUiThread(()->{
-            if(!SchoolPilotBuild.ENABLED||updateBlocked()||probeBusy||(schoolSession!=null&&schoolSession.isBusy())){
+            if(!SchoolPilotBuild.ENABLED||updateBlocked()||probeBusy||NativePushProbe.busy()||biometricTest!=null||(schoolSession!=null&&schoolSession.isBusy())){
                 call.reject("Finish school activity before changing badge permission");return;
             }
             JSObject result=new JSObject();
@@ -64,7 +113,7 @@ public class PilotHostPlugin extends Plugin {
     }
     @PluginMethod public void checkPilotUpdate(PluginCall call){
         getActivity().runOnUiThread(()->{
-            if(!AndroidPilotUpdate.enabled()||probeBusy||(schoolSession!=null&&schoolSession.isBusy())){
+            if(!AndroidPilotUpdate.enabled()||probeBusy||NativePushProbe.busy()||biometricTest!=null||(schoolSession!=null&&schoolSession.isBusy())){
                 call.reject("Update unavailable during school activity");return;
             }
             updater().check(call);
@@ -72,7 +121,7 @@ public class PilotHostPlugin extends Plugin {
     }
     @PluginMethod public void cancelPilotUpdate(PluginCall call){
         getActivity().runOnUiThread(()->{
-            if(!AndroidPilotUpdate.enabled()||(schoolSession!=null&&schoolSession.isBusy())){
+            if(!AndroidPilotUpdate.enabled()||biometricTest!=null||(schoolSession!=null&&schoolSession.isBusy())){
                 call.reject("Update cancellation unavailable");return;
             }
             updater().cancelPending(call);
@@ -86,6 +135,7 @@ public class PilotHostPlugin extends Plugin {
         return schoolSession;
     }
     @Override protected void handleOnDestroy() {
+        if(biometricTest!=null){android.os.CancellationSignal old=biometricTest;biometricTest=null;old.cancel();}
         if (schoolSession != null) schoolSession.dispose();
         if(updater!=null)updater.dispose();
         PilotUpdateReceiver.paused(getActivity());
@@ -105,6 +155,10 @@ public class PilotHostPlugin extends Plugin {
             result.put("passwordSignInSupported", SchoolPilotBuild.ENABLED && SchoolSessionOwner.supported());
             result.put("pilotUpdateEnabled", AndroidPilotUpdate.enabled());
             result.put("nativeBadgeSupported", MobileUnreadBadge.supported());
+            result.put("nativePushConnectionTest", NativePushProbe.supported(getActivity()));
+            result.put("biometricTestReady", biometricReady());
+            result.put("biometricResumeSupported", SchoolPilotBuild.ENABLED && SchoolSessionOwner.biometricAvailable(getActivity()));
+            result.put("persistentResumeSupported",NativeDeviceKey.supported(getActivity())&&SchoolSessionOwner.supported());
             if(schoolSession==null)MobileUnreadBadge.clear(getActivity());
             call.resolve(result);
         });
@@ -117,7 +171,7 @@ public class PilotHostPlugin extends Plugin {
     @PluginMethod
     public void testIsolation(PluginCall call) {
         getActivity().runOnUiThread(() -> {
-            if (probeBusy || (schoolSession != null && schoolSession.isBusy())) { call.reject("Isolation test already running"); return; }
+            if (probeBusy || NativePushProbe.busy() || biometricTest!=null || (schoolSession != null && schoolSession.isBusy())) { call.reject("Isolation test already running"); return; }
             if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
                 JSObject result = new JSObject();
                 result.put("state", "unsupported");
@@ -225,7 +279,7 @@ public class PilotHostPlugin extends Plugin {
     @PluginMethod
     public void testGrantBridge(PluginCall call) {
         getActivity().runOnUiThread(() -> {
-            if (probeBusy || (schoolSession != null && schoolSession.isBusy())) { call.reject("Another diagnostic is running"); return; }
+            if (probeBusy || NativePushProbe.busy() || biometricTest!=null || (schoolSession != null && schoolSession.isBusy())) { call.reject("Another diagnostic is running"); return; }
             if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE) ||
                 !WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) ||
                 !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
@@ -320,7 +374,7 @@ public class PilotHostPlugin extends Plugin {
             call.reject("Invalid authorization URL"); return;
         }
         getActivity().runOnUiThread(() -> {
-            if(updateBlocked()){call.reject("Finish the update before signing in");return;}
+            if(updateBlocked()||NativePushProbe.busy()){call.reject("Finish the device activity before signing in");return;}
             try {
                 Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
                 intent.addCategory(Intent.CATEGORY_BROWSABLE);
@@ -330,11 +384,29 @@ public class PilotHostPlugin extends Plugin {
         });
     }
 
+    @PluginMethod public void persistentResumeStatus(PluginCall call){
+        getActivity().runOnUiThread(()->{
+            if(updateBlocked()||probeBusy||NativePushProbe.busy()||biometricTest!=null){call.resolve(new JSObject().put("available",false));return;}
+            schoolSession().persistentResumeStatus(call);
+        });
+    }
+    @PluginMethod public void resumePersistentSession(PluginCall call){
+        getActivity().runOnUiThread(()->{
+            if(updateBlocked()||probeBusy||NativePushProbe.busy()||biometricTest!=null){call.resolve(new JSObject().put("state","unavailable"));return;}
+            schoolSession().resumePersistentSession(call);
+        });
+    }
+    @PluginMethod public void forgetPersistentResume(PluginCall call){
+        getActivity().runOnUiThread(()->{
+            if(updateBlocked()||probeBusy||NativePushProbe.busy()||biometricTest!=null){call.resolve(new JSObject().put("forgotten",false));return;}
+            schoolSession().forgetPersistentResume(call);
+        });
+    }
     @PluginMethod
     public void signInWithPassword(PluginCall call) {
         if (!SchoolPilotBuild.ENABLED) { call.reject("Private session host is not enabled"); return; }
         getActivity().runOnUiThread(() -> {
-            if (updateBlocked() || probeBusy) { call.reject("School sign-in unavailable during update or diagnostic"); return; }
+            if (updateBlocked() || probeBusy || NativePushProbe.busy() || biometricTest!=null) { call.reject("School sign-in unavailable during update or diagnostic"); return; }
             // The owner checks all session guards and reports outstanding SDK work.
 
             schoolSession().signInWithPassword(call);
@@ -344,7 +416,7 @@ public class PilotHostPlugin extends Plugin {
     public void redeemSchoolSession(PluginCall call) {
         if (!SchoolPilotBuild.ENABLED) { call.reject("Private session host is not enabled"); return; }
         getActivity().runOnUiThread(() -> {
-            if (updateBlocked() || probeBusy || (schoolSession != null && schoolSession.isBusy())) { call.reject("School sign-in unavailable during update or diagnostic"); return; }
+            if (updateBlocked() || probeBusy || NativePushProbe.busy() || biometricTest!=null || (schoolSession != null && schoolSession.isBusy())) { call.reject("School sign-in unavailable during update or diagnostic"); return; }
             schoolSession().redeem(call);
         });
     }

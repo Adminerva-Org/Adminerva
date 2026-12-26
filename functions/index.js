@@ -22,6 +22,7 @@ const db=getFirestore();
 const {createPlatformAccountDiagnostics,studioDiagnosticReason,clientCorrelation,isCorrelatedService}=require("./platform-account-diagnostics.js");
 const platformAccountDiagnostics=createPlatformAccountDiagnostics({db,FieldValue,Timestamp});
 const messaging=getMessaging();
+const {browserPushEligible,nativePushProofMessage,nativePushEligible,nativeInboxSignal}=require("./push-transport-policy.js");
 const practice=createPracticeService({db,Timestamp,resolveUser:uid=>getAuth().getUser(uid)});
 const {createSchoolPracticeSeasonService}=require("./school-practice-season-service.js");
 const schoolPractice=createSchoolPracticeSeasonService({
@@ -194,19 +195,56 @@ const {createNativeClientHandoffService}=require("./native-client-handoff.js");
 const {createNativeHandoffLimiter}=require("./native-handoff-rate-limit.js");
 const {nativePilotConfiguration}=require("./native-pilot-configuration.js");
 const nativePilot=nativePilotConfiguration(process.env,{db});
-exports.nativeClientHandoff=onCall(
- {...callOptions,cors:[...callOptions.cors,"https://localhost","capacitor://localhost"],secrets:[defineSecret("ADMINERVA_NATIVE_HANDOFF_RATE_SECRET")],maxInstances:1,concurrency:5,timeoutSeconds:20},
- safeCallable(createNativeClientHandoffService({
+const nativeHandoffLimiter=createNativeHandoffLimiter({
+ db,Timestamp,secret:nativePilot.rateSecret
+});
+const nativeHandoffHandler=createNativeClientHandoffService({
   db,auth:getAuth(),Timestamp,
   enabled:nativePilot.enabled,
   clientKindEnabled:nativePilot.clientKindEnabled,
   nativeAccountAllowed:nativePilot.nativeAccountAllowed,
   passwordEnabled:nativePilot.passwordEnabled,
   passwordAccountAllowed:nativePilot.passwordAccountAllowed,
-  limiter:createNativeHandoffLimiter({
-   db,Timestamp,secret:nativePilot.rateSecret
-  })
- }))
+  limiter:nativeHandoffLimiter
+});
+const {createNativeDeviceResume}=require("./native-device-resume.js");
+const nativeDeviceResume=createNativeDeviceResume({
+ db,Timestamp,auth:getAuth(),limit:nativeHandoffLimiter,
+ // Independent opt-in pilot, off unless exact accounts and edge readiness are configured.
+ enabled:nativePilot.persistentResumeEnabled,accountAllowed:nativePilot.persistentResumeAccountAllowed,
+ validatePassword:async request=>(await nativeHandoffHandler.verifyPasswordEnrollment({...request,data:{action:"password_sign_in",expectedUid:request.auth.uid,clientKind:"android"}})).state,
+ validateStored:async row=>(await nativeHandoffHandler({data:{action:"validate",expectedUid:row.uid,clientKind:"android"},auth:{uid:row.uid,token:{
+  email:row.email,email_verified:true,auth_time:row.passwordAt,adminerva_native_handoff:1,adminerva_native_kind:"android",
+  adminerva_native_password:1,adminerva_native_password_at:row.passwordAt,firebase:{sign_in_provider:"custom"}
+ }}})).state
+});
+async function validateNativeAdmission(request){
+ if(request?.data?.action==="validate"&&Object.hasOwn(request?.auth?.token||{},"adminerva_native_resume_id")){
+  const claim=await nativeDeviceResume.validateClaim(request);
+  if(claim.state!=="valid")return claim;
+ }
+ return nativeHandoffHandler(request);
+}
+const {createNativePushRegistration}=require("./native-push-registration.js");
+const nativePushRegistration=createNativePushRegistration({
+ db,Timestamp,validateSession:validateNativeAdmission,
+ limitRevocation:(request,clock)=>nativeHandoffLimiter(request,request.auth.token.adminerva_native_password===1?"password_validate":"validate",clock),
+ // Independent registration/delivery gates default off and require exact pilot accounts.
+ enabled:nativePilot.nativePushEnabled,accountAllowed:nativePilot.nativePushAccountAllowed,deliveryEnabled:nativePilot.nativePushDeliveryEnabled,
+ sendProof:async({kind,token,nonce})=>{
+  const message=nativePushProofMessage(kind,nonce);
+  if(!message)throw Error("Device verification transport unavailable.");
+  await messaging.send({...message,token});
+ }
+});
+exports.nativeClientHandoff=onCall(
+ {...callOptions,cors:[...callOptions.cors,"https://localhost","capacitor://localhost"],secrets:[defineSecret("ADMINERVA_NATIVE_HANDOFF_RATE_SECRET")],maxInstances:1,concurrency:5,timeoutSeconds:20},
+ safeCallable(request=>{
+  const action=request?.data?.action;
+  if(["native_resume_status","enroll_native_resume","begin_native_resume","redeem_native_resume","revoke_native_resume"].includes(action))return nativeDeviceResume.handle(request);
+  if(["native_push_status","register_native_push","revoke_native_push","request_native_push_proof","confirm_native_push","activate_native_push"].includes(action))return nativePushRegistration(request);
+  return validateNativeAdmission(request);
+ })
 );
 
 // Teacher Open/Close writes a durable outbox atomically with its exam state.
@@ -383,7 +421,7 @@ exports.pushTestPing=onCall(callOptions,async request=>{
   if(await demoNotificationRestricted(uid))
     throw new HttpsError("permission-denied","Demo account notifications are disabled.");
   const devices=await db.collection("push_devices").where("ownerUid","==",uid).limit(12).get();
-  const active=devices.docs.filter(device=>device.data()?.enabled===true&&typeof device.data()?.token==="string"&&device.data().token);
+  const active=devices.docs.filter(device=>browserPushEligible(device.data(),uid));
   if(!active.length)throw new HttpsError("failed-precondition","No enabled Adminerva push devices are registered for this account.");
   let sent=0;
   await Promise.all(active.map(async device=>{
@@ -626,6 +664,27 @@ async function pushAllowed(uid,type){
   const data=snapshot.data()||{};
   return data.enabled!==false&&data[category]!==false;
 }
+async function nativePushSessionAllowed(uid,data){
+  if(!nativePilot.nativePushDeliveryEnabled()||!nativePilot.nativePushAccountAllowed(uid,data.platform))return false;
+  // Check live account and current admission from server-stored provenance.
+  // This trusted fan-out check does not consume anonymous sign-in quotas.
+  const person=await getAuth().getUser(uid);
+  const original=data.passwordAt??data.authEpoch;
+  const revokedAfter=Date.parse(person.tokensValidAfterTime||"")||0;
+  if(person.uid!==uid||person.disabled||person.emailVerified!==true||!person.email||
+     typeof data.authEmail!=="string"||person.email.toLowerCase()!==data.authEmail.toLowerCase()||
+     !Number.isSafeInteger(original)||original<=0||original>data.authEpoch||
+     (revokedAfter>0&&revokedAfter>=original*1000))return false;
+  if(data.resumeId){
+    const claim=await nativeDeviceResume.validateClaim({auth:{uid,token:{adminerva_native_resume_id:data.resumeId,adminerva_native_password_at:data.passwordAt}}});
+    if(claim.state!=="valid")return false;
+  }
+  if(data.passwordAt!=null){
+    if(data.platform!=="android"||!nativePilot.passwordEnabled()||!person.providerData?.some(row=>row.providerId==="password"))return false;
+    return await nativePilot.passwordAccountAllowed(uid,{auth:{uid,token:{email:person.email,email_verified:true}}})===true;
+  }
+  return nativePilot.enabled()&&nativePilot.clientKindEnabled(data.platform)&&await nativePilot.nativeAccountAllowed(uid,data.platform)===true;
+}
 async function pushToUser(uid,item){
   if(!uid||item.push!==true||!await pushAllowed(uid,item.type))return false;
   if(await demoNotificationRestricted(uid))return false;
@@ -633,9 +692,17 @@ async function pushToUser(uid,item){
   if(devices.empty)return false;
   let sent=0;
   await Promise.all(devices.docs.map(async device=>{
-    const data=device.data(),token=String(data.token||"");
-    if(data.enabled!==true||!token)return;
+    const data=device.data();
+    const browser=browserPushEligible(data,uid),native=nativePushEligible(data,uid);
+    if(!browser&&!native)return;
+    const token=data.token;
     try{
+      if(native){
+        if(!await nativePushSessionAllowed(uid,data))return;
+        // Never send the browser alert envelope to a native registration.
+        await messaging.send({...nativeInboxSignal(data.platform),token});
+        sent++;return;
+      }
       await messaging.send({
         token,
         data:{
@@ -696,7 +763,7 @@ exports.releaseAnnouncement=onCall(callOptions,async request=>{
     throw error;
   }
   const devices=await db.collection("push_devices").where("enabled","==",true).get();
-  const recipients=[...new Set(devices.docs.map(record=>record.data()?.ownerUid).filter(Boolean))];
+  const recipients=[...new Set(devices.docs.map(record=>record.data()).filter(data=>browserPushEligible(data,data?.ownerUid)).map(data=>data.ownerUid))];
   const item={type:"release",push:true,title:"Adminerva update · "+title,body:summary,sourceId:version,target:"patch-notes.html?version="+encodeURIComponent(version)};
   const results=await Promise.all(recipients.map(recipient=>pushToUser(recipient,item).catch(error=>{console.warn("Release push skipped",{recipient,code:error.code||"unknown"});return false;})));
   const delivered=results.filter(Boolean).length;

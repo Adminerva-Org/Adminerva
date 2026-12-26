@@ -1311,3 +1311,38 @@ test("reserved and retired demo identities cannot use legacy browser authority o
   await assertFails(updateDoc(doc(admin,"platform_test_accounts","admin"),{kind:"student"}));
  }
 });
+
+test("native push records are server-owned and cannot be converted to browser delivery",async()=>{
+  const nativeId="a".repeat(40),browserId="b".repeat(40),forgedId="c".repeat(40);
+  const token="synthetic-token-for-notification-tests";
+  const native={ownerUid:"alice",token,enabled:false,transport:"native-android",platform:"android",authEpoch:123,consent:true,state:"pending-verification",updatedAt:Timestamp.fromMillis(1000)};
+  await env.withSecurityRulesDisabled(async ctx=>setDoc(doc(ctx.firestore(),"push_devices",nativeId),native));
+  const owner=client("alice",EMAIL_A),other=client("bob",EMAIL_B),admin=client("admin",ADMIN);
+  const browser={ownerUid:"alice",token,enabled:true,platform:"Android",userAgent:"test",updatedAt:serverTimestamp()};
+  await assertSucceeds(setDoc(doc(owner,"push_devices",browserId),browser));
+  await assertSucceeds(getDoc(doc(owner,"push_devices",browserId)));
+  await assertSucceeds(updateDoc(doc(owner,"push_devices",browserId),{enabled:false,updatedAt:serverTimestamp()}));
+  for(const database of [other,admin]){
+    await assertFails(getDoc(doc(database,"push_devices",browserId)));
+    await assertFails(deleteDoc(doc(database,"push_devices",browserId)));
+  }
+  for(const database of [owner,other,admin]){
+    const record=doc(database,"push_devices",nativeId);
+    await assertFails(getDoc(record));
+    await assertFails(setDoc(record,browser));
+    await assertFails(updateDoc(record,{enabled:true,updatedAt:serverTimestamp()}));
+    await assertFails(deleteDoc(record));
+  }
+  await assertFails(setDoc(doc(owner,"push_devices",forgedId),{...browser,transport:"native-android"}));
+  await assertSucceeds(deleteDoc(doc(owner,"push_devices",browserId)));
+});
+
+test("persistent biometric credential records remain private even to their account owner and legacy admin",async()=>{
+ const id="x".repeat(43),row={uid:"alice",publicKey:"synthetic-public-key",state:"active",expiresAt:Timestamp.fromMillis(10000)};
+ await env.withSecurityRulesDisabled(async ctx=>setDoc(doc(ctx.firestore(),"native_device_credentials",id),row));
+ for(const database of [client("alice",EMAIL_A),client("bob",EMAIL_B),client("admin",ADMIN)]){
+  const ref=doc(database,"native_device_credentials",id);
+  await assertFails(getDoc(ref));await assertFails(setDoc(ref,row));await assertFails(deleteDoc(ref));
+  await assertFails(setDoc(doc(database,"native_device_credentials","y".repeat(43)),row));
+ }
+});

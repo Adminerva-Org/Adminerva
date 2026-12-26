@@ -47,7 +47,7 @@ function reportPasswordDependencyFailure(stage,error){
 }
 function createNativeClientHandoffService({db,auth,Timestamp,now=()=>Date.now(),enabled=()=>false,limiter,pilotAccountAllowed=()=>false,nativeAccountAllowed=pilotAccountAllowed,clientKindEnabled=kind=>kind==="desktop",passwordEnabled=()=>false,passwordAccountAllowed=()=>false}){
  if(!db||!auth||!Timestamp)throw new Error("Native handoff requires verified server dependencies.");
- async function passwordSession(request,issue){
+ async function passwordSession(request,issue,verifyOnly=false){
   // The callable's verified Firebase Auth context is the sole identity source.
   const data=request?.data,uid=request?.auth?.uid,token=request?.auth?.token;
   if(typeof uid!=="string"||!uid||uid.length>128||/[\/\x00-\x1f\x7f]/.test(uid)||data.expectedUid!==uid||data.clientKind!=="android")
@@ -93,7 +93,7 @@ function createNativeClientHandoffService({db,auth,Timestamp,now=()=>Date.now(),
    if(issue)refuse("unauthenticated","Account verification expired. Sign in again.");
    return {state:"revoked"};
   }
-  if(!issue)return {state:"valid"};
+  if(!issue||verifyOnly)return {state:"valid"};
   let customToken;
   try{
    customToken=await auth.createCustomToken(uid,{adminerva_native_handoff:1,adminerva_native_kind:"android",adminerva_native_password:1,adminerva_native_password_at:original});
@@ -105,7 +105,7 @@ function createNativeClientHandoffService({db,auth,Timestamp,now=()=>Date.now(),
   }
   return {state:"authorized",uid,customToken};
  }
- return async request=>{
+ const handler=async request=>{
   // An independent, explicitly enabled authenticated password exchange. The
   // original unauthenticated browser pairing gate remains unchanged.
   if(request?.data?.action==="password_sign_in"){
@@ -291,5 +291,8 @@ function createNativeClientHandoffService({db,auth,Timestamp,now=()=>Date.now(),
   const customToken=await auth.createCustomToken(outcome,{adminerva_native_handoff:1,adminerva_native_kind:row.clientKind});
   return {state:"authorized",uid:outcome,customToken};
  };
+ // Internal-only verification: never issue a second grant for key enrollment.
+ handler.verifyPasswordEnrollment=request=>passwordSession(request,true,true);
+ return handler;
 }
 module.exports={createNativeClientHandoffService,NativeHandoffError,HANDOFF_TTL_MS};

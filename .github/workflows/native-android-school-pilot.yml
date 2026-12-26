@@ -128,7 +128,7 @@ jobs:
           out="$RUNNER_TEMP/adminerva-signed-pilot"
           mkdir -p "$out"
           version="$(node -p "require('$RUNNER_TEMP/adminerva-school-android/package.json').version")"
-          [[ "$version" == "0.2.3" ]] || { echo "Unexpected pilot acceptance version"; exit 1; }
+          [[ "$version" == "0.2.4" ]] || { echo "Unexpected pilot acceptance version"; exit 1; }
           apk="$out/Adminerva-School-Pilot-$version-android.apk"
           "$signer" sign --ks "$keydir/publisher.p12" --ks-type PKCS12 --ks-key-alias "$KEY_ALIAS" --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEY_PASSWORD --out "$apk" "$keydir/aligned.apk"
           "$signer" verify "$apk"
