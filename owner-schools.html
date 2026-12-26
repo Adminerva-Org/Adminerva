@@ -35,7 +35,7 @@
     #owner-pilot-command,#owner-standard-setup,#owner-admin-list-section,#owner-audit-section,#owner-cutover-readiness-section{scroll-margin-top:8rem}
     [hidden]{display:none!important}
     @media(max-width:740px){.own-grid{grid-template-columns:minmax(0,1fr)}.own-onboard-steps{grid-template-columns:1fr}.own-onboard-actions .own-button{width:100%}}
-  </style>
+  .own-shell .own-directory-jump{display:none}.own-shell #owner-current{scroll-margin-top:7rem;overflow-wrap:anywhere;min-width:0}.own-shell #owner-school-search{scroll-margin-top:7rem}.own-shell .own-confirm{min-height:44px}.own-shell .own-confirm input{flex:none;margin-top:.25rem}.own-shell #owner-demo-candidate-result form>label{display:flex;align-items:flex-start;gap:.5rem;min-height:44px;overflow-wrap:anywhere}.own-shell #owner-demo-candidate-result form>label input{flex:none;margin-top:.25rem}@media(max-width:960px){.own-shell .own-directory-jump{display:inline-flex;align-items:center;justify-content:center;min-height:44px;margin:.35rem 0}.own-shell #owner-return-directory{background:var(--av-surface,#fff);color:var(--av-ink,#14243c);border:1px solid var(--av-border-strong,#94a3b8)}}@media(max-width:520px){.own-shell .own-directory-jump{width:100%}.own-shell #owner-actions .pa-heading-row{align-items:stretch}.own-shell #owner-demo-candidate-result form>button{width:100%}} </style>
 <link rel="stylesheet" href="css/platform-admin-workflow.css?v=5ac027064c04"><link rel="stylesheet" href="css/home-layout.css?v=20261204-stable2"></head>
 <body id="pageBody" class="hidden" style="background:#f1f5f9;color:#0f172a;font-family:system-ui,sans-serif">
 <div id="adminerva-nav" data-module="admin" data-page="owner-schools"></div>
@@ -51,7 +51,7 @@
    <div class="pa-heading-row"><h2 style="font-size:1.1rem;font-weight:750">Institutions</h2><button id="owner-onboarding-start" type="button" class="own-button">Register school</button></div>
    <div class="pa-directory-filters"><label>Find institution<input id="owner-school-search" type="search" placeholder="Name or tenant ID" autocomplete="off"></label><label>State<select id="owner-school-state"><option value="">All states</option><option value="active">Active</option><option value="pilot">Pilot</option><option value="draft">Draft</option><option value="suspended">Suspended</option><option value="archived">Archived</option></select></label></div>
    <p id="owner-school-count" class="own-muted" role="status">Directory not loaded.</p>
-   <div id="owner-schools" class="own-list" role="list"></div>
+   <div id="owner-schools" class="own-list" role="list"></div><button id="owner-open-selected" class="own-button own-directory-jump" type="button" hidden>Go to selected institution</button>
   </section>
    <section id="owner-onboarding" class="own-onboard own-card" hidden aria-labelledby="owner-onboarding-title">
     <div style="display:flex;justify-content:space-between;gap:.75rem;align-items:flex-start">
@@ -90,7 +90,7 @@
     </section>
    </section>
   <section id="owner-actions" class="own-card" hidden>
-   <h2 id="owner-current" style="font-size:1.2rem;font-weight:750"></h2>
+   <div class="pa-heading-row"><h2 id="owner-current" tabindex="-1" style="font-size:1.2rem;font-weight:750"></h2><button id="owner-return-directory" class="own-button own-directory-jump" type="button">Back to institutions</button></div>
    <p id="owner-current-status" class="own-muted"></p>
    <div class="pa-directory-metrics" aria-label="Selected institution status"><div><span>Lifecycle</span><strong id="owner-state-summary">—</strong></div><div><span>Administrator access</span><strong id="owner-admin-summary">Checking…</strong></div><div><span>Setup / migration</span><strong id="owner-setup-summary">Checking…</strong></div></div>
    <nav class="own-section-nav" aria-label="Selected institution controls">
@@ -368,6 +368,6 @@
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=5ac027064c04"></script>
 <script defer src="js/core/release-footer.js?v=5ac027064c04"></script>
 <script src="js/core/adminerva-loader.js?v=5ac027064c04"></script>
-<script type="module" src="js/core/owner-school-registry.mjs?v=20261227-stage1"></script>
+<script type="module" src="js/core/owner-school-registry.mjs?v=20261227-stage2"></script>
 </body>
 </html>
