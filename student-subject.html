@@ -13,13 +13,13 @@
 <script type="module" src="js/core/student-workspace-experience.mjs?v=20261130-1"></script>
 <style>#subjectPostForm[hidden]{display:none!important} #subjectDiscussionStatus:empty{display:none} #subjectParticipationPanel button{min-height:44px}</style>
 <style>
-#subjectStreamClear[hidden],#subjectNextActions[hidden],#subjectParticipationPanel[hidden],#subjectSwitchChoices [hidden]{display:none!important}
-#subjectSwitchSearch,#subjectStreamSearch,#subjectStreamFilter,#subjectUpcoming a,body[data-student-workspace="subject"] nav[aria-label="Subject classroom"] a{min-height:44px}
+#subjectMaterialTopicWrap[hidden],#subjectStreamClear[hidden],#subjectNextActions[hidden],#subjectParticipationPanel[hidden],#subjectSwitchChoices [hidden]{display:none!important}
+#subjectMaterialTopic,#subjectSwitchSearch,#subjectStreamSearch,#subjectStreamFilter,#subjectUpcoming a,body[data-student-workspace="subject"] nav[aria-label="Subject classroom"] a{min-height:44px}
 #subjectUpcoming a{overflow-wrap:anywhere}
 #subjectStream article,#subjectPinnedPosts article{min-width:0;overflow-wrap:anywhere}
 #subjectStream article a,#subjectPinnedPosts article a{overflow-wrap:anywhere}
 #subjectSwitchSearch:focus-visible,#subjectStreamClear:focus-visible,#subjectNextActions:focus-visible{outline:2px solid #08788a;outline-offset:2px}
-@media(max-width:480px){#subjectSwitchSearch,#subjectStreamSearch,#subjectStreamFilter{font-size:16px}}
+@media(max-width:480px){#subjectMaterialTopic,#subjectSwitchSearch,#subjectStreamSearch,#subjectStreamFilter{font-size:16px}}
 </style>
 </head>
 <body id="pageBody" data-student-workspace="subject" class="hidden bg-slate-50 min-h-screen text-slate-900">
@@ -59,6 +59,7 @@
       </nav>
     </div>
     <div id="subjectSummary" class="grid grid-cols-2 lg:grid-cols-4 divide-x divide-y lg:divide-y-0 text-center"></div>
+    <p id="subjectProgressCoverage" class="px-4 py-2 text-xs text-slate-600 border-t border-slate-200" role="status"></p>
   </section>
 
   <dialog id="subjectSwitchDialog" class="av-subject-dialog" aria-labelledby="subjectSwitchHeading">
@@ -84,7 +85,7 @@
           <p class="text-sm text-slate-600 mt-1">Announcements, newly available work, teacher feedback and released results appear together here.</p>
         </div>
       </div>
-      <div class="rounded-xl border border-slate-200 bg-white p-3 flex flex-wrap gap-3 items-end"><label class="text-xs font-bold flex-1 min-w-[150px]">Search classroom<input id="subjectStreamSearch" type="search" class="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" placeholder="Title, material or assignment"></label><label class="text-xs font-bold">Show<select id="subjectStreamFilter" class="mt-1 block rounded-lg border border-slate-300 px-3 py-2 text-sm"><option value="all">All activity</option><option value="announcement">Announcements</option><option value="material">Materials</option><option value="post">Class updates</option><option value="task">Assignments</option><option value="action">Needs my action</option><option value="waiting">Upcoming / waiting</option><option value="grade">Published results</option></select></label><button id="subjectStreamClear" type="button" hidden class="min-h-[44px] rounded-lg border border-slate-300 bg-white px-3 text-sm font-bold">Clear filters</button><p id="subjectStreamCount" class="w-full text-xs text-slate-600" role="status" aria-live="polite"></p></div>
+      <div class="rounded-xl border border-slate-200 bg-white p-3 flex flex-wrap gap-3 items-end"><label class="text-xs font-bold flex-1 min-w-[150px]">Search classroom<input id="subjectStreamSearch" type="search" class="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" placeholder="Title, material or assignment"></label><label class="text-xs font-bold">Show<select id="subjectStreamFilter" class="mt-1 block rounded-lg border border-slate-300 px-3 py-2 text-sm"><option value="all">All activity</option><option value="announcement">Announcements</option><option value="material">Materials</option><option value="post">Class updates</option><option value="task">Assignments</option><option value="action">Needs my action</option><option value="waiting">Upcoming / waiting</option><option value="grade">Published results</option></select></label><label id="subjectMaterialTopicWrap" hidden class="text-xs font-bold min-w-0 flex-1">Topic<select id="subjectMaterialTopic" class="mt-1 block w-full min-h-11 rounded-lg border border-slate-300 px-3 py-2 text-sm"><option value="">All topics</option></select></label><button id="subjectStreamClear" type="button" hidden class="min-h-[44px] rounded-lg border border-slate-300 bg-white px-3 text-sm font-bold">Clear filters</button><p id="subjectStreamCount" class="w-full text-xs text-slate-600" role="status" aria-live="polite"></p></div>
       <section id="subjectParticipationPanel" class="rounded-2xl border border-violet-200 bg-violet-50 p-4">
         <div class="flex flex-wrap items-start justify-between gap-3">
           <div><p class="text-xs uppercase tracking-wider font-bold text-violet-700">Class discussion</p><p id="subjectParticipationNote" class="text-sm text-violet-950 mt-1">Loading classroom participation settings…</p></div>
@@ -132,6 +133,6 @@
 <script src="js/core/adminerva-loader.js?v=7dfbc28f3739"></script>
 <script src="js/core/adminerva-nav.js?v=7dfbc28f3739"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=7dfbc28f3739"></script>
-<script type="module" src="js/student/classroom-subject.mjs?v=20261227-subject-ux2"></script>
+<script type="module" src="js/student/classroom-subject.mjs?v=20261227-subject-ux3"></script>
 </body>
 </html>

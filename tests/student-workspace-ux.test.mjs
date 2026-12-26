@@ -403,3 +403,15 @@ test("subject workspace progressive status read is fenced to its original school
  assert.ok(source.includes('if(!preserveLimit)streamLimit=20'));
  assert.ok(source.includes('subjectUid!==user?.uid'));
 });
+
+test("student material topics filter existing published resource posts without new data sources",()=>{
+ const source=readFileSync(new URL("../js/student/classroom-subject.mjs",import.meta.url),"utf8");
+ const start=source.indexOf("function materialTopicChoices("),end=source.indexOf("function paintStream(",start);
+ const ctx=vm.createContext({});vm.runInContext(source.slice(start,end),ctx);
+ const choices=vm.runInContext("materialTopicChoices",ctx),match=vm.runInContext("materialTopicMatches",ctx);
+ const posts=[{kind:"material",topicLabel:"Week 2"},{kind:"material",topicLabel:"Week 2"},{kind:"material",topicLabel:"Week 1"},{kind:"material"},{kind:"post",topicLabel:"Private"}];
+ assert.deepEqual(Array.from(choices(posts)),["Week 1","Week 2"]);
+ assert.equal(match(posts[0],"topic:Week 2"),true);assert.equal(match(posts[2],"topic:Week 2"),false);
+ assert.equal(match(posts[3],"__none__"),true);assert.equal(match(posts[4],"topic:Private"),false);
+ assert.ok(source.includes("known+\" of \"+tasks.length+\" listed assignments have confirmed status."));
+});

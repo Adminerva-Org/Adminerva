@@ -311,12 +311,14 @@ function renderSummary(tasks,statuses,grades,posts,availability={}){
   const unknown=states.some(row=>row.state.unknown);
   const todo=states.filter(row=>row.state.action).length;
   const submitted=states.filter(({task,state})=>state.groups==="completed"&&statuses.get(task.taskId)?.submitted&&!grades.get(task.taskId)).length;
-  const announcements=posts.filter(post=>post.kind==="announcement").length;
+  const waiting=states.filter(row=>subjectTaskMatches("waiting",row.state)).length;
+  const known=states.filter(row=>!row.state.unknown).length;
+  el("subjectProgressCoverage").textContent=!current||availability.assignments===false?"Classwork coverage unavailable.":availability.statusLoading?"Checking your individual assignment statuses…":known+" of "+tasks.length+" listed assignments have confirmed status. These counts describe activity, not curriculum mastery or official grades." ;
   const host=el("subjectSummary");host.replaceChildren(
     summaryCard(!current||unknown||availability.statusLoading||availability.assignments===false?"—":todo,"Needs my action",availability.statusLoading?"Checking status…":unknown?"Some statuses unavailable":!current||availability.assignments===false?"Not loaded":todo?"Check due dates":"No confirmed actions"),
     summaryCard(!current||unknown||availability.statusLoading||availability.assignments===false||availability.grades===false?"—":submitted,"Submitted",availability.statusLoading?"Checking status…":availability.grades===false?"Results unavailable":unknown?"Some statuses unavailable":"Waiting for review"),
     summaryCard(!current||availability.assignments===false||availability.grades===false?"—":grades.size,"Released results",availability.assignments===false?"Assignment list unavailable":availability.grades===false?"Results unavailable":"Teacher-published"),
-    summaryCard(!current||availability.posts===false?"—":announcements,"Announcements","Loaded posts")
+    summaryCard(!current||unknown||availability.statusLoading||availability.assignments===false?"—":waiting,"Upcoming / waiting",availability.statusLoading?"Checking status…":unknown?"Some statuses unavailable":"Scheduled or awaiting teacher")
   );
 }
 function taskHref(task){
@@ -348,6 +350,7 @@ function postCard(post,pinned=false){
   identity.append(make("p","text-xs uppercase tracking-wider font-bold "+(pinned?"text-cyan-800":"text-slate-500"),
     post.kind==="material"?"Class material":post.kind==="post"?(post.authorRole==="student"?"Student post":"Teacher post"):"Announcement"));
   if(post.title)identity.append(make("h3","text-lg font-extrabold mt-1 text-slate-900",post.title));
+  if(post.kind==="material"&&post.topicLabel)identity.append(make("p","text-xs font-bold text-cyan-800 mt-1 break-words",post.topicLabel));
   identity.append(make("p","text-xs text-slate-500 mt-1",(post.authorName||"Teacher")+" · "+date(post.createdAt)));
   top.append(identity);if(pinned)top.append(badge("Pinned","blue"));card.append(top);
   if(post.body)card.append(make("p","whitespace-pre-wrap text-sm text-slate-700 mt-3 leading-6",post.body));
@@ -426,17 +429,30 @@ function renderStream(posts,tasks,statuses,grades,availability={},cursor=null){
   finishStreamLoading();finishStreamLoading=()=>{};
   const preserveLimit=Boolean(streamData?.availability.statusLoading&&!availability.statusLoading&&current);
   nextPostCursor=cursor;
+  if(!current)el("subjectMaterialTopic").value="";
   streamData={posts,tasks,statuses,grades,availability};if(!preserveLimit)streamLimit=20;
   for(const id of ["subjectStreamSearch","subjectStreamFilter","subjectStreamClear"])el(id).disabled=!current;
   el("subjectStreamLink").disabled=!current;
   el("subjectMaterialsLink").disabled=!current||availability.posts===false;
   paintStream();
 }
+function materialTopicChoices(posts){
+  return [...new Set(posts.filter(post=>post.kind==="material").map(post=>typeof post.topicLabel==="string"?post.topicLabel.trim():"").filter(Boolean))].sort((a,b)=>a.localeCompare(b));
+}
+function materialTopicMatches(post,selected){
+  return !selected||post.kind==="material"&&(selected==="__none__"?!post.topicLabel:selected==="topic:"+post.topicLabel);
+}
 function paintStream(){
   const pinnedHost=el("subjectPinnedPosts"),host=el("subjectStream"),more=el("subjectStreamMore"),older=el("subjectStreamOlder");pinnedHost.replaceChildren();host.replaceChildren();more.hidden=true;older.hidden=true;
   if(!streamData)return;
   const {posts,tasks,statuses,grades,availability}=streamData,filter=el("subjectStreamFilter").value,term=el("subjectStreamSearch").value.trim().toLowerCase();
-  el("subjectStreamClear").hidden=filter==="all"&&!el("subjectStreamSearch").value;
+  const topicSelect=el("subjectMaterialTopic"),topics=materialTopicChoices(posts),previousTopic=topicSelect.value;
+  const topicVisible=filter==="material"&&topics.length>0&&availability.posts!==false&&Boolean(current);
+  el("subjectMaterialTopicWrap").hidden=!topicVisible;
+  topicSelect.replaceChildren(new Option("All topics",""),new Option("Without a topic","__none__"),...topics.map(topic=>new Option(topic,"topic:"+topic)));
+  topicSelect.value=topicVisible&&[...topicSelect.options].some(option=>option.value===previousTopic)?previousTopic:"";
+  const topic=topicSelect.value;
+  el("subjectStreamClear").hidden=filter==="all"&&!el("subjectStreamSearch").value&&!topic;
   el("subjectParticipationPanel").hidden=!(filter==="all"||filter==="post"||filter==="announcement");
   for(const [id,selected] of [["subjectStreamLink",filter!=="material"],["subjectMaterialsLink",filter==="material"]]){
     const link=el(id);link.setAttribute("aria-pressed",String(selected));
@@ -447,7 +463,7 @@ function paintStream(){
   const matches=values=>subjectSearchMatches(values,term);
   const historyAvailable=Boolean(nextPostCursor&&!legacyMode&&current&&availability.posts!==false&&!["task","grade","action","waiting"].includes(filter));
   older.hidden=!historyAvailable;older.disabled=busy||discussionBusy;
-  const visiblePosts=posts.filter(post=>(filter==="all"||filter===post.kind)&&matches([post.title,post.body,post.authorName]));
+  const visiblePosts=posts.filter(post=>(filter==="all"||filter===post.kind)&&materialTopicMatches(post,topic)&&matches([post.title,post.body,post.topicLabel,post.authorName]));
   for(const post of visiblePosts.filter(item=>item.pinned))pinnedHost.append(postCard(post,true));
   const items=[];
   for(const post of visiblePosts.filter(item=>!item.pinned))items.push({time:post.createdAt||0,type:"post",post});
@@ -502,7 +518,8 @@ async function loadHistory(postId=""){
 }
 el("subjectStreamOlder").addEventListener("click",()=>void loadHistory());
 el("subjectStreamSearch").addEventListener("input",()=>{if(!current||!streamData)return;streamLimit=20;paintStream();});
-el("subjectStreamClear").addEventListener("click",()=>{el("subjectStreamSearch").value="";el("subjectStreamFilter").value="all";streamLimit=20;paintStream();el("subjectStreamSearch").focus();});
+el("subjectMaterialTopic").addEventListener("change",()=>{if(!current||!streamData)return;streamLimit=20;paintStream();});
+el("subjectStreamClear").addEventListener("click",()=>{el("subjectMaterialTopic").value="";el("subjectStreamSearch").value="";el("subjectStreamFilter").value="all";streamLimit=20;paintStream();el("subjectStreamSearch").focus();});
 el("subjectNextActions").addEventListener("click",()=>{if(!current||!streamData)return;el("subjectStreamSearch").value="";el("subjectStreamFilter").value="action";streamLimit=20;paintStream();el("streamHeading").scrollIntoView({block:"start"});el("streamHeading").focus({preventScroll:true});});
 el("subjectStreamFilter").addEventListener("change",()=>{if(!current||!streamData)return;streamLimit=20;paintStream();});
 el("subjectStreamMore").addEventListener("click",()=>{streamLimit+=20;paintStream();});
