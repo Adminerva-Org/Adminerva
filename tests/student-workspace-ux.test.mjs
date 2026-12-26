@@ -388,3 +388,26 @@ test("teacher Classroom prioritizes the existing action queue and keeps local fi
  assert.ok(source.includes('finally{endStream();endRoster();}'));
  assert.ok(source.includes('loadedOffering!==current()?.offeringId||!student?.personId'));
 });
+
+test("teacher Classroom filters loaded assessments without treating publication as exam access",()=>{
+ const source=readFileSync(new URL("../js/assessment/classroom-stream.mjs",import.meta.url),"utf8");
+ const start=source.indexOf("function classroomWorkMatches("),end=source.indexOf("function renderClasswork(",start);
+ const ctx=vm.createContext({});vm.runInContext(source.slice(start,end),ctx);
+ const match=vm.runInContext("classroomWorkMatches",ctx);
+ const item={title:"Quarterly Assessment",assessmentType:"Quiz",published:true,lifecycle:"active",canReview:true,dueAt:2000};
+ assert.equal(match(item,{},"upcoming","quarterly quiz",1000),true);
+ assert.equal(match({...item,lifecycle:"closed"},{},"upcoming","",1000),false);
+ assert.equal(match({...item,published:false},{},"draft","",1000),true);
+ assert.equal(match(item,undefined,"review","",1000),false);
+ assert.equal(match(item,{draftGrades:2},"review","",1000),true);
+ assert.equal(match({...item,canReview:false},{awaitingGrade:2},"review","",1000),false);
+ assert.ok(source.includes("Review status is incomplete."));
+});
+test("teacher composer scopes browser draft identity and checks publication receipts",()=>{
+ const source=readFileSync(new URL("../js/assessment/classroom-stream.mjs",import.meta.url),"utf8");
+ assert.ok(source.includes("composerDraftKey!==draftKey(composerOffering)"));
+ assert.ok(source.includes("Browser storage unavailable. Draft retained on this page only"));
+ assert.ok(source.includes("if(confirmReceipt&&!confirmReceipt(receipt))"));
+ assert.ok(source.indexOf("if(confirmReceipt&&!confirmReceipt(receipt))")<source.indexOf("if(after)after();"));
+ assert.ok(source.includes('receipt.postId===details.postId&&receipt.revision===details.expectedRevision+1'));
+});

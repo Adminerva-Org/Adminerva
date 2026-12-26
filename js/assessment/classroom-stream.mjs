@@ -2,7 +2,7 @@ import {app,auth} from "../core/firebase-core.js?v=1.3.0";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 import {appendClassroomPosts,prependClassroomComments,classroomPageCursor,classroomReadRevoked} from "../core/classroom-pagination.mjs?v=1.0.0";
 import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs?v=4.0.0";
-import {beginContentLoading} from "../core/application-state.mjs?v=20261227-ux1";
+import {beginContentLoading,setApplicationState} from "../core/application-state.mjs?v=20261227-ux1";
 
 const functions=getFunctions(app,"asia-southeast1");
 const analyticsApi=httpsCallable(functions,"schoolTeacherAnalytics");
@@ -19,6 +19,8 @@ let canPost=false,canComment=false,classworkError="",classworkHealthError="",ros
 let classworkHealth=new Map(),classworkSummary=null,preparationPlans=[],officialMeetings=[],teachingTeam=[],
   primaryTeacherUid="",primaryNeedsReview=false;
 const fields=["Kind","Title","Body","Link","Pinned"];
+let composerDraftKey="",draftState="ready",draftMessage="",composerSaving=false;
+const volatileDrafts=new Map();
 function make(tag,cls,text){const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=String(text);return n;}
 function date(value){return value?new Date(value).toLocaleString():"";}
 function label(item){return [item?.subject,item?.section,item?.term,item?.year].filter(Boolean).join(" · ");}
@@ -34,10 +36,41 @@ function syncOfferingUrl(offeringId){
 function say(message,error=false){el("teacherClassroomStatus").textContent=message;el("teacherClassroomStatus").className="text-sm mt-3 "+(error?"text-rose-700":"text-slate-600");}
 function readComposer(){const data={};for(const name of fields){const field=el("teacherClassroom"+name);data[name.toLowerCase()]=name==="Pinned"?field.checked:field.value;}return data;}
 function fillComposer(data={}){for(const name of fields){const field=el("teacherClassroom"+name),value=data[name.toLowerCase()];if(name==="Pinned")field.checked=Boolean(value);else field.value=value??(name==="Kind"?"announcement":"");}}
-function draftKey(id){return "adminerva:classroom-draft:"+auth.currentUser?.uid+":"+picker?.scope.current?.schoolId+":"+id;}
-function keepDraft(){if(editing||!composerOffering||!auth.currentUser)return;try{sessionStorage.setItem(draftKey(composerOffering),JSON.stringify(readComposer()));}catch{}}
-function restoreDraft(id){editing=null;composerOffering=id;let data={};try{data=JSON.parse(sessionStorage.getItem(draftKey(id))||"{}");}catch{}fillComposer(data||{});syncControls();}
-function dropDraft(id){try{sessionStorage.removeItem(draftKey(id));}catch{}}
+function draftKey(id){
+  const uid=auth.currentUser?.uid,schoolId=picker?.scope.current?.schoolId;
+  return uid&&schoolId&&id?"adminerva:classroom-draft:"+uid+":"+schoolId+":"+id:"";
+}
+function draftHasContent(data){return Boolean(data.title||data.body||data.link||data.pinned||data.kind&&data.kind!=="announcement");}
+function draftFeedback(state,message){draftState=state;draftMessage=message;setApplicationState(el("teacherClassroomDraftStatus"),state,message);}
+function composerDetails(){
+  el("teacherClassroomBodyCount").textContent=el("teacherClassroomBody").value.length+" / 6000";
+  el("teacherClassroomComposerContext").textContent=loadedOffering&&current()&&composerDraftKey===draftKey(current().offeringId)?"Posting to: "+label(current()):"Choose a verified classroom first.";
+}
+function keepDraft(){
+  composerDetails();
+  if(editing){draftFeedback("attention","Unsaved post edits. Save changes to update the published post.");return;}
+  if(!composerDraftKey||composerDraftKey!==draftKey(composerOffering))return;
+  const data=readComposer();
+  volatileDrafts.set(composerDraftKey,data);
+  try{
+    sessionStorage.setItem(composerDraftKey,JSON.stringify(data));
+    draftFeedback("saved",draftHasContent(data)?"Draft saved in this browser tab. Not published.":"No unpublished content.");
+  }catch{draftFeedback("attention","Browser storage unavailable. Draft retained on this page only; keep this page open.");}
+}
+function restoreDraft(id){
+  editing=null;composerOffering=id;composerDraftKey=draftKey(id);
+  let data=volatileDrafts.get(composerDraftKey)||{},available=true;
+  if(composerDraftKey&&!volatileDrafts.has(composerDraftKey))try{data=JSON.parse(sessionStorage.getItem(composerDraftKey)||"{}")||{};}catch{available=false;}
+  fillComposer(data);el("teacherClassroomPostOptions").open=Boolean(data.link||data.pinned);
+  draftFeedback(!available?"attention":draftHasContent(data)?"attention":"ready",
+    !available?"Browser draft storage unavailable.":"".concat(draftHasContent(data)?"Unpublished draft restored.":"Drafts are private to this browser tab."));
+  syncControls();
+}
+function dropDraft(id){
+  const key=draftKey(id);if(!key||key!==composerDraftKey)return;
+  volatileDrafts.set(key,{});
+  try{sessionStorage.removeItem(key);}catch{}
+}
 function participationLabel(mode){
   return ({teacher_only:"Teacher only · students read",comments_only:"Students may comment",posts_comments:"Students may post and comment"})[mode]||"Teacher only · students read";
 }
@@ -48,13 +81,16 @@ function syncControls(){
   for(const id of ["teacherClassroomSearch","teacherClassroomFilter","teacherClassroomFilterClear"])el(id).disabled=busy||!loadedOffering;
   for(const id of ["teacherClassroomRosterSearch","teacherClassroomRosterClear"])el(id).disabled=busy||!loadedOffering||Boolean(rosterError);
   for(const control of el("teacherClassroomRoster").querySelectorAll("button"))control.disabled=busy;
-  const ready=!busy&&canPost&&Boolean(current())&&loadedOffering===current()?.offeringId;
+  const ready=!busy&&canPost&&Boolean(current())&&loadedOffering===current()?.offeringId&&Boolean(composerDraftKey)&&composerDraftKey===draftKey(loadedOffering);
   for(const control of form.querySelectorAll("input,textarea,select,button"))control.disabled=!ready;
   el("teacherClassroomKind").disabled=!ready||Boolean(editing);
-  el("teacherClassroomPublish").textContent=editing?"Save changes":"Publish to classroom";
+  el("teacherClassroomPublish").textContent=composerSaving?(editing?"Saving changes…":"Publishing…"):editing?"Save changes":"Publish to classroom";
+  if(composerSaving)el("teacherClassroomPublish").setAttribute("aria-busy","true");else el("teacherClassroomPublish").removeAttribute("aria-busy");
   el("teacherClassroomCancelEdit").hidden=!editing;
   el("teacherClassroomComposerTitle").textContent=editing?"Edit classroom post":"Share an update";
-  el("teacherClassroomDraftStatus").textContent=editing?"Editing an existing post. Changes are saved only when you select Save changes.":"Unpublished drafts are kept in this browser tab for this class.";
+  composerDetails();
+  setApplicationState(el("teacherClassroomDraftStatus"),draftState,draftMessage||"Drafts are private to this browser tab.");
+  for(const id of ["teacherClassroomWorkSearch","teacherClassroomWorkFilter","teacherClassroomWorkClear"])el(id).disabled=busy||!loadedOffering||Boolean(classworkError);
   const participationReady=!busy&&Boolean(loadedOffering);
   el("teacherClassroomParticipation").disabled=!participationReady;
   el("teacherClassroomParticipationSave").disabled=!participationReady;
@@ -305,9 +341,22 @@ function renderMaterials(){
   }
   if(materials.length>6)host.append(make("p","text-xs text-sky-900","Showing 6 of "+materials.length+" materials. Use the Stream to review older posts."));
 }
+// Filters describe the loaded assessment records, not exam admission or learner status.
+function classroomWorkMatches(item,health,filter,term,now){
+  if(term&&!term.split(/\s+/).every(word=>[item.title,item.assessmentType].join(" ").toLowerCase().includes(word)))return false;
+  const closed=item.lifecycle==="closed",published=item.published===true;
+  if(filter==="review")return item.canReview===true&&Boolean(health)&&(Number(health.awaitingGrade)>0||Number(health.draftGrades)>0);
+  if(filter==="upcoming")return published&&!closed&&Number.isFinite(item.dueAt)&&item.dueAt>=now;
+  if(filter==="published")return published&&!closed;
+  if(filter==="draft")return !published&&!closed;
+  if(filter==="closed")return closed;
+  return true;
+}
 function renderClasswork(){
   const host=el("teacherClassroomClasswork"),summaryHost=el("teacherClassroomClassworkSummary"),healthStatus=el("teacherClassroomClassworkHealthStatus");
   host.replaceChildren();summaryHost.replaceChildren();summaryHost.hidden=true;healthStatus.textContent="";
+  const search=el("teacherClassroomWorkSearch"),filter=el("teacherClassroomWorkFilter").value,term=search.value.trim().toLowerCase();
+  const resultCount=el("teacherClassroomWorkCount");resultCount.textContent="";el("teacherClassroomWorkClear").hidden=!search.value&&filter==="all";
   const queuePanel=el("teacherClassroomActionQueuePanel"),queueHost=el("teacherClassroomActionQueue"),queueCount=el("teacherClassroomActionQueueCount");
   queuePanel.hidden=true;queueHost.replaceChildren();queueCount.textContent="";
   if(classworkError){host.append(make("p","rounded-lg bg-amber-50 border border-amber-200 p-3 text-sm text-amber-900",classworkError));return;}
@@ -325,10 +374,17 @@ function renderClasswork(){
   if(classworkHealthError)healthStatus.textContent=classworkHealthError;
   else if(classworkSummary)healthStatus.textContent="Counts are classwide student-task states. Needs Action includes only assessments assigned to you for review; Co-teacher access does not change review ownership.";
   if(!classwork.length){host.append(make("p","rounded-lg bg-slate-50 border border-dashed border-slate-300 p-4 text-sm text-slate-600","No assessments have been deployed to this class yet."));return;}
-  for(const item of classwork){
+  renderActionQueue();
+  if(filter==="review"&&(classworkHealthError||classwork.some(item=>item.canReview===true&&!classworkHealth.has(item.taskId)))){
+    host.append(make("p","rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900","Review status is incomplete. Refresh or select All assessments to inspect classwork."));return;
+  }
+  const now=Date.now(),visible=classwork.filter(item=>classroomWorkMatches(item,classworkHealth.get(item.taskId),filter,term,now));
+  resultCount.textContent=visible.length+" of "+classwork.length+" loaded assessments"+(filter==="all"&&!term?".":" match.");
+  if(!visible.length){host.append(make("p","rounded-lg border border-dashed border-slate-300 p-4 text-sm text-slate-600","No assessments match these filters. Clear filters to view all loaded assessments."));return;}
+  for(const item of visible){
     const row=make("article","rounded-xl border border-slate-200 p-3"),top=make("div","flex items-start justify-between gap-3"),text=make("div","min-w-0");
     text.append(make("strong","block text-sm",item.title||"Assessment"));
-    const state=item.lifecycle==="closed"?"Closed":item.published===true?"Visible to students":"Teacher draft";
+    const state=item.lifecycle==="closed"?"Closed":item.published===true?"Published":"Unpublished";
     text.append(make("span","block text-xs text-slate-500 mt-1",[item.assessmentType,state,item.dueAt?"Due "+date(item.dueAt):""].filter(Boolean).join(" · ")));
     if(item.canReview===true){
       const link=make("a","shrink-0 text-xs font-bold text-indigo-700 underline","Review");
@@ -382,7 +438,6 @@ function renderClasswork(){
     }
     host.append(row);
   }
-  renderActionQueue();
 }
 function renderRoster(){
   const host=el("teacherClassroomRoster");host.replaceChildren();
@@ -405,7 +460,9 @@ function renderRoster(){
 function beginEdit(post){
   if(busy||!post.canEdit||editing)return;keepDraft();editing=post;
   fillComposer({kind:post.kind,title:post.title,body:post.body,link:post.linkUrl,pinned:post.pinned});
-  syncControls();el("teacherClassroomTitle").focus();form.scrollIntoView({block:"nearest",behavior:"smooth"});
+  el("teacherClassroomPostOptions").open=Boolean(post.linkUrl||post.pinned);
+  draftFeedback("attention","Editing a published post. Changes are not public until saved.");
+  syncControls();el("teacherClassroomTitle").focus();form.scrollIntoView({block:"nearest"});
 }
 async function loadHistory(postId=""){
   if(busy||!loadedOffering||current()?.offeringId!==loadedOffering)return;
@@ -489,14 +546,22 @@ async function refresh(){
   }catch(error){loadedOffering="";posts=[];classwork=[];rosterStudents=[];preparationPlans=[];renderPosts();renderPreparation();renderMaterials();renderClasswork();renderRoster();renderParticipation();say(error?.message||"Classroom could not load.",true);}
   finally{setBusy(false);}
 }
-async function writeStream(action,details,success,{after=null}={}){
+async function writeStream(action,details,success,{after=null,confirmReceipt=null,composer=false}={}){
   if(busy||!current()||loadedOffering!==current().offeringId)return false;
-  const id=current().offeringId;setBusy(true);say("Saving classroom change…");
+  const id=current().offeringId;composerSaving=composer;
+  if(composer)draftFeedback("saving",editing?"Saving post changes…":"Publishing to the selected classroom…");
+  setBusy(true);say("Saving classroom change…");
   try{
-    await scoped(streamApi,action,{offeringId:id,...details});if(after)after();
-    const refreshed=await loadPosts();say(success+(refreshed?"":" The change was saved, but the classroom could not refresh. Select Refresh."),!refreshed);return true;
-  }catch(error){say(error?.message||"Classroom change could not be saved. Unsaved composer content was retained.",true);return false;}
-  finally{setBusy(false);}
+    const receipt=await scoped(streamApi,action,{offeringId:id,...details});
+    if(confirmReceipt&&!confirmReceipt(receipt))throw Error("Publication could not be confirmed. Refresh the stream before attempting again.");
+    if(after)after();
+    const refreshed=await loadPosts();say(success+(refreshed?"":" The change was saved, but the classroom could not refresh. Select Refresh."),!refreshed);
+    if(composer)draftFeedback(refreshed?"saved":"attention",refreshed?success:"Saved, but the stream could not refresh. Select Refresh.");
+    return true;
+  }catch(error){
+    const message=error?.message||"Classroom change could not be saved. Unsaved composer content was retained.";
+    say(message,true);if(composer&&composerDraftKey===draftKey(id))draftFeedback("error",message+" Check the stream before retrying.");return false;
+  }finally{composerSaving=false;setBusy(false);}
 }
 async function archivePost(post){
   if(busy||editing||!post.canModerate||!confirm("Remove this classroom post? It will no longer appear in the class stream."))return;
@@ -529,12 +594,13 @@ el("teacherClassroomParticipationForm").addEventListener("submit",event=>{
 });
 form.addEventListener("input",keepDraft);
 form.addEventListener("submit",event=>{
-  event.preventDefault();if(busy||!canPost||!current())return;
+  event.preventDefault();if(busy||!canPost||!current()||!composerDraftKey||composerDraftKey!==draftKey(current().offeringId))return;
   const data=readComposer(),title=data.title.trim(),body=data.body.trim();
-  if(!title&&!body){say("Write a title or message before publishing.",true);el("teacherClassroomBody").focus();return;}
+  if(!title&&!body){draftFeedback("error","Write a title or message before publishing.");el("teacherClassroomBody").focus();return;}
   const action=editing?"update":"create",details={kind:data.kind,title,body,linkUrl:data.link.trim(),pinned:data.pinned,...(editing?{postId:editing.postId,expectedRevision:editing.revision}:{})};
   void writeStream(action,details,editing?"Classroom post updated.":"Published to "+label(current())+". Students can now see it in their classroom.",{
-    after:()=>{if(action==="create")dropDraft(current().offeringId);if(action==="create"||action==="update")restoreDraft(current().offeringId);}
+    composer:true,confirmReceipt:receipt=>Boolean(receipt?.postId&&receipt.status==="active"&&(action==="create"||receipt.postId===details.postId&&receipt.revision===details.expectedRevision+1)),
+    after:()=>{if(action==="create")dropDraft(current().offeringId);restoreDraft(current().offeringId);}
   });
 });
 el("teacherClassroomCancelEdit").addEventListener("click",()=>{if(!busy)restoreDraft(select.value);});
@@ -547,6 +613,7 @@ select.addEventListener("change",async()=>{
 el("teacherClassroomRefresh").addEventListener("click",()=>void refresh());
 el("teacherClassroomOlder").addEventListener("click",()=>void loadHistory());
 function resetClassroomFilters(){
+  el("teacherClassroomWorkSearch").value="";el("teacherClassroomWorkFilter").value="all";
   el("teacherClassroomRosterSearch").value="";
   el("teacherClassroomSearch").value="";
   el("teacherClassroomFilter").value="all";
@@ -555,6 +622,11 @@ el("teacherClassroomFilter").addEventListener("change",()=>{if(!busy)renderPosts
 el("teacherClassroomSearch").addEventListener("input",()=>{if(!busy)renderPosts();});
 el("teacherClassroomFilterClear").addEventListener("click",()=>{
   if(busy)return;el("teacherClassroomSearch").value="";el("teacherClassroomFilter").value="all";renderPosts();el("teacherClassroomSearch").focus();
+});
+el("teacherClassroomWorkSearch").addEventListener("input",()=>{if(!busy)renderClasswork();});
+el("teacherClassroomWorkFilter").addEventListener("change",()=>{if(!busy)renderClasswork();});
+el("teacherClassroomWorkClear").addEventListener("click",()=>{
+  if(busy)return;el("teacherClassroomWorkSearch").value="";el("teacherClassroomWorkFilter").value="all";renderClasswork();el("teacherClassroomWorkSearch").focus();
 });
 el("teacherClassroomRosterSearch").addEventListener("input",()=>{if(!busy)renderRoster();});
 el("teacherClassroomRosterClear").addEventListener("click",()=>{
@@ -568,7 +640,7 @@ function syncClassroomNavigation(){
 window.addEventListener("hashchange",syncClassroomNavigation);syncClassroomNavigation();
 picker=createTenantSchoolPicker({host:el("teacherClassroomSchoolSwitcher"),status:null,onBeforeChange:async()=>{
   if(busy||editing)throw Error("Finish or cancel the current classroom action before switching schools.");
-  keepDraft();resetClassroomFilters();++epoch;offerings=[];posts=[];nextPostCursor=null;commentDrafts.clear();classwork=[];rosterStudents=[];loadedOffering="";canPost=false;canComment=false;composerOffering="";
+  keepDraft();resetClassroomFilters();++epoch;offerings=[];posts=[];nextPostCursor=null;commentDrafts.clear();classwork=[];rosterStudents=[];loadedOffering="";canPost=false;canComment=false;composerOffering="";composerDraftKey="";draftFeedback("ready","Choose a classroom first.");
   classworkError="";classworkHealthError="";rosterError="";classworkHealth=new Map();classworkSummary=null;preparationPlans=[];officialMeetings=[];teachingTeam=[];primaryTeacherUid="";primaryNeedsReview=false;mutedPersonIds=new Set();classroomSettings={participationMode:"teacher_only",revision:0};
   syncOfferingUrl("");select.replaceChildren();fillComposer();renderPosts();renderPreparation();renderMaterials();renderClasswork();renderRoster();renderParticipation();renderOfficialSchedule();updateClassLinks();syncControls();
 },onReady:scope=>{if(scope.current?.roles.includes("teacher"))void refresh();else say("Teacher access is required.",true);}});
