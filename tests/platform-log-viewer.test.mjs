@@ -794,3 +794,35 @@ test("operations decisions reuse a single scoped evidence dialog and preserve ex
  assert.ok(page.indexOf('id="opc-attention-list"')<page.indexOf('id="opc-continuity-summary"'));
  assert.ok(page.indexOf('id="opc-attention-list"')<page.indexOf('id="opc-acceptance-guide"'));
 });
+
+test("compact platform navigation keeps the canonical catalog and direct management handoffs",async()=>{
+ const {compactPlatformNavigation}=await import("../js/core/navigation-ia.mjs");
+ const make=(id,route)=>[id,id,route,{future:false}];
+ const groups=[{name:"Access",items:[make("audit-log","platform-governance.html?view=audit"),make("security-events","platform-governance.html?view=security"),make("platform-admin-access","system-users.html?workspace=platform-governance")]},{name:"Other",items:[make("governance-roles","owner-schools.html"),make("incident-response","platform-operations.html?view=details#opc-incidents"),make("resource-trend-review","platform-governance.html?view=trends")]}];
+ const before=JSON.stringify(groups);
+ const compact=compactPlatformNavigation(groups,"platform-governance","platform-governance.html?view=security");
+ assert.deepEqual(compact.map(g=>g.name),["Reviews","Manage"]);
+ assert.deepEqual(compact[0].items.map(x=>x[0]),["audit-log","security-events"]);
+ assert.deepEqual(compact[1].items.map(x=>x[0]),["platform-admin-access","governance-roles","incident-response"]);
+ assert.equal(JSON.stringify(groups),before);
+ assert.equal(compactPlatformNavigation(groups,"platform-admin",""),groups);
+ assert.match(read("js/core/adminerva-nav.js"),/compactPlatformNavigation\(ia.groups,activeWorkspaceId,currentRoute\)/);
+});
+test("operations reminder confirmations require no typed explanation and retain explicit audited decisions",()=>{
+ const ops=read("js/core/platform-operations.mjs"),html=read("platform-operations.html");
+ assert.doesNotMatch(ops,/\b(?:prompt|confirm)\(/);
+ assert.match(ops,/openEvidenceForm\(\{revision\},"reminder_preference",\{enabled\}\)/);
+ assert.match(ops,/openEvidenceForm\(row,"acknowledge_reminder"\)/);
+ assert.match(ops,/openEvidenceForm\(row,"queue_reminder"\)/);
+ assert.match(ops,/\$\("opc-evidence-note"\)\.disabled=max===0;\$\("opc-evidence-note"\)\.required=max>0/);
+ assert.match(ops,/decision.revision!==revision\|\|decision.enabled!==enabled/);
+ assert.match(ops,/incidentId:row.id,revision:row.revision,confirm:true/);
+ assert.match(html,/id="opc-evidence-note-wrap"/);
+});
+test("action shortcuts prioritize urgent and personal work without duplicate controls",()=>{
+ const ops=read("js/core/platform-operations.mjs"),html=read("platform-operations.html");
+ assert.match(ops,/filterIncidentFollowups\(worklist.followups,"mine",owner\)\.length/);
+ assert.match(ops,/\["Urgent unassigned",snap.unassignedUrgent,"unassigned_urgent"\],\["Review targets due",snap.reviewDue,"review_due"\],\["My active cases",mine,"mine"\],\["All active cases",snap.active,"all"\]/);
+ assert.match(ops,/card\.setAttribute\("aria-pressed"/);
+ assert.doesNotMatch(html,/id="opc-review-unassigned"/);
+});
