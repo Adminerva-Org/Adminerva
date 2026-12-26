@@ -311,7 +311,8 @@ test("demo vault requires explicit recent owner authority, staged binding and au
  await run("save",{password:synthetic,confirm:true,expectedRevision:0},other);
  let release;holdAuth=new Promise(resolve=>{release=resolve;});
  const resetting=run("set_password",set);
- while(authUpdates.length===0)await new Promise(resolve=>setImmediate(resolve));
+ for(let i=0;i<100&&authUpdates.length===0;i++)await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(authUpdates.length,1,"Auth mutation reached after durable intent");
  assert.equal((await run("status")).resetPending,true);
  await assert.rejects(run("reveal",{confirm:true,expectedRevision:1},other),/unconfirmed/);
  await assert.rejects(run("set_password",{...set,expectedRevision:1},other),/unconfirmed/);
@@ -465,5 +466,36 @@ test("vault explains operator denial separately from target eligibility denial",
  }finally{
   if(previousDocument===undefined)delete globalThis.document;else globalThis.document=previousDocument;
   if(previousWindow===undefined)delete globalThis.window;else globalThis.window=previousWindow;
+ }
+});
+
+
+test("vault sets new demo password directly and never sends a manual save request",async()=>{
+ const {createDemoVaultControls}=await import("../js/core/demo-credential-vault.mjs");
+ const oldDocument=globalThis.document,oldWindow=globalThis.window,oldConfirm=globalThis.confirm;
+ const controls=new Map(),el=id=>{if(!controls.has(id))controls.set(id,{value:"",hidden:false,disabled:false,textContent:"",addEventListener(type,fn){this[type]=fn;}});return controls.get(id);};
+ globalThis.document={hidden:false,addEventListener(){}};globalThis.window={addEventListener(){}};globalThis.confirm=()=>true;
+ const calls=[],targetUid="demo-id",schoolId="demo-vault",password="New synthetic passphrase!";
+ try{
+  const vault=createDemoVaultControls({el,isCurrent:()=>true,isBusy:()=>false,call:async data=>{
+   calls.push(data);
+   return {data:{targetUid,schoolId,revision:data.action==="set_password"?1:0,saved:data.action==="set_password",eligible:true,canSet:true,currentCopy:data.action==="set_password",resetPending:false,passwordSet:data.action==="set_password"}};
+  }});
+  vault.configure({target:{uid:targetUid},visible:true,operatorGrant:"active",memberships:[{schoolId,schoolState:"draft",productionAuthorized:false,status:"active",roles:["school_admin"]}]});
+  el("pu-vault-check").click();await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(el("pu-vault-save").textContent,"Set & save password");
+  assert.equal(el("pu-vault-save").disabled,false);
+  el("pu-vault-password").value=password;el("pu-vault-save").click();await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(calls.map(c=>c.action),["status","check","set_password"]);
+  assert.deepEqual(calls[2],{action:"set_password",targetUid,schoolId,role:"school_admin",password,confirm:true,expectedRevision:0});
+  assert.equal(el("pu-vault-password").value,"");
+  assert.equal(el("pu-vault-save").textContent,"Change password");
+  assert.equal(el("pu-vault-reveal").disabled,false);
+  assert.match(el("pu-vault-status").textContent,/New login password set/);
+  vault.reset();
+ }finally{
+  if(oldDocument===undefined)delete globalThis.document;else globalThis.document=oldDocument;
+  if(oldWindow===undefined)delete globalThis.window;else globalThis.window=oldWindow;
+  if(oldConfirm===undefined)delete globalThis.confirm;else globalThis.confirm=oldConfirm;
  }
 });
