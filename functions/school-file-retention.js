@@ -37,8 +37,11 @@ function createSchoolFileRetentionJob({db,bucket,Timestamp,FieldValue}){
    try{
     const file=bucket().file(path);
     let metadata=null;
-    try{[metadata]=await file.getMetadata();}
+    try{[metadata]=await file.getMetadata();if(!metadata)throw Error("Storage metadata unavailable.");}
     catch(error){if(Number(error?.code)!==404)throw error;}
+    // An absent pending upload is not proof that a late upload cannot arrive.
+    // Leave it eligible for a later sweep until Storage admission is verified.
+    if(!metadata&&data.state==="pending"){skipped++;continue;}
     const observed=metadata?.generation??null;
     if(metadata&&!metadataMatches(data,path,metadata)){skipped++;continue;}
     // Active legacy records without a stored generation cannot authorize
