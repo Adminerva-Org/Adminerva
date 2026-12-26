@@ -76,7 +76,7 @@ if(host){
     #schoolAssessmentStudioHost .tl-choice-settings{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:.5rem;margin:.6rem 0 1rem}
     #schoolAssessmentStudioHost .tl-choice-setting{display:flex;align-items:flex-start;gap:.6rem;border:1px solid #cbd5e1;border-radius:9px;background:#fff;padding:.7rem;cursor:pointer;font-size:.8rem}
     #schoolAssessmentStudioHost .tl-choice-setting input{width:1.1rem;height:1.1rem;flex-shrink:0;accent-color:#2563eb;margin-top:.15rem}
-    #schoolAssessmentStudioHost #tl-choice-jump{width:min(100%,220px);margin:0;min-height:40px;padding:.45rem .7rem}
+    #schoolAssessmentStudioHost :is(#tl-choice-jump,#tl-identification-jump){width:min(100%,220px);margin:0;min-height:44px;padding:.45rem .7rem}
     @media(min-width:900px){#schoolAssessmentStudioHost .tl-choice-layout{grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:1.25rem}}
     @media(max-width:700px){#schoolAssessmentStudioHost #tl-editor-dialog.tl-choice-mode{max-width:100vw}}
     #schoolAssessmentStudioHost .tl-choice-option .tl-input{margin:.15rem 0;min-width:0}
@@ -286,6 +286,7 @@ if(host){
             <p id="tl-identification-description" class="mt-1 mb-3 text-xs text-slate-600">Prepare private questions and accepted answers. Deployment is not yet enabled for this school.</p>
             <button type="button" class="tl-action alt mb-3" id="tl-ai-identification-set">Generate identification questions with AI</button>
             <section id="tl-ai-identification-set-panel" class="rounded-lg border border-indigo-200 bg-indigo-50 p-3 space-y-3 mb-3" hidden aria-label="Review generated identification questions"></section>
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-3"><label class="text-sm font-bold text-slate-700" for="tl-identification-jump">Go to question</label><select id="tl-identification-jump" class="tl-input" aria-label="Go to identification question" disabled></select></div>
             <div id="tl-identification-questions" class="space-y-3"></div>
             <button type="button" class="tl-action alt mt-3" id="tl-identification-add">Add question</button>
           </section>
@@ -502,5 +503,5 @@ if(host){
 
   `;
 
-  await import("../repo-review/teacher-assessment-library.mjs?v=20261227-matching-ai-key");
+  await import("../repo-review/teacher-assessment-library.mjs?v=20261227-authoring-navigation");
 }

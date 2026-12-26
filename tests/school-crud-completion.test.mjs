@@ -55,7 +55,7 @@ test("canonical Assessment Studio separates archived blueprint restore from depl
   assert.match(library,/openBlueprintLifecycle\(item,"archive"\)/);
   assert.match(library,/await perform\(action,\{resourceId:item\.id,expectedRevision:item\.contentRevision,reason\}\)/);
   assert.match(library,/performScoped\(scopedAssessmentApi,action,details\)/);
-  assert.match(shell,/teacher-assessment-library\.mjs\?v=20261227-matching-ai-key/);
+  assert.match(shell,/teacher-assessment-library\.mjs\?v=20261227-authoring-navigation/);
 });
 
 test("blueprint archival automatically audits the action and retains original history",()=>{
@@ -513,4 +513,24 @@ test("class deployment selection shares bounded eligibility and preserves cross-
  assert.throws(()=>proposed([],{value:"keep"},original),/Select at least one change/);
  assert.throws(()=>proposed([{accept:{checked:true,disabled:true}}],{value:"keep"},original),/Select at least one change/);
  assert.match(library,/if\(!fields.some\(f=>f.accept.checked&&f.value.value!==original\[f.key\]\)\)throw Error\("Select at least one changed detail/);
+});
+
+ test("authoring jump selectors share stable draft navigation and avoid point-edit rebuilds",()=>{
+ const start=library.indexOf("function syncQuestionJump("),end=library.indexOf("function updateChoiceTotal(",start);
+ assert.ok(start>=0&&end>start);
+ class Option{constructor(text,value){this.textContent=text;this.value=value;}}
+ const {syncQuestionJump,jumpToDraftQuestion}=new Function("Option",library.slice(start,end)+";return {syncQuestionJump,jumpToDraftQuestion};")(Option);
+ let rebuilds=0;
+ const jump={options:[],value:"",replaceChildren(...nodes){this.options=nodes;rebuilds++;}};
+ const row=id=>({dataset:{questionId:id},scrollIntoView(){this.scrolled=true;},querySelector(){return {focus:()=>{this.focused=true;}};}});
+ const a=row("a"),b=row("b"),c=row("c");
+ syncQuestionJump(jump,[a,b]);assert.equal(jump.disabled,false);assert.deepEqual(jump.options.map(o=>o.value),["","a","b"]);
+ jump.value="b";syncQuestionJump(jump,[a,b]);assert.equal(rebuilds,1);assert.equal(jump.value,"b");
+ syncQuestionJump(jump,[b,a,c]);assert.deepEqual(jump.options.map(o=>o.value),["","b","a","c"]);assert.equal(jump.value,"b");assert.equal(jump.options[1].textContent,"Question 1");
+ jumpToDraftQuestion({children:[b,a,c]},jump);assert.equal(b.focused,true);assert.equal(b.scrolled,true);
+ syncQuestionJump(jump,[a,c]);assert.equal(jump.value,"");
+ syncQuestionJump(jump,[]);assert.equal(jump.disabled,true);
+ assert.match(library,/syncQuestionJump\(el\("tl-choice-jump"\),rows\)/);
+ assert.match(library,/syncQuestionJump\(el\("tl-identification-jump"\),rows\)/);
+ assert.match(shell,/for="tl-identification-jump"/);
 });

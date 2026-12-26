@@ -129,6 +129,22 @@ function choiceControl(tag,attributes={}){
  for(const [key,value] of Object.entries(attributes))control[key]=value;
  return control;
 }
+// Keep question navigation bound to stable draft IDs, not position or points.
+function syncQuestionJump(jump,rows){
+ const ids=rows.map(row=>row.dataset.questionId),previous=jump.value;
+ const options=[...jump.options];
+ if(options.length!==ids.length+1||options[0]?.value!==""||ids.some((id,index)=>options[index+1]?.value!==id)){
+  jump.replaceChildren(new Option("Choose a question…",""),...ids.map((id,index)=>new Option("Question "+(index+1),id)));
+  jump.value=ids.includes(previous)?previous:"";
+ }
+ jump.disabled=!ids.length;
+}
+function jumpToDraftQuestion(host,jump){
+ const row=[...host.children].find(item=>item.dataset.questionId===jump.value);
+ if(!row)return;
+ row.scrollIntoView({block:"center"});
+ row.querySelector("textarea")?.focus({preventScroll:true});
+}
 function updateChoiceTotal(){
  const host=el("tl-choice-questions");
  if(!host)return;
@@ -136,10 +152,7 @@ function updateChoiceTotal(){
  const total=rows.reduce((sum,row)=>sum+Number(row.querySelector("[data-choice-points]").value||0),0);
  const summary=rows.length+" question"+(rows.length===1?"":"s")+" · "+total+" point"+(total===1?"":"s");
  el("tl-choice-total").textContent=summary;el("tl-choice-footer-total").textContent=summary;
- const jump=el("tl-choice-jump"),previous=jump.value;
- jump.replaceChildren(new Option("Choose a question…",""));
- rows.forEach((row,index)=>jump.add(new Option("Question "+(index+1),row.dataset.questionId)));
- if(rows.some(row=>row.dataset.questionId===previous))jump.value=previous;
+ syncQuestionJump(el("tl-choice-jump"),rows);
  el("tl-choice-add").disabled=false;
  rows.forEach((row,index)=>{
   const label="Question "+(index+1);
@@ -434,6 +447,7 @@ function updateIdentificationTotal(){
  const rows=[...el("tl-identification-questions").children];
  el("tl-identification-total").textContent=rows.length+" question"+(rows.length===1?"":"s")+" · "+rows.reduce((sum,row)=>sum+Number(row.querySelector("[data-id-points]").value||0),0)+" points";
  rows.forEach((row,index)=>row.querySelector("legend").textContent="Question "+(index+1));
+ syncQuestionJump(el("tl-identification-jump"),rows);
 }
 function appendIdentificationQuestion(question={}){
  const host=el("tl-identification-questions"),row=choiceControl("fieldset",{className:"tl-choice-row space-y-3 min-w-0"});
@@ -2745,7 +2759,8 @@ form.elements.defaultSubmissionSource.addEventListener("change",toggleStudioProj
 el("tl-identification-add").addEventListener("click",()=>{if(!pendingWrite)appendIdentificationQuestion().querySelector("textarea")?.focus();});
 el("tl-choice-add").addEventListener("click",()=>{if(!pendingWrite){appendChoiceQuestion();el("tl-choice-questions").lastElementChild?.querySelector("textarea")?.focus();}});
 el("tl-true-false-add")?.addEventListener("click",()=>{if(pendingWrite)return;const row=appendChoiceQuestion({options:[{id:choiceId(),text:"True"},{id:choiceId(),text:"False"}]});row.querySelector("[data-choice-prompt]")?.focus();});
-el("tl-choice-jump").addEventListener("change",event=>{const row=[...el("tl-choice-questions").children].find(item=>item.dataset.questionId===event.target.value);if(row){row.scrollIntoView({block:"center"});row.querySelector("textarea")?.focus({preventScroll:true});}});
+el("tl-choice-jump").addEventListener("change",event=>jumpToDraftQuestion(el("tl-choice-questions"),event.target));
+el("tl-identification-jump").addEventListener("change",event=>jumpToDraftQuestion(el("tl-identification-questions"),event.target));
 el("tl-personalization-close").addEventListener("click",()=>{if(!pendingWrite)personalizationDialog.close();});
 personalizationDialog.addEventListener("cancel",event=>{if(pendingWrite)event.preventDefault();});
 personalizationDialog.addEventListener("close",()=>{
