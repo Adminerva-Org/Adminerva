@@ -24,6 +24,10 @@ loaderStyle.textContent=`
 @keyframes avEmblemBreathe{0%,100%{transform:scale(.94)}50%{transform:scale(1.06)}}
 @keyframes avSweep{0%{transform:translateX(-110%)}100%{transform:translateX(400%)}}
 @media (prefers-reduced-motion:reduce){.av-loader-orbit,.av-loader-emblem,#subtleLoader::after{animation:none!important}#subtleLoader::after{width:100%;opacity:.45}}
+/* In-app preference and Quick mode use the same static, truthful status. */
+html:is([data-motion="reduce"],[data-adminerva-reduce-motion="true"],[data-adminerva-experience="quick"]) :is(.av-loader-orbit,.av-loader-emblem),
+html:is([data-motion="reduce"],[data-adminerva-reduce-motion="true"],[data-adminerva-experience="quick"]) #subtleLoader::after{animation:none!important;transition:none!important}
+html:is([data-motion="reduce"],[data-adminerva-reduce-motion="true"],[data-adminerva-experience="quick"]) #subtleLoader::after{width:100%;opacity:.45}
 /* One loading animation system: legacy overlays and secondary spinner/pulse motion stay visually suppressed. */
 .av-legacy-loader-suppressed{display:none!important}
 :is(#executionOverlay,#issuesFeed,#assignmentsFeed,#commitListContainer,#studentAssessmentsContainer,#submissionFeed) :is(.animate-spin,.animate-pulse),
@@ -51,7 +55,11 @@ function updateLoadingStatus() {
   const jobs = [...loadingJobs.values()];
   const messages=[...new Set(jobs.map(job=>job.message).filter(Boolean))];
   if(legacyLoading&&!messages.includes(legacyLoading))messages.push(legacyLoading);
-  const message=messages.length===1?messages[0]:messages.length>1?`In progress: ${messages.join(" · ")}`:null;
+  const taskMessage=messages.length===1?messages[0]:messages.length>1?`In progress: ${messages.join(" · ")}`:null;
+  // Browser connectivity is advisory only. Never resolve a job, retry a
+  // request, mark a save successful, or infer server/school policy from it.
+  const message=taskMessage&&typeof navigator!=="undefined"&&navigator.onLine===false?
+    taskMessage+" · Device reports offline; confirmation may be delayed.":taskMessage;
   loader.hidden = !message;
   loader.classList.toggle("hidden", !message);
   loader.style.display = message ? "flex" : "none";
@@ -68,6 +76,10 @@ function updateLoadingStatus() {
   const label=document.getElementById("subtleLoaderText");
   if(label&&label.textContent!==(message||"Ready"))label.textContent=message||"Ready";
 }
+// Refresh only the existing status text, including native resume. No polling,
+// new requests, persistent cache, or automatic submission/reload.
+for(const event of ["online","offline","adminerva-native-workspace-foreground"])
+  window.addEventListener(event,updateLoadingStatus);
 /** Wrap explicit user work so feedback begins before the first await and always ends. */
 const processingControls = new WeakSet();
 window.withLoading = async function(message, action, {button=null, region=null}={}) {
@@ -126,7 +138,8 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 // Authenticated workspaces already have the structural first-paint skeleton.
 // Do not show a second opening toast while their decorative assets finish.
 // Page opening is not a tracked operation. Access checks and actual tasks register their own jobs.
-document.addEventListener("DOMContentLoaded", () => {
+function mountAdminervaReportAndHelp(){
+  if(document.getElementById("bug-modal"))return;
   if(!document.getElementById("adminerva-report-dialog-style")){
     const style=document.createElement("style");style.id="adminerva-report-dialog-style";
     style.textContent="#bug-modal[hidden]{display:none!important}#bug-modal:not([hidden]){position:fixed;inset:0;z-index:110;display:flex;align-items:center;justify-content:center;padding:1rem;background:rgba(15,23,42,.86)}#bug-modal>div{position:relative;width:min(100%,36rem);max-height:90vh;overflow:auto;background:#1e293b;color:#fff;border:1px solid #164e63;border-radius:.75rem;box-shadow:0 20px 50px rgba(0,0,0,.45)}#bug-modal>div>div:last-child{padding:1.5rem}#bug-modal input,#bug-modal select,#bug-modal textarea,#bug-modal button{font:inherit}";
@@ -262,9 +275,13 @@ document.addEventListener("DOMContentLoaded", () => {
     skip.href = "#" + content.id; skip.textContent = "Skip to main content";
     document.body.prepend(skip);
   }
-  import("../help/page-help.mjs?v=a56d7baa3fe2").then(module => module.mountHelp()).catch(() => {});
+  import("../help/page-help.mjs?v=5ac027064c04").then(module => module.mountHelp()).catch(() => {});
   bindBugReporterLogic();
-});
+}
+// Dynamic Home entry can execute after DOMContentLoaded. Initialize once in
+// either case, rather than waiting for an event that has already fired.
+if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",mountAdminervaReportAndHelp,{once:true});
+else mountAdminervaReportAndHelp();
 
 // ==========================================
 // GLOBAL LOADER FUNCTIONS

@@ -16,7 +16,11 @@ const LIMITS=Object.freeze({
  authorize:Object.freeze({source:180,account:12}),
  redeem:Object.freeze({source:4800}),
  cancel:Object.freeze({source:240}),
- validate:Object.freeze({source:2400,account:120})
+ validate:Object.freeze({source:2400,account:120}),
+ password_issue:Object.freeze({account:6}),
+ password_validate:Object.freeze({account:120}),
+ resume_begin:Object.freeze({source:30}),
+ resume_redeem:Object.freeze({source:60})
 });
 class HandoffLimitError extends Error{
  constructor(code,message){super(message);this.code=code;this.name="HandoffLimitError";}
@@ -34,14 +38,17 @@ function createNativeHandoffLimiter({db,Timestamp,secret}){
    refuse("failed-precondition","Native sign-in rate controls are not configured.");
   if(!Number.isSafeInteger(clock)||clock<0||!Object.hasOwn(LIMITS,action))
    refuse("invalid-argument","Invalid device sign-in rate context.");
+  const passwordAction=action==="password_issue"||action==="password_validate";
   const remote=request?.rawRequest?.ip;
   // req.ip depends on infrastructure proxy configuration. Production
   // readiness must independently validate that it cannot be spoofed.
-  if(typeof remote!=="string"||isIP(remote)===0)
+  if(!passwordAction&&(typeof remote!=="string"||isIP(remote)===0))
    refuse("failed-precondition","Device sign-in source could not be verified.");
   const bucket=Math.floor(clock/WINDOW_MS);
-  const specs=[{scope:"source",identity:remote,limit:LIMITS[action].source}];
-  if(action==="authorize"||action==="validate"){
+  // Password exchanges accept only Firebase-authenticated, admitted UIDs;
+  // no anonymous pairing or reliance on an unverified proxy source address.
+  const specs=passwordAction?[]:[{scope:"source",identity:remote,limit:LIMITS[action].source}];
+  if(passwordAction||action==="authorize"||action==="validate"){
    const uid=request?.auth?.uid;
    if(typeof uid!=="string"||!uid)
     refuse("unauthenticated","Sign in to approve an application.");

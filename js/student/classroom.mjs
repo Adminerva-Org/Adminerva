@@ -1,4 +1,5 @@
-import {projectAgenda,WEEKDAYS} from "./classroom-agenda.mjs?v=1.0.0";
+import {projectAgenda,WEEKDAYS} from "./classroom-agenda.mjs?v=20261227-1";
+import {beginContentLoading} from "../core/application-state.mjs?v=20261227-ux1";
 import {app,auth} from "../core/firebase-core.js?v=1.3.0";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs?v=4.0.0";
@@ -13,7 +14,8 @@ const el=id=>document.getElementById(id);
 const classTvApi=httpsCallable(functions,"schoolClassTv");
 const fallback={subjectId:"computer-programming",subject:"Computer Programming",classes:[],offeringIds:[],legacy:true};
 let picker=null,subjects=[],busy=false,epoch=0;
-let agenda=null,deadlineLimit=6;
+let agenda=null,deadlineLimit=6,subjectsState="idle";
+let endSubjectsLoading=()=>{};
 const days=["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"];
 
 async function callTv(schoolId,action,details={}){
@@ -54,11 +56,22 @@ function subjectPageFor(item){
   params.set("v","20261115-stream3");
   return "student-subject.html?"+params.toString();
 }
+function subjectMatches(item,term){
+  const haystack=[item.subject,...(item.classes||[]).flatMap(row=>[row.section,row.term,row.year])].join(" ").toLowerCase();
+  return !term||term.split(/\s+/).every(word=>haystack.includes(word));
+}
+function resetSubjectSearch(){el("classroomSubjectSearch").value="";}
 function renderSubjects(){
-  const host=el("classroomSubjects");host.replaceChildren();
-  if(!subjects.length)host.append(node("p","rounded-xl border border-dashed border-slate-300 p-4 text-sm text-slate-600","No active subjects are assigned to this school account yet."));
-  for(const item of subjects){
-    const card=node("a","text-left rounded-xl border p-4 hover:border-cyan-400 hover:shadow-sm focus-visible:ring-2 focus-visible:ring-cyan-500 transition","");
+  endSubjectsLoading();endSubjectsLoading=()=>{};
+  const host=el("classroomSubjects"),search=el("classroomSubjectSearch");host.replaceChildren();
+  const term=search.value.trim().toLowerCase(),visible=subjects.filter(item=>subjectMatches(item,term));
+  el("classroomSubjectControls").hidden=!subjects.length;
+  el("classroomSubjectClear").hidden=!search.value;
+  el("classroomSubjectCount").textContent=subjects.length?visible.length+" of "+subjects.length+" classrooms shown.":"";
+  if(!subjects.length&&subjectsState==="ready")host.append(node("p","col-span-full rounded-xl border border-dashed border-slate-300 p-4 text-sm text-slate-600","No active subjects are assigned to this school account yet."));
+  if(subjects.length&&!visible.length)host.append(node("p","col-span-full rounded-xl border border-dashed border-slate-300 p-4 text-sm text-slate-600","No classrooms match. Clear or change your search."));
+  for(const item of visible){
+    const card=node("a","text-left rounded-xl border border-slate-200 bg-white p-4 hover:border-cyan-500 focus-visible:ring-2 focus-visible:ring-cyan-500","");
     card.href=subjectPageFor(item);card.dataset.subjectId=item.subjectId;
     const top=node("div","flex justify-between items-start gap-3");
     top.append(node("strong","text-base",item.subject));
@@ -68,9 +81,10 @@ function renderSubjects(){
     const context=[row?.section,row?.term,row?.year].filter(Boolean).join(" · ");
     card.append(node("span","block text-xs text-slate-500 mt-2",context||(item.legacy?"Historical classroom access":"Active school enrollment")));
     const count=item.assignmentCount;
-    if(Number.isFinite(count))card.append(node("span","block text-xs font-bold text-indigo-700 mt-3",
-      count+" current assignment"+(count===1?"":"s")));
-    card.append(node("span","block text-sm font-extrabold text-cyan-800 mt-4","Open classroom →"));
+    if(Number.isFinite(count))card.append(node("span","block text-xs font-bold text-slate-700 mt-3",
+      count+" available assignment"+(count===1?"":"s")));
+    else if(!item.legacy)card.append(node("span","block text-xs text-slate-600 mt-3","Assignment count unavailable"));
+    card.append(node("span","av-classroom-open block text-sm font-extrabold text-cyan-800","Open classroom →"));
     host.append(card);
   }
 }
@@ -96,14 +110,14 @@ function clearAgenda(){
 }
 function renderAgenda(){
   if(!agenda)return;
-  const {meetings,deadlines,scheduleAvailable,deadlineAvailable,timezone,schoolId,uid}=agenda;
+  const {meetings,deadlines,scheduleAvailable,deadlineAvailable,timezone,schoolId,uid,scheduleLoading}=agenda;
   if(auth.currentUser?.uid!==uid||picker?.scope.current?.schoolId!==schoolId){clearAgenda();return;}
   const scheduleHost=el("classroomWeeklySchedule"),deadlineHost=el("classroomDeadlines");
   scheduleHost.replaceChildren();deadlineHost.replaceChildren();el("classroomAgenda").hidden=false;
-  el("classroomAgendaStatus").textContent=[!scheduleAvailable?"Official schedule unavailable.":null,!deadlineAvailable?"Assessment deadlines unavailable.":null].filter(Boolean).join(" ")||"Based on your official school enrollment.";
+  el("classroomAgendaStatus").textContent=[scheduleLoading?"Loading official schedule…":!scheduleAvailable?"Official schedule unavailable.":null,!deadlineAvailable?"Assessment deadlines unavailable.":null].filter(Boolean).join(" ")||"Based on your official school enrollment.";
   el("classroomScheduleZone").textContent=timezone?"School time: "+timezone:"Meeting times are as entered by the school. Deadlines use your device time.";
   const offeringLink=row=>subjectPageFor({subjectId:row.subjectId,subject:row.subject,offeringIds:[row.offeringId]});
-  if(!scheduleAvailable||!meetings.length)scheduleHost.append(node("p","text-sm text-slate-600 p-2",scheduleAvailable?"No official weekly meetings have been entered.":"Schedule could not be loaded. Refresh to retry."));
+  if(!scheduleAvailable||!meetings.length)scheduleHost.append(node("p","text-sm text-slate-600 p-2",scheduleLoading?"Loading official weekly meetings…":scheduleAvailable?"No official weekly meetings have been entered.":"Schedule could not be loaded. Refresh to retry."));
   else for(const [index,day] of WEEKDAYS.entries()){
     const slots=meetings.filter(slot=>slot.day===day);if(!slots.length)continue;
     const group=node("section","rounded-xl border border-slate-200 p-2");
@@ -114,7 +128,8 @@ function renderAgenda(){
         node("span","block text-xs text-slate-600",slot.startTime+"–"+slot.endTime+(slot.room?" · "+slot.room:"")));group.append(link);
     }scheduleHost.append(group);
   }
-  const format=new Intl.DateTimeFormat(undefined,{dateStyle:"medium",timeStyle:"short",...(timezone?{timeZone:timezone}:{})});
+  let format;try{format=new Intl.DateTimeFormat(undefined,{dateStyle:"medium",timeStyle:"short",...(timezone?{timeZone:timezone}:{})});}catch{format=new Intl.DateTimeFormat(undefined,{dateStyle:"medium",timeStyle:"short"});}
+  el("classroomScheduleZone").textContent=timezone&&!scheduleLoading?"School time: "+timezone:"Meeting times are as entered by the school. Deadlines use your device time.";
   if(!deadlineAvailable||!deadlines.length)deadlineHost.append(node("p","text-sm text-slate-600 p-2",deadlineAvailable?"No upcoming scheduled deadlines.":"Deadlines could not be loaded. Refresh to retry."));
   else for(const item of deadlines.slice(0,deadlineLimit)){
     const link=node("a","block rounded-lg border border-slate-200 p-3 min-h-[44px] hover:bg-slate-50");
@@ -128,7 +143,7 @@ function renderAgenda(){
 el("classroomDeadlineMore").addEventListener("click",()=>{deadlineLimit+=6;renderAgenda();});
 let classroomUid=auth.currentUser?.uid;
 auth.onAuthStateChanged(user=>{
-  if(classroomUid&&user?.uid!==classroomUid){++epoch;busy=false;subjects=[];clearAgenda();renderSubjects();el("classroomRefresh").disabled=false;say("Account changed. Refresh after signing in.",true);}
+  if(classroomUid&&user?.uid!==classroomUid){++epoch;busy=false;subjects=[];subjectsState="idle";resetSubjectSearch();clearAgenda();renderSubjects();el("classroomSchoolContext").textContent="";el("classroomRefresh").disabled=false;say("Account changed. Refresh after signing in.",true);}
   classroomUid=user?.uid;
 });
 function say(message,error=false){
@@ -142,19 +157,27 @@ async function scoped(api,action){
   picker.scope.assertLease(lease);if(auth.currentUser?.uid!==lease.uid)throw Error("Account changed.");return result;
 }
 async function refresh(){
-  if(!picker?.scope.current||busy)return;
-  void officerPanel.discover(picker.scope.current.schoolId);
-  const sequence=++epoch,lease=picker.scope.lease();busy=true;clearAgenda();el("classroomRefresh").disabled=true;say("Loading your active subjects…");
+  const context=picker?.scope.current;
+  if(!context||context.uid!==auth.currentUser?.uid||!context.roles.includes("student")||context.platformOverride||busy)return;
+  void officerPanel.discover(context.schoolId);
+  const sequence=++epoch,lease=picker.scope.lease();busy=true;subjects=[];subjectsState="loading";clearAgenda();renderSubjects();
+  el("classroomSchoolContext").textContent=context.name||context.schoolId;
+  endSubjectsLoading=beginContentLoading(el("classroomSubjects"),{count:3});
+  el("classroomRefresh").disabled=true;say("Loading your active subjects…");
   try{
     const [profile,tasks]=await Promise.all([
       scoped(profileApi,"my_profile"),
       scoped(assessmentsApi,"list_student").catch(()=>null)
     ]);
     if(sequence!==epoch||auth.currentUser?.uid!==lease.uid)return;
-    subjects=groupSubjects(profile,tasks?.assignments??null);
+    picker.scope.assertLease(lease);
+    subjects=groupSubjects(profile,tasks?.assignments??null);subjectsState="ready";
     renderSubjects();
     const message=subjects.length===0?"No active school subjects found. Ask your adviser to check enrollment.":subjects.length===1?subjects[0].subject+" is your active classroom.":subjects.length+" active classrooms are available.";
     say(message+(tasks?"":" Assignment counts are temporarily unavailable."),!tasks||!subjects.length);
+    if(!subjects.length)return;
+    agenda={...projectAgenda(profile.classes,[],tasks?.assignments||[]),scheduleAvailable:false,scheduleLoading:true,deadlineAvailable:Array.isArray(tasks?.assignments),timezone:null,schoolId:lease.schoolId,uid:lease.uid};
+    renderAgenda();
     const schedule=await scoped(schedulesApi,"my_student_schedule").catch(()=>null);
     if(sequence!==epoch||auth.currentUser?.uid!==lease.uid)return;
     picker.scope.assertLease(lease);
@@ -165,10 +188,10 @@ async function refresh(){
     }
   }catch(error){
     if(sequence!==epoch)return;
-    subjects=[];clearAgenda();renderSubjects();
+    subjects=[];subjectsState="error";clearAgenda();renderSubjects();
     say("Verified school subjects could not be loaded: "+(error?.message||"retry later")+". Refresh to retry.",true);
   }finally{
-    if(sequence===epoch){busy=false;el("classroomRefresh").disabled=false;}
+    if(sequence===epoch){endSubjectsLoading();endSubjectsLoading=()=>{};busy=false;el("classroomRefresh").disabled=false;}
   }
 }
 renderSubjects();
@@ -176,11 +199,13 @@ picker=createTenantSchoolPicker({
   host:el("classroomSchoolSwitcher"),status:null,
   onBeforeChange:async()=>{
     if(busy||officerPanel.isOpen()||officerPanel.isBusy())throw new Error("Finish the current Classroom operation before switching schools.");
-    officerPanel.clear();++epoch;subjects=[];clearAgenda();renderSubjects();
+    officerPanel.clear();++epoch;subjects=[];subjectsState="idle";resetSubjectSearch();clearAgenda();renderSubjects();el("classroomSchoolContext").textContent="";
   },
-  onReady:scope=>{if(scope.current)void refresh();}
+  onReady:scope=>{if(scope.current?.roles.includes("student")&&!scope.current.platformOverride)void refresh();else say("Verified student enrollment is required.",true);}
 });
 el("classroomRefresh").addEventListener("click",()=>void refresh());
+el("classroomSubjectSearch").addEventListener("input",()=>{if(subjectsState==="ready")renderSubjects();});
+el("classroomSubjectClear").addEventListener("click",()=>{resetSubjectSearch();renderSubjects();el("classroomSubjectSearch").focus();});
 try{
   const state=await picker.load();
   if(!auth.currentUser)say("Sign in with your student account to load school subjects.",true);
@@ -190,9 +215,9 @@ try{
     const explicitSchool=new URLSearchParams(location.search).get("schoolId");
     const nav=el("adminerva-nav");
     const allow=!explicitSchool&&state.legacyCompatibilityAllowed!==false&&nav?.dataset.v4OnlyStudent!=="true"&&nav?.dataset.schoolStudent!=="true";
-    subjects=allow?[fallback]:[];renderSubjects();
+    subjects=allow?[fallback]:[];subjectsState=allow?"ready":"idle";renderSubjects();
     say(allow?"Historical classroom access is available separately from verified school classrooms.":"No verified school enrollment. Ask your school administrator to check access.",!allow);
   }else if(state?.state==="choose_school")say("Choose your active school to load its classrooms.");
 }catch(error){
-  subjects=[];renderSubjects();say("Verified school classrooms are temporarily unavailable. Reload to retry.",true);
+  subjects=[];subjectsState="error";clearAgenda();renderSubjects();say("Verified school classrooms are temporarily unavailable. Reload to retry.",true);
 }

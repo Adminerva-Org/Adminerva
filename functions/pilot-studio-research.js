@@ -338,7 +338,7 @@ async function researchCoverage({db,request,authority,now}){
   if(Object.keys(input).some(key=>!["action","schoolId","reason"].includes(key)))deny("invalid-argument","Choose one school for the coverage check.");
   const schoolId=checkedSchoolId(input.schoolId),reason="Routine cohort evidence availability review";
   const root="schools/"+schoolId+"/",school=await db.doc("platform_schools/"+schoolId).get();
-  if(!school.exists||!["active","pilot"].includes(school.data().state))deny("not-found","Choose an active school.");
+  if(!school.exists||school.data().tenantPurpose==="demo"||!["active","pilot"].includes(school.data().state))deny("not-found","Choose an active non-demo school.");
   const config=(await db.doc(root+"research_studies/home_invitation").get()).data();
   if(!config||config.authorizationConfirmed!==true||!Array.isArray(config.offeringIds)||!config.offeringIds.length)
     return {state:"not_configured",schoolId};
@@ -407,7 +407,7 @@ async function platformPilotResearchOverview({db,request,now=Date.now}){
   const schools=await db.collection("platform_schools").limit(MAX_SCHOOLS+1).get();
   if(schools.size>MAX_SCHOOLS)
     deny("resource-exhausted","The school registry exceeds pilot overview limits; add pagination before reporting.");
-  const visible=schools.docs.filter(doc=>["draft","pilot","active"].includes(doc.data()?.state));
+  const visible=schools.docs.filter(doc=>doc.data()?.tenantPurpose!=="demo"&&["draft","pilot","active"].includes(doc.data()?.state));
   const cutoff=now(),since=cutoff-30*DAY_MS;
   const results=[];
   for(const school of visible){
@@ -442,35 +442,100 @@ async function platformPilotResearchOverview({db,request,now=Date.now}){
   const legacyValues=await Promise.all(legacyNames.map(name=>optionalCoverage(async()=>boundedCount((await db.collection(name).count().get()).data()?.count))));
   return {generatedAt:cutoff,schools:results,scope:"aggregate_only",
     legacySourceCounts:Object.fromEntries(legacyNames.map((name,index)=>[name,legacyValues[index].value])),
-    note:"School and legacy source totals are counted separately because historical data can overlap with canonical projections. Pilot event totals use exact 30-day counts. Detailed process distributions are bounded to a recent 500-event sample per school with explicit coverage. No code, grades, names or participant identifiers are returned."};
+    note:"Demonstration tenants are excluded from institutional school summaries. School and legacy source totals are counted separately because historical data can overlap with canonical projections. Pilot event totals use exact 30-day counts. Detailed process distributions are bounded to a recent 500-event sample per school with explicit coverage. No code, grades, names or participant identifiers are returned."};
 }
 
-async function cleanupPilotResearch({db,Timestamp,now=Date.now,maxPerSchool=400}){
-  let removed=0,truncated=false,lastSchool=null;
-  do{
-    let schoolQuery=db.collection("platform_schools").orderBy("__name__").limit(MAX_SCHOOLS);
-    if(lastSchool)schoolQuery=schoolQuery.startAfter(lastSchool);
+// Preserve research expiry and collection boundaries. Query results are only
+// candidates; every delete is conditional on the original snapshot version.
+async function cleanupPilotResearch({db,Timestamp,now=Date.now,maxPerSchool=400,maxSchoolsPerRun=100,maxCandidates=8000,maxRuntimeMs=180000}){
+  const bounded=(v,min,max)=>Number.isSafeInteger(v)&&v>=min&&v<=max;
+  if(!bounded(maxPerSchool,1,400)||!bounded(maxSchoolsPerRun,1,100)||
+     !bounded(maxCandidates,2*maxPerSchool,8000)||!bounded(maxRuntimeMs,1,180000))throw Error("Invalid research retention limit.");
+  const cutoff=now();
+  if(!Number.isSafeInteger(cutoff)||cutoff<=0)throw Error("Research retention clock unavailable.");
+  const expiry=Timestamp.fromMillis(cutoff);
+  const millis=v=>typeof v?.toMillis==="function"?v.toMillis():null;
+  const contention=e=>[5,9,"5","9","not-found","failed-precondition","NOT_FOUND","FAILED_PRECONDITION"].includes(e?.code);
+  const validId=v=>typeof v==="string"&&v.length>0&&Buffer.byteLength(v,"utf8")<=1500&&!v.includes("/")&&![".",".."].includes(v)&&!/^__.*__$/.test(v);
+  const checkpoint=db.doc("platform_operations/pilot_research_retention_cursor");
+  function cursorState(snap){
+    if(!snap.exists)return {revision:0,afterSchoolId:null};
+    const row=snap.data();
+    if(row?.schema!=="pilot_research_retention_cursor_v1"||!bounded(row.revision,1,Number.MAX_SAFE_INTEGER-2)||
+       !(row.afterSchoolId===null||validId(row.afterSchoolId)))throw Error("Research retention checkpoint requires review.");
+    return {revision:row.revision,afterSchoolId:row.afterSchoolId};
+  }
+  const before=cursorState(await checkpoint.get());
+  let after=before.afterSchoolId,removed=0,truncated=after!==null,examined=0,changedOrMissing=0,unverified=0,schoolsScanned=0,reachedEnd=false;
+  const inBudget=()=>{const at=now();return Number.isSafeInteger(at)&&at>=cutoff&&at-cutoff<maxRuntimeMs;};
+  async function commit(rows){
+    const batch=db.batch();
+    for(const item of rows)batch.delete(item.ref,{lastUpdateTime:item.updateTime});
+    await batch.commit();
+  }
+  scan:while(schoolsScanned<maxSchoolsPerRun&&inBudget()){
+    const size=Math.min(MAX_SCHOOLS,maxSchoolsPerRun-schoolsScanned);
+    let schoolQuery=db.collection("platform_schools").orderBy("__name__").limit(size);
+    if(after!==null)schoolQuery=schoolQuery.startAfter(after);
     const schools=await schoolQuery.get();
+    if(!Array.isArray(schools.docs)||schools.docs.length>size)throw Error("Unexpected research school scan.");
     for(const school of schools.docs){
+      if(!inBudget()||maxCandidates-examined<2*maxPerSchool)break scan;
+      if(!validId(school.id)||school.id===after||school.ref?.path!=="platform_schools/"+school.id)throw Error("Unexpected research school reference.");
+      schoolsScanned++;
       for(const collectionName of ["pilot_research_events","pilot_research_quotas"]){
-        const query=db.collection("schools/"+school.id+"/"+collectionName)
-          .where("expiresAt","<=",Timestamp.fromMillis(now())).limit(maxPerSchool);
-        const expired=await query.get();
-        if(!expired.empty){
-          for(let offset=0;offset<expired.docs.length;offset+=400){
-            const batch=db.batch();
-            for(const item of expired.docs.slice(offset,offset+400))batch.delete(item.ref);
-            await batch.commit();
+        if(!inBudget())break scan;
+        const parent="schools/"+school.id+"/"+collectionName;
+        const expired=await db.collection(parent).where("expiresAt","<=",expiry).limit(maxPerSchool).get();
+        if(!Array.isArray(expired.docs)||expired.docs.length>maxPerSchool)throw Error("Unexpected research expiry scan.");
+        examined+=expired.docs.length;
+        if(expired.docs.length===maxPerSchool)truncated=true;
+        const safe=[];
+        for(const item of expired.docs){
+          const row=item.data(),at=millis(row?.expiresAt),version=millis(item.updateTime);
+          if(!validId(item.id)||item.ref?.path!==parent+"/"+item.id||
+            !Number.isFinite(at)||at<=0||at>cutoff||!Number.isFinite(version)||version<=0||
+            (collectionName==="pilot_research_events"&&row.schoolId!==school.id)){
+            unverified++;truncated=true;continue;
           }
-          removed+=expired.size;
-          if(expired.size===maxPerSchool)truncated=true;
+          safe.push(item);
+        }
+        if(!safe.length)continue;
+        if(!inBudget())break scan;
+        try{await commit(safe);removed+=safe.length;}
+        catch(error){
+          if(!contention(error))throw error;
+          // Isolate contention without deleting renewed records or rereading
+          // candidates. A later scheduled scan can reconsider them.
+          for(let offset=0;offset<safe.length;offset+=10){
+            if(!inBudget())break scan;
+            const results=await Promise.allSettled(safe.slice(offset,offset+10).map(item=>commit([item])));
+            for(const result of results){
+              if(result.status==="fulfilled")removed++;
+              else if(contention(result.reason)){changedOrMissing++;truncated=true;}
+              else throw result.reason;
+            }
+          }
         }
       }
+      // Do not advance beyond a school whose two collections were not processed.
+      after=school.id;
     }
-    if(schools.size<MAX_SCHOOLS)break;
-    lastSchool=schools.docs.at(-1);
-  }while(lastSchool);
-  return {removed,truncated};
+    if(schools.docs.length<size){reachedEnd=true;after=null;break;}
+  }
+  if(!reachedEnd)truncated=true;
+  let checkpointAdvanced=false,checkpointConflict=false;
+  if(after!==before.afterSchoolId){
+    checkpointAdvanced=await db.runTransaction(async tx=>{
+      const current=cursorState(await tx.get(checkpoint));
+      if(current.revision!==before.revision||current.afterSchoolId!==before.afterSchoolId)return false;
+      tx.set(checkpoint,{schema:"pilot_research_retention_cursor_v1",revision:current.revision+1,afterSchoolId:after});
+      return true;
+    });
+    checkpointConflict=!checkpointAdvanced;
+    if(checkpointConflict)truncated=true;
+  }
+  return {removed,truncated,examined,changedOrMissing,unverified,schoolsScanned,reachedEnd,checkpointAdvanced,checkpointConflict};
 }
 
 module.exports={

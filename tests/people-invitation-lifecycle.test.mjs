@@ -16,3 +16,194 @@ test("only unexpired pending invitations block person archival",()=>{
 test("pending invitation without a readable expiry fails closed as active",()=>{
   assert.equal(invitationIsActivePending({status:"pending"},1_000_000),true);
 });
+
+
+import {createHash} from "node:crypto";
+import {readFileSync} from "node:fs";
+const {createInvitationAcceptanceService}=require("../functions/people-directory.js");
+const schoolId="ads",email="demo+teacher1@example.test",uid="teacher-1";
+function invitationKey(role,address=email){return createHash("sha256").update(role+"\0"+address).digest("hex").slice(0,48);}
+function fixture({state="active",tenantPurpose,personStatus="active",invitationStatus="pending",expired=false,role="teacher",second=false,otherPerson=false,member=null}={}){
+ const prefix="schools/"+schoolId+"/",key=invitationKey(role),personId="person1";
+ const rows=new Map([
+  ["platform_schools/"+schoolId,{state,tenantPurpose}],
+  [prefix+"people/"+personId,{schoolId,kind:role==="student"?"student":"staff",status:personStatus,displayName:"Demo Teacher",revision:1}],
+  [prefix+"invitations/"+key,{schoolId,email,personId,requestedRole:role,status:invitationStatus,expiresAt:{toMillis:()=>Date.now()+(expired?-60000:60000)},revision:1}]
+ ]);
+ if(second)rows.set(prefix+"invitations/"+invitationKey("registrar"),{schoolId,email,personId,requestedRole:"registrar",status:"pending",expiresAt:{toMillis:()=>Date.now()+60000},revision:1});
+ if(otherPerson)rows.set(prefix+"people/other",{schoolId,kind:"staff",status:"active",authUid:uid});
+ if(member)rows.set(prefix+"memberships/"+uid,member);
+ const doc=path=>({path,id:path.split("/").at(-1)});
+ const snap=path=>({exists:rows.has(path),id:path.split("/").at(-1),data:()=>rows.get(path)});
+ const writes=[];
+ const db={doc,collection:path=>({doc:()=>doc(path+"/audit"),where:(field,op,value)=>({limit:n=>({query:path,field,op,value,n})})}),
+  runTransaction:async fn=>{
+   const pending=[];
+   const tx={get:async ref=>ref.query?{docs:[...rows.keys()].filter(path=>path.startsWith(ref.query+"/")&&path.split("/").length===ref.query.split("/").length+1&&rows.get(path)[ref.field]===ref.value).slice(0,ref.n).map(snap)}:snap(ref.path),
+    set:(ref,value,options)=>pending.push([ref.path,options?.merge?{...rows.get(ref.path),...value}:value]),
+    update:(ref,value)=>pending.push([ref.path,{...rows.get(ref.path),...value}]),
+    create:(ref,value)=>pending.push([ref.path,value])};
+   const result=await fn(tx);for(const [path,value] of pending){rows.set(path,value);writes.push(path);}return result;
+  }};
+ const accept=createInvitationAcceptanceService({db});
+ return {rows,writes,prefix,key,accept:(data={schoolId},token={email,email_verified:true})=>accept({auth:{uid,token},data})};
+}
+test("verified plus-address staff invitation activates only the intended school person and is idempotent",async()=>{
+ const f=fixture();
+ const result=await f.accept();assert.equal(result.role,"teacher");
+ assert.equal(f.rows.get(f.prefix+"people/person1").authUid,uid);
+ assert.equal(f.rows.get(f.prefix+"memberships/"+uid).personId,"person1");
+ assert.equal(f.rows.get(f.prefix+"invitations/"+f.key).status,"accepted");
+ const writes=f.writes.length;await f.accept();assert.equal(f.writes.length,writes);
+});
+test("email lookup refuses unverified, wrong alias, draft, revoked, expired, ambiguous and student-only invitations",async()=>{
+ for(const options of [{state:"draft"},{invitationStatus:"revoked"},{expired:true},{second:true},{role:"student"},{personStatus:"archived"},{otherPerson:true},{member:{schoolId,status:"active",roles:["teacher"],personId:"other"}}]){
+  const f=fixture(options);await assert.rejects(f.accept());assert.equal(f.writes.length,0);
+ }
+ const f=fixture();await assert.rejects(f.accept({schoolId},{email:"demo@example.test",email_verified:true}));
+ await assert.rejects(f.accept({schoolId},{email,email_verified:false}));
+ assert.equal(f.writes.length,0);
+});
+test("explicit staff invitation remains supported and cannot bypass email or school checks",async()=>{
+ const f=fixture();await assert.rejects(f.accept({schoolId,invitationId:f.key},{email:"demo+teacher2@example.test",email_verified:true}));
+ assert.equal(f.writes.length,0);
+ assert.equal((await f.accept({schoolId,invitationId:f.key})).role,"teacher");
+});
+test("new login email provisioning uses existing platform account authority and no automatic reset of existing accounts",()=>{
+ const read=path=>readFileSync(new URL("../"+path,import.meta.url),"utf8");
+ const client=read("js/school-admin/people-access.mjs"),platform=read("js/core/platform-users.mjs"),join=read("join-school.html");
+ assert.match(client,/platformOverride!==true\|\|assistMode\(\)!=="assist"/);
+ assert.match(client,/platformUserApi\(\{action:"create",email:details.email/);
+ assert.match(client,/await sendPasswordResetEmail\(auth,result.account.email\)/);
+ assert.match(platform,/await sendPasswordResetEmail\(auth,createdEmail\)/);
+ assert.match(join,/Invitation ID \(optional for staff\)/);
+});
+
+test("narrow school directory release deploys both callable consumers",()=>{
+ const workflow=readFileSync(new URL("../.github/workflows/firebase-deploy.yml",import.meta.url),"utf8");
+ assert.match(workflow,/scope == 'school_directory'\n\s+run: .*--only functions:peopleDirectory,functions:acceptSchoolInvitation --non-interactive/);
+});
+
+import {staffOnboardingReadiness} from "../js/school-admin/staff-onboarding-readiness.mjs";
+test("ordinary invitation acceptance refuses a designated demo even with active or pilot state",async()=>{
+ for(const state of ["active","pilot","draft"]){
+  const f=fixture({state,tenantPurpose:"demo"});
+  await assert.rejects(f.accept());await assert.rejects(f.accept({schoolId,invitationId:f.key}));
+  assert.equal(f.writes.length,0);
+ }
+});
+test("demo admission fence covers expedited staff, test-student and restore operations",()=>{
+ const {assertDemoAdmissionBlocked}=require("../functions/people-directory.js");
+ assert.throws(()=>assertDemoAdmissionBlocked({tenantPurpose:"demo",state:"active"}),/Demonstration account admission/);
+ assert.doesNotThrow(()=>assertDemoAdmissionBlocked({state:"active"}));
+ const source=readFileSync(new URL("../functions/people-directory.js",import.meta.url),"utf8");
+ assert.match(source,/DEMO_ADMISSION_ACTIONS=new Set\(\["activate_test_student_access","activate_linked_staff","restore_access","recover_student_account"\]\)/);
+ assert.match(source,/const admission=DEMO_ADMISSION_ACTIONS.has\(input.action\);[\s\S]*?assertDemoAdmissionBlocked\(school.data\(\)\)/);
+});
+test("staff readiness distinguishes invitation, directory link, membership and unknown login evidence",()=>{
+ const person={kind:"staff",status:"active",accountLinked:false},now=1000;
+ const read=(changes={})=>staffOnboardingReadiness({person,invitations:[],now,...changes});
+ assert.equal(read().state,"not_linked");
+ assert.match(read({schoolState:"draft"}).message,/invitation acceptance and staff appointments are not available/);
+ assert.equal(read({invitations:[{status:"pending",expiresAt:2000}]}).state,"pending");
+ assert.equal(read({invitations:[{status:"pending",expiresAt:500}]}).state,"expired");
+ assert.equal(read({invitations:[{status:"pending",expiresAt:null}]}).state,"review");
+ assert.equal(read({invitations:[{status:"accepted"}]}).state,"review");
+ assert.equal(read({invitations:null}).state,"unavailable");
+ assert.equal(read({invitations:Array(50).fill({status:"revoked"})}).state,"review");
+ assert.equal(read({person:{...person,accountLinked:true}}).state,"review");
+ assert.equal(read({person:{...person,accountLinked:true},membership:{status:"suspended"}}).state,"member_inactive");
+ const active=read({person:{...person,accountLinked:true},membership:{status:"active"}});
+ assert.equal(active.state,"member_active");
+ assert.match(active.message,/have not been checked/);
+ assert.equal(read({person:{...person,status:"archived"}}).state,"inactive");
+});
+
+import {normalizeStaffBatch,prepareStaffBatch} from "../js/school-admin/staff-invitation-batch.mjs";
+test("staff batch requires distinct exact email addresses, current person revisions and staff roles",()=>{
+ const people=[{personId:"p1",displayName:"Teacher 1",revision:1},{personId:"p2",displayName:"Teacher 2",revision:2}];
+ const rows=[{personId:"p1",email:"demo+1@example.test",role:"teacher"},{personId:"p2",email:"DEMO+2@example.test",role:"registrar"}];
+ assert.equal(normalizeStaffBatch(rows,people)[1].email,"demo+2@example.test");
+ assert.equal(normalizeStaffBatch(rows,people)[1].expectedPersonRevision,2);
+ assert.throws(()=>normalizeStaffBatch([rows[0],{...rows[1],email:"DEMO+1@example.test"}],people),/unique/);
+ assert.throws(()=>normalizeStaffBatch([rows[0],{...rows[1],personId:"p1"}],people),/unique/);
+ assert.throws(()=>normalizeStaffBatch([{...rows[0],role:"student"}],people),/staff profile and role/);
+ assert.throws(()=>normalizeStaffBatch([{...rows[0],email:"invalid"}],people),/valid exact email/);
+});
+test("batch preparation stops at uncertain invitation or login or email and never replays",async()=>{
+ const rows=[{personId:"p1",email:"a@example.test"},{personId:"p2",email:"b@example.test"},{personId:"p3",email:"c@example.test"}];
+ for(const failAt of ["invite","login","email"]){
+  const calls=[];
+  const run=await prepareStaffBatch(rows,{checkScope(){},provision:true,
+   invite:async row=>{calls.push("invite:"+row.personId);if(row.personId==="p2"&&failAt==="invite")throw Error();return {invitationId:"i",status:"pending"};},
+   createLogin:async row=>{calls.push("login:"+row.personId);if(row.personId==="p2"&&failAt==="login")throw Error();return {uid:row.personId,email:row.email};},
+   sendSetup:async row=>{calls.push("email:"+row.personId);if(row.personId==="p2"&&failAt==="email")throw Error();}
+  });
+  assert.equal(run[0].state,"prepared");assert.equal(run[2].state,"not_started");
+  assert.equal(run[1].invitationConfirmed,failAt!=="invite");assert.equal(run[1].loginConfirmed,failAt==="email");
+  assert.equal(run[1].emailRequestConfirmed,false);assert.equal(calls.some(value=>value.endsWith(":p3")),false);
+ }
+});
+test("batch stops on scope changes and invitation-only never creates logins",async()=>{
+ let valid=true,invites=0;
+ const rows=[{personId:"p1"},{personId:"p2"}];
+ const results=await prepareStaffBatch(rows,{checkScope(){if(!valid)throw Error();},invite:async()=>{invites++;valid=false;return {status:"pending",invitationId:"i"};},createLogin(){throw Error("must not run");},sendSetup(){throw Error("must not run");}});
+ assert.equal(invites,1);assert.equal(results[0].invitationConfirmed,true);assert.equal(results[1].state,"not_started");
+});
+test("batch server refuses conflicting invitation history while preserving exact pending reuse",()=>{
+ const {assertBatchStaffInvitationHistory}=require("../functions/people-directory.js");
+ const row={schoolId:"demo",personId:"person",email:"a@example.test",status:"pending"};
+ const snap=(id,data=row)=>({size:1,docs:[{id,data:()=>data}]});
+ const empty={size:0,docs:[]},input={schoolId:"demo",personId:"person",email:"a@example.test",invitationId:"exact",personMatches:empty,emailMatches:empty};
+ assert.doesNotThrow(()=>assertBatchStaffInvitationHistory(input));
+ assert.doesNotThrow(()=>assertBatchStaffInvitationHistory({...input,personMatches:snap("exact"),emailMatches:snap("exact")}));
+ assert.throws(()=>assertBatchStaffInvitationHistory({...input,personMatches:snap("other")}),/Conflicting invitation/);
+ assert.throws(()=>assertBatchStaffInvitationHistory({...input,emailMatches:snap("exact",{...row,status:"revoked"})}),/Conflicting invitation/);
+ assert.throws(()=>assertBatchStaffInvitationHistory({...input,emailMatches:{size:51,docs:[]}}),/too large/);
+});
+
+
+test("a demo-reserved login cannot accept ordinary invitations even with an exact verified email",async()=>{
+ const f=fixture();
+ f.rows.set("platform_test_accounts/"+uid,{kind:"demo",status:"reserved",schoolId:"demo-other",uid});
+ await assert.rejects(f.accept(),/reserved/);
+ await assert.rejects(f.accept({schoolId,invitationId:f.key}),/reserved/);
+ assert.equal(f.writes.length,0);
+});
+
+import {staffAliases,staffInvitationReview,staffBatchError} from "../js/school-admin/staff-invitation-batch.mjs";
+test("alias filling is explicit, bounded, and does not accept an already aliased mailbox",()=>{
+ assert.deepEqual(staffAliases("demo@gmail.com","t",1,3),["demo+t1@gmail.com","demo+t2@gmail.com","demo+t3@gmail.com"]);
+ assert.throws(()=>staffAliases("demo+t1@gmail.com","t",1,2));
+ assert.throws(()=>staffAliases("demo@gmail.com","t",1,13));
+});
+test("staff review accepts only exact pending history and current unlinked profile",()=>{
+ const row={personId:"p",role:"teacher",expectedPersonRevision:1};
+ const record={person:{personId:"p",kind:"staff",status:"active",revision:1,accountLinked:false},invitations:[]};
+ assert.equal(staffInvitationReview(row,record,"i").blocked,undefined);
+ assert.equal(staffInvitationReview(row,{...record,invitations:[{invitationId:"i",requestedRole:"teacher",status:"pending"}]},"i").blocked,undefined);
+ assert.ok(staffInvitationReview(row,{...record,invitations:[{invitationId:"wrong",requestedRole:"teacher",status:"pending"}]},"i").blocked);
+ assert.ok(staffInvitationReview(row,{...record,person:{...record.person,revision:2}},"i").blocked);
+ assert.ok(staffInvitationReview(row,{...record,invitations:Array(50).fill({})},"i").blocked);
+});
+test("preflight reviews all rows first, skips read-only conflicts and never resets existing accounts",async()=>{
+ const rows=["a","b","c"].map(personId=>({personId,email:personId+"@example.test"})),calls=[];
+ const result=await prepareStaffBatch(rows,{checkScope(){},provision:true,
+  review:async row=>{calls.push("review:"+row.personId);return row.personId==="a"?{blocked:"conflict"}:row.personId==="b"?{existingLogin:true}:{};},
+  confirmReview:()=>{calls.push("confirm");return true;},
+  invite:async row=>{calls.push("invite:"+row.personId);return {status:"pending",invitationId:"i"};},
+  createLogin:async row=>{calls.push("login:"+row.personId);return {uid:row.personId,email:row.email};},
+  sendSetup:async row=>calls.push("email:"+row.personId)});
+ assert.deepEqual(calls,["review:a","review:b","review:c","confirm","invite:b","invite:c","login:c","email:c"]);
+ assert.deepEqual(result.map(row=>row.state),["review_blocked","existing_login","prepared"]);
+});
+test("preflight read failure or declined confirmation writes nothing; diagnostic text is bounded",async()=>{
+ for(const fail of [true,false]){
+  const result=await prepareStaffBatch([{personId:"a"},{personId:"b"}],{checkScope(){},
+   review:async row=>{if(fail&&row.personId==="b")throw Object.assign(Error("private provider detail"),{code:"functions/unavailable"});return {};},
+   confirmReview:()=>false,invite:()=>assert.fail("No writes before review confirmation")});
+  assert.ok(result.every(row=>!row.invitationConfirmed));
+  if(fail)assert.match(result[1].error,/service is unavailable/);
+ }
+ assert.doesNotMatch(staffBatchError(Object.assign(Error("secret"),{code:"functions/internal"})),/secret/);
+});

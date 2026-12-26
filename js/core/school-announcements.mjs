@@ -12,7 +12,7 @@ let noticePending=Boolean(requestedNotice),picker,mode="list",canManage=false,ro
 function say(message){status.textContent=message;}
 function selectedAudiences(){return platform?["all"]:[...form.querySelectorAll('input[name="audiences"]:checked')].map(input=>input.value);}
 function setAudiences(values){if(platform)return;for(const input of form.querySelectorAll('input[name="audiences"]'))input.checked=values.includes(input.value);}
-const displayLabels={all:"All public displays",lobby:"Lobby",faculty:"Faculty Room",registrar:"Registrar",finance:"Finance",canteen:"Canteen",library:"Library",school_store:"School Store",school_admin:"School Administration"};
+const displayLabels={all:"All public information displays",classroom:"Classroom TVs",lobby:"Lobby",faculty:"Faculty Room",registrar:"Registrar",finance:"Finance",canteen:"Canteen",library:"Library",school_store:"School Store",school_admin:"School Administration"};
 function displayTargets(){return [...form.querySelectorAll('input[name="displayTargets"]:checked')].map(input=>input.value);}
 function syncPublicDisplay(){
   if(platform)return;

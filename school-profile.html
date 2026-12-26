@@ -7,7 +7,7 @@
   <title>School Profile & Campuses · Adminerva</title>
   <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
   <link rel="stylesheet" href="css/first-paint.css?v=4.0.0">
-  <link rel="stylesheet" href="css/adminerva-ui.css?v=a56d7baa3fe2">
+  <link rel="stylesheet" href="css/adminerva-ui.css?v=5ac027064c04">
   <script defer src="https://cdn.tailwindcss.com"></script>
   <style>
     .sp-shell{max-width:1180px;margin:auto;padding:1rem}
@@ -29,8 +29,8 @@
     [hidden]{display:none!important}
     @media(max-width:860px){.sp-grid{grid-template-columns:1fr}.sp-shell{padding:.7rem}}
   </style>
-  <link rel="stylesheet" href="css/school-admin-workflow.css?v=a56d7baa3fe2">
-<link rel="stylesheet" href="css/workspace-landmarks.css?v=a56d7baa3fe2">
+  <link rel="stylesheet" href="css/school-admin-workflow.css?v=5ac027064c04">
+<link rel="stylesheet" href="css/workspace-landmarks.css?v=5ac027064c04">
 <script type="module" src="js/core/workspace-experience-preference.mjs?v=20261130-1"></script>
 </head>
 <body data-workspace-experience-role="admin" id="pageBody" class="hidden bg-slate-50 min-h-screen text-slate-900">
@@ -121,6 +121,14 @@
       <label class="text-sm font-bold">Proposed retention (days)
         <input name="retentionDays" class="sp-input mt-1" type="number" min="1" max="30" step="1" value="7" required disabled>
       </label>
+      <fieldset class="grid gap-2 rounded-lg border p-3">
+        <legend class="text-sm font-bold">Proposed safeguards</legend>
+        <p class="sp-muted">Mark items addressed in the draft plan. These are not institutional approvals, consent records, or authorization to collect evidence.</p>
+        <label class="flex items-start gap-2 text-sm"><input type="checkbox" name="noticeAndChoice" disabled> Advance disclosure, acknowledgement and required guardian involvement</label>
+        <label class="flex items-start gap-2 text-sm"><input type="checkbox" name="accommodations" disabled> Accessibility accommodations and equivalent supervised alternatives</label>
+        <label class="flex items-start gap-2 text-sm"><input type="checkbox" name="retentionAndAccess" disabled> Restricted evidence access, retention and verified deletion</label>
+        <label class="flex items-start gap-2 text-sm"><input type="checkbox" name="humanReviewAndAppeal" disabled> Human review, student explanation and appeal without automatic grade penalties</label>
+      </fieldset>
       <div class="flex flex-wrap gap-2"><button class="sp-btn primary" type="submit" disabled>Save draft</button><button id="sp-exam-policy-reload" class="sp-btn" type="button">Reload draft</button></div>
       <div class="flex flex-wrap gap-2"><button id="sp-exam-notice-approve" class="sp-btn" type="button" disabled>Approve saved notice for display</button><button id="sp-exam-notice-withdraw" class="sp-btn" type="button" disabled>Withdraw approved notice</button></div>
       <p id="sp-exam-policy-status" class="sp-muted" role="status" aria-live="polite">Open to load the draft.</p>
@@ -135,6 +143,11 @@
       <div class="flex flex-wrap gap-2 mt-3"><button id="sp-logo-save" type="button" class="sp-btn primary" disabled>Publish school logo</button><button id="sp-logo-remove" type="button" class="sp-btn warn" disabled>Remove logo</button><button id="sp-logo-refresh" type="button" class="sp-btn">Refresh logo</button></div>
     </section>
 
+    <details id="sp-display-media" class="sp-card" hidden>
+      <summary class="text-lg font-extrabold cursor-pointer">Display media library</summary>
+      <p class="sp-muted mt-2">Private image drafts for future school signage. Reviewing an image does not publish it to a television.</p>
+      <div id="sp-display-media-host" class="space-y-3 mt-3"></div>
+    </details>
     <section class="sp-card">
       <div class="flex flex-wrap items-start justify-between gap-3">
         <div>
@@ -187,11 +200,11 @@
   </form>
 </dialog>
 
-<script defer src="js/core/release-footer.js?v=a56d7baa3fe2"></script>
-<script src="js/core/adminerva-loader.js?v=a56d7baa3fe2"></script>
-<script defer src="js/core/adminerva-nav.js?v=a56d7baa3fe2"></script>
-<script type="module" src="js/core/auth-guard-v4-pilot.js?v=a56d7baa3fe2"></script>
-<script type="module" src="js/school-admin/school-profile.mjs?v=20261212-branding-exam1"></script>
-<script type="module" src="js/school-admin/workflow-shell.mjs?v=a56d7baa3fe2"></script>
+<script defer src="js/core/release-footer.js?v=5ac027064c04"></script>
+<script src="js/core/adminerva-loader.js?v=5ac027064c04"></script>
+<script defer src="js/core/adminerva-nav.js?v=5ac027064c04"></script>
+<script type="module" src="js/core/auth-guard-v4-pilot.js?v=5ac027064c04"></script>
+<script type="module" src="js/school-admin/school-profile.mjs?v=20261215-exam-safeguards1"></script>
+<script type="module" src="js/school-admin/workflow-shell.mjs?v=5ac027064c04"></script>
 </body>
 </html>

@@ -12,7 +12,8 @@ function check(mode,input,expected=digest){
 }
 test("publisher digest verifier normalizes formatting but never accepts another certificate",()=>{
  assert.equal(check("digest",digest.toUpperCase().match(/../g).join(":")+"\r\n").status,0);
- assert.equal(check("report","Signer #1 certificate SHA-256 digest: "+digest+"\r\n").stdout.trim(),digest);
- for(const report of ["Signer #1 certificate SHA-256 digest: "+"cd".repeat(32),"Signer #2 certificate SHA-256 digest: "+digest,"Signer #1 certificate SHA-256 digest: "+digest+"\nSigner #2 certificate SHA-256 digest: "+digest,"missing"])assert.notEqual(check("report",report).status,0);
+ assert.equal(check("digest",digest+"\r\n").stdout.trim(),digest);
+ for(const bad of ["cd".repeat(32),"missing",digest+"\n"+digest])assert.notEqual(check("digest",bad).status,0);
+ assert.notEqual(check("report",digest).status,0);
  assert.notEqual(check("digest",digest,"invalid").status,0);
 });

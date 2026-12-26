@@ -19,6 +19,7 @@ function fakeDb(){
  return {
   data,
   doc:ref,
+  collection(path){return {doc:id=>({...ref(path+"/"+id),collection:child=>({limit:count=>({get:async()=>({docs:[...data.keys()].filter(k=>k.startsWith(path+"/"+id+"/"+child+"/")&&k.split("/").length===4).slice(0,count).map(k=>({id:k.split("/").at(-1)}))})})})})};},
   async runTransaction(fn){
    const updates=[];
    const tx={
@@ -352,4 +353,223 @@ test("Android school rollout uses active canonical membership, not individual UI
   assert.equal(disabled.enabled(),false);
   assert.equal(await disabled.nativeAccountAllowed("student-uid","android"),false);
  }
+});
+
+test("direct Android password exchange is separate, disabled by default and exact-account bound",async()=>{
+ const db=fakeDb(),uid="student-uid",time=1700000000000,authTime=time/1000;let issued=0,quotas=[];
+ const person={uid,email:"student@example.edu",emailVerified:true,disabled:false,providerData:[{providerId:"password"}]};
+ let current=person,allowed=true;
+ const mockAuth={getUser:async()=>current,createCustomToken:async(u,claims)=>{issued++;assert.equal(u,uid);assert.equal(claims.adminerva_native_password_at,authTime);return "private-grant";}};
+ const create=enabled=>createNativeClientHandoffService({db,auth:mockAuth,Timestamp,now:()=>time,enabled:()=>false,passwordEnabled:()=>enabled,passwordAccountAllowed:async u=>allowed&&u===uid,limiter:async(r,a)=>quotas.push(a)});
+ const req={data:{action:"password_sign_in",clientKind:"android",expectedUid:uid},auth:{uid,token:{email_verified:true,email:person.email,auth_time:authTime,firebase:{sign_in_provider:"password"}}}};
+ await assert.rejects(create(false)(req),{code:"failed-precondition"});
+ const h=create(true);
+ for(const patch of [{email_verified:false},{firebase:{sign_in_provider:"google.com"}},{auth_time:authTime-301}])await assert.rejects(h({...req,auth:{uid,token:{...req.auth.token,...patch}}}),{code:"unauthenticated"});
+ await assert.rejects(h({...req,data:{...req.data,expectedUid:"other"}}),{code:"unauthenticated"});
+ await assert.rejects(h({...req,auth:null}),{code:"unauthenticated"});
+ allowed=false;await assert.rejects(h(req),{code:"permission-denied"});allowed=true;
+ assert.equal(issued,0);assert.deepEqual(quotas,["password_issue"]);
+ assert.equal((await h(req)).state,"authorized");assert.equal(issued,1);
+ assert.deepEqual(quotas,["password_issue","password_issue"]);
+ const validate={data:{action:"validate",clientKind:"android",expectedUid:uid},auth:{uid,token:{...req.auth.token,firebase:{sign_in_provider:"custom"},adminerva_native_handoff:1,adminerva_native_kind:"android",adminerva_native_password:1,adminerva_native_password_at:authTime}}};
+ assert.deepEqual(await h(validate),{state:"valid"});
+ current={...person,tokensValidAfterTime:new Date(time).toISOString()};assert.deepEqual(await h(validate),{state:"revoked"});
+ current=person;allowed=false;assert.deepEqual(await h(validate),{state:"revoked"});
+ await assert.rejects(h({data:{action:"begin"}}),{code:"failed-precondition"});
+ assert.equal(db.data.size,0);
+});
+
+
+test("owner Android password pilot uses only existing verified platform authority and never opens browser pairing",async()=>{
+ const {nativePilotConfiguration}=require("../functions/native-pilot-configuration.js");
+ const db=fakeDb(),uid="owner-uid",env={ADMINERVA_NATIVE_HANDOFF_RATE_SECRET:"s".repeat(32),ADMINERVA_NATIVE_ANDROID_PASSWORD_ENABLED:"true",ADMINERVA_NATIVE_ANDROID_OWNER_PASSWORD_PILOT_ENABLED:"true"};
+ const request={auth:{uid,token:{email:"owner@example.test",email_verified:true}}};
+ db.data.set("platform_admins/"+uid,{role:"platform_admin",status:"active"});
+ const cfg=nativePilotConfiguration(env,{db});
+ assert.equal(cfg.passwordEnabled(),true);
+ assert.equal(cfg.enabled(),false);
+ assert.equal(cfg.clientKindEnabled("android"),false);
+ assert.equal(await cfg.nativeAccountAllowed(uid,"android"),false);
+ assert.equal(await cfg.passwordAccountAllowed(uid,request),true);
+ assert.equal(await cfg.passwordAccountAllowed("other",request),false);
+ assert.equal(await cfg.passwordAccountAllowed(uid,{auth:{uid,token:{email_verified:false}}}),false);
+ assert.equal(await cfg.passwordAccountAllowed("student",{auth:{uid:"student",token:{email:"student@example.test",email_verified:true}}}),false);
+ db.data.set("platform_admins/"+uid,{role:"platform_admin",status:"suspended"});
+ assert.equal(await cfg.passwordAccountAllowed(uid,request),false);
+ assert.equal(nativePilotConfiguration({...env,ADMINERVA_NATIVE_ANDROID_OWNER_PASSWORD_PILOT_ENABLED:"false"},{db}).passwordEnabled(),false);
+ assert.equal(nativePilotConfiguration({...env,ADMINERVA_NATIVE_HANDOFF_RATE_SECRET:""},{db}).passwordEnabled(),false);
+});
+
+
+test("school-wide Android password rollout admits only canonical authorized memberships and never opens browser pairing",async()=>{
+ const {nativePilotConfiguration}=require("../functions/native-pilot-configuration.js");
+ const db=fakeDb(),uid="member-a",env={ADMINERVA_NATIVE_HANDOFF_RATE_SECRET:"s".repeat(32),ADMINERVA_NATIVE_ANDROID_PASSWORD_ENABLED:"true",ADMINERVA_NATIVE_ANDROID_SCHOOL_PASSWORD_ENABLED:"true"};
+ const req={auth:{uid,token:{email:"member@example.test",email_verified:true}}};
+ const cfg=nativePilotConfiguration(env,{db});
+ assert.equal(cfg.passwordEnabled(),true);assert.equal(cfg.enabled(),false);
+ for(const kind of ["android","desktop","ios"]){assert.equal(cfg.clientKindEnabled(kind),false);assert.equal(await cfg.nativeAccountAllowed(uid,kind),false);}
+ assert.equal(await cfg.passwordAccountAllowed(uid,req),false);
+ db.data.set("platform_users/"+uid+"/memberships/school-a",{});
+ db.data.set("platform_schools/school-a",{state:"active",productionAuthorized:true});
+ const path="schools/school-a/memberships/"+uid;
+ for(const role of ["student","teacher","registrar","school_admin"]){
+  db.data.set(path,{schoolId:"school-a",status:"active",roles:[role]});
+  assert.equal(await cfg.passwordAccountAllowed(uid,req),true);
+ }
+ for(const membership of [{schoolId:"school-b",status:"active",roles:["teacher"]},{schoolId:"school-a",status:"withdrawn",roles:["student"]},{schoolId:"school-a",status:"active",roles:["unknown"]}]){
+  db.data.set(path,membership);assert.equal(await cfg.passwordAccountAllowed(uid,req),false);
+ }
+ db.data.set(path,{schoolId:"school-a",status:"active",roles:["teacher"]});
+ for(const school of [{state:"suspended",productionAuthorized:true},{state:"active",productionAuthorized:false},{state:"draft",productionAuthorized:true}]){
+  db.data.set("platform_schools/school-a",school);assert.equal(await cfg.passwordAccountAllowed(uid,req),false);
+ }
+ db.data.set("platform_schools/school-a",{state:"pilot",productionAuthorized:false});
+ for(const role of ["student","teacher","registrar","school_admin"]){
+  db.data.set(path,{schoolId:"school-a",status:"active",roles:[role]});
+  assert.equal(await cfg.passwordAccountAllowed(uid,req),true);
+ }
+ db.data.set(path,{schoolId:"school-a",status:"withdrawn",roles:["student"]});
+ assert.equal(await cfg.passwordAccountAllowed(uid,req),false);
+ db.data.set(path,{schoolId:"school-a",status:"active",roles:["student"]});
+ assert.equal(await cfg.passwordAccountAllowed(uid,req),true);
+ assert.equal(await cfg.nativeAccountAllowed(uid,"android"),false);
+ assert.equal(cfg.enabled(),false);
+ assert.equal(await cfg.passwordAccountAllowed("other",req),false);
+ assert.equal(await cfg.passwordAccountAllowed(uid,{auth:{uid,token:{email_verified:false}}}),false);
+ db.data.delete("platform_users/"+uid+"/memberships/school-a");
+ assert.equal(await cfg.passwordAccountAllowed(uid,req),false);
+ assert.equal(nativePilotConfiguration({...env,ADMINERVA_NATIVE_ANDROID_SCHOOL_PASSWORD_ENABLED:"false"},{db}).passwordEnabled(),false);
+ assert.equal(nativePilotConfiguration({...env,ADMINERVA_NATIVE_HANDOFF_RATE_SECRET:"short"},{db}).passwordEnabled(),false);
+});
+
+
+test("Android password grant signing failure returns unavailable without a workspace token",async()=>{
+ const db=fakeDb(),uid="student-uid",time=1700000000000;
+ const req={data:{action:"password_sign_in",clientKind:"android",expectedUid:uid},auth:{uid,token:{email_verified:true,email:"student@example.edu",auth_time:time/1000,firebase:{sign_in_provider:"password"}}}};
+ const h=createNativeClientHandoffService({db,auth:{getUser:async()=>({uid,email:"student@example.edu",emailVerified:true,disabled:false,providerData:[{providerId:"password"}]}),createCustomToken:async()=>{throw Object.assign(Error("synthetic signer failure"),{code:"auth/insufficient-permission"});}},Timestamp,now:()=>time,passwordEnabled:()=>true,passwordAccountAllowed:()=>true,limiter:async()=>true});
+ await assert.rejects(h(req),{code:"unavailable",message:"Native workspace grant could not be issued."});
+});
+
+test("Android dependency diagnostics preserve failed admission and expose only fixed categories",async t=>{
+ const db=fakeDb(),uid="student-uid",time=1700000000000;
+ const req={data:{action:"password_sign_in",clientKind:"android",expectedUid:uid},auth:{uid,token:{email_verified:true,email:"student@example.edu",auth_time:time/1000,firebase:{sign_in_provider:"password"}}}};
+ const events=[];t.mock.method(console,"error",(...args)=>events.push(args));
+ let issued=0;
+ const base={db,Timestamp,now:()=>time,passwordEnabled:()=>true,passwordAccountAllowed:async()=>true,limiter:async()=>true,auth:{getUser:async()=>({uid,email:"student@example.edu",emailVerified:true,disabled:false,providerData:[{providerId:"password"}]}),createCustomToken:async()=>{issued++;return "private-grant";}}};
+ const rate=Object.assign(Error("private quota document path"),{code:7});
+ const member=Object.assign(Error("private membership record"),{code:"PRIVATE_UID"});
+ const account=Object.assign(Error("private account email"),{code:"auth/internal-error"});
+ for(const [patch,error,stage,code] of [
+  [{limiter:async()=>{throw rate;}},rate,"rate-control","permission-denied"],
+  [{passwordAccountAllowed:async()=>{throw member;}},member,"membership-lookup","unknown"],
+  [{auth:{...base.auth,getUser:async()=>{throw account;}}},account,"account-lookup","auth/internal-error"]
+ ]){
+  await assert.rejects(createNativeClientHandoffService({...base,...patch})(req),e=>e===error);
+  assert.deepEqual(events.pop(),["Native password dependency failed",{stage,code}]);
+ }
+ const quota=Object.assign(Error("expected quota refusal"),{name:"HandoffLimitError",code:"resource-exhausted"});
+ await assert.rejects(createNativeClientHandoffService({...base,limiter:async()=>{throw quota;}})(req),e=>e===quota);
+ await assert.rejects(createNativeClientHandoffService({...base,passwordAccountAllowed:async()=>false})(req),{code:"permission-denied"});
+ assert.deepEqual(events,[]);assert.equal(issued,0);
+ assert.equal((await createNativeClientHandoffService(base)(req)).state,"authorized");
+ assert.equal(issued,1);
+});
+
+test("native pilot and password admission refuse reserved and retired demo identities",async()=>{
+ const {nativePilotConfiguration}=require("../functions/native-pilot-configuration.js");
+ const db=fakeDb(),uid="student-uid",env={ADMINERVA_NATIVE_AUTH_HANDOFF_ENABLED:"true",ADMINERVA_NATIVE_EDGE_CONTROLS_VERIFIED:"true",ADMINERVA_NATIVE_HANDOFF_RATE_SECRET:"s".repeat(32),ADMINERVA_NATIVE_PILOT_UIDS:uid,ADMINERVA_NATIVE_ANDROID_PILOT_ENABLED:"true",ADMINERVA_NATIVE_ANDROID_PASSWORD_ENABLED:"true"};
+ const cfg=nativePilotConfiguration(env,{db}),request={auth:{uid,token:{email:"demo@example.test",email_verified:true}}};
+ assert.equal(await cfg.nativeAccountAllowed(uid,"android"),true);
+ assert.equal(await cfg.passwordAccountAllowed(uid,request),true);
+ for(const status of ["reserved","retired"]){
+  db.data.set("platform_test_accounts/"+uid,{kind:"demo",status,uid,schoolId:"demo-one"});
+  assert.equal(await cfg.nativeAccountAllowed(uid,"android"),false);
+  assert.equal(await cfg.passwordAccountAllowed(uid,request),false);
+ }
+});
+
+
+test("persistent Android device key resumes only with a current single-use signature and live account authorization",async()=>{
+ const {generateKeyPairSync,sign,randomBytes}=require("node:crypto");
+ const {createNativeDeviceResume,challengeText,LIFE,CHALLENGE_LIFE}=require("../functions/native-device-resume.js");
+ const rows=new Map(),issued=[],quotas=[];
+ const db={
+  doc:path=>({path,get:async()=>({exists:rows.has(path),data:()=>structuredClone(rows.get(path))})}),
+  runTransaction:async fn=>{
+   const pending=[];
+   const result=await fn({get:ref=>ref.get(),set:(ref,row)=>pending.push(["set",ref.path,structuredClone(row)]),delete:ref=>pending.push(["delete",ref.path])});
+   for(const [op,path,value] of pending){if(op==="set")rows.set(path,value);else rows.delete(path);}
+   return result;
+  }
+ };
+ let clock=1700000000000,enabled=false,allowed=true,live=true;
+ const epoch=clock/1000,id=randomBytes(32).toString("base64url"),path="native_device_credentials/"+id;
+ const pair=generateKeyPairSync("ec",{namedCurve:"prime256v1"});
+ const publicKey=pair.publicKey.export({format:"der",type:"spki"}).toString("base64url");
+ const auth={uid:"alice",token:{firebase:{sign_in_provider:"password"},email_verified:true,email:"alice@example.edu",auth_time:epoch}};
+ const service=createNativeDeviceResume({db,Timestamp:{fromMillis:ms=>ms},auth:{createCustomToken:async(uid,claims)=>{issued.push({uid,claims});return "synthetic-grant";}},
+  enabled:()=>enabled,accountAllowed:uid=>allowed&&uid==="alice",now:()=>clock,
+  validatePassword:async()=>live?"valid":"revoked",validateStored:async row=>live&&row.uid==="alice"?"valid":"revoked",limit:async(request,action)=>quotas.push(action)});
+ const call=(action,fields={},identity)=>service.handle({data:{action,clientKind:"android",credentialId:id,...fields},...(identity?{auth:identity}:{})});
+ const enroll=()=>call("enroll_native_resume",{publicKey,expectedUid:"alice"},auth);
+ assert.deepEqual(await service.handle({data:{action:"native_resume_status",clientKind:"android"}}),{available:false});
+ await assert.rejects(enroll(),{code:"failed-precondition"});
+ assert.equal(rows.size,0);
+ enabled=true;allowed=false;
+ await assert.rejects(enroll(),{code:"permission-denied"});
+ allowed=true;
+ await assert.rejects(call("enroll_native_resume",{publicKey,expectedUid:"bob"},auth),{code:"unauthenticated"});
+ await assert.rejects(call("enroll_native_resume",{publicKey,expectedUid:"alice"},{...auth,token:{...auth.token,auth_time:epoch-301}}),{code:"unauthenticated"});
+ assert.deepEqual(await enroll(),{state:"enrolled",credentialId:id,expiresAtMs:clock+LIFE});
+ assert.equal(rows.get(path).publicKey,publicKey);
+ assert.equal(Object.hasOwn(rows.get(path),"privateKey"),false);
+ await assert.rejects(enroll(),{code:"already-exists"});
+ const challenge=await call("begin_native_resume");
+ assert.equal(challenge.state,"challenge");
+ assert.equal(JSON.stringify(rows.get(path)).includes(challenge.nonce),false);
+ assert.deepEqual(await call("begin_native_resume"),{state:"unavailable"});
+ const signature=sign("sha256",Buffer.from(challengeText(id,challenge.nonce)),pair.privateKey).toString("base64url");
+ const wrong=generateKeyPairSync("ec",{namedCurve:"prime256v1"});
+ const bad=sign("sha256",Buffer.from(challengeText(id,challenge.nonce)),wrong.privateKey).toString("base64url");
+ assert.deepEqual(await call("redeem_native_resume",{nonce:challenge.nonce,signature:bad}),{state:"unavailable"});
+ assert.equal(issued.length,0);
+ const admitted=await call("redeem_native_resume",{nonce:challenge.nonce,signature});
+ assert.equal(admitted.state,"authorized");assert.equal(admitted.uid,"alice");assert.equal(issued.length,1);
+ assert.equal(issued[0].claims.adminerva_native_password_at,epoch);
+ assert.equal(issued[0].claims.adminerva_native_resume_id,id);
+ assert.deepEqual(await call("redeem_native_resume",{nonce:challenge.nonce,signature}),{state:"unavailable"});
+ const claim={auth:{uid:"alice",token:{...issued[0].claims,firebase:{sign_in_provider:"custom"}}}};
+ assert.deepEqual(await service.validateClaim(claim),{state:"valid"});
+ assert.deepEqual(await service.validateClaim({...claim,auth:{...claim.auth,uid:"bob"}}),{state:"revoked"});
+ const next=await call("begin_native_resume");
+ const nextSignature=sign("sha256",Buffer.from(challengeText(id,next.nonce)),pair.privateKey).toString("base64url");
+ clock+=CHALLENGE_LIFE;
+ assert.deepEqual(await call("redeem_native_resume",{nonce:next.nonce,signature:nextSignature}),{state:"unavailable"});
+ const last=await call("begin_native_resume");
+ live=false;
+ const lastSignature=sign("sha256",Buffer.from(challengeText(id,last.nonce)),pair.privateKey).toString("base64url");
+ assert.deepEqual(await call("redeem_native_resume",{nonce:last.nonce,signature:lastSignature}),{state:"unavailable"});
+ assert.equal(issued.length,1);
+ enabled=false;
+ assert.deepEqual(await service.validateClaim(claim),{state:"revoked"});
+ await assert.rejects(call("revoke_native_resume",{expectedUid:"bob"},{auth:undefined,uid:"bob",token:claim.auth.token}),{code:"permission-denied"});
+ assert.deepEqual(await call("revoke_native_resume",{expectedUid:"alice"},claim.auth),{state:"revoked"});
+ assert.equal(rows.size,0);assert.ok(quotas.includes("resume_begin")&&quotas.includes("resume_redeem"));
+});
+
+test("mobile device pilots are independently disabled without verified edge controls and exact accounts",()=>{
+ const {nativePilotConfiguration}=require("../functions/native-pilot-configuration.js");
+ const defaults=nativePilotConfiguration({});
+ assert.equal(defaults.nativePushEnabled(),false);assert.equal(defaults.nativePushDeliveryEnabled(),false);assert.equal(defaults.persistentResumeEnabled(),false);
+ const env={ADMINERVA_NATIVE_HANDOFF_RATE_SECRET:"s".repeat(40),ADMINERVA_NATIVE_ANDROID_PILOT_ENABLED:"true",ADMINERVA_NATIVE_PILOT_UIDS:"alice",ADMINERVA_NATIVE_ANDROID_PASSWORD_ENABLED:"true",ADMINERVA_NATIVE_PUSH_UIDS:"alice",ADMINERVA_NATIVE_RESUME_UIDS:"alice",ADMINERVA_NATIVE_PUSH_REGISTRATION_ENABLED:"true",ADMINERVA_NATIVE_PUSH_DELIVERY_ENABLED:"true",ADMINERVA_NATIVE_DEVICE_RESUME_ENABLED:"true"};
+ const closed=nativePilotConfiguration(env);
+ assert.equal(closed.nativePushEnabled(),false);assert.equal(closed.persistentResumeEnabled(),false);
+ const open=nativePilotConfiguration({...env,ADMINERVA_NATIVE_EDGE_CONTROLS_VERIFIED:"true"});
+ assert.equal(open.nativePushEnabled(),true);assert.equal(open.nativePushDeliveryEnabled(),true);assert.equal(open.persistentResumeEnabled(),true);
+ assert.equal(open.nativePushAccountAllowed("alice","android"),true);
+ assert.equal(open.nativePushAccountAllowed("alice","ios"),false);
+ assert.equal(open.nativePushAccountAllowed("bob","android"),false);
+ assert.equal(open.persistentResumeAccountAllowed("bob"),false);
+ const registrationOnly=nativePilotConfiguration({...env,ADMINERVA_NATIVE_EDGE_CONTROLS_VERIFIED:"true",ADMINERVA_NATIVE_PUSH_DELIVERY_ENABLED:"false"});
+ assert.equal(registrationOnly.nativePushEnabled(),true);assert.equal(registrationOnly.nativePushDeliveryEnabled(),false);
 });

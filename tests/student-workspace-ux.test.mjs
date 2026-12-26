@@ -393,3 +393,17 @@ test("weekly student agenda uses exact offering identity and separates scheduled
   assert.ok(html.includes("Includes scheduled work, even if already submitted."));
   assert.ok(html.includes('id="classroomAgenda"'));
 });
+
+test("student subject search matches only existing offering labels and distinguishes loading",()=>{
+ const source=readFileSync(new URL("../js/student/classroom.mjs",import.meta.url),"utf8");
+ const start=source.indexOf("function subjectMatches("),end=source.indexOf("function resetSubjectSearch(",start);
+ const match=vm.runInNewContext(source.slice(start,end)+"\nsubjectMatches;");
+ const item={subject:"Work Immersion",classes:[{section:"St. Carlo",term:"Semester 2"}]};
+ assert.equal(match(item,"immersion carlo"),true);assert.equal(match(item,"programming"),false);
+ assert.ok(source.includes('subjectsState==="ready"'));
+ assert.ok(source.includes('context.uid!==auth.currentUser?.uid'));
+ assert.ok(source.includes('scheduleLoading:true'));
+ const html=readFileSync(new URL("../student-classroom.html",import.meta.url),"utf8");
+ assert.ok(html.includes('id="classroomSubjectSearch"'));
+ assert.ok(html.indexOf("Upcoming scheduled deadlines")<html.indexOf("Weekly class schedule"));
+});

@@ -1,1 +1,47 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#10263d"><title>Adminerva School Pilot</title><style>*{box-sizing:border-box}body{margin:0;background:#10263d;color:#eef7ff;font:16px/1.5 system-ui,sans-serif;padding:max(1rem,env(safe-area-inset-top)) max(1rem,env(safe-area-inset-right)) max(1rem,env(safe-area-inset-bottom)) max(1rem,env(safe-area-inset-left))}main{max-width:440px;margin:2rem auto}img{width:72px;height:72px}button{font:inherit;background:#173f5b;color:white;border:1px solid #7cc8da;border-radius:10px;padding:.6rem}button:focus-visible{outline:3px solid white}p{overflow-wrap:anywhere}</style></head><body><main><img src="adminerva-emblem.png" alt="Adminerva"><p id="notice" role="status">Checking this device…</p><div id="school-signin"></div><button id="pilot-update" type="button" style="min-height:44px;margin-top:1rem" hidden>Check for updates</button> <button id="pilot-update-cancel" type="button" style="min-height:44px" hidden>Cancel pending update</button><p id="pilot-update-status" role="status" aria-live="polite"></p><button id="pilot-badge" type="button" style="min-height:44px" hidden>Notification badge settings</button><p id="pilot-badge-status" role="status" aria-live="polite"></p></main><script type="module" src="school-entry.mjs"></script></body></html>
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#10263d">
+  <title>Adminerva School Pilot</title>
+  <link rel="stylesheet" href="school-shell.css">
+</head>
+<body class="mobile-school-shell">
+  <main class="mobile-school-main">
+    <header class="mobile-school-brand">
+      <img src="adminerva-emblem.png" alt="" width="64" height="64">
+      <div><p class="mobile-school-label">School Operating System</p><h1>Adminerva</h1></div>
+    </header>
+    <section class="mobile-school-card" aria-labelledby="school-welcome">
+      <h2 id="school-welcome">Welcome back</h2>
+      <p id="notice" role="status">Checking this device…</p>
+      <p id="mobile-connectivity" role="status" aria-live="polite" hidden></p>
+      <label id="pilot-resume-lock-option" class="mobile-resume-option" hidden>
+        <input id="pilot-resume-lock" type="checkbox">
+        <span><strong>Protect this session with biometrics</strong><small>Require device verification after at least one minute away. Regular account sign-in is still required.</small></span>
+      </label>
+      <label id="pilot-persistent-option" class="mobile-resume-option" hidden>
+        <input id="pilot-persistent-enroll" type="checkbox">
+        <span><strong>Enable biometric sign-in on this device</strong><small>For up to seven days after verified password sign-in. Online school access checks remain required.</small></span>
+      </label>
+      <button id="pilot-persistent-signin" type="button" hidden>Sign in with fingerprint or face</button>
+      <button id="pilot-persistent-forget" type="button" hidden>Forget biometric sign-in</button>
+      <p id="pilot-persistent-status" role="status" aria-live="polite"></p>
+      <div id="school-signin"></div>
+    </section>
+    <section class="mobile-school-tools" aria-label="Device settings">
+      <button id="pilot-update" type="button" hidden>Check for updates</button>
+      <button id="pilot-update-cancel" type="button" hidden>Cancel pending update</button>
+      <p id="pilot-update-status" role="status" aria-live="polite"></p>
+      <button id="pilot-badge" type="button" hidden>Notification badge settings</button>
+      <p id="pilot-badge-status" role="status" aria-live="polite"></p>
+      <button id="pilot-biometric-test" type="button" hidden>Test fingerprint or face verification</button>
+      <p id="pilot-biometric-status" role="status" aria-live="polite"></p>
+      <button id="pilot-push-test" type="button" hidden>Test notification connection (development only)</button>
+      <p id="pilot-push-test-status" role="status" aria-live="polite"></p>
+    </section>
+  </main>
+  <script type="module" src="school-entry.mjs"></script>
+</body>
+</html>

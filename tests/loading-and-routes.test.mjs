@@ -11,7 +11,8 @@ test("a legacy hide or completed job cannot dismiss another active operation", (
   }
   const document = {createElement:element, documentElement:{append(){}}, getElementById:id=>elements.get(id), querySelectorAll:()=>[], addEventListener(){}, readyState:"loading", scripts:[{src:"https://example.test/js/core/release-footer.js?v=test"}]};
   const window = {addEventListener:(type,callback)=>events.set(type,callback)};
-  vm.runInNewContext(readFileSync("js/core/adminerva-loader.js","utf8"),{document,window});
+  const navigator={onLine:true};
+  vm.runInNewContext(readFileSync("js/core/adminerva-loader.js","utf8"),{document,window,navigator});
   const status = elements.get("subtleLoader"), region = element();
   assert.equal(events.has("load"),false,"No artificial page-opening loading job");
   assert.equal(status.hidden,true);
@@ -20,6 +21,11 @@ test("a legacy hide or completed job cannot dismiss another active operation", (
   assert.equal(elements.get("subtleLoaderText").textContent,"In progress: First · Second · Legacy");
   window.hideSubtleLoader();
   assert.equal(status.hidden,false);assert.equal(elements.get("subtleLoaderText").textContent,"In progress: First · Second");
+  navigator.onLine=false;events.get("offline")();
+  assert.match(elements.get("subtleLoaderText").textContent,/Device reports offline/);
+  assert.equal(region.attributes.get("aria-busy"),"true");
+  navigator.onLine=true;events.get("adminerva-native-workspace-foreground")();
+  assert.equal(elements.get("subtleLoaderText").textContent,"In progress: First · Second");
   first();first();assert.equal(status.hidden,false);assert.equal(elements.get("subtleLoaderText").textContent,"Second");assert.equal(region.attributes.get("aria-busy"),"true");
   second();assert.equal(status.hidden,true);assert.equal(region.attributes.has("aria-busy"),false);
 });
@@ -56,4 +62,18 @@ test("all root application pages mount help and public routes load no authentica
     assert.ok(content.includes("adminerva-loader.js"),file+" needs the shared help/loader entry");
   }
   for (const file of ["wiki.html","patch-notes.html","index.html"]) assert.doesNotMatch(readFileSync(file,"utf8"),/auth-guard[^"\s]*\.js/);
+});
+
+test("loader and content skeleton respect system and in-app motion preferences",()=>{
+  const loader=readFileSync("js/core/adminerva-loader.js","utf8");
+  const css=readFileSync("css/adminerva-ui.css","utf8");
+  assert.match(loader,/prefers-reduced-motion:reduce/);
+  for(const preference of ['data-motion="reduce"','data-adminerva-reduce-motion="true"','data-adminerva-experience="quick"']){
+    assert.ok(loader.includes(preference));
+    assert.ok(css.includes(':not(['+preference+'])'));
+  }
+  assert.match(css,/av-content-skeleton-sweep \.85s ease-out \.18s 1 both/);
+  const home=readFileSync("js/core/home-content.mjs","utf8");
+  assert.match(home,/finally\s*\{\s*endContentLoading\(\)/);
+  assert.ok(home.includes("editorialAvailability(result,entries.length>0)"));
 });

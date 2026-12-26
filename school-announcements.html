@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>School Announcements · Adminerva</title>
 <link rel="stylesheet" href="css/first-paint.css?v=4.0.0">
-<link rel="stylesheet" href="css/adminerva-ui.css?v=a56d7baa3fe2">
+<link rel="stylesheet" href="css/adminerva-ui.css?v=5ac027064c04">
 <script defer src="https://cdn.tailwindcss.com"></script>
 <style>
 [hidden]{display:none!important}
@@ -78,6 +78,7 @@
           <legend>Public display destinations</legend>
           <div class="sa-audiences">
             <label><input type="checkbox" name="displayTargets" value="all" checked> All public information displays</label>
+            <label><input type="checkbox" name="displayTargets" value="classroom"> Classroom TVs (all classrooms in this school)</label>
             <label><input type="checkbox" name="displayTargets" value="lobby"> Lobby</label>
             <label><input type="checkbox" name="displayTargets" value="faculty"> Faculty Room</label>
             <label><input type="checkbox" name="displayTargets" value="registrar"> Registrar</label>
@@ -87,7 +88,7 @@
             <label><input type="checkbox" name="displayTargets" value="school_store"> School Store</label>
             <label><input type="checkbox" name="displayTargets" value="school_admin"> School Administration</label>
           </div>
-          <p class="sa-muted">Every information display in the selected department can show this notice. These are public destinations, not staff-only audiences.</p>
+          <p class="sa-muted">Every display in a selected destination can show this notice. Classroom TVs require explicit selection; “All public information displays” does not include classrooms. These are public destinations, not staff-only audiences.</p>
         </fieldset>
         <div id="sa-public-event" hidden>
           <label><input type="checkbox" name="eventEnabled"> Include in public event calendar</label>
@@ -114,10 +115,10 @@
     <button id="sa-more" class="sa-btn" type="button" hidden style="margin-top:1rem">Load more</button>
   </section>
 </main>
-<script defer src="js/core/release-footer.js?v=a56d7baa3fe2"></script>
-<script src="js/core/adminerva-loader.js?v=a56d7baa3fe2"></script>
-<script defer src="js/core/adminerva-nav.js?v=a56d7baa3fe2"></script>
-<script type="module" src="js/core/auth-guard-v4-pilot.js?v=a56d7baa3fe2"></script>
-<script type="module" src="js/core/school-announcements.mjs?v=20261212-public-targets1"></script>
+<script defer src="js/core/release-footer.js?v=5ac027064c04"></script>
+<script src="js/core/adminerva-loader.js?v=5ac027064c04"></script>
+<script defer src="js/core/adminerva-nav.js?v=5ac027064c04"></script>
+<script type="module" src="js/core/auth-guard-v4-pilot.js?v=5ac027064c04"></script>
+<script type="module" src="js/core/school-announcements.mjs?v=20261213-classroom-tv"></script>
 </body>
 </html>

@@ -1,6 +1,6 @@
 /** Cloud Functions v2 notifications and opt-in monitoring maintenance. Production main pushes deploy the Firebase backend through GitHub Actions. */
 // Firebase Cloud Functions v2. Requires separate Firebase deployment.
-const {initializeApp}=require("firebase-admin/app");
+const {initializeApp,getApp}=require("firebase-admin/app");
 const {getFirestore,FieldValue,Timestamp}=require("firebase-admin/firestore");
 const {getAuth}=require("firebase-admin/auth");
 const {getMessaging}=require("firebase-admin/messaging");
@@ -22,6 +22,7 @@ const db=getFirestore();
 const {createPlatformAccountDiagnostics,studioDiagnosticReason,clientCorrelation,isCorrelatedService}=require("./platform-account-diagnostics.js");
 const platformAccountDiagnostics=createPlatformAccountDiagnostics({db,FieldValue,Timestamp});
 const messaging=getMessaging();
+const {browserPushEligible,nativePushProofMessage,nativePushEligible,nativeInboxSignal}=require("./push-transport-policy.js");
 const practice=createPracticeService({db,Timestamp,resolveUser:uid=>getAuth().getUser(uid)});
 const {createSchoolPracticeSeasonService}=require("./school-practice-season-service.js");
 const schoolPractice=createSchoolPracticeSeasonService({
@@ -93,24 +94,31 @@ async function legacyMcsCompatibilityAllowed(){
   const school=await db.doc("platform_schools/mcs-manila").get();
   return !school.exists||school.data().compatibilityMode!=="v4_only";
 }
-async function requireLegacyMcsCompatibility(){
+async function demoNotificationRestricted(uid){
+  const designation=await db.doc("platform_test_accounts/"+uid).get();
+  return designation.exists&&isDemoIdentityReservation(designation.data());
+}
+async function requireLegacyMcsCompatibility(request){
+  if(request?.auth?.uid&&await demoNotificationRestricted(request.auth.uid))
+    throw new HttpsError("permission-denied","This login is reserved for controlled demonstration access.");
   if(!(await legacyMcsCompatibilityAllowed()))
     throw new HttpsError("failed-precondition","Legacy MCS compatibility is disabled after the Adminerva 4.0 cutover.");
 }
 // 4.0 tenant API: requires server-verified active school membership for every call.
 // Legacy 3.0 APIs remain untouched until a separately approved pilot cutover.
-const {listVerifiedSchools,selectVerifiedSchool,platformAuthority,getSchoolContext}=require("./tenant-access.js");
+const {listVerifiedSchools,selectVerifiedSchool,platformAuthority,getSchoolContext,assertOrdinarySchoolIdentity,isDemoIdentityReservation,demoAdmissionReceipt,demoNavigationHint}=require("./tenant-access.js");
 const {createTeacherBlueprintService}=require("./teacher-blueprints.js");
 const teacherBlueprints=createTeacherBlueprintService({db});
 exports.tenantSchools=onCall(callOptions,safeCallable(async request=>{
+  if(request.data?.demoAdmissionCheck===true)return demoAdmissionReceipt({db,auth:getAuth(),request});
   const [schools,authority,legacySchool]=await Promise.all([
     listVerifiedSchools({db,request}),platformAuthority({db,request}),
     db.doc("platform_schools/mcs-manila").get()
   ]);
-  const legacyCompatibilityAllowed=!legacySchool.exists||
-    legacySchool.data().compatibilityMode!=="v4_only";
+  const legacyCompatibilityAllowed=!authority.demoReserved&&(!legacySchool.exists||
+    legacySchool.data().compatibilityMode!=="v4_only");
   let practicePilot=null;
-  if(request.data?.includePracticePilot===true&&!authority.platformAdmin&&!schools.length&&
+  if(request.data?.includePracticePilot===true&&!authority.demoReserved&&!authority.platformAdmin&&!schools.length&&
      legacySchool.exists&&["active","pilot"].includes(legacySchool.data().state)){
     // Recover the Games context from a canonical membership even if its discovery index is missing.
     try{
@@ -131,7 +139,8 @@ exports.tenantSchools=onCall(callOptions,safeCallable(async request=>{
     }
   }
   return {schools,selection:selectVerifiedSchool(schools,request.data?.preferredSchoolId),
-    platformAdmin:authority.platformAdmin,legacyCompatibilityAllowed,practicePilot};
+    platformAdmin:authority.platformAdmin,legacyCompatibilityAllowed,practicePilot,
+    ...(authority.demoReserved?{demoReserved:true,demoEntry:await demoNavigationHint({db,request})}:{})};
 }));
 exports.teacherBlueprints=onCall(callOptions,safeCallable(teacherBlueprints));
 const {createPeopleDirectoryService,createInvitationAcceptanceService}=require("./people-directory.js");
@@ -156,7 +165,7 @@ exports.schoolAcademics=onCall(callOptions,safeCallable(createSchoolAcademicsSer
 const {createSchoolAttendanceService}=require("./school-attendance.js");
 exports.schoolAttendance=onCall(callOptions,safeCallable(createSchoolAttendanceService({db}),{diagnosticsService:"schoolAttendance"}));
 const {createSchoolClassTvService}=require("./school-class-tv.js");
-const {createClassTvPairingService,createClassTvReleaseService}=require("./school-class-tv-display.js");
+const {createClassTvPairingService,createClassTvReleaseService,createClassTvMediaService}=require("./school-class-tv-display.js");
 const {createClassTvFeedService}=require("./school-class-tv-feed.js");
 const {createClassTvHttpHandler}=require("./school-class-tv-http.js");
 const {resolveAdvisoryRoster}=require("./school-academics.js");
@@ -174,7 +183,7 @@ exports.schoolClassTvDisplay=onRequest({
   secrets:[classTvPepper,classTvProxy]
 },createClassTvHttpHandler({
   pair:createClassTvPairingService(classTvCore),feed:createClassTvFeedService(classTvCore),
-  release:createClassTvReleaseService(classTvCore),
+  release:createClassTvReleaseService(classTvCore),media:createClassTvMediaService(classTvCore),
   configuredOrigin:()=>classTvEnabled()?process.env.ADMINERVA_CLASS_TV_DISPLAY_ORIGIN:"",
   proxySecret:()=>classTvProxy.value()
 }));
@@ -186,17 +195,56 @@ const {createNativeClientHandoffService}=require("./native-client-handoff.js");
 const {createNativeHandoffLimiter}=require("./native-handoff-rate-limit.js");
 const {nativePilotConfiguration}=require("./native-pilot-configuration.js");
 const nativePilot=nativePilotConfiguration(process.env,{db});
-exports.nativeClientHandoff=onCall(
- {...callOptions,maxInstances:1,concurrency:5,timeoutSeconds:20},
- safeCallable(createNativeClientHandoffService({
+const nativeHandoffLimiter=createNativeHandoffLimiter({
+ db,Timestamp,secret:nativePilot.rateSecret
+});
+const nativeHandoffHandler=createNativeClientHandoffService({
   db,auth:getAuth(),Timestamp,
   enabled:nativePilot.enabled,
   clientKindEnabled:nativePilot.clientKindEnabled,
   nativeAccountAllowed:nativePilot.nativeAccountAllowed,
-  limiter:createNativeHandoffLimiter({
-   db,Timestamp,secret:nativePilot.rateSecret
-  })
- }))
+  passwordEnabled:nativePilot.passwordEnabled,
+  passwordAccountAllowed:nativePilot.passwordAccountAllowed,
+  limiter:nativeHandoffLimiter
+});
+const {createNativeDeviceResume}=require("./native-device-resume.js");
+const nativeDeviceResume=createNativeDeviceResume({
+ db,Timestamp,auth:getAuth(),limit:nativeHandoffLimiter,
+ // Independent opt-in pilot, off unless exact accounts and edge readiness are configured.
+ enabled:nativePilot.persistentResumeEnabled,accountAllowed:nativePilot.persistentResumeAccountAllowed,
+ validatePassword:async request=>(await nativeHandoffHandler.verifyPasswordEnrollment({...request,data:{action:"password_sign_in",expectedUid:request.auth.uid,clientKind:"android"}})).state,
+ validateStored:async row=>(await nativeHandoffHandler({data:{action:"validate",expectedUid:row.uid,clientKind:"android"},auth:{uid:row.uid,token:{
+  email:row.email,email_verified:true,auth_time:row.passwordAt,adminerva_native_handoff:1,adminerva_native_kind:"android",
+  adminerva_native_password:1,adminerva_native_password_at:row.passwordAt,firebase:{sign_in_provider:"custom"}
+ }}})).state
+});
+async function validateNativeAdmission(request){
+ if(request?.data?.action==="validate"&&Object.hasOwn(request?.auth?.token||{},"adminerva_native_resume_id")){
+  const claim=await nativeDeviceResume.validateClaim(request);
+  if(claim.state!=="valid")return claim;
+ }
+ return nativeHandoffHandler(request);
+}
+const {createNativePushRegistration}=require("./native-push-registration.js");
+const nativePushRegistration=createNativePushRegistration({
+ db,Timestamp,validateSession:validateNativeAdmission,
+ limitRevocation:(request,clock)=>nativeHandoffLimiter(request,request.auth.token.adminerva_native_password===1?"password_validate":"validate",clock),
+ // Independent registration/delivery gates default off and require exact pilot accounts.
+ enabled:nativePilot.nativePushEnabled,accountAllowed:nativePilot.nativePushAccountAllowed,deliveryEnabled:nativePilot.nativePushDeliveryEnabled,
+ sendProof:async({kind,token,nonce})=>{
+  const message=nativePushProofMessage(kind,nonce);
+  if(!message)throw Error("Device verification transport unavailable.");
+  await messaging.send({...message,token});
+ }
+});
+exports.nativeClientHandoff=onCall(
+ {...callOptions,cors:[...callOptions.cors,"https://localhost","capacitor://localhost"],secrets:[defineSecret("ADMINERVA_NATIVE_HANDOFF_RATE_SECRET")],maxInstances:1,concurrency:5,timeoutSeconds:20},
+ safeCallable(request=>{
+  const action=request?.data?.action;
+  if(["native_resume_status","enroll_native_resume","begin_native_resume","redeem_native_resume","revoke_native_resume"].includes(action))return nativeDeviceResume.handle(request);
+  if(["native_push_status","register_native_push","revoke_native_push","request_native_push_proof","confirm_native_push","activate_native_push"].includes(action))return nativePushRegistration(request);
+  return validateNativeAdmission(request);
+ })
 );
 
 // Teacher Open/Close writes a durable outbox atomically with its exam state.
@@ -285,10 +333,28 @@ const {createPlatformSchoolService}=require("./platform-schools.js");
 exports.platformSchools=onCall(callOptions,safeCallable(createPlatformSchoolService({db}),{allowPlatformSchoolWrites:true}));
 const {createPlatformUserService}=require("./platform-users.js");
 exports.platformUsers=onCall(callOptions,safeCallable(createPlatformUserService({db,auth:getAuth()}),{diagnosticsService:"platformUsers"}));
+// Secret-bearing requests must not enter the general diagnostic wrapper.
+// Provision this secret before merging/deploying the vault release.
+const demoVaultKey=defineSecret("ADMINERVA_DEMO_VAULT_KEY");
+const {createDemoCredentialVault,parseDemoVaultKey}=require("./demo-credential-vault.js");
+const demoCredentialVault=createDemoCredentialVault({db,auth:getAuth(),FieldValue,resolveKey:()=>parseDemoVaultKey(demoVaultKey.value())});
+exports.platformDemoCredentials=onCall({...callOptions,secrets:[demoVaultKey],maxInstances:1,concurrency:5},async request=>{
+  try{return await demoCredentialVault(request);}
+  catch(error){
+    if(error?.name==="TenantAccessError"&&["unauthenticated","permission-denied","invalid-argument","failed-precondition","not-found","unavailable"].includes(error.code))
+      throw new HttpsError(error.code,error.message);
+    // Never log request data, raw exceptions or secret values.
+    throw new HttpsError("unavailable","The demo credential operation could not finish. Check the saved status before retrying.");
+  }
+});
 // Platform-only timeline reads; individual users may append bounded, code-free diagnostics.
 exports.platformAccountDiagnostics=onCall(callOptions,safeCallable(platformAccountDiagnostics.service));
 const {createPlatformOperationsService}=require("./platform-operations.js");
-exports.platformOperations=onCall(callOptions,safeCallable(createPlatformOperationsService({db,auth:getAuth(),diagnostics:platformAccountDiagnostics,FieldValue})));
+const {createCloudMetricsReader}=require("./platform-cloud-metrics.js");
+const cloudMetrics=createCloudMetricsReader({enabled:process.env.ADMINERVA_CLOUD_METRICS_ENABLED==="true",projectId:process.env.GCLOUD_PROJECT||process.env.GOOGLE_CLOUD_PROJECT||"",getToken:async()=>(await getApp().options.credential.getAccessToken()).access_token});
+const {createBillingReader}=require("./platform-billing-metrics.js");
+const billingMetrics=createBillingReader({enabled:process.env.ADMINERVA_BILLING_METRICS_ENABLED==="true",projectId:process.env.GCLOUD_PROJECT||process.env.GOOGLE_CLOUD_PROJECT||"",view:process.env.ADMINERVA_BILLING_VIEW||"",location:process.env.ADMINERVA_BILLING_LOCATION||"",getToken:async()=>(await getApp().options.credential.getAccessToken()).access_token});
+exports.platformOperations=onCall(callOptions,safeCallable(createPlatformOperationsService({db,auth:getAuth(),diagnostics:platformAccountDiagnostics,FieldValue,cloudMetrics,billingMetrics})));
 const {createPlatformAgency}=require("./platform-agency.js");
 exports.platformAgency=onCall(callOptions,safeCallable(createPlatformAgency({db,FieldValue})));
 const {createRuntimeLab}=require("./platform-runtime-lab.js");
@@ -347,13 +413,15 @@ exports.schoolReferences=onCall(callOptions,safeCallable(createSchoolReferenceSe
 const {createSchoolSharedReferenceService}=require("./school-shared-references.js");
 exports.schoolSharedReferences=onCall(callOptions,safeCallable(createSchoolSharedReferenceService({db})));
 exports.schoolAI=onCall(callOptions,safeCallable(schoolAI));
-exports.legacyLessonRecovery=onCall(callOptions,safeCallable(async request=>{await requireLegacyMcsCompatibility();return legacyRecovery(request);}));
-exports.legacySchoolSetup=onCall(callOptions,safeCallable(async request=>{await requireLegacyMcsCompatibility();return legacySetup(request);}));
+exports.legacyLessonRecovery=onCall(callOptions,safeCallable(async request=>{await requireLegacyMcsCompatibility(request);return legacyRecovery(request);}));
+exports.legacySchoolSetup=onCall(callOptions,safeCallable(async request=>{await requireLegacyMcsCompatibility(request);return legacySetup(request);}));
 exports.pushTestPing=onCall(callOptions,async request=>{
   const uid=request.auth?.uid;
   if(!uid)throw new HttpsError("unauthenticated","Sign in before sending a test notification.");
+  if(await demoNotificationRestricted(uid))
+    throw new HttpsError("permission-denied","Demo account notifications are disabled.");
   const devices=await db.collection("push_devices").where("ownerUid","==",uid).limit(12).get();
-  const active=devices.docs.filter(device=>device.data()?.enabled===true&&typeof device.data()?.token==="string"&&device.data().token);
+  const active=devices.docs.filter(device=>browserPushEligible(device.data(),uid));
   if(!active.length)throw new HttpsError("failed-precondition","No enabled Adminerva push devices are registered for this account.");
   let sent=0;
   await Promise.all(active.map(async device=>{
@@ -387,6 +455,7 @@ async function rebuildStudentAccess(email,expectedUid=null){
   catch(error){if(error.code==="auth/user-not-found")return;throw error;}
   if(String(user.email||"").toLowerCase().trim()!==normalized)
     throw Error("Student access refresh account email changed.");
+  if(await demoNotificationRestricted(user.uid))return;
   const resolved=await legacyStudentRecordsForAccount({
     db,uid:user.uid,email:normalized,schoolId:"mcs-manila",maxRecords:50,
     resolveUser:uid=>getAuth().getUser(uid)
@@ -409,7 +478,7 @@ async function rebuildStudentAccess(email,expectedUid=null){
   return {sections,studentIds,profiles,identitySource:resolved.source};
 }
 exports.refreshStudentAccess=onCall(callOptions,async request=>{
-  await requireLegacyMcsCompatibility();
+  await requireLegacyMcsCompatibility(request);
   const uid=request.auth?.uid,email=String(request.auth?.token?.email||"").toLowerCase().trim();
   if(!uid||request.auth?.token?.email_verified!==true||!email)
     throw new HttpsError("unauthenticated","Use a verified school account before loading assignments.");
@@ -424,7 +493,7 @@ exports.refreshStudentAccess=onCall(callOptions,async request=>{
   return result;
 });
 exports.prepareRecoveredGithubLink=onCall(callOptions,async request=>{
-  await requireLegacyMcsCompatibility();
+  await requireLegacyMcsCompatibility(request);
   const uid=request.auth?.uid,email=String(request.auth?.token?.email||"").toLowerCase().trim(),
     githubProviderUid=String(request.data?.githubProviderUid||"").trim();
   if(!uid||request.auth?.token?.email_verified!==true||!email)
@@ -483,8 +552,9 @@ const practiceOptions={region:"asia-southeast1",maxInstances:3,concurrency:20,ti
   cors:["https://adminerva-org.github.io","https://reporeview-e7ca4.web.app","https://reporeview-e7ca4.firebaseapp.com"]};
 for(const [name,action] of Object.entries({practiceSession:"acquire",practiceStart:"start",practicePredict:"predict",practiceComplete:"complete",practiceHub:"hub",practiceSeasonSession:"acquireSeason",practiceMissionStart:"startSeason",practiceMissionSubmit:"submitSeason",practicePreferences:"preferences"}))
   exports[name]=onCall(practiceOptions,async request=>{
-    try{await requireLegacyMcsCompatibility();return await practice[action](request);}
+    try{await requireLegacyMcsCompatibility(request);return await practice[action](request);}
     catch(error){
+      if(error instanceof HttpsError)throw error;
       if(error instanceof PracticeError)throw new HttpsError(error.code,error.message,error.details);
       console.error("Practice request failed",{action,code:error.code||"internal"});
       throw new HttpsError("unavailable","Practice could not complete this request. Your score has not been published; retry the same challenge safely.");
@@ -500,6 +570,7 @@ for(const [name,action] of Object.entries({
   exports[name]=onCall(practiceOptions,async request=>{
     try{
       if(request.data?.practicePilot===true){
+        if(request.auth?.uid)await assertOrdinarySchoolIdentity({db,uid:request.auth.uid});
         // Compatibility is scoped to the verified MCS roster, never a grant of school-wide access.
         return await practice.pilotSeason[action](request);
       }
@@ -556,6 +627,7 @@ async function isAdministratorRequest(request){
   const email=String(request.auth?.token?.email||"").toLowerCase();
   if(!request.auth?.uid||request.auth?.token?.email_verified!==true||!email)return false;
   const authority=await platformAuthority({db,request});
+  if(authority.demoReserved)return false;
   if(authority.platformAdmin===true)return true;
   if(!(await legacyMcsCompatibilityAllowed()))return false;
   if(email===BOOTSTRAP_ADMIN_EMAIL)return true;
@@ -592,15 +664,45 @@ async function pushAllowed(uid,type){
   const data=snapshot.data()||{};
   return data.enabled!==false&&data[category]!==false;
 }
+async function nativePushSessionAllowed(uid,data){
+  if(!nativePilot.nativePushDeliveryEnabled()||!nativePilot.nativePushAccountAllowed(uid,data.platform))return false;
+  // Check live account and current admission from server-stored provenance.
+  // This trusted fan-out check does not consume anonymous sign-in quotas.
+  const person=await getAuth().getUser(uid);
+  const original=data.passwordAt??data.authEpoch;
+  const revokedAfter=Date.parse(person.tokensValidAfterTime||"")||0;
+  if(person.uid!==uid||person.disabled||person.emailVerified!==true||!person.email||
+     typeof data.authEmail!=="string"||person.email.toLowerCase()!==data.authEmail.toLowerCase()||
+     !Number.isSafeInteger(original)||original<=0||original>data.authEpoch||
+     (revokedAfter>0&&revokedAfter>=original*1000))return false;
+  if(data.resumeId){
+    const claim=await nativeDeviceResume.validateClaim({auth:{uid,token:{adminerva_native_resume_id:data.resumeId,adminerva_native_password_at:data.passwordAt}}});
+    if(claim.state!=="valid")return false;
+  }
+  if(data.passwordAt!=null){
+    if(data.platform!=="android"||!nativePilot.passwordEnabled()||!person.providerData?.some(row=>row.providerId==="password"))return false;
+    return await nativePilot.passwordAccountAllowed(uid,{auth:{uid,token:{email:person.email,email_verified:true}}})===true;
+  }
+  return nativePilot.enabled()&&nativePilot.clientKindEnabled(data.platform)&&await nativePilot.nativeAccountAllowed(uid,data.platform)===true;
+}
 async function pushToUser(uid,item){
   if(!uid||item.push!==true||!await pushAllowed(uid,item.type))return false;
+  if(await demoNotificationRestricted(uid))return false;
   const devices=await db.collection("push_devices").where("ownerUid","==",uid).limit(12).get();
   if(devices.empty)return false;
   let sent=0;
   await Promise.all(devices.docs.map(async device=>{
-    const data=device.data(),token=String(data.token||"");
-    if(data.enabled!==true||!token)return;
+    const data=device.data();
+    const browser=browserPushEligible(data,uid),native=nativePushEligible(data,uid);
+    if(!browser&&!native)return;
+    const token=data.token;
     try{
+      if(native){
+        if(!await nativePushSessionAllowed(uid,data))return;
+        // Never send the browser alert envelope to a native registration.
+        await messaging.send({...nativeInboxSignal(data.platform),token});
+        sent++;return;
+      }
       await messaging.send({
         token,
         data:{
@@ -627,6 +729,7 @@ async function pushToUser(uid,item){
 }
 async function notify(uid,id,item){
   if(!uid)return;
+  if(await demoNotificationRestricted(uid))return;
   const ref=db.doc("notifications/"+uid+"/items/"+cleanId(id));
   let created=false;
   try{
@@ -660,7 +763,7 @@ exports.releaseAnnouncement=onCall(callOptions,async request=>{
     throw error;
   }
   const devices=await db.collection("push_devices").where("enabled","==",true).get();
-  const recipients=[...new Set(devices.docs.map(record=>record.data()?.ownerUid).filter(Boolean))];
+  const recipients=[...new Set(devices.docs.map(record=>record.data()).filter(data=>browserPushEligible(data,data?.ownerUid)).map(data=>data.ownerUid))];
   const item={type:"release",push:true,title:"Adminerva update · "+title,body:summary,sourceId:version,target:"patch-notes.html?version="+encodeURIComponent(version)};
   const results=await Promise.all(recipients.map(recipient=>pushToUser(recipient,item).catch(error=>{console.warn("Release push skipped",{recipient,code:error.code||"unknown"});return false;})));
   const delivered=results.filter(Boolean).length;

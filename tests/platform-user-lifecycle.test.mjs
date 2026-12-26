@@ -112,7 +112,7 @@ test("test-student actions validate audit reason in their own section",()=>{
   assert.match(client,/function testStudentReason\(\)/);
   assert.match(client,/el\("pu-test-status"\)\.textContent="Enter a reason of at least 12 characters in Test student mobility/);
   assert.match(client,/const reason=testStudentReason\(\);if\(!reason\)return;\s*if\(!confirm\("Suspend this test student/);
-  assert.match(client,/const reason=testStudentReason\(\);if\(!reason\)return;\s*const action=currentTestAccount\.active/);
+  assert.match(client,/const reason=testStudentReason\(\);if\(!reason\)return;\s*if\(String\(currentTestAccount\?\.status\|\|""\)\.startsWith\("demo_"\)\)\{[\s\S]*?action:"retire_demo_reservation"[\s\S]*?confirmKeepRestricted:true,reason[\s\S]*?return;\s*\}\s*const action=currentTestAccount\.active/);
   assert.match(client,/const target=selectedTestSchool\(\);[\s\S]{0,230}const reason=testStudentReason\(\);if\(!reason\)return;/);
   assert.match(client,/el\("pu-test-reason"\)\.value="";/);
   assert.match(backend,/const uid=checkedUid\(input\.uid\),auditReason=reason\(input\.reason\)/);
@@ -176,4 +176,377 @@ test("prior consent import is previewed, attested, bounded and preserves saved p
  assert.match(page,/id="pu-consent-preview"/);
  assert.match(page,/id="pu-consent-confirm"/);
  assert.match(client,/consentConfirmed:true/);
+});
+
+test("account pagination is presentation-only after full directory authorization",()=>{
+ assert.match(client,/const displayPageSize=30/);
+ assert.match(client,/const rows=items\.filter\(visible\)/);
+ assert.match(client,/rows\.slice\(start,end\)/);
+ assert.match(client,/directoryLoaded\?String\(value\):"—"/);
+ assert.match(client,/if\(!directoryLoaded\|\|!rows\.length\)/);
+ assert.match(client,/displayPage=0;render\(\)/);
+ for(const id of ["pu-stat-total","pu-stat-enabled","pu-stat-disabled","pu-stat-unverified","pu-stat-admins","pu-page-back","pu-page-forward"])
+  assert.match(page,new RegExp('id="'+id+'"'));
+});
+
+test("demo mailbox discovery matches only the exact Gmail address and its nonempty plus aliases",async()=>{
+ const {demoMailbox,matchesDemoMailbox}=await import("../js/core/demo-account-discovery.mjs");
+ const base="demo.mailbox@gmail.com";
+ assert.equal(demoMailbox(" DEMO.MAILBOX@GMAIL.COM "),base);
+ for(const value of [base,"demo.mailbox+sa@gmail.com","DEMO.MAILBOX+T01@GMAIL.COM","demo.mailbox+student-12@gmail.com"])assert.equal(matchesDemoMailbox(value,base),true,value);
+ for(const value of ["demo.mailbox+@gmail.com","demo.mailbox2@gmail.com","other+demo.mailbox@gmail.com","demo.mailbox+sa@example.test","demo.mailbox+sa@gmail.com.evil","demo.mailbox+x@evil@gmail.com",null])assert.equal(matchesDemoMailbox(value,base),false,String(value));
+ for(const value of ["demo.mailbox+sa@gmail.com","demo.mailbox@example.test","",null])assert.equal(demoMailbox(value),"");
+ assert.equal(matchesDemoMailbox(base,""),false);
+ assert.match(client,/if\(selectedDemoMailbox&&!matchesDemoMailbox\(item\.email,selectedDemoMailbox\)\)return false/);
+ assert.match(client,/if\(!admitted\(\)\|\|busy\)return;\s*const mailbox=demoMailbox/);
+ assert.match(client,/directoryLoaded=false;directoryError=false;creationNeedsRefresh=false;selectedDemoMailbox=""/);
+ for(const id of ["pu-demo-mailbox","pu-demo-show","pu-demo-clear","pu-demo-status"])assert.match(page,new RegExp('id="'+id+'"'));
+ assert.match(page,/Matching a mailbox is discovery only/);
+});
+
+
+test("demo vault encrypts with fresh authenticated envelopes bound to exact account and owner",()=>{
+ const {encryptDemoPassword,decryptDemoPassword,requireRecentAuth}=require("../functions/demo-credential-vault.js");
+ const {randomBytes}=require("node:crypto");
+ const material={id:"test-v1",key:randomBytes(32)},binding={ownerUid:"owner",targetUid:"teacher",schoolId:"demo-test",personId:"p1",role:"teacher",emailHash:"synthetic",reservationRevision:1};
+ const synthetic="Synthetic! Example 🔑",first=encryptDemoPassword(synthetic,binding,material),second=encryptDemoPassword(synthetic,binding,material);
+ assert.notEqual(first.iv,second.iv);
+ assert.notEqual(first.ciphertext,second.ciphertext);
+ assert.equal(decryptDemoPassword(first,binding,material),synthetic);
+ assert.equal(JSON.stringify(first).includes(synthetic),false);
+ for(const changed of [{ownerUid:"other"},{targetUid:"other"},{schoolId:"other"},{reservationRevision:2},{emailHash:"other"}])
+  assert.throws(()=>decryptDemoPassword(first,{...binding,...changed},material),/cannot be opened/);
+ assert.throws(()=>decryptDemoPassword({...first,tag:Buffer.alloc(16).toString("base64")},binding,material),/cannot be opened/);
+ assert.throws(()=>decryptDemoPassword(first,binding,{...material,key:randomBytes(32)}),/cannot be opened/);
+ assert.throws(()=>encryptDemoPassword(synthetic,binding,null),/key is unavailable/);
+ assert.throws(()=>encryptDemoPassword("",binding,material),/nonempty/);
+ assert.throws(()=>encryptDemoPassword("x".repeat(1025),binding,material),/supported length/);
+ const now=1700000000000,auth_time=now/1000;
+ assert.equal(requireRecentAuth({auth:{token:{auth_time}}},now),auth_time);
+ for(const value of [undefined,auth_time-301,auth_time+1])
+  assert.throws(()=>requireRecentAuth({auth:{token:{auth_time:value}}},now),/Sign in again/);
+});
+
+test("demo vault requires explicit recent owner authority, staged binding and audited revision-safe operations",async()=>{
+ const {createDemoCredentialVault}=require("../functions/demo-credential-vault.js");
+ const {rosterEmailHash}=require("../functions/school-roster-identity.js");
+ const {randomBytes}=require("node:crypto");
+ const owner="vault-owner",target="vault-teacher",other="vault-other-owner",schoolId="demo-vault",personId="person1",invitationId="a".repeat(48),email="synthetic+teacher@example.test";
+ let now=1700000000000;const root="schools/"+schoolId+"/",hash=rosterEmailHash(email);
+ const preparation={status:"staged",personId,invitationId},member={schoolId,status:"suspended",roles:["teacher"],personId,demoPreparation:preparation,revision:1};
+ const designation={kind:"demo",status:"reserved",uid:target,schoolId,personId,role:"teacher",staged:true,emailHash:hash,invitationId,revision:1};
+ const grant={role:"platform_admin",status:"active"};
+ const docs=new Map([
+  ["platform_admins/"+owner,grant],["platform_admins/"+other,grant],
+  ["platform_schools/"+schoolId,{tenantPurpose:"demo",state:"draft",productionAuthorized:false,compatibilityMode:"v4_only",provisioningMode:"standard"}],
+  ["platform_test_accounts/"+target,designation],
+  [root+"memberships/"+target,member],["platform_users/"+target+"/memberships/"+schoolId,member],
+  [root+"people/"+personId,{schoolId,kind:"staff",status:"active",authUid:target,revision:1}],
+  [root+"invitations/"+invitationId,{schoolId,personId,requestedRole:"teacher",status:"demo_staged",stagedUid:target,email,
+    demoAdmissionReview:{status:"staged",uid:target,personId,role:"teacher"}}]
+ ]);
+ const ref=path=>({path,get:async()=>snapshot(path)}),snapshot=path=>({id:path.split("/").at(-1),exists:docs.has(path),data:()=>docs.get(path)});
+ let auditId=0,failAudit=false,key={id:"test-key",key:randomBytes(32)};
+ const query=(path,filters=[])=>({doc:()=>ref(path+"/event"+(++auditId)),where:(k,op,v)=>query(path,[...filters,[k,v]]),limit:n=>({path,filters,n,query:true})});
+ const read=r=>{
+  if(!r.query)return snapshot(r.path);
+  const prefix=r.path+"/",found=[...docs].filter(([p,d])=>p.startsWith(prefix)&&!p.slice(prefix.length).includes("/")&&r.filters.every(([k,v])=>d[k]===v)).slice(0,r.n).map(([p])=>snapshot(p));
+  return {docs:found,size:found.length};
+ };
+ const db={doc:ref,collection:query,runTransaction:async cb=>{
+  const writes=[],out=await cb({get:async r=>read(r),set:(r,value)=>writes.push([r.path,value]),delete:r=>writes.push([r.path,undefined]),
+   create:(r,value)=>{if(failAudit)throw Error("Synthetic audit unavailable");writes.push([r.path,value]);}});
+  for(const [path,value] of writes){if(value===undefined)docs.delete(path);else docs.set(path,value);}
+  return out;
+ }};
+ const users=new Map([[owner,{uid:owner,email:"owner@example.test",emailVerified:true}],[other,{uid:other,email:"other@example.test",emailVerified:true}],[target,{uid:target,email,emailVerified:true}]]);
+ let authUpdates=[],authFailure=false,holdAuth=null;
+ users.get(target).providerData=[{providerId:"password"}];
+ const auth={getUser:async uid=>users.get(uid),updateUser:async (uid,fields)=>{authUpdates.push({uid,fields});if(holdAuth)await holdAuth;if(authFailure)throw Error("Synthetic Auth failure");return users.get(uid);}},service=createDemoCredentialVault({db,auth,FieldValue:{serverTimestamp:()=>now},resolveKey:async()=>key,clock:()=>now});
+ const request=(action,extra={},actor=owner,auth_time=now/1000)=>({auth:{uid:actor,token:{email_verified:true,email:users.get(actor)?.email,auth_time}},data:{targetUid:target,schoolId,action,...extra}});
+ const run=(action,extra={},actor=owner)=>service(request(action,extra,actor));
+ const synthetic="Synthetic only! 123";
+ const vaultPath="system_private/demo_credentials/owners/"+owner+"/accounts/"+target;
+ assert.equal((await run("status")).saved,false);
+ await assert.rejects(service(request("status",{},owner,now/1000-301)),/Sign in again/);
+ await assert.rejects(run("status",{},target),/Explicit System Administrator/);
+ await assert.rejects(run("save",{password:synthetic,expectedRevision:0}),/Explicitly confirm/);
+ key=null;
+ await assert.rejects(run("save",{password:synthetic,confirm:true,expectedRevision:0}),/key is unavailable/);
+ key={id:"test-key",key:randomBytes(32)};
+ const saved=await run("save",{password:synthetic,confirm:true,expectedRevision:0});
+ assert.equal(saved.revision,1);assert.equal(saved.password,undefined);assert.equal(saved.passwordVerified,false);
+ assert.equal(JSON.stringify(docs.get(vaultPath)).includes(synthetic),false);
+ assert.equal((await run("status")).password,undefined);
+ assert.equal((await run("status",{},other)).saved,false);
+ await assert.rejects(run("save",{password:synthetic,confirm:true,expectedRevision:0}),/changed/);
+ failAudit=true;
+ await assert.rejects(run("reveal",{confirm:true,expectedRevision:1}),/Synthetic audit unavailable/);
+ failAudit=false;
+ assert.equal((await run("reveal",{confirm:true,expectedRevision:1})).password,synthetic);
+ assert.equal([...docs.values()].filter(x=>x.action==="demo_credential_reveal").length,1);
+ assert.equal(JSON.stringify([...docs.values()]).includes(synthetic),false);
+ docs.set("platform_test_accounts/"+target,{...designation,status:"retired"});
+ await assert.rejects(run("reveal",{confirm:true,expectedRevision:1}),/requires review/);
+ assert.equal((await run("status")).saved,true);
+ const removed=await run("forget",{confirm:true,expectedRevision:1});
+ assert.equal(removed.revision,2);assert.equal(removed.saved,false);
+ assert.equal(docs.get(vaultPath).envelope,undefined);
+ docs.set("platform_test_accounts/"+target,designation);
+ await assert.rejects(run("save",{password:synthetic,confirm:true,expectedRevision:0}),/changed/);
+ docs.delete("platform_test_accounts/"+target);
+ await assert.rejects(run("save",{password:synthetic,confirm:true,expectedRevision:2}),/requires review/);
+ docs.set("platform_test_accounts/"+target,designation);
+ docs.set("platform_admins/"+owner,{...grant,status:"archived"});
+ await assert.rejects(run("status"),/Explicit System Administrator/);
+ const set={password:"New synthetic passphrase!",confirm:true,expectedRevision:2};
+ await assert.rejects(run("set_password",set),/Explicit System Administrator/);
+ docs.set("platform_admins/"+owner,grant);
+ await assert.rejects(run("set_password",{...set,password:"short"}),/at least 12/);
+ docs.set("staff_access/"+email,{active:true});
+ await assert.rejects(run("set_password",set),/not exclusive/);
+ docs.delete("staff_access/"+email);
+ failAudit=true;await assert.rejects(run("set_password",set),/Synthetic audit unavailable/);failAudit=false;
+ assert.equal(authUpdates.length,0);
+ await run("save",{password:synthetic,confirm:true,expectedRevision:0},other);
+ let release;holdAuth=new Promise(resolve=>{release=resolve;});
+ const resetting=run("set_password",set);
+ for(let i=0;i<100&&authUpdates.length===0;i++)await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(authUpdates.length,1,"Auth mutation reached after durable intent");
+ assert.equal((await run("status")).resetPending,true);
+ await assert.rejects(run("reveal",{confirm:true,expectedRevision:1},other),/unconfirmed/);
+ await assert.rejects(run("set_password",{...set,expectedRevision:1},other),/unconfirmed/);
+ release();const reset=await resetting;holdAuth=null;
+ assert.equal(reset.passwordSet,true);assert.equal(reset.revision,3);assert.equal(reset.password,undefined);
+ assert.deepEqual(authUpdates,[{uid:target,fields:{password:set.password}}]);
+ assert.equal((await run("reveal",{confirm:true,expectedRevision:3})).password,set.password);
+ assert.equal((await run("status",{},other)).currentCopy,false);
+ await assert.rejects(run("reveal",{confirm:true,expectedRevision:1},other),/stale/);
+ assert.equal(JSON.stringify([...docs.values()]).includes(set.password),false);
+ authFailure=true;
+ await assert.rejects(run("set_password",{...set,expectedRevision:3}),/outcome is unconfirmed/);
+ assert.equal((await run("status")).resetPending,true);
+ await assert.rejects(run("reveal",{confirm:true,expectedRevision:4}),/unconfirmed/);
+ await assert.rejects(run("set_password",{...set,expectedRevision:4}),/unconfirmed/);
+ assert.equal(authUpdates.length,2);
+ const pendingGeneration=docs.get("system_private/demo_credentials/reset_targets/"+target).generation;
+ const pendingEnvelope=docs.get(vaultPath).envelope;
+ assert.equal((await run("check")).canResume,false);
+ await assert.rejects(run("resume_password",{confirm:true,expectedRevision:4}),/cooldown/);
+ now+=300000;
+ assert.equal((await run("check")).canResume,true);
+ assert.equal((await run("check",{},other)).canResume,false);
+ await assert.rejects(run("resume_password",{confirm:true,expectedRevision:1},other),/initiating administrator/);
+ authFailure=false;
+ const resumed=await run("resume_password",{confirm:true,expectedRevision:4,password:"Must never replace candidate!"});
+ assert.equal(resumed.passwordSet,true);assert.equal(resumed.revision,5);
+ assert.equal(authUpdates.length,3);assert.equal(authUpdates[2].fields.password,set.password);
+ assert.equal(docs.get(vaultPath).passwordGeneration,pendingGeneration);
+ assert.deepEqual(docs.get(vaultPath).envelope,pendingEnvelope);
+ assert.equal((await run("reveal",{confirm:true,expectedRevision:5})).password,set.password);
+ await assert.rejects(run("resume_password",{confirm:true,expectedRevision:5}),/cooldown/);
+});
+
+
+test("exclusive demo school admin binding rejects other memberships, legacy records and ambiguous roles",async()=>{
+ const {readDemoAdminBinding,parseDemoVaultKey}=require("../functions/demo-credential-vault.js");
+ const {randomBytes}=require("node:crypto");
+ const uid="synthetic-admin",schoolId="demo-vault",email="synthetic+admin@gmail.com",foreign="other-school";
+ const school={tenantPurpose:"demo",state:"draft",productionAuthorized:false,compatibilityMode:"v4_only",provisioningMode:"standard"};
+ const row={schoolId,status:"active",roles:["school_admin"],revision:3};
+ const docs=new Map([["platform_schools/"+schoolId,school],["platform_schools/"+foreign,{state:"active"}],
+   ["schools/"+schoolId+"/memberships/"+uid,row],["platform_users/"+uid+"/memberships/"+schoolId,row]]);
+ const snap=path=>({id:path.split("/").at(-1),exists:docs.has(path),data:()=>docs.get(path)});
+ const db={doc:path=>({path}),collection:path=>{
+  const query=(filters=[])=>({where:(key,op,value)=>query([...filters,[key,value]]),limit:n=>({path,filters,n,query:true})});
+  return query();
+ }};
+ const read=async ref=>{
+  if(!ref.query)return snap(ref.path);
+  const prefix=ref.path+"/",found=[...docs].filter(([p,d])=>p.startsWith(prefix)&&!p.slice(prefix.length).includes("/")&&ref.filters.every(([k,v])=>d[k]===v)).slice(0,ref.n).map(([p])=>snap(p));
+  return {docs:found,size:found.length};
+ };
+ const run=(extra={})=>readDemoAdminBinding({db,read,schoolId,school,uid,email,...extra});
+ assert.deepEqual(await run(),{personId:null,role:"school_admin",reservationRevision:3});
+ for(const extra of [{school:{...school,productionAuthorized:true}},{school:{...school,tenantPurpose:"standard"}},{email:"synthetic@gmail.com"},{customClaims:{admin:true}}])
+  await assert.rejects(run(extra),/exclusive demo/);
+ for(const [path,value] of [
+  ["platform_users/"+uid+"/memberships/"+foreign,{schoolId:foreign,status:"suspended"}],
+  ["schools/"+foreign+"/memberships/"+uid,{schoolId:foreign,status:"active"}],
+  ["schools/"+foreign+"/people/other",{authUid:uid}],
+  ["schools/"+foreign+"/invitations/other",{email}],
+  ["platform_admins/"+uid,{status:"archived"}],
+  ["staff_access/"+email,{status:"active"}],
+  ["student_access/"+uid,{status:"active"}],
+  ["account_requests/"+uid,{status:"approved"}],
+  ["students/other",{email}],
+  ["platform_test_accounts/"+uid,{kind:"student"}]
+ ]){
+  docs.set(path,value);await assert.rejects(run(),/exclusive demo/,path);docs.delete(path);
+ }
+ docs.set("schools/"+schoolId+"/memberships/"+uid,{...row,roles:["school_admin","teacher"]});
+ await assert.rejects(run(),/exclusive demo/);
+ docs.set("schools/"+schoolId+"/memberships/"+uid,row);
+ docs.set("platform_users/"+uid+"/memberships/"+schoolId,{...row,revision:2});
+ await assert.rejects(run(),/exclusive demo/);
+ const material=randomBytes(32);assert.deepEqual(parseDemoVaultKey(material.toString("base64")).key,material);
+ for(const invalid of ["",material.toString("base64")+"\n","not-a-key",randomBytes(31).toString("base64")])
+  assert.throws(()=>parseDemoVaultKey(invalid),/key is unavailable/);
+});
+
+test("demo vault UI is transient and uses a dedicated non-diagnostic callable",()=>{
+ const vault=readFileSync(new URL("../js/core/demo-credential-vault.mjs",import.meta.url),"utf8");
+ const index=readFileSync(new URL("../functions/index.js",import.meta.url),"utf8");
+ for(const id of ["pu-vault-password","pu-vault-revealed","pu-vault-check","pu-vault-save","pu-vault-reveal","pu-vault-forget","pu-vault-hide","pu-vault-copy"])
+  assert.match(page,new RegExp('id="'+id+'"'));
+ assert.match(vault,/setTimeout\(clearSecret,30000\)/);
+ assert.match(vault,/field\.value="";output\.value=""/);
+ assert.match(vault,/visibilitychange/);assert.match(vault,/pagehide/);
+ assert.doesNotMatch(vault,/localStorage|sessionStorage|console\.|innerHTML/);
+ assert.match(client,/vault\.reset\(\)/);assert.match(client,/vault\.invalidate\(\)/);
+ assert.match(index,/defineSecret\("ADMINERVA_DEMO_VAULT_KEY"\)/);
+ assert.match(index,/exports\.platformDemoCredentials=onCall\(\{\.\.\.callOptions,secrets:\[demoVaultKey\],maxInstances:1,concurrency:5\},async request=>/);
+});
+
+
+test("vault discards a backgrounded reveal and prevents duplicate requests until settlement",async()=>{
+ const {createDemoVaultControls}=await import("../js/core/demo-credential-vault.mjs");
+ const previousDocument=globalThis.document,previousWindow=globalThis.window,previousConfirm=globalThis.confirm;
+ const controls=new Map(),events=new Map();
+ const el=id=>{if(!controls.has(id))controls.set(id,{value:"",hidden:false,disabled:false,textContent:"",
+   addEventListener(type,fn){this[type]=fn;}});return controls.get(id);};
+ globalThis.document={hidden:false,addEventListener:(name,fn)=>events.set(name,fn)};
+ globalThis.window={addEventListener:(name,fn)=>events.set(name,fn)};globalThis.confirm=()=>true;
+ let release,requests=[],busy=false;
+ const flush=()=>new Promise(resolve=>setImmediate(resolve));
+ try{
+  const vault=createDemoVaultControls({el,isCurrent:()=>true,isBusy:()=>busy,call:async data=>{
+   requests.push(data.action);
+   if(data.action==="reveal")return await new Promise(resolve=>{release=resolve;});
+   return {data:{targetUid:"demo-id",schoolId:"demo-vault",revision:1,saved:true,eligible:true}};
+  }});
+  const configure=()=>vault.configure({target:{uid:"demo-id"},visible:true,testAccount:{status:"demo_reserved",demoStaged:true,demoSchoolId:"demo-vault"}});
+  configure();el("pu-vault-check").click();await flush();
+  assert.equal(el("pu-vault-reveal").disabled,false);
+  busy=true;vault.render();assert.equal(el("pu-vault-reveal").disabled,true);busy=false;vault.render();
+  el("pu-vault-reveal").click();await flush();
+  globalThis.document.hidden=true;events.get("visibilitychange")();
+  globalThis.document.hidden=false;configure();
+  assert.equal(el("pu-vault-check").disabled,true);
+  el("pu-vault-check").click();assert.deepEqual(requests,["status","check","reveal"]);
+  release({data:{targetUid:"demo-id",schoolId:"demo-vault",revision:1,saved:true,password:"Synthetic only"}});await flush();
+  assert.equal(el("pu-vault-revealed").value,"");assert.equal(el("pu-vault-revealed").hidden,true);
+  assert.equal(el("pu-vault-check").disabled,false);
+  el("pu-vault-check").click();await flush();
+  assert.equal(el("pu-vault-reveal").disabled,false);
+  vault.reset();assert.equal(el("pu-vault-revealed").value,"");
+ }finally{
+  if(previousDocument===undefined)delete globalThis.document;else globalThis.document=previousDocument;
+  if(previousWindow===undefined)delete globalThis.window;else globalThis.window=previousWindow;
+  if(previousConfirm===undefined)delete globalThis.confirm;else globalThis.confirm=previousConfirm;
+ }
+});
+
+
+test("vault explains operator denial separately from target eligibility denial",async()=>{
+ const {createDemoVaultControls}=await import("../js/core/demo-credential-vault.mjs");
+ const previousDocument=globalThis.document,previousWindow=globalThis.window;
+ const controls=new Map(),el=id=>{if(!controls.has(id))controls.set(id,{value:"",hidden:false,disabled:false,textContent:"",addEventListener(type,fn){this[type]=fn;}});return controls.get(id);};
+ globalThis.document={hidden:false,addEventListener(){}};
+ globalThis.window={addEventListener(){}};
+ let deny="status";
+ const calls=[];
+ try{
+  const vault=createDemoVaultControls({el,isCurrent:()=>true,isBusy:()=>false,call:async data=>{
+   calls.push(data.action);
+   if(data.action===deny)throw {code:"functions/permission-denied",message:"Internal evidence must not be displayed"};
+   return {data:{targetUid:"demo-id",revision:0,saved:false}};
+  }});
+  const configure=operatorGrant=>vault.configure({target:{uid:"demo-id"},visible:true,operatorGrant,memberships:[{schoolId:"demo-vault",schoolState:"draft",productionAuthorized:false,status:"active",roles:["school_admin"]}]});
+  configure("none");
+  assert.match(el("pu-vault-status").textContent,/Your platform access is recognized/);
+  el("pu-vault-check").click();await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(calls,["status"]);
+  assert.match(el("pu-vault-status").textContent,/Your platform access is recognized, but the vault requires an explicit active Platform Administrator grant/);
+  configure("active");
+  assert.match(el("pu-vault-status").textContent,/Your directory record shows an explicit active Platform Administrator grant/);
+  el("pu-vault-check").click();await new Promise(resolve=>setImmediate(resolve));
+  assert.match(el("pu-vault-status").textContent,/but the vault denied this session/);
+  assert.equal(el("pu-vault-save").disabled,true);
+  deny="check";el("pu-vault-check").click();await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(calls,["status","status","status","check"]);
+  assert.match(el("pu-vault-status").textContent,/This login could not be verified as exclusive/);
+  assert.doesNotMatch(el("pu-vault-status").textContent,/Internal evidence/);
+  assert.equal(el("pu-vault-save").disabled,true);
+  vault.reset();
+ }finally{
+  if(previousDocument===undefined)delete globalThis.document;else globalThis.document=previousDocument;
+  if(previousWindow===undefined)delete globalThis.window;else globalThis.window=previousWindow;
+ }
+});
+
+
+test("vault sets new demo password directly and never sends a manual save request",async()=>{
+ const {createDemoVaultControls}=await import("../js/core/demo-credential-vault.mjs");
+ const oldDocument=globalThis.document,oldWindow=globalThis.window,oldConfirm=globalThis.confirm;
+ const controls=new Map(),el=id=>{if(!controls.has(id))controls.set(id,{value:"",hidden:false,disabled:false,textContent:"",addEventListener(type,fn){this[type]=fn;}});return controls.get(id);};
+ globalThis.document={hidden:false,addEventListener(){}};globalThis.window={addEventListener(){}};globalThis.confirm=()=>true;
+ const calls=[],targetUid="demo-id",schoolId="demo-vault",password="New synthetic passphrase!";
+ try{
+  const vault=createDemoVaultControls({el,isCurrent:()=>true,isBusy:()=>false,call:async data=>{
+   calls.push(data);
+   return {data:{targetUid,schoolId,revision:data.action==="set_password"?1:0,saved:data.action==="set_password",eligible:true,canSet:true,currentCopy:data.action==="set_password",resetPending:false,passwordSet:data.action==="set_password"}};
+  }});
+  vault.configure({target:{uid:targetUid},visible:true,operatorGrant:"active",memberships:[{schoolId,schoolState:"draft",productionAuthorized:false,status:"active",roles:["school_admin"]}]});
+  el("pu-vault-check").click();await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(el("pu-vault-save").textContent,"Set & save password");
+  assert.equal(el("pu-vault-save").disabled,false);
+  el("pu-vault-password").value=password;el("pu-vault-save").click();await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(calls.map(c=>c.action),["status","check","set_password"]);
+  assert.deepEqual(calls[2],{action:"set_password",targetUid,schoolId,role:"school_admin",password,confirm:true,expectedRevision:0});
+  assert.equal(el("pu-vault-password").value,"");
+  assert.equal(el("pu-vault-save").textContent,"Change password");
+  assert.equal(el("pu-vault-reveal").disabled,false);
+  assert.match(el("pu-vault-status").textContent,/New login password set/);
+  vault.reset();
+ }finally{
+  if(oldDocument===undefined)delete globalThis.document;else globalThis.document=oldDocument;
+  if(oldWindow===undefined)delete globalThis.window;else globalThis.window=oldWindow;
+  if(oldConfirm===undefined)delete globalThis.confirm;else globalThis.confirm=oldConfirm;
+ }
+});
+
+
+test("vault retry uses the same pending password without accepting another entry",async()=>{
+ const {createDemoVaultControls}=await import("../js/core/demo-credential-vault.mjs");
+ const oldDocument=globalThis.document,oldWindow=globalThis.window,oldConfirm=globalThis.confirm;
+ const controls=new Map(),el=id=>{if(!controls.has(id))controls.set(id,{value:"",hidden:false,disabled:false,textContent:"",addEventListener(type,fn){this[type]=fn;}});return controls.get(id);};
+ globalThis.document={hidden:false,addEventListener(){}};globalThis.window={addEventListener(){}};globalThis.confirm=()=>true;
+ const calls=[],targetUid="demo-id",schoolId="demo-vault";
+ let ready=false;
+ try{
+  const vault=createDemoVaultControls({el,isCurrent:()=>true,isBusy:()=>false,call:async data=>{
+   calls.push(data);
+   const resumed=data.action==="resume_password";
+   return {data:{targetUid,schoolId,revision:resumed?5:4,saved:true,eligible:true,canSet:resumed,canResume:!resumed&&ready,currentCopy:resumed,resetPending:!resumed,retryAfterMs:123456,passwordSet:resumed}};
+  }});
+  vault.configure({target:{uid:targetUid},visible:true,operatorGrant:"active",memberships:[{schoolId,schoolState:"draft",productionAuthorized:false,status:"active",roles:["school_admin"]}]});
+  el("pu-vault-check").click();await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(el("pu-vault-save").textContent,"Retry pending password");
+  assert.equal(el("pu-vault-save").disabled,true);
+  ready=true;el("pu-vault-check").click();await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(el("pu-vault-save").disabled,false);
+  assert.equal(el("pu-vault-password").disabled,true);
+  assert.equal(el("pu-vault-reveal").disabled,true);
+  el("pu-vault-password").value="Unrelated synthetic text";el("pu-vault-save").click();await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(calls.at(-1),{action:"resume_password",targetUid,schoolId,role:"school_admin",confirm:true,expectedRevision:4});
+  assert.equal(el("pu-vault-save").textContent,"Change password");
+  assert.equal(el("pu-vault-reveal").disabled,false);
+  assert.equal(el("pu-vault-password").value,"");
+  vault.reset();
+ }finally{
+  if(oldDocument===undefined)delete globalThis.document;else globalThis.document=oldDocument;
+  if(oldWindow===undefined)delete globalThis.window;else globalThis.window=oldWindow;
+  if(oldConfirm===undefined)delete globalThis.confirm;else globalThis.confirm=oldConfirm;
+ }
 });

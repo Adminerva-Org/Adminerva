@@ -144,6 +144,7 @@ test("restricted Android candidate has a separate local bundle and is not the en
   execFileSync(process.execPath,[fileURLToPath(new URL("../apps/mobile/pilot/prepare-native-pilot.mjs",import.meta.url)),output,"school-android"]);
   const cfg=JSON.parse(readFileSync(join(output,"capacitor.config.json"),"utf8"));
   assert.equal(cfg.appId,"io.adminerva.mobile.schoolpilot");
+  assert.equal(JSON.parse(readFileSync(join(output,"package.json"),"utf8")).version,"0.2.4");
   assert.equal(cfg.appName,"Adminerva");
   assert.match(readFileSync(join(output,"www/index.html"),"utf8"),/<title>Adminerva<\/title>/);
   assert.equal(cfg.server,undefined);
@@ -175,7 +176,7 @@ test("Android private owner only redeems via the fixed HTTPS endpoint and reveal
  const wf=readFileSync(new URL("../.github/workflows/native-android-school-pilot.yml",import.meta.url),"utf8");
  assert.match(wf,/workflow_dispatch:/);assert.match(wf,/github.ref == 'refs\/heads\/main'/);
  assert.match(wf,/environment: android-school-pilot/);assert.match(wf,/apksigner/);
- assert.match(wf,/EXPECTED_CERT_SHA256/);assert.match(wf,/verify-android-publisher\.sh digest/);assert.match(wf,/verify-android-publisher\.sh report/);
+ assert.match(wf,/EXPECTED_CERT_SHA256/);assert.match(wf,/verify-android-publisher\.sh digest/);assert.match(wf,/VerifyAndroidApk\.java/);
  assert.doesNotMatch(wf,/pull_request:|gh release|firebase deploy/);
 });
 
@@ -246,7 +247,18 @@ test("Android update is native, school-pilot-only and guarded by an OS installer
  assert.match(wire,/if\(spki\)/);
  assert.match(wire,/android:exported="false"/);
  assert.match(wire,/REQUEST_INSTALL_PACKAGES/);
- assert.match(entry,/root.inert=blocked\|\|running/);
+ // The combined gate must remain locked for either updater state or password work.
+ assert.match(entry,/root.inert=passwordBusy\|\|updateBusy\|\|biometricBusy\|\|updateBlocked/);
+ assert.match(entry,/updateBlocked=blocked;updateBusy=running;syncShell\(\)/);
+ const sync=entry.match(/const syncShell=\(\)=>\{([^}]+)\}/)?.[1];
+ assert.ok(sync);
+ const root={inert:false},protectControl={disabled:false};
+ const apply=new Function("root","protectControl","passwordBusy","updateBusy","biometricBusy","updateBlocked",sync);
+ for(const passwordBusy of [false,true])for(const updateBusy of [false,true])for(const biometricBusy of [false,true])for(const updateBlocked of [false,true]){
+  apply(root,protectControl,passwordBusy,updateBusy,biometricBusy,updateBlocked);
+  assert.equal(root.inert,passwordBusy||updateBusy||biometricBusy||updateBlocked);
+  assert.equal(protectControl.disabled,root.inert);
+ }
  assert.doesNotMatch(source,/clearApplicationUserData|deleteData|ACTION_DELETE|pm install/);
 });
 
@@ -311,10 +323,14 @@ test("signed Android initial installation does not require updater trust but pub
  assert.ok(wf.includes("inputs.enable_in_app_updates && secrets.ANDROID_PILOT_CERT_SHA256 || ''"));
  assert.match(wf,/Unexpected update trust in initial-install build/);
  assert.match(wf,/EXPECTED_CERT_SHA256: \$\{\{ secrets\.ANDROID_PILOT_CERT_SHA256 \}\}/);
- assert.match(wf,/apksigner/);assert.match(wf,/verify-android-publisher\.sh digest/);assert.match(wf,/verify-android-publisher\.sh report/);
+ assert.match(wf,/apksigner/);assert.match(wf,/verify-android-publisher\.sh digest/);assert.match(wf,/VerifyAndroidApk\.java/);
  const verifier=readFileSync(new URL("../scripts/verify-android-publisher.sh",import.meta.url),"utf8");
  assert.match(verifier,/Android publisher fingerprint mismatch/);
- assert.match(verifier,/Expected exactly one APK signer/);
+ const apkVerifier=readFileSync(new URL("../scripts/VerifyAndroidApk.java",import.meta.url),"utf8");
+ assert.match(apkVerifier,/getSignerCertificates\(\)/);
+ assert.match(apkVerifier,/Expected exactly one APK signer/);
+ assert.match(apkVerifier,/MessageDigest\.isEqual/);
+ assert.match(wf,/verify-android-signature-fixture\.sh/);
  assert.match(wf,/tests\/native-android-publisher\.test\.mjs/);
 });
 
@@ -339,7 +355,7 @@ test("mobile background lifecycle preserves the workspace and only sends bounded
  assert.match(plugin,/handleOnResume\(\)[\s\S]{0,240}schoolSession.setForeground\(true\)/);
  const lifecycle=android.slice(android.indexOf("void setForeground("),android.indexOf("void redeem("));
  assert.match(lifecycle,/view.setVisibility\(View.INVISIBLE\)/);
- assert.match(lifecycle,/grant.isConfirmed\(\) && grant.allowsWorkspace\(view.getUrl\(\)\)/);
+ assert.match(lifecycle,/grant == null \|\| !grant.isConfirmed\(\) \|\| !grant.allowsWorkspace\(view.getUrl\(\)\)/);
  assert.match(android,/if \(foreground\) view.setVisibility\(View.VISIBLE\)/);
  assert.match(ios,/privateView\?\.accessibilityElementsHidden = true/);
  assert.match(ios,/gate.confirmed, !gate.closed, gate.allowsWorkspace\(address\)/);
@@ -386,7 +402,7 @@ test("Android ZIP selection is origin-bound, single-flight, scoped to the curren
  assert.match(owner,/generation == attempt && documentEpoch == epoch && owner == view && active/);
  assert.match(owner,/grant.isConfirmed\(\) && grant.allowsWorkspace\(owner.getUrl\(\)\)/);
  assert.match(owner,/PREFIX \+ "student-playground.html"/);
- assert.match(owner,/!foreground \|\| !studioZipContext/);
+ assert.match(owner,/!foreground \|\| sessionLocked \|\| !studioZipContext/);
  assert.match(owner,/request != zipRequest \|\| generation != attempt/);
  assert.match(owner,/"content".equals\(uri.getScheme\(\)\)/);
  assert.match(owner,/bytes.size\(\) \+ count > MAX_ZIP_BYTES/);
@@ -582,7 +598,7 @@ test("Android Back only requests cancellation of the focused or sole modal, neve
  assert.equal(run([veto],null),true);assert.equal(closed,0);
  assert.equal(run([allowed],null),true);assert.equal(closed,1);
  assert.match(java,/backPending \|\| zipPending \|\| !workspaceBackCurrent/);
- assert.match(java,/generation == attempt && documentEpoch == epoch &&\s+active && foreground && grant != null && grant.isConfirmed\(\)/);
+ assert.match(java,/generation == attempt && documentEpoch == epoch &&\s+active && foreground && !sessionLocked && grant != null && grant.isConfirmed\(\)/);
  assert.doesNotMatch(java,/\.goBack\(|\.goBackOrForward\(/);
 });
 
@@ -592,6 +608,322 @@ test("Android restores a concealed workspace after a verified foreground navigat
  const finish=java.slice(java.indexOf("void onPageFinished("),java.indexOf("void onReceivedError("));
  assert.match(finish,/generation != attempt \|\| v != view \|\| grant == null \|\| !address.equals\(v.getUrl\(\)\)/);
  assert.match(finish,/!grant.isConfirmed\(\) \|\| !grant.allowsWorkspace\(address\)/);
- assert.match(finish,/else if \(foreground && view.getVisibility\(\) != View.VISIBLE\) \{[\s\S]*view.setVisibility\(View.VISIBLE\);[\s\S]*adminerva-native-workspace-foreground/);
+ assert.match(finish,/else if \(foreground && !sessionLocked && view.getVisibility\(\) != View.VISIBLE\) \{[\s\S]*view.setVisibility\(View.VISIBLE\);[\s\S]*adminerva-native-workspace-foreground/);
  assert.doesNotMatch(finish,/loadUrl\(|reload\(/);
+});
+
+test("Android password flow uses native credential entry and Firebase-authenticated account-bound admission",()=>{
+ const owner=readFileSync(new URL("../apps/mobile/pilot/SchoolSessionOwner.java",import.meta.url),"utf8");
+ const plugin=readFileSync(new URL("../apps/mobile/pilot/PilotHostPlugin.java",import.meta.url),"utf8");
+ const entry=readFileSync(new URL("../apps/mobile/pilot/school-entry.mjs",import.meta.url),"utf8");
+ assert.match(owner,/auth.signInWithEmailAndPassword\(email, password\)/);
+ assert.match(owner,/user.getIdToken\(true\)/);
+ assert.match(owner,/finally \{ auth.signOut\(\); \}/);
+ assert.doesNotMatch(owner,/accounts:signInWithPassword\?key=/);
+ assert.match(owner,/data.put\("action", "password_sign_in"\)/);
+ assert.match(owner,/connection.setRequestProperty\("Authorization", "Bearer " \+ idToken\)/);
+ assert.match(owner,/uid.equals\(result.optString\("uid"\)\)/);
+ assert.match(owner,/FLAG_SECURE/);
+ assert.match(plugin,/schoolSession\(\).signInWithPassword\(call\)/);
+ assert.match(entry,/await host.signInWithPassword\(\{protectSession:protectSession\(\),rememberDevice:persistentAvailable&&remember.checked&&!rememberOption.hidden\}\)/);
+ assert.doesNotMatch(entry,/host.signInWithPassword\(\{[^}]*\b(?:email|password|token)\s*:/);
+});
+
+
+test("Android password rejection reports provider categories, not every HTTP 400 as a bad password",()=>{
+ const owner=readFileSync(new URL("../apps/mobile/pilot/SchoolSessionOwner.java",import.meta.url),"utf8");
+ const entry=readFileSync(new URL("../apps/mobile/pilot/school-entry.mjs",import.meta.url),"utf8");
+ assert.match(owner,/com.google.firebase.FirebaseOptions.Builder/);
+ assert.match(owner,/FirebaseAuth.getInstance\(app\)/);
+ assert.match(owner,/getErrorStream\(\)/);
+ assert.match(owner,/errorBytes.size\(\) \+ count > 8192/);
+ assert.match(owner,/case "INVALID_LOGIN_CREDENTIALS"/);
+ assert.match(owner,/case "MISSING_CLIENT_TYPE"/);
+ assert.match(owner,/case "MISSING_RECAPTCHA_TOKEN"/);
+ assert.match(owner,/default: return status == 400 \|\| status == 403 \? "request-rejected"/);
+ assert.doesNotMatch(owner,/idToken == null && status == 400/);
+ assert.match(entry,/"admission-unavailable"/);
+ assert.match(entry,/"additional-verification"/);
+});
+
+
+test("production Android staging keeps the permanent registered package separate from pilot",()=>{
+ const temp=mkdtempSync(join(tmpdir(),"adminerva-production-"));
+ try{
+  const output=join(temp,"production");
+  execFileSync(process.execPath,[fileURLToPath(new URL("../apps/mobile/pilot/prepare-native-pilot.mjs",import.meta.url)),output,"production-android"]);
+  const cfg=JSON.parse(readFileSync(join(output,"capacitor.config.json"),"utf8"));
+  assert.equal(cfg.appId,"io.adminerva.mobile");assert.equal(cfg.appName,"Adminerva");assert.equal(cfg.server,undefined);
+  assert.equal(JSON.parse(readFileSync(join(output,"package.json"),"utf8")).version,"0.2.2");
+  const registration=JSON.parse(readFileSync(new URL("../apps/mobile/pilot/firebase-android-apps.json",import.meta.url),"utf8"));
+  assert.equal(registration.projectId,"reporeview-e7ca4");assert.notEqual(registration.clients[cfg.appId],registration.clients["io.adminerva.mobile.schoolpilot"]);
+ }finally{rmSync(temp,{recursive:true,force:true});}
+});
+
+test("interrupted Android password work cannot replay or overlap across Activity recreation",()=>{
+ const owner=readFileSync(new URL("../apps/mobile/pilot/SchoolSessionOwner.java",import.meta.url),"utf8");
+ const entry=readFileSync(new URL("../apps/mobile/pilot/school-entry.mjs",import.meta.url),"utf8");
+ assert.match(owner,/static final java\.util\.concurrent\.atomic\.AtomicBoolean PASSWORD_WORK_PENDING/);
+ assert.match(owner,/PASSWORD_WORK_PENDING\.compareAndSet\(false, true\)/);
+ assert.match(owner,/if \(PASSWORD_WORK_PENDING\.get\(\)\) \{ resolve\(call, "sign-in-finishing", false\)/);
+ assert.match(owner,/if \(!visible && passwordAttempt && !active\) \{ close\("interrupted"\)/);
+ assert.match(owner,/ui\.postDelayed\(passwordDeadline, 45000\)/);
+ assert.match(owner,/synchronized \(SchoolSessionOwner.class\) \{\s*if \(generation != attempt\)/);
+ assert.match(owner,/finally \{ auth.signOut\(\); \}/);
+ assert.match(owner,/finally \{\s*PASSWORD_WORK_PENDING\.set\(false\);/);
+ const close=owner.slice(owner.indexOf("private void close(String state, String reason)"));
+ assert.match(close,/\+\+generation;\s*passwordAttempt = false;\s*finishPasswordProgress\(\)/);
+ assert.doesNotMatch(close,/PASSWORD_WORK_PENDING\.set\(false\)/);
+ // A retired password attempt must also dispose of any staged Keystore key.
+ const passwordFlow=owner.slice(owner.indexOf("void signInWithPassword"),owner.indexOf("private void showPasswordProgress"));
+ assert.match(passwordFlow,/if \(disposed \|\| generation != attempt \|\| pending != call \|\| !foreground\) \{\s*if\(staged!=null\)NativeDeviceKey.removeKey\(staged.id\);\s*return;\s*\}/);
+ assert.ok(passwordFlow.indexOf("NativeDeviceKey.removeKey(staged.id)")<passwordFlow.indexOf("pendingDeviceKey=staged"));
+ assert.ok(passwordFlow.indexOf("pendingDeviceKey=staged")<passwordFlow.indexOf("open(attempt, uid, token)"));
+ assert.match(entry,/root.inert=passwordBusy\|\|updateBusy\|\|biometricBusy\|\|updateBlocked/);
+ assert.match(entry,/if\(generation!==refreshGeneration\)return/);
+ assert.match(entry,/if\(running\|\|passwordBusy\|\|biometricBusy\|\|!idle\(\)\)/);
+ assert.match(entry,/"request-timeout"/);assert.match(entry,/"sign-in-finishing"/);assert.match(entry,/"workspace-unavailable"/);
+});
+
+test("new pilot acceptance candidate is explicitly signed from reviewed main and never auto-published",()=>{
+ const signing=readFileSync(new URL("../.github/workflows/native-android-school-pilot.yml",import.meta.url),"utf8");
+ const publishing=readFileSync(new URL("../.github/workflows/native-android-direct-download.yml",import.meta.url),"utf8");
+ assert.doesNotMatch(signing,/^  push:/m);
+ assert.match(signing,/expected_source_commit:/);
+ assert.match(signing,/"\$EXPECTED_SOURCE" == "\$GITHUB_SHA"/);
+ assert.match(signing,/"\$version" == "0\.2\.4"/);
+ assert.match(signing,/environment: android-school-pilot/);
+ assert.match(signing,/Adminerva-Android-Signed-Release-PENDING-ACCEPTANCE/);
+ assert.doesNotMatch(publishing,/^  workflow_run:/m);
+ assert.match(publishing,/TAG: android-pilot-v0\.2\.4/);
+ assert.match(publishing,/cmp "\$dir\/Adminerva-Pilot-\$VERSION-android-universal\.apk"/);
+});
+
+
+test("admission picker and browser read discard failed results from retired context only",async()=>{
+ const {readAdmissionUpload,chooseAdmissionUpload}=await import("../js/core/native-document-export.mjs");
+ let current=true;const receipt={uid:"registrar",stillCurrent:()=>current};
+ const base={kind:"android",protocol:1,accountUid:"registrar"};
+ const error=Error("File unavailable");
+ const failed={...base,pickAdmissionDocument:async()=>{throw error;}};
+ await assert.rejects(chooseAdmissionUpload(receipt,{client:failed}),/File unavailable/);
+ const switched={...base,pickAdmissionDocument:async()=>{current=false;throw error;}};
+ assert.equal(await chooseAdmissionUpload(receipt,{client:switched}),null);
+ current=true;
+ const file=new Blob(["%PDF-"],{type:"application/pdf"});
+ file.arrayBuffer=async()=>{throw error;};
+ await assert.rejects(readAdmissionUpload(file,receipt),/File unavailable/);
+ file.arrayBuffer=async()=>{current=false;throw error;};
+ assert.equal(await readAdmissionUpload(file,receipt),null);
+});
+
+
+test("admission image preview is limited to validated selected images and exact picker owner",async()=>{
+ const {admissionPickerAvailable,admissionImagePreview,admissionUploadPayload}=await import("../js/core/native-document-export.mjs");
+ const client={kind:"android",protocol:1,accountUid:"registrar",pickAdmissionDocument:()=>{}};
+ assert.equal(admissionPickerAvailable("registrar",client),true);
+ for(const value of [{...client,accountUid:"other"},{...client,protocol:2},{...client,pickAdmissionDocument:null}])
+  assert.equal(admissionPickerAvailable("registrar",value),false);
+ const png=admissionUploadPayload("iVBORw0KGgo=");
+ const image=admissionImagePreview(png);
+ assert.equal(image.type,"image/png");assert.equal(image.size,png.size);
+ assert.equal(admissionImagePreview(admissionUploadPayload("JVBERi0=")),null);
+ assert.throws(()=>admissionImagePreview({...png,size:999}));
+ assert.throws(()=>admissionImagePreview({...png,base64:"JVBERi0="}));
+ const ui=readFileSync(new URL("../js/school-admin/enrollment.mjs",import.meta.url),"utf8");
+ assert.ok(ui.includes("URL.revokeObjectURL(admissionPreviewUrl)"));
+ assert.ok(ui.includes('image.removeAttribute("src")'));
+ assert.ok(ui.includes('document.addEventListener("adminerva:context-changed"'));
+ assert.ok(ui.includes('get("en-documents-native-remove").addEventListener("click"'));
+});
+
+
+test("biometric verification is an explicit local diagnostic, never school admission",()=>{
+ const read=name=>readFileSync(new URL("../apps/mobile/pilot/"+name,import.meta.url),"utf8");
+ const android=read("PilotHostPlugin.java"),ios=read("PilotHostPlugin.swift"),entry=read("school-entry.mjs"),wire=read("wire-native-pilot.mjs");
+ const java=android.slice(android.indexOf("private boolean biometricReady()"),android.indexOf("private AndroidPilotUpdate updater"));
+ const swift=ios.slice(ios.indexOf("private func biometricReady()"),ios.indexOf("private var isolationProbe"));
+ assert.match(java,/BIOMETRIC_STRONG/);assert.match(java,/BiometricPrompt/);
+ assert.match(java,/biometricTest!=null/);assert.match(java,/schoolSession.isBusy\(\)/);
+ assert.match(java,/handler.postDelayed/);assert.match(java,/signal.cancel\(\)/);
+ assert.match(swift,/deviceOwnerAuthenticationWithBiometrics/);
+ assert.match(swift,/!self.schoolBusy/);assert.match(swift,/context.invalidate\(\)/);
+ assert.match(swift,/self.biometricTest === context/);
+ for(const source of [java,swift])assert.doesNotMatch(source,/customToken|signInWithPassword|redeem\(|confirmSignIn|allowsWorkspace|FirebaseAuth/);
+ assert.match(wire,/android.permission.USE_BIOMETRIC/);
+ assert.match(wire,/NSFaceIDUsageDescription/);
+ assert.match(entry,/await host.testDeviceBiometrics\(\)/);
+ assert.match(entry,/Adminerva sign-in is still required/);
+});
+
+test("Android resume lock is optional, local, and bound to the existing admitted view",()=>{
+ const read=name=>readFileSync(new URL("../apps/mobile/pilot/"+name,import.meta.url),"utf8");
+ const owner=read("SchoolSessionOwner.java"),entry=read("school-entry.mjs"),page=read("school-index.html");
+ const lock=owner.slice(owner.indexOf("private boolean resumeLockCurrent"),owner.indexOf("private JSONObject deviceResumeRequest"));
+ assert.match(owner,/LOCK_AFTER_MS = 60000L/);
+ assert.match(owner,/elapsedRealtime\(\) - backgroundSince >= LOCK_AFTER_MS\) sessionLocked = true/);
+ assert.match(owner,/if \(sessionLocked\) \{ showResumeLock\(\); return; \}/);
+ assert.match(owner,/else if \(foreground && !sessionLocked && view.getVisibility/);
+ assert.match(lock,/generation == attempt && owner != null && owner == view && active && foreground/);
+ assert.match(lock,/grant.isConfirmed\(\) && grant.allowsWorkspace\(owner.getUrl\(\)\)/);
+ assert.match(lock,/if \(!success\)/);
+ assert.match(lock,/sessionLocked = false;[\s\S]*owner.setVisibility\(View.VISIBLE\)/);
+ assert.match(lock,/Unsaved work may be lost/);
+ assert.doesNotMatch(lock,/customToken|FirebaseAuth|redeem\(|loadUrl\(/);
+ assert.match(owner,/protectSession = false; sessionLocked = false; backgroundSince = -1L/);
+ assert.match(entry,/protectSession:protectSession\(\)/);
+ assert.match(page,/id="pilot-resume-lock" type="checkbox"/);
+ assert.doesNotMatch(page,/id="pilot-resume-lock"[^>]*checked/);
+});
+
+test("iOS resume protection keeps the existing view covered until matching local biometric verification",()=>{
+ const read=name=>readFileSync(new URL("../apps/mobile/pilot/"+name,import.meta.url),"utf8");
+ const owner=read("SchoolSessionOwner.swift"),entry=read("school-entry.mjs"),plugin=read("PilotHostPlugin.swift");
+ assert.match(owner,/private static let lockAfter: TimeInterval = 60/);
+ assert.match(owner,/call.getBool\("protectSession"\) == true/);
+ assert.match(owner,/ProcessInfo.processInfo.systemUptime - since >= Self.lockAfter/);
+ assert.match(owner,/if sessionLocked \{[\s\S]*?if resumeVerified \{/);
+ assert.match(owner,/self.resumeContext === context/);
+ assert.match(owner,/self.resumeLockCurrent\(attempt, web\)/);
+ assert.match(owner,/generation == attempt, web === privateView, active, sessionLocked/);
+ assert.match(owner,/gate.confirmed, !gate.closed, let address = web.url/);
+ assert.match(owner,/didEnterBackgroundNotification/);
+ assert.match(owner,/self.resumeContext\?\.invalidate\(\); self.resumeContext = nil; self.resumeVerified = false/);
+ assert.match(owner,/if sessionLocked && action != "cancel"/);
+ assert.match(owner,/Unsaved work may be lost/);
+ assert.match(plugin,/"biometricResumeSupported": supported && self.biometricReady\(\)/);
+ assert.match(entry,/const resumeSupported=info.biometricResumeSupported===true/);
+ const lock=owner.slice(owner.indexOf("private func resumeLockCurrent"),owner.indexOf("private func resolve"));
+ assert.doesNotMatch(lock,/customToken|FirebaseAuth|redeem\(|web.load\(/);
+});
+
+test("native camera returns only bounded JPEG selection through the existing Registrar document flow",async()=>{
+ const {admissionCameraAvailable,chooseAdmissionUpload}=await import("../js/core/native-document-export.mjs");
+ const read=name=>readFileSync(new URL("../"+name,import.meta.url),"utf8");
+ let current=true,calls=0;
+ const receipt={uid:"registrar",stillCurrent:()=>current};
+ const client={kind:"ios",channel:"restricted-pilot",protocol:1,accountUid:"registrar",
+  pickAdmissionDocument:async()=>{throw Error("wrong picker");},
+  captureAdmissionPhoto:async()=>{calls++;return {state:"selected",base64:"/9j/"};}};
+ assert.equal(admissionCameraAvailable("registrar",client),true);
+ assert.equal(admissionCameraAvailable("registrar",{...client,kind:"android"}),true);
+ for(const value of [{...client,kind:"desktop"},{...client,channel:"public-preview"},{...client,accountUid:"other"},{...client,protocol:2}]){
+  assert.equal(admissionCameraAvailable("registrar",value),false);
+  await assert.rejects(chooseAdmissionUpload(receipt,{client:value,camera:true}));
+ }
+ assert.equal(calls,0);
+ assert.deepEqual(await chooseAdmissionUpload(receipt,{client,camera:true}),{base64:"/9j/",contentType:"image/jpeg",size:3});
+ await assert.rejects(chooseAdmissionUpload(receipt,{client:{...client,captureAdmissionPhoto:async()=>({state:"selected",base64:"JVBERi0="})},camera:true}));
+ await assert.rejects(chooseAdmissionUpload(receipt,{client:{...client,captureAdmissionPhoto:async()=>({state:"denied"})},camera:true}),/Camera access is not allowed/);
+ assert.equal(await chooseAdmissionUpload(receipt,{client:{...client,captureAdmissionPhoto:async()=>({state:"canceled"})},camera:true}),null);
+ assert.equal(await chooseAdmissionUpload(receipt,{client:{...client,captureAdmissionPhoto:async()=>{current=false;return {state:"selected",base64:"/9j/"};}},camera:true}),null);
+ const swift=read("apps/mobile/pilot/SchoolSessionOwner.swift"),wire=read("apps/mobile/pilot/wire-native-pilot.mjs"),bridge=read("apps/mobile/pilot/mobile-bridge-runtime.js"),ui=read("js/school-admin/enrollment.mjs");
+ assert.match(swift,/action == "capture-admission"[\s\S]{0,220}route == "school-enrollment.html"/);
+ assert.match(swift,/AVCaptureDevice.requestAccess\(for: .video\)/);
+ assert.match(swift,/picker === admissionCamera, let id = fileId/);
+ assert.match(swift,/data.count <= 2 \* 1024 \* 1024/);
+ assert.match(swift,/camera.delegate = nil/);
+ assert.doesNotMatch(swift,/UIImageWriteToSavedPhotosAlbum|PHPhotoLibrary/);
+ assert.match(wire,/NSCameraUsageDescription/);
+ assert.match(bridge,/admissionPicker&&config.admissionCamera==="true"/);
+ assert.match(bridge,/exchangeFile\("capture-admission:"\+id/);
+ assert.match(ui,/chooseAdmissionUpload\(receipt,\{camera\}\)/);
+ assert.match(ui,/get\("en-documents-native-camera"\).addEventListener\("click",\(\)=>void pickNativeAdmission\(true\)\)/);
+ assert.match(ui,/await perform\("save_admission_document"/);
+});
+
+test("Android capture uses private camera output, bounded normalization and existing owner receipts",()=>{
+ const read=name=>readFileSync(new URL("../apps/mobile/pilot/"+name,import.meta.url),"utf8");
+ const wire=read("wire-native-pilot.mjs"),owner=read("SchoolSessionOwner.java");
+ assert.match(wire,/ActivityResultContracts.TakePicture\(\)/);
+ assert.match(wire,/getPackageName\(\)\+"[.]admissioncamera"/);
+ assert.match(wire,/android:exported="false" android:grantUriPermissions="true"/);
+ assert.match(wire,/path="admission-camera-v1\/"/);
+ assert.match(wire,/cameraResult != null/);
+ assert.match(owner,/capture-admission:\[0-9\]/);
+ assert.match(owner,/!foreground \|\| sessionLocked \|\| !admissionPickContext/);
+ assert.match(owner,/zipWriteCurrent\(attempt, epoch, request\)/);
+ assert.match(owner,/finally \{ file.delete\(\); \}/);
+ assert.match(owner,/options.inJustDecodeBounds = true/);
+ assert.match(owner,/android.media.ExifInterface/);
+ assert.match(owner,/1800f/);
+ assert.match(owner,/data.length <= 2 \* 1024 \* 1024 && documentSignature\(data, "jpg"\)/);
+ assert.doesNotMatch(wire,/android.permission.CAMERA|READ_MEDIA_IMAGES|WRITE_EXTERNAL_STORAGE/);
+});
+
+test("Android generated activity keeps public lifecycle override visibility",()=>{
+ const wire=readFileSync(new URL("../apps/mobile/pilot/wire-native-pilot.mjs",import.meta.url),"utf8");
+ assert.match(wire,/@Override public void onDestroy\(\)/);
+ assert.doesNotMatch(wire,/@Override protected void onDestroy\(\)/);
+});
+
+
+test("Android FCM connection probe exists only in debug school build and never enables school push",()=>{
+ const read=name=>readFileSync(new URL("../apps/mobile/pilot/"+name,import.meta.url),"utf8");
+ const wire=read("wire-native-pilot.mjs"),probe=read("NativePushProbe.debug.java"),plugin=read("PilotHostPlugin.java"),entry=read("school-entry.mjs");
+ assert.match(wire,/variant==="debug"&&channel==="school-android"/);
+ assert.match(wire,/debugImplementation "com.google.firebase:firebase-messaging:25.0.1"/);
+ assert.match(wire,/firebase_messaging_auto_init_enabled" android:value="false"/);
+ assert.match(wire,/firebase_analytics_collection_enabled" android:value="false"/);
+ assert.match(wire,/static boolean supported\(android.app.Activity a\)\{return false;\}/);
+ assert.match(probe,/BUSY.compareAndSet\(false, true\)/);
+ assert.match(probe,/setPositiveButton\(cleanupOnly \? "Clean up" : "Run test"/);
+ assert.match(probe,/if \(!options.equals\(app.getOptions\(\)\)\)/);
+ assert.match(probe,/messaging.setAutoInitEnabled\(false\)/);
+ assert.match(probe,/putBoolean\(PENDING, true\).commit\(\)/);
+ assert.match(probe,/messaging.getToken\(\).addOnCompleteListener/);
+ assert.match(probe,/messaging.deleteToken\(\).addOnCompleteListener/);
+ assert.match(probe,/if \(cleanupOnly\) \{ cleanup.accept\(false\); return; \}/);
+ assert.match(probe,/ui.postDelayed\(timeout, 30000\)/);
+ assert.doesNotMatch(probe,/setAutoInitEnabled\(true\)|FirebaseAuth|httpsCallable|register_native_push|subscribeToTopic|Log\./);
+ assert.match(plugin,/NativePushProbe.start\(getActivity\(\),state->/);
+ assert.match(plugin,/NativePushProbe.busy\(\)/);
+ assert.match(entry,/info.nativePushConnectionTest===true/);
+ assert.match(entry,/await host.testNativePushConnection\(\)/);
+ assert.match(entry,/Background alerts remain disabled/);
+});
+
+
+test("persistent Android biometric sign-in uses a per-use Keystore signature and fresh admission",()=>{
+ const read=name=>readFileSync(new URL("../apps/mobile/pilot/"+name,import.meta.url),"utf8");
+ const key=read("NativeDeviceKey.java"),owner=read("SchoolSessionOwner.java"),plugin=read("PilotHostPlugin.java"),entry=read("school-entry.mjs"),wire=read("wire-native-pilot.mjs"),bridge=read("mobile-bridge-runtime.js");
+ assert.match(key,/KeyPairGenerator.getInstance\(KeyProperties.KEY_ALGORITHM_EC,"AndroidKeyStore"\)/);
+ assert.match(key,/setUserAuthenticationRequired\(true\)/);
+ assert.match(key,/setUserAuthenticationParameters\(0,KeyProperties.AUTH_BIOMETRIC_STRONG\)/);
+ assert.match(key,/setInvalidatedByBiometricEnrollment\(true\)/);
+ assert.doesNotMatch(key,/getPrivate\(\).getEncoded|putString\("password"|putString\("token"|refreshToken/);
+ assert.match(owner,/deviceResumeRequest\("enroll_native_resume",candidate.id,enrollmentFields,idToken\)/);
+ assert.match(owner,/new android.hardware.biometrics.BiometricPrompt.CryptoObject\(signer\)/);
+ assert.match(owner,/if\(authenticated!=signer\)/);
+ assert.match(owner,/NativeDeviceKey.sign\(authenticated,saved,nonce\)/);
+ assert.match(owner,/deviceResumeRequest\("redeem_native_resume",saved.id,fields,null\)/);
+ assert.match(owner,/!saved.uid.equals\(uid\)/);
+ assert.match(owner,/if\(active\)\{NativeDeviceKey.forget\(activity\);NativePushSession.retire/);
+ assert.match(owner,/NativeDeviceKey.remember\(activity,pendingDeviceKey,pendingDeviceUid,pendingDeviceExpiry\)/);
+ assert.match(plugin,/schoolSession\(\).resumePersistentSession\(call\)/);
+ assert.match(entry,/state\?\.available===true/);
+ assert.match(entry,/await host.resumePersistentSession\(\)/);
+ assert.match(wire,/"NativeDeviceKey.java"/);
+ assert.match(bridge,/api.resumeCredentialId=config.resumeCredential/);
+});
+
+
+test("Android debug push uses the native SDK and verified lease, not browser token storage or remote message content",()=>{
+ const read=name=>readFileSync(new URL("../apps/mobile/pilot/"+name,import.meta.url),"utf8");
+ const push=read("NativePushSession.debug.java"),receiver=read("NativePushReceiver.debug.java"),owner=read("SchoolSessionOwner.java"),wire=read("wire-native-pilot.mjs"),bridge=read("mobile-bridge-runtime.js");
+ for(const action of ["native_push_status","register_native_push","request_native_push_proof","confirm_native_push","activate_native_push","revoke_native_push"])assert.ok(push.includes(action),action);
+ assert.match(push,/Tasks.await\(sdk.getToken\(\)\)/);
+ assert.match(push,/Tasks.await\(messaging\(context\).deleteToken\(\)\)/);
+ assert.match(push,/proof=inbox/);assert.match(push,/inbox.poll\(75,TimeUnit.SECONDS\)/);
+ assert.match(push,/committed=prefs\(context\).edit\(\).putBoolean\("active",true\)/);
+ assert.match(push,/if\(!current\(epoch,owner\)\)return/);
+ assert.match(push,/setContentText\("Open Adminerva to check your inbox."\)/);
+ assert.match(push,/p.getLong\("expiry",0\)<=System.currentTimeMillis\(\)/);
+ assert.doesNotMatch(push,/putString\("token"|putString\("bearer"|data.get\("title"\)|data.get\("body"\)|subscribeToTopic/);
+ assert.match(receiver,/message.getNotification\(\)==null/);
+ assert.match(wire,/service android:name=".NativePushReceiver" android:exported="false"/);
+ assert.match(owner,/attachNativePush\(view,attempt,uid\)/);
+ assert.match(owner,/!uid.equals\(request.optString\("uid"\)\)/);
+ assert.match(owner,/NativePushSession.retire\(activity.getApplicationContext\(\)\)/);
+ assert.match(bridge,/api.enableNativePush=\(uid,bearer\)=>exchangePush\("enable",uid,bearer\)/);
 });

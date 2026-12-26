@@ -677,6 +677,23 @@
   ],
   "fieldOverrides": [
     {
+      "collectionGroup": "native_device_credentials",
+      "fieldPath": "expiresAt",
+      "ttl": true,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "push_devices",
+      "fieldPath": "nativeLeaseExpiresAt",
+      "ttl": true,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "display_media_bytes",
+      "fieldPath": "image",
+      "indexes": []
+    },
+    {
       "collectionGroup": "native_client_handoff_rate_limits",
       "fieldPath": "expiresAt",
       "ttl": true,

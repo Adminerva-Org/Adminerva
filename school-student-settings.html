@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Settings &amp; profile · Adminerva</title>
   <script src="https://cdn.tailwindcss.com"></script>
-  <link rel="stylesheet" href="css/adminerva-ui.css?v=a56d7baa3fe2">
+  <link rel="stylesheet" href="css/adminerva-ui.css?v=5ac027064c04">
   <style>body[data-settings-surface="student"] .av-settings-page-head{margin-block-end:.75rem;gap:.5rem} body[data-settings-surface="student"] .av-settings-panel{padding:clamp(.75rem,1.5vw,1rem)} body[data-settings-surface="student"] .av-settings-content>*+*{margin-top:.65rem} #studentSettingsSchoolSwitcher{min-width:0;max-width:100%} #studentSettingsWorkspace[hidden]{display:none!important} @media(max-width:640px){body[data-settings-surface="student"] .av-settings-page-head>*{min-width:0;max-width:100%} body[data-settings-surface="student"] .av-settings-summary-card strong{overflow-wrap:anywhere}}</style>
 </head>
 <body id="pageBody" data-settings-surface="student" class="hidden av-settings-body min-h-screen text-slate-900 flex flex-col">
@@ -72,7 +72,23 @@
           <label class="block text-sm font-semibold">New password<input id="studentNewPassword" type="password" autocomplete="new-password" minlength="12" maxlength="128" required class="block mt-1 w-full rounded-lg border border-slate-300 p-3"></label>
           <label class="block text-sm font-semibold">Confirm password<input id="studentConfirmPassword" type="password" autocomplete="new-password" minlength="12" maxlength="128" required class="block mt-1 w-full rounded-lg border border-slate-300 p-3"></label>
           <button type="submit" class="av-primary-button">Confirm and add password</button>
-        </form><p id="studentPasswordStatus" role="status" class="text-sm mt-3"></p>
+        </form>
+        <form id="studentPasswordManagement" hidden class="av-settings-card mt-4 space-y-3">
+          <h3 class="font-bold">Manage your Adminerva password</h3>
+          <p class="text-sm">Email/password is linked. If you do not know your password, request a reset. Otherwise confirm your existing sign-in method to change it. All linked providers remain available.</p>
+          <label id="studentCurrentPasswordRow" class="block text-sm font-semibold">Current password<input id="studentCurrentPassword" type="password" autocomplete="current-password" class="block mt-1 w-full rounded-lg border border-slate-300 p-3"></label>
+          <label class="block text-sm font-semibold">New password<input id="studentChangePassword" type="password" autocomplete="new-password" minlength="12" maxlength="128" required class="block mt-1 w-full rounded-lg border border-slate-300 p-3"></label>
+          <label class="block text-sm font-semibold">Confirm password<input id="studentChangeConfirm" type="password" autocomplete="new-password" minlength="12" maxlength="128" required class="block mt-1 w-full rounded-lg border border-slate-300 p-3"></label>
+          <div class="flex flex-wrap gap-2"><button type="submit" class="av-primary-button">Confirm and change password</button><button id="studentResetLinkedPassword" type="button" class="av-secondary-button">Send password reset email</button></div>
+        </form>
+        <button id="studentRefreshAccount" type="button" class="av-secondary-button mt-3">Refresh sign-in methods</button>
+        <p class="text-xs mt-2">Linked methods are shown above. Keep at least one working method; provider removal is not available here.</p>
+        <div id="studentEmailVerification" hidden class="av-settings-card mt-4 space-y-3">
+          <h3 class="font-bold">Verify your email address</h3>
+          <p class="text-sm">Your account may have a linked password even if email verification is still pending. Verify your mailbox before using password sign-in. This does not change school records.</p>
+          <div class="flex flex-wrap gap-2"><button id="studentSendVerification" type="button" class="av-primary-button">Send verification email</button><button id="studentCheckVerification" type="button" class="av-secondary-button">Check verification</button></div>
+        </div>
+        <p id="studentPasswordStatus" role="status" class="text-sm mt-3"></p>
       </section>
 
       <section id="connected-services" class="av-settings-panel">
@@ -111,11 +127,11 @@
   </div>
 </main>
 
-<script defer src="js/core/release-footer.js?v=a56d7baa3fe2"></script>
-<script src="js/core/adminerva-loader.js?v=a56d7baa3fe2"></script>
-<script src="js/core/adminerva-nav.js?v=a56d7baa3fe2"></script>
-<script type="module" src="js/core/auth-guard-v4-pilot.js?v=a56d7baa3fe2"></script>
-<script type="module" src="js/student/school-student-settings.mjs?v=a56d7baa3fe2"></script>
-<script type="module" src="js/settings/account-preferences.mjs?v=a56d7baa3fe2"></script>
+<script defer src="js/core/release-footer.js?v=5ac027064c04"></script>
+<script src="js/core/adminerva-loader.js?v=5ac027064c04"></script>
+<script src="js/core/adminerva-nav.js?v=5ac027064c04"></script>
+<script type="module" src="js/core/auth-guard-v4-pilot.js?v=5ac027064c04"></script>
+<script type="module" src="js/student/school-student-settings.mjs?v=5ac027064c04"></script>
+<script type="module" src="js/settings/account-preferences.mjs?v=5ac027064c04"></script>
 </body>
 </html>

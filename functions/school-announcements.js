@@ -24,7 +24,7 @@ function normalizeAudiences(input){
   if(values.includes("public_display")&&values.length!==1)fail("invalid-argument","Public Displays must be selected separately from internal audiences.");
   return values.includes("all")?["all"]:values;
 }
-const PUBLIC_DISPLAY_TYPES=new Set(["lobby","faculty","registrar","finance","canteen","library","school_store","school_admin"]);
+const PUBLIC_DISPLAY_TYPES=new Set(["classroom","lobby","faculty","registrar","finance","canteen","library","school_store","school_admin"]);
 function publicDisplayTargets(value,display){
   if(value==null)return null; // Legacy public notice: all public information displays.
   if(!display||!Array.isArray(value)||value.length<1||value.length>PUBLIC_DISPLAY_TYPES.size||
@@ -99,6 +99,7 @@ function createSchoolAnnouncementsService({db,stamp=()=>FieldValue.serverTimesta
         const membership=member.data();roles=activeRoles(membership);
         if(!["active","pilot"].includes(school.data()?.state)||membership?.schoolId!==ctx.schoolId||!roles.length)
           fail("permission-denied","Your school access has changed.");
+        if(school.data()?.tenantPurpose==="demo")fail("failed-precondition","School communications are disabled for demonstration tenants pending isolated delivery support.");
         canManage=roles.includes("school_admin");
         if(adminAction&&!canManage)fail("permission-denied","Only a School Administrator can manage school announcements.");
         if(!adminAction)roles=await audienceRoles({db,tx,schoolId:ctx.schoolId,uid:ctx.uid,membership,roles});

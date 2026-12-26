@@ -15,7 +15,7 @@ async function activeLobby({db,tx,scope}){
  const target=informationTarget(scope);
  if(!target)return null;
  const school=(await tx.get(db.doc("platform_schools/"+target.schoolId))).data();
- if(!["active","pilot"].includes(school?.state))return null;
+ if(school?.tenantPurpose==="demo"||!["active","pilot"].includes(school?.state))return null;
  const config=(await tx.get(db.doc(prefix(target)+"display_channels/"+target.channelId))).data();
  if(!informationProjection(config,target.schoolId,target.channelId)?.enabled||!sameInformationScope(config,target))return null;
  return {school,config};
@@ -82,8 +82,10 @@ async function publicDisplayNotices({db,tx,scope,now}){
    // Missing/null target is the original all-public-displays contract.
    // Invalid or unsupported explicit destinations fail closed.
    const targets=row.publicDisplayTargets;
+   // Classroom is an explicit opt-in; legacy all-public notices retain their original audience.
+   if(scope.channelType==="classroom"&&(!Array.isArray(targets)||!targets.includes("classroom")))continue;
    if(targets!=null){
-     const supported=new Set(["lobby","faculty","registrar","finance","canteen","library","school_store","school_admin"]);
+     const supported=new Set(["classroom","lobby","faculty","registrar","finance","canteen","library","school_store","school_admin"]);
      if(!Array.isArray(targets)||!targets.length||targets.length>supported.size||new Set(targets).size!==targets.length||
         targets.some(type=>type!=="all"&&!supported.has(type))||(targets.includes("all")&&targets.length!==1)||
         !(targets.includes("all")||targets.includes(scope.channelType)))continue;

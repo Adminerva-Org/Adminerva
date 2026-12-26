@@ -43,7 +43,7 @@ for(const [kind,file] of [['classroom','student-classroom.html'],['subject','stu
   const main=source.match(/<main\b[\s\S]*?<\/main>/)?.[0];
   assert.ok(main,'Use actual internal main markup: '+kind);
   const markup=kind==='practice'?'<main id="practiceApp"><header class="games-hero"><div class="games-hero-copy"><h1>Programming missions</h1><button id="labHeroContinue" class="games-primary">Continue</button></div><div class="games-hero-art"><img src="/assets/immersive/guide.webp" width="192" height="192" alt=""></div></header></main>':main;
-  internalPages.set(kind,`<!doctype html><html><head><base href="/"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/css/adminerva-ui.css"><link rel="stylesheet" href="/css/practice-game-hub.css"><link rel="stylesheet" href="/css/student-workspace-experience.css"><style>.hidden,[hidden]{display:none!important}body{margin:0}main{padding:12px;max-width:100%}*{box-sizing:border-box}</style></head><body data-student-workspace="${kind}" class="${kind==='practice'?'lab-page':''}">${markup}<script type="module" src="/js/core/student-workspace-experience.mjs"></script></body></html>`);
+  internalPages.set(kind,`<!doctype html><html><head><base href="/"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/css/adminerva-ui.css"><link rel="stylesheet" href="/css/practice-game-hub.css"><link rel="stylesheet" href="/css/student-workspace-experience.css">${kind==='assignments'?'<link rel="stylesheet" href="/css/student-assessment-ux.css">':''}<style>.hidden,[hidden]{display:none!important}body{margin:0}main{padding:12px;max-width:100%}*{box-sizing:border-box}</style></head><body data-student-workspace="${kind}" class="${kind==='practice'?'lab-page':kind==='assignments'?'av-student-assessments':''}">${markup}<script type="module" src="/js/core/student-workspace-experience.mjs"></script></body></html>`);
 }
 const teacherInternalPages=new Map();
 for(const [kind,file,artKey=kind] of [['classroom','teacher-classroom.html'],['lesson-planner','lesson-planner.html'],['assessment-studio','assessment-studio.html'],['submissions','submissions.html'],['evidence-review','repofetch.html'],['schedule','schedule.html'],['admin-profile','school-profile.html','school-profile'],['admin-configuration','school-academic-configuration.html','academic-configuration'],['admin-classes','school-classes.html','schedule'],['admin-attendance','school-attendance.html','attendance'],['admin-grading','school-grading-schemes.html','class-record'],['admin-structure','school-academic-structure.html','academic-configuration'],['admin-records','school-class-records.html','class-record']]){
@@ -73,15 +73,24 @@ for(const role of ['student','guest']){
   assert.ok(main&&inline,'Actual Studio main and inline layout required');
   studioPages.set(role,`<!doctype html><html><head><base href="/"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/css/adminerva-ui.css"><link rel="stylesheet" href="/css/playground-workspace.css">${inline}<style>*{box-sizing:border-box}body{margin:0;height:100dvh;display:flex;flex-direction:column;overflow:hidden}.flex{display:flex}.flex-col{flex-direction:column}.flex-1{flex:1 1 0%}.min-h-0{min-height:0}.hidden,[hidden]{display:none!important}</style></head><body data-playground-access="${role}" data-workspace-experience-role="${role}">${main}<script type="module" src="/js/core/workspace-experience-preference.mjs"></script></body></html>`);
 }
+const gradebookSource=await readFile(resolve(root,'school-gradebook.html'),'utf8');
+const gradebookDialog=gradebookSource.match(/<dialog id="gbV4ReviewDialog"[\s\S]*?<\/dialog>/)?.[0];
+const gradebookStyle=gradebookSource.match(/<style>[\s\S]*?<\/style>/)?.[0];
+assert.ok(gradebookDialog&&gradebookStyle,'Use actual Gradebook review markup');
 const recordSource=await readFile(resolve(root,'class-record.html'),'utf8');
 const recordMain=recordSource.match(/<main\b[\s\S]*?<\/main>/)?.[0];
 const recordStyle=recordSource.match(/<style>[\s\S]*?<\/style>/)?.[0];
 assert.ok(recordMain&&recordStyle,'Use actual Class Record markup and styles');
 const server=createServer(async(req,res)=>{
   const pathname=decodeURIComponent(new URL(req.url,'http://127.0.0.1').pathname);
+  if(pathname==='/__gradebook-mobile.html'){
+    res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});
+    res.end(`<!doctype html><html><head><base href="/"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/css/adminerva-ui.css"><link rel="stylesheet" href="/css/teacher-ux.css">${gradebookStyle}<style>*{box-sizing:border-box}body{margin:0}.hidden,[hidden]{display:none!important}.flex{display:flex}.flex-col{flex-direction:column}.flex-wrap{flex-wrap:wrap}.grid{display:grid}.min-w-0{min-width:0}</style></head><body class="av-teacher-refresh">${gradebookDialog}</body></html>`);
+    return;
+  }
   if(pathname==='/__record.html'){
     res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});
-    res.end(`<!doctype html><html><head><base href="/"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/css/adminerva-ui.css">${recordStyle}<style>body{margin:0}*{box-sizing:border-box}.hidden,[hidden]{display:none!important}</style></head><body class="av-teacher-refresh">${recordMain}</body></html>`);
+    res.end(`<!doctype html><html><head><base href="/"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/css/adminerva-ui.css"><link rel="stylesheet" href="/css/teacher-ux.css">${recordStyle}<style>body{margin:0}*{box-sizing:border-box}.hidden,[hidden]{display:none!important}</style></head><body class="av-teacher-refresh">${recordMain}</body></html>`);
     return;
   }
   if(pathname.startsWith('/__workflow/')){
@@ -204,8 +213,32 @@ try{
     assert.ok((await page.locator('.cr-table thead .cr-student').boundingBox()).width<=152);
     assert.ok((await page.locator('#cr-save-scores').boundingBox()).height>=44);
     assert.ok(await page.locator('#cr-save-scores').isDisabled(),'Presentation cannot enable unready score actions');
+    assert.ok((await page.locator('.cr-score').boundingBox()).height>=44,'Mobile score control touch height');
+    assert.equal(await page.locator('.cr-score').evaluate(n=>getComputedStyle(n).fontSize),'16px');
     assert.ok(Number(await page.locator('.cr-cell-menu').evaluate(n=>getComputedStyle(n).opacity))>=.8);
   }finally{await recordContext.close();}
+  // Gradebook presentation uses existing markup; no actual grade write or data.
+  for(const width of [320,820]){
+    const context=await browser.newContext({viewport:{width,height:800},reducedMotion:'reduce'});
+    try{
+      const page=await context.newPage();
+      await page.goto(origin+'/__gradebook-mobile.html');
+      const dialog=page.locator('#gbV4ReviewDialog');
+      await dialog.evaluate(n=>n.showModal());
+      const box=await dialog.boundingBox();
+      assert.ok(box&&box.x>=-1&&box.x+box.width<=width+1,'Grade review fits viewport');
+      const body=page.locator('#gbV4ReviewBody');
+      if(width===820){
+        const columns=await body.evaluate(n=>getComputedStyle(n).gridTemplateColumns.split(' '));
+        assert.equal(columns.length,2,'Tablet evidence and grading columns');
+      }
+      for(const id of ['#gbV4SaveDraft','#gbV4Publish']){
+        const button=page.locator(id);
+        assert.ok((await button.boundingBox()).height>=44,'Review actions retain touch height');
+      }
+      await dialog.evaluate(n=>n.close());
+    }finally{await context.close();}
+  }
   // The one shared status node survives document readiness and concurrent jobs.
   const loaderContext=await browser.newContext({viewport:{width:320,height:740},reducedMotion:'reduce'});
   try{
@@ -219,6 +252,18 @@ try{
     assert.match(await status.textContent(),/Early access check/);
     await page.evaluate(()=>{window.finishEarly();window.endA=window.beginLoading('Checking access',document.getElementById('region'));window.endB=window.beginLoading('Reading assignments',document.getElementById('region'));});
     assert.match(await status.textContent(),/Checking access.*Reading assignments/);
+    assert.equal(await page.locator('#region').getAttribute('aria-busy'),'true');
+    await page.evaluate(()=>{
+      Object.defineProperty(navigator,"onLine",{configurable:true,value:false});
+      window.dispatchEvent(new Event("offline"));
+    });
+    assert.match(await status.textContent(),/Device reports offline; confirmation may be delayed/);
+    assert.equal(await page.locator('#region').getAttribute('aria-busy'),'true');
+    await page.evaluate(()=>{
+      Object.defineProperty(navigator,"onLine",{configurable:true,value:true});
+      window.dispatchEvent(new Event("adminerva-native-workspace-foreground"));
+    });
+    assert.doesNotMatch(await status.textContent(),/Device reports offline/);
     assert.equal(await page.locator('#region').getAttribute('aria-busy'),'true');
     await page.evaluate(()=>window.endA());
     assert.match(await status.textContent(),/Reading assignments/);
@@ -278,12 +323,56 @@ try{
           assert.equal(await primary.isVisible(),true,kind+' must retain its action');
           assert.ok((await primary.boundingBox()).height>=44,kind+' action target');
           assert.equal(await page.locator('.avx-view-trigger').count(),0,'No duplicate preference dialog');
+          if(width===320&&kind==='subject'){
+            const sheet=page.locator("#subjectSwitchDialog");
+            await sheet.evaluate(n=>n.showModal());
+            const box=await sheet.boundingBox();
+            assert.ok(box&&box.x>=-1&&box.x+box.width<=width+1,"Subject sheet stays in phone viewport");
+            assert.ok(Math.abs(box.y+box.height-800)<=3,"Subject sheet bottom anchored");
+            await sheet.evaluate(n=>n.close());
+          }
+          if(width===320&&kind==='assignments'){
+            await page.evaluate(()=>{
+              document.getElementById("v4AssignmentsPanel").classList.remove("hidden");
+              document.getElementById("v4AssignmentFilters").hidden=false;
+            });
+            const buttons=page.locator("#v4AssignmentViews button");
+            assert.equal(await buttons.count(),6);
+            for(const button of await buttons.all()){
+              const box=await button.boundingBox();
+              assert.ok(box&&box.height>=44&&box.width>=44&&box.x>=0&&box.x+box.width<=width+1,"Assignment view touch target");
+            }
+          }
+          if(width===320&&kind==='assignments'){
+            await page.evaluate(()=>{
+              const dialog=document.createElement("dialog");
+              dialog.id="v4GeneralSubmissionDialog";
+              dialog.style.width="calc(100vw - 24px)";
+              dialog.innerHTML='<form><fieldset data-question-id="fixture"><legend>Question 1</legend><label><input type="radio" name="fixture" value="a"><span>Long sample answer with a multi-line description.</span></label><label><input type="radio" name="fixture" value="b"><span>Another response</span></label><button type="button">Clear selection</button></fieldset><div role="group" aria-label="Choose the assessment draft to recover"><button type="button">Continue device draft</button><button type="button">Continue school draft</button></div></form>';
+              document.body.append(dialog);dialog.showModal();
+            });
+            const dialog=page.locator("#v4GeneralSubmissionDialog");
+            const labels=dialog.locator("fieldset label");
+            for(const label of await labels.all()){
+              const box=await label.boundingBox();
+              assert.ok(box&&box.height>=48&&box.x>=0&&box.x+box.width<=width+1,"Touch sized answer label");
+            }
+            await labels.first().click();
+            assert.equal(await labels.first().locator("input").isChecked(),true);
+            await labels.last().click();
+            assert.equal(await labels.first().locator("input").isChecked(),false);
+            assert.equal(await labels.last().locator("input").isChecked(),true);
+            for(const button of await dialog.getByRole("group",{name:"Choose the assessment draft to recover"}).getByRole("button").all()){
+              assert.ok((await button.boundingBox()).height>=48,"Draft choice remains touch sized");
+            }
+            await dialog.evaluate(n=>{n.close();n.remove();});
+          }
           if(kind==='practice'){
             if(mode==='quick')assert.equal(await page.locator('.games-hero-art').isVisible(),false);
             assert.equal(await page.locator('.games-orb').isVisible(),false);
           }else{
             const decoration=await page.locator('.av-workspace-heading').evaluate(n=>{const css=getComputedStyle(n,'::after');return {content:css.content,display:css.display};});
-            if(mode==='full'&&width===1280){assert.equal(decoration.content,'""');assert.equal(decoration.display,'block');assert.equal(await page.locator('.av-workspace-heading').evaluate(n=>getComputedStyle(n,'::after').width),'56px');}
+            if(mode==='full'&&width===1280&&kind!=='subject'){assert.equal(decoration.content,'""');assert.equal(decoration.display,'block');assert.equal(await page.locator('.av-workspace-heading').evaluate(n=>getComputedStyle(n,'::after').width),'56px');}
             else assert.ok(decoration.display==='none'||decoration.content==='none'||decoration.content==='normal');
           }
         }
@@ -411,6 +500,67 @@ try{
       const headerBox=await header.boundingBox();
       assert.ok(headerBox.height<(viewport.width<=560?360:240),'Compact role header: '+role+' '+viewport.name+' '+JSON.stringify(headerBox));
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+3),'No horizontal overflow: '+role);
+      if(role==='student'||role==='teacher'||role==='admin'){
+        // Execute the real dock construction with synthetic verified presentation
+        // flags only. No authentication, school records or backend calls.
+        const source=await readFile(resolve(root,"js/core/adminerva-nav.js"),"utf8");
+        const start=source.indexOf("// Shared phone Home dock"),end=source.indexOf("const workspaceFilter=root.querySelector",start);
+        await page.evaluate(code=>{
+          const nav=document.createElement("div");nav.id="adminerva-nav";
+          nav.dataset.verifiedRole="student";nav.dataset.verifiedAccountUid="fixture";
+          nav.innerHTML='<details class="av-module-switcher"><summary>Workspaces</summary><div class="av-workspace-menu"><p>Existing menu</p></div></details><button id="av-alert-toggle" aria-expanded="false" aria-controls="av-alert-panel">Alerts</button><section id="av-alert-panel" class="hidden"><header class="av-alert-header"><h2>Notifications</h2><div class="av-alert-header-actions"><button type="button">Mark read</button></div></header><button type="button" data-av-notification-filter="all">All</button><input id="av-alert-search" aria-label="Search notifications"><div class="av-notification-list">Synthetic fixture only</div></section><details class="av-account-menu"><summary>Account</summary><p>Existing account</p></details>';
+          document.body.prepend(nav);
+          // Exercise the existing dock forwarding and CSS, not live recipients
+          // or the separate notification controller owned by PR #454.
+          const alert=nav.querySelector("#av-alert-toggle"),panel=nav.querySelector("#av-alert-panel");
+          alert.addEventListener("click",()=>{
+            const opening=alert.getAttribute("aria-expanded")!=="true";
+            alert.setAttribute("aria-expanded",String(opening));panel.classList.toggle("hidden",!opening);
+          });
+          new Function("root","homeRoute","activeWorkspaceId",code)(nav,"student-home.html","home");
+        },source.slice(start,end));
+        const dock=page.locator(".av-phone-dock");
+        const visible=viewport.width<=767&&viewport.height>440;
+        assert.equal(await dock.isVisible(),visible);
+        if(visible){
+          const box=await dock.boundingBox();
+          assert.ok(box.x>=0&&box.x+box.width<=viewport.width+1);
+          for(const btn of await dock.locator("button").all()){
+            const b=await btn.boundingBox();assert.ok(b.width>=44&&b.height>=44,"Touch-sized dock control");
+          }
+          await dock.getByRole("button",{name:"Workspaces"}).click();
+          assert.equal(await page.locator(".av-module-switcher").getAttribute("open"),"");
+          const sheet=page.locator(".av-workspace-menu"),sheetBox=await sheet.boundingBox();
+          assert.equal(await sheet.getByRole("button",{name:"Close workspace selector"}).evaluate(n=>document.activeElement===n),true);
+          assert.ok(sheetBox&&sheetBox.x>=-1&&sheetBox.x+sheetBox.width<=viewport.width+1);
+          assert.ok(sheetBox.y>=-1&&Math.abs(sheetBox.y+sheetBox.height-viewport.height)<=3,"Sheet anchored to bottom");
+          await sheet.getByRole("button",{name:"Close workspace selector"}).click();
+          assert.equal(await page.locator(".av-module-switcher").getAttribute("open"),null);
+          await page.waitForFunction(()=>document.activeElement===document.querySelector(".av-module-switcher>summary"),{},{timeout:2000});
+          assert.equal(await page.locator(".av-module-switcher>summary").evaluate(n=>document.activeElement===n),true);
+          await dock.getByRole("button",{name:"Alerts"}).click();
+          const alertPanel=page.locator("#av-alert-panel"),alertBox=await alertPanel.boundingBox();
+          assert.ok(alertBox&&alertBox.x>=-1&&alertBox.x+alertBox.width<=viewport.width+1,"Alert sheet stays inside phone viewport");
+          assert.ok(alertBox.y>=-1&&Math.abs(alertBox.y+alertBox.height-viewport.height)<=3,"Alert sheet bottom anchored");
+          assert.equal(await page.locator("#av-alert-toggle").getAttribute("aria-expanded"),"true");
+          assert.equal(await dock.isVisible(),false);
+          assert.equal(await dock.evaluate(n=>getComputedStyle(n).display),"none");
+          assert.ok((await alertPanel.getByRole("button",{name:"Mark read"}).boundingBox()).height>=44);
+          await alertPanel.locator(".av-notification-list").evaluate(list=>{for(let i=0;i<40;i++){const item=document.createElement("p");item.textContent="Synthetic notification "+i;item.style.minHeight="44px";list.append(item);}});
+          assert.equal(await alertPanel.locator(".av-notification-list").evaluate(list=>getComputedStyle(list).overflowY),"visible","Notification list has no nested vertical scrolling");
+          assert.ok(await alertPanel.evaluate(panel=>panel.scrollHeight>panel.clientHeight),"Long notification list remains scrollable within panel");
+          await alertPanel.evaluate(panel=>panel.scrollTop=panel.scrollHeight);
+          assert.ok(await alertPanel.evaluate(panel=>panel.scrollTop>0),"Panel owns vertical scroll");
+          await page.locator("#av-alert-toggle").click();
+          assert.equal(await alertPanel.isVisible(),false);
+          assert.equal(await dock.isVisible(),true);
+          await page.evaluate(()=>{const dialog=document.createElement("dialog");dialog.id="dock-test-modal";document.body.append(dialog);dialog.showModal();});
+          assert.equal(await dock.isVisible(),false);
+          await page.evaluate(()=>document.getElementById("dock-test-modal").remove());
+          assert.equal(await dock.isVisible(),true);
+        }
+        await page.locator("#adminerva-nav").evaluate(n=>n.remove());
+      }
       if(role==='student'){
         const destinations=main.locator('[data-world-destination]');
         assert.equal(await destinations.count(),6);

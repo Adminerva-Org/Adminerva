@@ -134,7 +134,7 @@ test("approved notice correction preserves history and displays only during its 
 });
 
 function connectionFixture(options={}){
- const x=fixture(options),notice={schoolId,draftRevision:1,notice:"Optional native connection; no monitoring.",retentionDays:7,enabled:false};
+ const x=fixture({schoolPilotEnabled:()=>true,...options}),notice={schoolId,draftRevision:1,notice:"Optional native connection; no monitoring.",retentionDays:7,enabled:false};
  x.rows.set(prefix+"exam_integrity_config/approved_notice",{...notice,status:"approved_notice",informationalOnly:true});
  x.rows.set(prefix+"exam_integrity_preparations/"+taskId+"/sessions/3",{...notice,offeringId,taskId,sessionEpoch:3,status:"prepared_notice"});
  return x;
@@ -263,4 +263,130 @@ test("Companion rollout requires verified edge controls, school, account and exp
  }
  assert.equal(pilotConnectionAllowed({...android,kind:"web"},env),false);
  assert.equal(schoolConnectionPilotEnabled(schoolId,{...env,ADMINERVA_NATIVE_EDGE_CONTROLS_VERIFIED:"false"}),false);
+});
+
+test("Android password login honors original authentication time and current linked password identity",()=>{
+ const {nativeLogin,nativeAccountCurrent}=require("../functions/school-exam-integrity.js");
+ const token={...nativeRequest.auth.token,auth_time:200,adminerva_native_password:1,adminerva_native_password_at:100,email_verified:true,email:"learner@example.edu"};
+ const login=nativeLogin({auth:{uid,token}},uid);
+ assert.equal(login.originalAuthTime,100);assert.equal(login.authTime,200);
+ const person={uid,emailVerified:true,email:"LEARNER@example.edu",providerData:[{providerId:"password"}]};
+ assert.equal(nativeAccountCurrent(person,uid,login),true);
+ for(const patch of [{tokensValidAfterTime:new Date(150000).toISOString()},{tokensValidAfterTime:new Date(100000).toISOString()},{providerData:[]},{email:"other@example.edu"},{disabled:true},{emailVerified:false}]){
+  assert.equal(nativeAccountCurrent({...person,...patch},uid,login),false);
+ }
+ for(const patch of [{adminerva_native_password_at:201},{adminerva_native_password_at:0},{adminerva_native_password_at:undefined},{adminerva_native_password:2},{adminerva_native_kind:"ios"},{email_verified:false},{email:undefined}]){
+  assert.equal(nativeLogin({auth:{uid,token:{...token,...patch}}},uid),null);
+ }
+ const ordinary=nativeLogin(nativeRequest,uid);
+ assert.equal(ordinary.originalAuthTime,ordinary.authTime);
+ assert.equal(nativeAccountCurrent({uid,emailVerified:true},uid,ordinary),true);
+});
+
+test("readiness states distinguish disabled pilot, missing notice, ineligible client, eligible and stopped without exposing scope lists",async()=>{
+ let pilot=false,allowed=false;
+ const x=connectionFixture({schoolPilotEnabled:()=>pilot,connectionAllowed:()=>allowed,verifyAccount:async()=>true});
+ const student=()=>x.call("student",uid,{},nativeRequest);
+ const teacherStatus=()=>x.call("teacher",teacher);
+ assert.deepEqual((await student()).connectionReadiness,{state:"pilot-disabled",monitoringActive:false});
+ assert.equal((await teacherStatus()).releaseReadiness.connectionPilotState,"pilot-disabled");
+ assert.equal((await x.call()).connectionReadiness,undefined);
+ pilot=true;
+ const approval=x.rows.get(prefix+"exam_integrity_config/approved_notice");
+ approval.status="withdrawn_notice";
+ assert.equal((await student()).connectionReadiness.state,"notice-required");
+ assert.equal((await teacherStatus()).releaseReadiness.connectionPilotState,"notice-required");
+ approval.status="approved_notice";
+ assert.equal((await student()).connectionReadiness.state,"client-not-eligible");
+ assert.equal((await student()).connectionPilot,undefined);
+ allowed=true;
+ assert.equal((await student()).connectionReadiness.state,"eligible");
+ assert.equal((await teacherStatus()).releaseReadiness.connectionPilotState,"eligible-clients-only");
+ await x.call("teacher",teacher,{action:"exam_companion_stop_session",expectedSessionEpoch:3});
+ assert.equal((await student()).connectionReadiness.state,"stopped");
+ assert.equal((await student()).connectionPilot,undefined);
+ assert.equal((await teacherStatus()).releaseReadiness.connectionPilotState,"stopped");
+ assert.equal([...x.rows.keys()].some(k=>k.includes("/exam_companion_connections/")),false);
+});
+
+test("Android password readiness is independently default-off and never opens legacy pairing",()=>{
+ const env={
+  ADMINERVA_EXAM_COMPANION_CONNECTION_ENABLED:"true",
+  ADMINERVA_NATIVE_EDGE_CONTROLS_VERIFIED:"true",
+  ADMINERVA_EXAM_COMPANION_PILOT_SCHOOLS:schoolId,
+  ADMINERVA_EXAM_COMPANION_ANDROID_PASSWORD_ENABLED:"true",
+  ADMINERVA_EXAM_COMPANION_ANDROID_PASSWORD_PILOT_UIDS:uid,
+  ADMINERVA_NATIVE_ANDROID_PASSWORD_ENABLED:"true",
+  ADMINERVA_NATIVE_ANDROID_SCHOOL_PASSWORD_ENABLED:"true",
+  ADMINERVA_NATIVE_AUTH_HANDOFF_ENABLED:"false"
+ };
+ const account={schoolId,uid,kind:"android",password:true};
+ assert.equal(schoolConnectionPilotEnabled(schoolId,env),true);
+ assert.equal(pilotConnectionAllowed(account,env),true);
+ for(const flag of ["ADMINERVA_EXAM_COMPANION_CONNECTION_ENABLED","ADMINERVA_NATIVE_EDGE_CONTROLS_VERIFIED","ADMINERVA_EXAM_COMPANION_ANDROID_PASSWORD_ENABLED","ADMINERVA_NATIVE_ANDROID_PASSWORD_ENABLED","ADMINERVA_NATIVE_ANDROID_SCHOOL_PASSWORD_ENABLED"]){
+  for(const value of [undefined,"false","TRUE"])assert.equal(pilotConnectionAllowed(account,{...env,[flag]:value}),false,flag);
+ }
+ for(const value of ["","../bad",uid+",bad/uid",Array.from({length:21},(_,i)=>"account-"+i).join(",")])
+  assert.equal(pilotConnectionAllowed(account,{...env,ADMINERVA_EXAM_COMPANION_ANDROID_PASSWORD_PILOT_UIDS:value}),false);
+ for(const patch of [{uid:"other"},{schoolId:"other"},{kind:"desktop"},{kind:"ios"},{password:false}])
+  assert.equal(pilotConnectionAllowed({...account,...patch},env),false);
+ // A password token must never fall back to the browser pairing allowlist.
+ assert.equal(pilotConnectionAllowed(account,{...env,ADMINERVA_EXAM_COMPANION_ANDROID_PASSWORD_ENABLED:"false",ADMINERVA_NATIVE_AUTH_HANDOFF_ENABLED:"true",ADMINERVA_NATIVE_ANDROID_PILOT_ENABLED:"true",ADMINERVA_NATIVE_PILOT_UIDS:uid}),false);
+});
+
+test("password grants remain bound to authentication provenance and are excluded when the password pilot stops",async()=>{
+ let passwordEnabled=true;
+ const x=connectionFixture({now:()=>200000,connectionAllowed:({password})=>password===true&&passwordEnabled,verifyAccount:async()=>true});
+ const request={auth:{uid,token:{...nativeRequest.auth.token,auth_time:200,adminerva_native_password:1,adminerva_native_password_at:100,email_verified:true,email:"learner@example.edu"}}};
+ assert.equal((await x.call("student",uid,{},request)).connectionReadiness.state,"eligible");
+ const grant=await x.call("student",uid,connect,request);
+ const check={action:"exam_companion_connection_check",expectedSessionEpoch:3,connectionId:grant.connection.connectionId};
+ const grantPath=prefix+"exam_integrity_preparations/"+taskId+"/sessions/3/exam_companion_connections/"+rowKey(uid,offeringId);
+ assert.equal(x.rows.get(grantPath).password,true);
+ assert.equal(x.rows.get(grantPath).originalAuthTime,100);
+ const different={auth:{uid,token:{...request.auth.token,adminerva_native_password_at:101}}};
+ assert.equal((await x.call("student",uid,check,different)).connection.state,"unavailable");
+ assert.equal((await x.call("student",uid,check,request)).connection.state,"connected");
+ assert.equal((await x.call("teacher",teacher)).releaseReadiness.connectionGrantSummary.unexpiredGrants,1);
+ passwordEnabled=false;
+ await assert.rejects(x.call("student",uid,check,request),{code:"permission-denied"});
+ assert.equal((await x.call("teacher",teacher)).releaseReadiness.connectionGrantSummary.unexpiredGrants,0);
+ await x.call("student",uid,{...check,action:"exam_companion_disconnect"},request);
+ assert.equal(x.rows.has(grantPath),false);
+});
+
+test("interrupted connection can be recovered by exact attempt, without creating or extending a grant",async()=>{
+ let clock=100000,issued=0;
+ const x=connectionFixture({now:()=>clock,connectionAllowed:()=>true,verifyAccount:async()=>true,newConnectionId:()=>String(++issued)});
+ const invoke=input=>x.call("student",uid,input,nativeRequest);
+ const lookup={action:"exam_companion_connection_check",expectedSessionEpoch:3,attemptId:connect.attemptId};
+ assert.equal((await invoke(lookup)).connection.state,"unavailable");
+ assert.equal(issued,0);
+ const first=await invoke(connect);
+ clock+=10000;
+ const recovered=await invoke(lookup);
+ assert.equal(recovered.connection.connectionId,first.connection.connectionId);
+ assert.equal(recovered.connection.expiresAtMs,first.connection.expiresAtMs);
+ assert.equal(recovered.connection.remainingMs,50000);
+ assert.equal((await invoke({...lookup,attemptId:"other"})).connection.state,"unavailable");
+ await assert.rejects(invoke({...lookup,connectionId:first.connection.connectionId}),{code:"invalid-argument"});
+ await assert.rejects(invoke({...lookup,expectedSessionEpoch:4}),{code:"failed-precondition"});
+ const otherSession={auth:{uid,token:{...nativeRequest.auth.token,auth_time:101}}};
+ assert.equal((await x.call("student",uid,lookup,otherSession)).connection.state,"unavailable");
+ clock=160000;
+ assert.equal((await invoke(lookup)).connection.state,"unavailable");
+ assert.equal(issued,1);
+});
+
+test("assigned teacher receives only a draft safeguard summary, never monitoring authorization",async()=>{
+ const x=fixture();
+ const path=prefix+"exam_integrity_config/policy_draft";
+ x.rows.set(path,{schoolId,status:"draft",enabled:false,revision:3,notice:"Proposed exam notice",retentionDays:7,observationProfile:"in_app_status",safeguardPlan:{noticeAndChoice:true,accommodations:true,retentionAndAccess:false,humanReviewAndAppeal:false}});
+ const status=await x.call("teacher",teacher);
+ assert.deepEqual(status.releaseReadiness.observationPlanning,{proposedProfile:"in_app_status",draftRevision:3,safeguardsAddressed:2,safeguardsTotal:4,observationAuthorized:false});
+ assert.equal(status.releaseReadiness.monitoringActive,false);
+ assert.equal((await x.call()).releaseReadiness,undefined);
+ x.rows.get(path).schoolId="school-b";
+ const other=await x.call("teacher",teacher);
+ assert.deepEqual(other.releaseReadiness.observationPlanning,{proposedProfile:"none",draftRevision:0,safeguardsAddressed:0,safeguardsTotal:4,observationAuthorized:false});
 });

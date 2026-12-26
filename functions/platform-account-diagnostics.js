@@ -399,7 +399,7 @@ function createPlatformAccountDiagnostics({db,FieldValue,Timestamp,now=Date.now}
     try{return await insert(ownerUid,event,{source:"backend",service:safeServiceName+"."+safeAction});}
     catch(error){console.warn("Diagnostic server completion skipped",{code:error?.code||"unknown"});}
   }
-  function globalQuery({severity="",module="",fingerprint:pattern="",windowHours=24}={}){
+  function globalQuery({severity="",module="",fingerprint:pattern="",windowHours=24,sampledAt=now()}={}){
     if(severity&&!["normal","warning","failure"].includes(severity))
       deny("invalid-argument","Unsupported log flag filter.");
     if(module&&!MODULES.includes(module))
@@ -414,7 +414,7 @@ function createPlatformAccountDiagnostics({db,FieldValue,Timestamp,now=Date.now}
     if(module)query=query.where("module","==",module);
     // No reliance on the caller's clock. Data entered before the global index
     // was introduced remains accessible in each account's original timeline.
-    query=query.where("createdAt",">=",Timestamp.fromMillis(now()-windowHours*3600000));
+    query=query.where("createdAt",">=",Timestamp.fromMillis(sampledAt-windowHours*3600000));
     return query.orderBy("createdAt","desc");
   }
   function safeGlobalDoc(doc){
@@ -517,14 +517,13 @@ function createPlatformAccountDiagnostics({db,FieldValue,Timestamp,now=Date.now}
     const purpose=reason(input.reason);
     return readTrends(input,{authority,purpose});
   }
-  async function readTrends(input,{authority,purpose,includeQuota=false}={}){
+  async function readTrends(input,{authority,purpose,includeQuota=false,snapshot=null,sampledAt=now()}={}){
     const windowHours=input.windowHours===undefined?24:Number(input.windowHours);
     const module=input.module||"";
     // This uses the canonical, index-backed global event query. It intentionally
     // samples at most 800 newest entries; a clipped period is never reported
     // as an exact fleet-wide rate or a complete zero-activity bucket.
-    const sampledAt=now();
-    const result=await globalQuery({module,windowHours}).limit(TREND_SAMPLE_LIMIT+1).get();
+    const result=snapshot??await globalQuery({module,windowHours,sampledAt}).limit(TREND_SAMPLE_LIMIT+1).get();
     const events=result.docs.slice(0,TREND_SAMPLE_LIMIT).map(safeGlobalDoc).filter(Boolean);
     const truncated=result.size>TREND_SAMPLE_LIMIT,periodStart=sampledAt-windowHours*3600000;
     const bucketHours=windowHours===24?1:windowHours===168?6:windowHours===720?24:48;
@@ -535,6 +534,14 @@ function createPlatformAccountDiagnostics({db,FieldValue,Timestamp,now=Date.now}
     }));
     const affected=new Set(),backendServices=new Map(),browserFailures=new Map();
     const durations=[],bucketDurations=bins.map(()=>[]),releases=new Map();
+    const activity={controlClicks:0,navigation:0,userActions:0,sessionEvents:0,networkOffline:0,networkOnline:0};
+    const moduleActivity=new Map(),recentBrowserAccounts=new Set();
+    const windows=[.25,1,24,168,720].filter(hours=>hours<=windowHours).map(hours=>({hours,accounts:new Set()}));
+    const bucketAccounts=bins.map(()=>new Set());
+    const distributions={devices:new Map(),browsers:new Map(),os:new Map()};
+    const authentication={sessionObserved:0,sessionStarted:0,signedIn:0,signedOut:0,sessionEnded:0,authWarnings:0,authFailures:0};
+    const count=(map,key)=>map.set(key,(map.get(key)||0)+1);
+    const category=(value,allow)=>allow.includes(value)?value:"unknown";
     let latestClientAt=0,latestServerAt=0,unknownReleaseEvents=0;
     const summary={normal:0,warning:0,failure:0,
       serverConfirmed:0,clientObserved:0};
@@ -548,8 +555,29 @@ function createPlatformAccountDiagnostics({db,FieldValue,Timestamp,now=Date.now}
       const level=["normal","warning","failure"].includes(row.severity)?row.severity:"normal";
       const provenance=row.provenance==="server_confirmed"?"serverConfirmed":"clientObserved";
       summary[level]++;summary[provenance]++;
+      if(provenance==="clientObserved"){
+        if(at>=sampledAt-15*60000&&at<=sampledAt)recentBrowserAccounts.add(row.ownerUid);
+        if(at<=sampledAt){
+          for(const w of windows)if(at>=sampledAt-w.hours*3600000)w.accounts.add(row.ownerUid);
+        }
+        count(distributions.devices,category(row.deviceClass,DEVICE_CLASSES));
+        count(distributions.browsers,category(row.browserFamily,BROWSERS));
+        count(distributions.os,category(row.osFamily,OPERATING_SYSTEMS));
+        const sessionKey={auth_session_observed:"sessionObserved",session_started:"sessionStarted",signed_in:"signedIn",signed_out:"signedOut",session_ended:"sessionEnded"}[row.action];
+        if(sessionKey)authentication[sessionKey]++;
+        if(row.action==="control_clicked")activity.controlClicks++;
+        if(row.kind==="navigation")activity.navigation++;
+        if(row.kind==="action")activity.userActions++;
+        if(row.kind==="session")activity.sessionEvents++;
+        if(row.action==="network_offline")activity.networkOffline++;
+        if(row.action==="network_online")activity.networkOnline++;
+        const key=MODULES.includes(row.module)?row.module:"other";moduleActivity.set(key,(moduleActivity.get(key)||0)+1);
+      }
       const index=Math.max(0,Math.min(binCount-1,Math.floor((at-periodStart)/bucketMs)));
       bins[index][level]++;bins[index][provenance]++;
+      if(provenance==="clientObserved"&&at<=sampledAt)bucketAccounts[index].add(row.ownerUid);
+      if(row.module==="auth"&&level==="warning")authentication.authWarnings++;
+      if(row.module==="auth"&&level==="failure")authentication.authFailures++;
       if(provenance==="serverConfirmed"&&Number.isInteger(row.durationMs)&&
         row.durationMs>=0){durations.push(row.durationMs);bucketDurations[index].push(row.durationMs);}
       if(provenance==="serverConfirmed"){
@@ -590,7 +618,7 @@ function createPlatformAccountDiagnostics({db,FieldValue,Timestamp,now=Date.now}
       environment.events++;environment.accounts.add(row.ownerUid);
     }
     for(const [index,values] of bucketDurations.entries()){
-      values.sort((a,b)=>a-b);bins[index].backendDurationSample=values.length;
+      values.sort((a,b)=>a-b);bins[index].backendDurationSample=values.length;bins[index].observedBrowserAccounts=bucketAccounts[index].size;
       bins[index].backendDurationP95Ms=values.length?values[Math.ceil(values.length*.95)-1]:null;
     }
     durations.sort((a,b)=>a-b);
@@ -613,7 +641,7 @@ function createPlatformAccountDiagnostics({db,FieldValue,Timestamp,now=Date.now}
       sampleCap:TREND_SAMPLE_LIMIT,truncated,eventsSampled:events.length,
       observedAccounts:affected.size,oldestSampleAt:oldestAt,newestSampleAt:newestAt,
       windowStartAt:periodStart,windowEndAt:sampledAt,
-      summary,series:bins,quotaCoverage,latestClientAt,latestServerAt,unknownReleaseEvents,
+      summary,series:bins,activity:{...activity,authentication,distributions:Object.fromEntries(Object.entries(distributions).map(([key,map])=>[key,[...map].map(([label,events])=>({label,events})).sort((a,b)=>b.events-a.events||a.label.localeCompare(b.label))])),observedAccountWindows:windows.map(w=>({hours:w.hours,accounts:w.accounts.size,capped:truncated&&oldestAt>sampledAt-w.hours*3600000})),recentBrowserAccounts15m:recentBrowserAccounts.size,recentBrowserWindowCapped:truncated&&oldestAt>sampledAt-15*60000,modules:[...moduleActivity].map(([module,events])=>({module,events})).sort((a,b)=>b.events-a.events||a.module.localeCompare(b.module))},quotaCoverage,latestClientAt,latestServerAt,unknownReleaseEvents,
       releasesObserved:releases.size,clientReleases:[...releases.values()].sort((a,b)=>b.events-a.events).slice(0,8).map(({accounts,...row})=>({...row,observedAccounts:accounts.size})),
       backendDurationP50Ms:pct(.5),backendDurationP95Ms:pct(.95),
       backendDurationSample:durations.length,
@@ -634,9 +662,9 @@ function createPlatformAccountDiagnostics({db,FieldValue,Timestamp,now=Date.now}
     const purpose=reason(input.reason);
     return readImpact(input,{authority,purpose});
   }
-  async function readImpact(input,{authority,purpose}={}){
+  async function readImpact(input,{authority,purpose,snapshot:shared=null}={}){
     const windowHours=input.windowHours===undefined?24:Number(input.windowHours);
-    const snapshot=await globalQuery({windowHours}).limit(GLOBAL_SAMPLE_LIMIT+1).get();
+    const snapshot=shared??await globalQuery({windowHours}).limit(GLOBAL_SAMPLE_LIMIT+1).get();
     const docs=snapshot.docs.slice(0,GLOBAL_SAMPLE_LIMIT).map(safeGlobalDoc).filter(Boolean);
     const severityCounts={normal:0,warning:0,failure:0};
     const modules=new Map(),patterns=new Map(),accounts=new Set();
@@ -706,36 +734,31 @@ function createPlatformAccountDiagnostics({db,FieldValue,Timestamp,now=Date.now}
     if(action==="global_trends")return globalTrends(request,input);
     deny("invalid-argument","Unknown diagnostic operation.");
   }
-  async function cleanup({maxAccounts=50,maxPerAccount=200}={}){
-    let deleted=0,accountCursor=null,accountsScanned=0,truncated=false;
-    do{
-      let q=db.collection("platform_account_diagnostics").orderBy("__name__").limit(maxAccounts);
-      if(accountCursor)q=q.startAfter(accountCursor);
-      const accounts=await q.get();
-      for(const account of accounts.docs){
-        accountsScanned++;
-        for(const sub of ["entries","daily_quotas"]){
-          const records=await account.ref.collection(sub)
-            .where("expiresAt","<=",Timestamp.fromMillis(now())).limit(maxPerAccount).get();
-          if(records.size===maxPerAccount)truncated=true;
-          for(let offset=0;offset<records.docs.length;offset+=200){
-            const batch=db.batch();
-            for(const doc of records.docs.slice(offset,offset+200))batch.delete(doc.ref);
-            await batch.commit();
-          }
-          deleted+=records.size;
-        }
-      }
-      if(accounts.size<maxAccounts)break;
-      accountCursor=accounts.docs.at(-1);
-    }while(accountCursor);
-    return {deleted,accountsScanned,truncated};
+  async function cleanup(options={}){
+    return require("./platform-diagnostic-retention.js").cleanupDiagnostics({...options,db,Timestamp,now});
+  }
+  // Shared snapshots stay inside this server request. Keep each projection's original
+  // limit, scope validation, truncation semantics and distinct audit write.
+  async function sharedSample(windowHours,options={}){
+    const sampledAt=now(),snapshot=await globalQuery({windowHours,sampledAt}).limit(TREND_SAMPLE_LIMIT+1).get();
+    return Promise.allSettled([
+      readImpact({windowHours},{...options,snapshot}),
+      readTrends({windowHours},{...options,snapshot,sampledAt})
+    ]);
+  }
+  async function overviewSample(request,input){
+    const authority=await platformAuthority({db,request});
+    if(!authority.platformAdmin)deny("permission-denied","Platform Administrator authority is required.");
+    const purpose=reason(input.reason),windowHours=input.windowHours??24;
+    return sharedSample(windowHours,{authority,purpose});
   }
   async function operationalSample(){
     // Internal server aggregate reader; never exposed as a callable action.
-    const [impact,trends]=await Promise.all([readImpact({windowHours:24}),readTrends({windowHours:24},{includeQuota:true})]);
-    return {impact,trends};
+    const [impact,trends]=await sharedSample(24,{includeQuota:true});
+    if(impact.status!=="fulfilled")throw impact.reason;
+    if(trends.status!=="fulfilled")throw trends.reason;
+    return {impact:impact.value,trends:trends.value};
   }
-  return {service,writeServerFailure,recordServerProcess,recordNotificationDelivered,cleanup,operationalSample};
+  return {service,writeServerFailure,recordServerProcess,recordNotificationDelivered,cleanup,operationalSample,overviewSample};
 }
 module.exports={isCorrelatedService,clientCorrelation,studioDiagnosticReason,RETENTION_DAYS,PER_ACCOUNT_DAILY_LIMIT,checkedEvent,diagnosticSeverity,createPlatformAccountDiagnostics};

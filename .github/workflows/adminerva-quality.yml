@@ -20,10 +20,17 @@ jobs:
           node-version: "22"
       - name: Install backend dependencies for contract tests
         run: npm ci --prefix functions --no-audit --no-fund
+      - name: Verify pilot reference review and school-owned draft configuration
+        run: |
+          node --test js/core/assessment-reflection-narrative.test.mjs js/core/assessment-reflection-preview.test.mjs js/core/roster-identity-review.test.mjs js/core/roster-review-preview.test.mjs js/core/schedule-source-review.test.mjs js/core/school-document-layout.test.mjs js/core/school-form-preview.test.mjs tests/school-roster-enrichment-preview.test.mjs tests/school-document-template-drafts.test.mjs tests/school-document-letterhead.test.mjs tests/school-uniform-schedule-drafts.test.mjs
+          python3 scripts/test-shs-supplement-preflight.py
+          python3 scripts/test-shs-schedule-preflight.py
+          python3 scripts/test-shs-private-review-input.py
+          for file in functions/school-profile.js functions/school-schedules.js functions/school-student-records.js js/school-admin/document-template-editor.mjs js/school-admin/uniform-draft-editor.mjs js/school-admin/roster-review-dialog.mjs js/school-admin/classes-scheduling.mjs; do node --check "$file"; done
       - name: Check Agency task authorization and revision lifecycle
         run: node --test functions/tests/platform-agency.test.js tests/agency-worker.test.mjs tests/agency-chatgpt.test.mjs
       - name: Test school announcement authorization and lifecycle
-        run: node --test tests/school-announcements.test.mjs tests/staff-appointments.test.mjs tests/announcement-notification-feed.test.mjs
+        run: node --test tests/school-announcements.test.mjs tests/staff-appointments.test.mjs tests/announcement-notification-feed.test.mjs tests/practice-platform-leaderboard.test.mjs
       - name: Audit sitewide interactive controls
         continue-on-error: true
         run: node scripts/audit-interactive-controls.mjs
@@ -34,7 +41,7 @@ jobs:
       - name: Validate disabled native sign-in, credential replay and device quotas
         run: node --test tests/native-client-handoff.test.mjs tests/native-handoff-rate-limit.test.mjs tests/native-desktop-ipc.test.mjs tests/native-session-admission.test.mjs tests/native-session-partition.test.mjs tests/native-pilot-packaging.test.mjs tests/native-release-index.test.mjs tests/native-mobile-pairing.test.mjs tests/native-mobile-signin.test.mjs tests/native-mobile-host.test.mjs tests/native-mobile-session-admission.test.mjs tests/native-mobile-bridge-runtime.test.mjs tests/native-release-assets.test.mjs tests/native-windows-pilot-update.test.mjs tests/native-macos-pilot-update.test.mjs tests/native-notification-badge.test.mjs tests/download-page.test.mjs
       - name: Validate inactive Exam Integrity and cross-platform readiness contracts
-        run: node --test tests/exam-monitoring-model.test.mjs tests/exam-activity-monitor.test.mjs tests/exam-client-readiness.test.mjs tests/school-exam-integrity.test.mjs tests/exam-policy-draft.test.mjs tests/exam-policy-draft-editor.test.mjs tests/exam-notice-view.test.mjs
+        run: node --test tests/exam-monitoring-model.test.mjs tests/exam-activity-monitor.test.mjs tests/exam-client-readiness.test.mjs tests/school-exam-integrity.test.mjs tests/exam-policy-draft.test.mjs tests/exam-policy-draft-editor.test.mjs tests/exam-notice-view.test.mjs tests/companion-readiness-preflight.test.cjs
 
       - name: Test grading evidence and feedback regressions
         run: |
@@ -42,7 +49,7 @@ jobs:
           node --test tests/staff-workspaces.test.mjs
           node --test functions/tests/school-class-tv-policy.test.js functions/tests/school-class-tv.test.js functions/tests/school-class-tv-pairing.test.js
           node --test tests/admissions.test.mjs
-          node --test tests/admin-setup.test.mjs tests/student-practice-ux.test.mjs tests/student-workspace-ux.test.mjs tests/practice-review-ux.test.mjs tests/settings-connections.test.mjs tests/settings-architecture.test.mjs tests/connection-cache.test.mjs tests/library-processing.test.mjs tests/pages-release.test.mjs js/core/report-dialog.test.mjs
+          node --test tests/admin-setup.test.mjs tests/academic-bulk-offerings.test.mjs tests/student-practice-ux.test.mjs tests/student-workspace-ux.test.mjs tests/practice-review-ux.test.mjs tests/settings-connections.test.mjs tests/settings-architecture.test.mjs tests/connection-cache.test.mjs tests/library-processing.test.mjs tests/pages-release.test.mjs js/core/report-dialog.test.mjs
           node --test tests/review-resilience.test.mjs js/repo-review/services/github-evidence-client.test.mjs
           node --test tests/evidence-readiness.test.mjs
           node --test tests/student-search.test.mjs tests/help-access.test.mjs
@@ -88,7 +95,7 @@ jobs:
           node --test tests/pilot-studio-research.test.mjs tests/school-research-invitation.test.mjs tests/platform-account-diagnostics.test.mjs tests/platform-global-diagnostics.test.mjs tests/platform-log-viewer.test.mjs tests/platform-operations.test.mjs tests/platform-diagnostic-backoff.test.mjs
           node --test js/core/patch-history.test.mjs js/student/practice-points.test.mjs js/student/xml-layout.test.mjs js/presentation-review/lesson-to-slides.test.mjs js/presentation-review/lesson-slide-integration.test.mjs js/repo-review/services/review-snapshot.test.mjs
           node --test js/repo-review/services/evidence-lifecycle.test.mjs js/repo-review/services/review-requests.test.mjs tests/review-workspace.test.mjs
-          node --test js/repo-review/services/v2-grading-assistant.test.mjs js/repo-review/services/grade-revision-snapshot.test.mjs js/core/feedback-format.test.mjs js/repo-review/services/commit-substance.test.mjs js/repo-review/services/contribution-resolver.test.mjs js/repo-review/services/assessment-evidence.test.mjs js/repo-review/services/commit-history.test.mjs js/repo-review/services/bulk-evidence.test.mjs js/repo-review/services/inspector-helpers.test.mjs js/core/notification-routing.test.mjs js/core/report-filters.test.mjs js/core/notification-visibility.test.mjs js/core/adminerva-nav.test.mjs tests/role-navigation.test.mjs tests/adminerva-tv-display.test.mjs js/lesson-review/lesson-plan-helpers.test.mjs js/lesson-review/reference-context.test.mjs js/lesson-review/lesson-editor.test.mjs js/lesson-review/schedule-scope.test.mjs js/lesson-review/lesson-workflow.test.mjs js/repo-review/assessment-dates.test.mjs js/student/assessment-state.test.mjs js/student/playground-storage.test.mjs js/student/practice-courses.test.mjs js/student/practice-playground-bridge.test.mjs tests/lesson-school-format.test.mjs
+          node --test js/repo-review/services/v2-grading-assistant.test.mjs js/repo-review/services/grade-revision-snapshot.test.mjs js/core/feedback-format.test.mjs js/repo-review/services/commit-substance.test.mjs js/repo-review/services/contribution-resolver.test.mjs js/repo-review/services/assessment-evidence.test.mjs js/repo-review/services/commit-history.test.mjs js/repo-review/services/bulk-evidence.test.mjs js/repo-review/services/inspector-helpers.test.mjs js/core/notification-routing.test.mjs js/core/report-filters.test.mjs js/core/notification-visibility.test.mjs js/core/adminerva-nav.test.mjs tests/role-navigation.test.mjs tests/mobile-home-dock.test.mjs tests/adminerva-tv-display.test.mjs js/lesson-review/lesson-plan-helpers.test.mjs js/lesson-review/reference-context.test.mjs js/lesson-review/lesson-editor.test.mjs js/lesson-review/schedule-scope.test.mjs js/lesson-review/lesson-workflow.test.mjs js/repo-review/assessment-dates.test.mjs js/student/assessment-state.test.mjs js/student/playground-storage.test.mjs js/student/practice-courses.test.mjs js/student/practice-playground-bridge.test.mjs tests/lesson-school-format.test.mjs
       - name: Check notification, issue, and submission module syntax
         run: |
           for file in js/analytics/*.mjs js/help/*.mjs js/core/staff-role.mjs; do node --check "$file"; done

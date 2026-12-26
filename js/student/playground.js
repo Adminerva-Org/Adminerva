@@ -8,7 +8,7 @@ import {createProjectStudio} from "./project-studio.mjs?v=20261208-offline-recov
 import {formatJavaSource} from "./studio-formatter.mjs?v=1.0.0";
 import {currentV4StudioSchool,retryV4StudioSchool,listV4StudioAssignments,getV4StudioExamSession,v4StudioBridgeState} from "./v4-studio-service.mjs?v=20261204-receipt-1";
 import {chooseCompilerEntry} from "./playground-entry.mjs?v=2.1.3";
-import {createExamNoticeView} from "./exam-notice-view.mjs?v=20261205-companion-recheck1";
+import {createExamNoticeView} from "./exam-notice-view.mjs?v=20261215-companion-readiness1";
 import {createCodeProject,saveCodeProject} from "./code-projects.mjs?v=2.1.0";
 import {installStudioRuntime} from "./studio-runtime-integration.mjs?v=20261123-java-diagnostics-1";
 import {CheerpjStudioClient,CHEERPJ_STUDIO_RUNNER_URL,validateCheerpjRunnerUrl} from "./cheerpj-studio-client.mjs?v=4";
@@ -2727,16 +2727,18 @@ function initializeMobileStudio(){
     const examTooltip=document.createElement('div');
     examTooltip.id='studioExamIndicatorTooltip';
     examTooltip.className='studio-exam-tooltip';
-    examTooltip.setAttribute('role','tooltip');
+    // This disclosure includes interactive readiness controls, not just a tooltip.
+    examTooltip.setAttribute('role','region');
+    examTooltip.setAttribute('aria-label','Exam restrictions and Companion readiness');
     examTooltip.innerHTML='<strong id="studioExamIndicatorTitle">Exam restrictions active</strong><p id="studioExamIndicatorText">Code copying/pasting, imports, previous versions and the AI helper are disabled for this practical exam.</p><a href="student-assessments.html">Open My Assessments</a>';
     const approvedNotice=document.createElement('p');
     approvedNotice.id='studioApprovedExamNotice';approvedNotice.hidden=true;
     approvedNotice.setAttribute('role','status');
     approvedNotice.style.cssText='max-height:min(12rem,35dvh);overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere';
     const companionStatus=document.createElement("p");
-    companionStatus.id="studioCompanionStatus";companionStatus.hidden=true;
+    companionStatus.id="studioCompanionStatus";companionStatus.hidden=true;companionStatus.setAttribute("role","status");
     const connectCompanion=document.createElement("button");connectCompanion.type="button";connectCompanion.hidden=true;
-    connectCompanion.style.cssText="width:100%;white-space:normal;min-height:36px;padding:.35rem .65rem;border:1px solid currentColor;border-radius:.5rem";
+    connectCompanion.style.cssText="width:100%;white-space:normal;min-height:44px;padding:.35rem .65rem;border:1px solid currentColor;border-radius:.5rem";
     connectCompanion.addEventListener("click",event=>{event.stopPropagation();void studentExamNoticeView?.toggleConnection();});
     examTooltip.append(approvedNotice,companionStatus,connectCompanion);
     const noticeApi=httpsCallable(getFunctions(app,'asia-southeast1'),'schoolAssessments',{timeout:10000});
@@ -2767,7 +2769,7 @@ function initializeMobileStudio(){
         if(school?.schoolId!==scope.schoolId||auth.currentUser?.uid!==scope.uid)throw Error("School context changed.");
         return (await noticeApi({schoolId:scope.schoolId,offeringId:scope.offeringId,taskId:scope.taskId,examRole:"student",expectedSessionEpoch:scope.sessionEpoch,action,...details})).data;
       },
-      renderConnection:state=>{connectCompanion.hidden=!state;connectCompanion.disabled=!state||state.busy;connectCompanion.textContent=state?.busy?"Checking connection…":state?.connected?"Disconnect":"Connect readiness only (no monitoring)";}
+      renderConnection:state=>{connectCompanion.hidden=!state;connectCompanion.disabled=!state||state.busy;connectCompanion.textContent=state?.busy?"Checking connection…":state?.connected?"Disconnect":state?.recovering?"Check previous connection":"Connect readiness only (no monitoring)";}
     });
     document.addEventListener('adminerva:school-ready',()=>studentExamNoticeView?.clear());
     document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')studentExamNoticeView?.clear();});

@@ -86,21 +86,62 @@ test("Class TV workflow keeps manual rollback and changed-path releases scoped",
     // Simulate only the checked change list. Never invoke the deploy steps.
     fs.writeFileSync(path.join(dir,"git"), '#!/bin/sh\ncase "$1" in cat-file) exit 0;; diff) printf "%s\\n" "$FIXTURE_CHANGED";; show) case "$2" in before:*) printf "%s\\n" "$FIXTURE_BEFORE_ENV";; after:*) printf "%s\\n" "$FIXTURE_AFTER_ENV";; *) exit 99;; esac;; *) exit 99;; esac\n', {mode:0o755});
     const output = path.join(dir,"outputs");
-    const select = ({event,ref="refs/heads/main",manual="",paths=[],beforeEnv="",afterEnv=""}) => {
+    const select = ({event,ref="refs/heads/main",manual="",native="",vault="",paths=[],beforeEnv="",afterEnv=""}) => {
       fs.writeFileSync(output,"");
       const r = spawnSync("bash",["-c",script],{encoding:"utf8",env:{...process.env,
         PATH:dir+path.delimiter+process.env.PATH, GITHUB_OUTPUT:output,GITHUB_EVENT_NAME:event,
-        GITHUB_REF:ref,GITHUB_SHA:"after",BEFORE:"before",CLASS_TV_ONLY:manual,FIXTURE_CHANGED:paths.join("\n"),FIXTURE_BEFORE_ENV:beforeEnv,FIXTURE_AFTER_ENV:afterEnv}});
+        GITHUB_REF:ref,GITHUB_SHA:"after",BEFORE:"before",CLASS_TV_ONLY:manual,NATIVE_HANDOFF_ONLY:native,DEMO_VAULT_ONLY:vault,FIXTURE_CHANGED:paths.join("\n"),FIXTURE_BEFORE_ENV:beforeEnv,FIXTURE_AFTER_ENV:afterEnv}});
       return {status:r.status,stdout:r.stdout, output:fs.readFileSync(output,"utf8")};
     };
     const narrow = "scope=school_class_tv\nclass_tv_indexes=false\nclass_tv_profile=false\n";
     const broad = "scope=full\nclass_tv_indexes=false\nclass_tv_profile=false\n";
+    const ops = "scope=platform_operations\nclass_tv_indexes=false\nclass_tv_profile=false\n";
+    assert.equal(select({event:"push",paths:["functions/platform-cloud-metrics.js"]}).output,ops);
+    assert.equal(select({event:"push",paths:["functions/platform-billing-metrics.js","functions/platform-operations.js"]}).output,ops);
+    assert.equal(select({event:"push",paths:["functions/platform-directory-metrics.js","functions/index.js"]}).output,broad);
+    assert.equal(select({event:"push",paths:["functions/platform-cloud-metrics.js","firestore.rules"]}).output,broad);
+    assert.equal(select({event:"push",paths:[]}).output,"scope=configuration_only\nclass_tv_indexes=false\nclass_tv_profile=false\n");
+    const receiptOnly = "scope=operations_receipt_integrity\nclass_tv_indexes=false\nclass_tv_profile=false\n";
+    assert.equal(select({event:"push",paths:["functions/platform-governance-read.js","functions/platform-operations-deployments.js","functions/platform-operations-insights.js","functions/platform-operations-monitor.js"]}).output,receiptOnly);
+    assert.equal(select({event:"push",paths:["functions/platform-operations-insights.js"]}).output,receiptOnly);
+    assert.equal(select({event:"push",paths:["functions/platform-operations-insights.js","functions/platform-operations-monitor.js"]}).output,receiptOnly);
+    assert.equal(select({event:"push",paths:["functions/platform-operations-monitor.js"]}).output,"scope=operations_deployment_evidence\nclass_tv_indexes=false\nclass_tv_profile=false\n");
+    assert.equal(select({event:"push",paths:["functions/platform-operations-insights.js","functions/demo-credential-vault.js"]}).output,broad);
+    assert.ok(workflow.includes("--only functions:platformOperations,functions:platformOperationsMonitoring,functions:platformDiagnosticRetention,functions:pilotResearchRetention,functions:monitoringMaintenance,functions:schoolFileRetentionCleanup,functions:scheduledAnnouncements --non-interactive"));
+    const vaultOnly = "scope=demo_vault\nclass_tv_indexes=false\nclass_tv_profile=false\n";
+    assert.deepEqual(select({event:"workflow_dispatch",vault:"true"}),{status:0,stdout:"",output:vaultOnly});
+    for(const input of [{vault:"true",native:"true"},{vault:"true",manual:"true"},{vault:"true",ref:"refs/heads/feature"}]){
+      const refused=select({event:"workflow_dispatch",...input});assert.equal(refused.status,1);assert.equal(refused.output,"");
+    }
+    assert.equal(select({event:"push",paths:["functions/demo-credential-vault.js"]}).output,vaultOnly);
+    assert.equal(select({event:"push",vault:"true",paths:["functions/demo-credential-vault.js","functions/index.js"]}).output,broad);
+    assert.equal(select({event:"push",paths:["functions/demo-credential-vault.js","firestore.rules"]}).output,broad);
+    assert.match(workflow,/Deploy demo credential vault only\n[^\n]+scope == 'demo_vault'\n[^\n]+--only functions:platformDemoCredentials --non-interactive/);
+    assert.match(workflow,/Verify vault runtime binding and anonymous denial/);
+    assert.match(workflow,/if \[\[ "\$code" != 401 \]\]; then\n[^\n]+\n\s+exit 1\n\s+fi\n\s+jq -e/);
     assert.equal(select({event:"workflow_dispatch",manual:"true"}).output,narrow);
     const wrongBranch = select({event:"workflow_dispatch",manual:"true",ref:"refs/heads/feat/adminerva-tv"});
     assert.equal(wrongBranch.status,1);
     assert.match(wrongBranch.stdout,/must use the reviewed main branch/);
     assert.equal(wrongBranch.output,"");
     assert.equal(select({event:"workflow_dispatch",manual:"false"}).output,broad);
+    const nativeOnly = "scope=native_handoff\nclass_tv_indexes=false\nclass_tv_profile=false\n";
+    assert.deepEqual(select({event:"workflow_dispatch",native:"true"}),{status:0,stdout:"",output:nativeOnly});
+    for(const input of [{event:"workflow_dispatch",native:"true",manual:"true"},{event:"workflow_dispatch",native:"true",ref:"refs/heads/feature"}]){
+      const refused=select(input);assert.equal(refused.status,1);assert.equal(refused.output,"");
+    }
+    // Push ignores manual inputs; reviewed native-only paths select only their callable.
+    assert.equal(select({event:"push",native:"true",paths:["functions/native-pilot-configuration.js"]}).output,nativeOnly);
+    const nativePaths=["functions/native-client-handoff.js","functions/native-handoff-rate-limit.js","functions/native-pilot-configuration.js"];
+    assert.equal(select({event:"push",paths:nativePaths}).output,nativeOnly);
+    assert.equal(select({event:"push",paths:[...nativePaths,"functions/school-enrollment.js"]}).output,broad);
+    const indexBefore="// Native sign-in stays fail-closed\nconst native = 1;\n// Teacher Open/Close writes\nconst other = 1;";
+    const indexAfter=indexBefore.replace("native = 1","native = 2");
+    const indexPaths=["functions/index.js",...nativePaths];
+    assert.equal(select({event:"push",paths:indexPaths,beforeEnv:indexBefore,afterEnv:indexAfter}).output,nativeOnly);
+    assert.equal(select({event:"push",paths:indexPaths,beforeEnv:indexBefore,afterEnv:indexAfter.replace("other = 1","other = 2")}).output,broad);
+    assert.equal(select({event:"push",paths:indexPaths,beforeEnv:"",afterEnv:""}).output,broad);
+    assert.match(workflow,/Deploy native sign-in callable only\n[^\n]+scope == 'native_handoff'\n[^\n]+--only functions:nativeClientHandoff --non-interactive/);
     assert.equal(select({event:"push",paths:["functions/school-class-tv-feed.js"]}).output,narrow);
     assert.equal(select({event:"push",paths:["functions/school-display-channels.js","functions/school-display-channel-types.js"]}).output,narrow);
     assert.equal(select({event:"push",paths:["functions/school-display-queue.js"]}).output,narrow);
@@ -117,6 +158,11 @@ test("Class TV workflow keeps manual rollback and changed-path releases scoped",
     assert.equal(select({event:"push",paths:["functions/school-display-channels.js","functions/school-attendance.js","functions/school-enrollment.js"]}).output,broad);
     const envPath = "functions/.env.reporeview-e7ca4";
     const enabled = "ADMINERVA_CLASS_TV_ENABLED=true\nADMINERVA_CLASS_TV_DISPLAY_ORIGIN=https://tv.example.invalid";
+    const ownerPassword="ADMINERVA_NATIVE_ANDROID_PASSWORD_ENABLED=true\nADMINERVA_NATIVE_ANDROID_OWNER_PASSWORD_PILOT_ENABLED=true\nADMINERVA_NATIVE_ANDROID_SCHOOL_PASSWORD_ENABLED=true";
+    assert.equal(select({event:"push",paths:[envPath,...nativePaths],beforeEnv:enabled,afterEnv:enabled+"\n"+ownerPassword}).output,nativeOnly);
+    assert.equal(select({event:"push",paths:[envPath],beforeEnv:enabled,afterEnv:enabled+"\n"+ownerPassword}).output,nativeOnly);
+    assert.equal(select({event:"push",paths:[envPath,...nativePaths],beforeEnv:enabled,afterEnv:enabled+"\n"+ownerPassword+"\nOTHER_SETTING=yes"}).output,broad);
+    assert.equal(select({event:"push",paths:[envPath],beforeEnv:ownerPassword+"\n"+enabled,afterEnv:ownerPassword+"\n"+enabled+"\nADMINERVA_TV_LOBBY_ENABLED=true"}).output,narrow);
     assert.equal(select({event:"push",paths:[envPath],afterEnv:enabled}).output,narrow);
     for (const flag of ["ADMINERVA_TV_LOBBY_ENABLED","ADMINERVA_TV_DEPARTMENT_INFORMATION_ENABLED","ADMINERVA_TV_QUEUE_ENABLED"]) {
       assert.equal(select({event:"push",paths:[envPath],afterEnv:enabled+"\n"+flag+"=true"}).output,narrow);
@@ -141,6 +187,9 @@ test("Class TV workflow keeps manual rollback and changed-path releases scoped",
     const communicationsPaths = ["firestore.indexes.json","firestore.rules","functions/index.js","functions/people-directory.js","functions/platform-operations-insights.js","functions/scheduled-announcements.js","functions/school-announcements.js","functions/staff-appointments.js"];
     assert.equal(select({event:"push",paths:communicationsPaths}).output,"scope=school_announcements\nclass_tv_indexes=false\nclass_tv_profile=false\n");
     assert.equal(select({event:"push",paths:[...communicationsPaths,"functions/school-display-queue.js"]}).output,broad);
+    const classroomCommunications=["functions/school-announcements.js","functions/school-class-tv-feed.js","functions/school-class-tv-lobby.js","functions/tests/school-class-tv.test.js"];
+    assert.equal(select({event:"push",paths:classroomCommunications}).output,"scope=school_class_tv_communications\nclass_tv_indexes=false\nclass_tv_profile=false\n");
+    assert.equal(select({event:"push",paths:[...classroomCommunications,"functions/school-enrollment.js"]}).output,broad);
     assert.equal(select({event:"push",paths:["firestore.rules",...choicePaths]}).output,broad);
   } finally { fs.rmSync(dir,{recursive:true,force:true}); }
 });
@@ -191,5 +240,33 @@ esac
     assert.notEqual(run([{role:"roles/run.invoker",members:["allUsers"]}]).status,0);
     assert.deepEqual(run([],{metadata:{annotations:{"run.googleapis.com/invoker-iam-disabled":"true"}}}),{status:1,writes:""});
     assert.deepEqual(run([],{},"unexpected@example.invalid"),{status:1,writes:""});
+  }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
+
+
+test("vault deployment probe fails closed for every unexpected HTTP status or error body", {skip:process.platform === "win32"},()=>{
+  const fs=require("node:fs"),os=require("node:os"),path=require("node:path"),{spawnSync}=require("node:child_process");
+  const workflow=fs.readFileSync(path.resolve(__dirname,"../.github/workflows/firebase-deploy.yml"),"utf8");
+  const marker=workflow.indexOf("      - name: Verify vault runtime binding and anonymous denial\n");
+  const start=workflow.indexOf("        run: |\n",marker)+"        run: |\n".length;
+  const end=workflow.indexOf("\n      - name:",start);
+  assert.ok(marker>=0&&end>start);
+  const script=workflow.slice(start,end).split("\n").map(line=>line.slice(10)).join("\n");
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),"adminerva-vault-probe-"));
+  try{
+    const executable=(name,content)=>fs.writeFileSync(path.join(dir,name),content,{mode:0o755});
+    executable("gcloud",'#!/bin/sh\nif [ "$1" = auth ]; then exit 0; fi\nif [ "$3" = platformUsers ]; then echo fixture@fixture.iam.gserviceaccount.com; else echo "{}"; fi\n');
+    executable("jq",'#!/bin/sh\ncase "$*" in *UNAUTHENTICATED*) [ "$FIXTURE_BODY" = valid ];; *) cat >/dev/null; [ "$FIXTURE_BINDING" = valid ];; esac\n');
+    executable("curl",'#!/bin/sh\nwhile [ "$#" -gt 0 ]; do if [ "$1" = --output ]; then shift; echo "{}" > "$1"; fi; shift; done\nprintf "%s" "$FIXTURE_CODE"\n');
+    const run=(code,body="valid",binding="valid")=>spawnSync("bash",["-c",script],{encoding:"utf8",env:{...process.env,
+      PATH:dir+path.delimiter+process.env.PATH,GOOGLE_APPLICATION_CREDENTIALS:"fixture",FIXTURE_CODE:String(code),FIXTURE_BODY:body,FIXTURE_BINDING:binding}});
+    assert.equal(run(401).status,0);
+    for(const code of [200,403,404,429,500]){
+      const result=run(code);
+      assert.equal(result.status,1,String(code));
+      assert.doesNotMatch(result.stdout,/unauthenticated denial verified/);
+    }
+    assert.notEqual(run(401,"invalid").status,0);
+    assert.notEqual(run(401,"valid","invalid").status,0);
   }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });

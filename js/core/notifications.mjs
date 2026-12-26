@@ -1,11 +1,12 @@
+import {platformWorkspaceAdmitted} from "./platform-operations-attention.mjs?v=20261225-resilience1";
 import {staffRole} from "./staff-role.mjs?v=1.3.0";
 import {resolveStaffRole} from "./staff-session.mjs?v=1.3.0";
 /** Shared navigation, account access, reporting and release infrastructure: notifications. */
 import { app, auth, db } from "./firebase-core.js?v=1.3.0";
-import {notificationTarget,previewDestination,captureNotificationRoute,notificationRouteCurrent,savedNotificationTarget} from "./notification-routing.mjs?v=dabf957293fd";
+import {notificationTarget,previewDestination,captureNotificationRoute,notificationRouteCurrent,savedNotificationTarget} from "./notification-routing.mjs?v=20261225-reminder1";
 import {publishNativeUnreadBadge} from "./native-notification-badge.mjs";
 import {notificationVisible,unreadNotificationCount} from "./notification-visibility.mjs?v=1.4.19";
-import {historyDocId,historyRecord,mergeNotificationHistory,NOTIFICATION_HISTORY_LIMIT} from "./notification-history.mjs?v=9a4190bbd334";
+import {historyDocId,historyRecord,mergeNotificationHistory,NOTIFICATION_HISTORY_LIMIT} from "./notification-history.mjs?v=20261225-reminder1";
 import {loadPublicReleases,releaseNotifications} from "./patch-history.mjs?v=1.4.19";
 import {announcementNotificationRows,isInstitutionalKey} from "./announcement-notification-feed.mjs?v=20261207-comms5";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
@@ -19,7 +20,9 @@ const isAdmin = () => staffRole(state.user)==="admin";
 const isTeacher = () => staffRole(state.user)==="teacher";
 const verifiedRole = () => isAdmin() ? "admin" : isTeacher() ? "teacher" : "student";
 // Report alerts are authorization-filtered before reaching the visible inbox.
+function platformReminderVisible(){return Boolean(roleReady&&state.user?.uid===auth.currentUser?.uid&&auth.currentUser?.emailVerified&&platformWorkspaceAdmitted(el("adminerva-nav")?.dataset,auth.currentUser.uid));}
 function visibleForRole(item) {
+  if(item?.type==="platform_incident")return platformReminderVisible();
   const match = String(item.target||"").match(/^issues[.]html[?]issue=([^&#]+)/);
   const id = item.sourceId || (match ? match[1] : "");
   const issue = state.issues.find(x=>x.id===id);
@@ -114,7 +117,13 @@ const notificationControls=new WeakMap();
 function render(){
   const list=el("av-alert-list"),badge=el("av-alert-count");if(!list||!badge)return;
   renderedAnnouncementKeys=liveAnnouncementItems().map(item=>item.key).join("|");
+  const escalation=el("av-alert-platform-escalation");
+  if(escalation){const admitted=roleReady&&state.user?.uid===auth.currentUser?.uid&&auth.currentUser?.emailVerified&&platformWorkspaceAdmitted(el("adminerva-nav")?.dataset,auth.currentUser.uid);escalation.hidden=!admitted;if(admitted)escalation.href="platform-governance.html?view=support";else escalation.removeAttribute("href");}
   const items=collectionItems(),count=unreadNotificationCount(items,state.muted,state.read);
+  const nativeNote=el("av-native-notification-note"),native=window.adminervaClient;
+  if(nativeNote)nativeNote.hidden=!(roleReady&&state.user?.uid&&state.user.uid===auth.currentUser?.uid&&
+    ["android","ios"].includes(native?.kind)&&native.protocol===1&&native.accountUid===state.user.uid&&
+    ["restricted-pilot","release"].includes(native.channel));
   publishNativeUnreadBadge({native:window.adminervaClient,uid:state.user?.uid,currentUid:auth.currentUser?.uid,count:roleReady?count:0});
   badge.textContent=count>99?"99+":String(count);
   badge.classList.toggle("hidden",count===0);
@@ -130,7 +139,7 @@ function render(){
   const status=el("av-alert-status"),statusText=state.errors.size?"Some notification sources are unavailable. Available results are shown.":visible.length?visible.length+" notification"+(visible.length===1?"":"s"):"";
   if(status&&status.textContent!==statusText)status.textContent=statusText;
   if(!visible.length){list.append(make("p","p-4 text-sm text-slate-600",state.errors.size?"No available notifications match this view.":"No notifications to display."));restoreFocus();return;}
-  const typeLabels={submission:"Submission",grade:"Grade",assessment:"Assessment",grading:"Review",issue:"Report",reclaim:"Attribution",release:"Update",announcement:"Announcement"};
+  const typeLabels={submission:"Submission",grade:"Grade",assessment:"Assessment",grading:"Review",issue:"Report",reclaim:"Attribution",release:"Update",announcement:"Announcement",platform_incident:"Operations"};
   for(const n of visible){
     const wrapper=make("article","av-notification-item border-b border-slate-100 px-3 py-2.5");
     if(unread(n))wrapper.dataset.unread="true";
@@ -147,6 +156,7 @@ function render(){
     link.append(heading);
     if(n.body)link.append(make("p","text-xs leading-5 text-slate-600 break-words mt-0.5 av-notification-body",n.body));
     link.addEventListener("click",async event=>{
+      if(n.type==="platform_incident"&&!platformReminderVisible()){event.preventDefault();render();return;}
       if(n.liveAnnouncement&&!liveAnnouncementItems().some(item=>item.key===n.key)){event.preventDefault();render();void refreshAnnouncements({force:true});return;}
       if(!notificationRouteCurrent(receipt,routeContext())){event.preventDefault();return;}
       const request=++openRequest;
@@ -155,6 +165,7 @@ function render(){
       void markRead(n);
       if(!n.liveAnnouncement)await Promise.race([remember(n,Boolean(n.pinned)),new Promise(resolve=>setTimeout(resolve,1300))]);
       if(n.liveAnnouncement&&!liveAnnouncementItems().some(item=>item.key===n.key))return;
+      if(n.type==="platform_incident"&&!platformReminderVisible())return;
       if(request===openRequest&&notificationRouteCurrent(receipt,routeContext()))window.location.assign(receipt.target);
     });
     const meta=make("div","flex items-center gap-2 mt-1.5 min-w-0");
@@ -323,7 +334,12 @@ export function mountNotificationCenter(){
   preferencesLink.id="av-alert-preferences-link";preferencesLink.href="student-settings.html#notifications";
   const all=make("button","text-[11px] text-blue-700 font-semibold hover:underline","Mark read");
   all.type="button";all.title="Mark all notifications as read";all.addEventListener("click",()=>{void markAllRead()});
-  headerActions.append(preferencesLink,all);header.append(headerActions);panel.append(header);
+  const close=make("button","text-[11px] text-blue-700 font-semibold hover:underline","Close");
+  close.type="button";close.setAttribute("aria-label","Close notification center");
+  close.addEventListener("click",()=>{state.open=false;panel.classList.add("hidden");button.setAttribute("aria-expanded","false");button.focus({preventScroll:true});});
+  headerActions.append(preferencesLink,all,close);header.append(headerActions);panel.append(header);
+  const nativeNote=make("p","px-3 py-2 text-xs text-slate-600 border-b","In-app alerts and supported launcher badges are available. Background push notifications are not enabled in this app build.");
+  nativeNote.id="av-native-notification-note";nativeNote.hidden=true;panel.append(nativeNote);
   const tabs=make("div","av-notification-tabs flex border-b");
   for(const [filter,label] of [["all","All"],["unread","Unread"],["saved","Saved"],["issues","Reports"]]){
     const tab=make("button","flex-1 min-w-[72px] py-2 text-xs text-slate-700 hover:bg-slate-50 font-semibold",label);
@@ -335,6 +351,9 @@ export function mountNotificationCenter(){
   search.setAttribute("aria-label","Search notifications");
   search.addEventListener("input",()=>{state.search=search.value.trim();render()});
   panel.append(search);
+  const escalation=make("a","av-alert-platform-escalation","Review platform incidents");escalation.id="av-alert-platform-escalation";escalation.hidden=true;
+  escalation.addEventListener("click",event=>{if(!roleReady||!auth.currentUser?.emailVerified||state.user?.uid!==auth.currentUser.uid||!platformWorkspaceAdmitted(el("adminerva-nav")?.dataset,auth.currentUser.uid)){event.preventDefault();render();}});
+  panel.append(escalation);
   const pushPrompt=make("div","hidden border-b bg-blue-50 px-4 py-3");
   pushPrompt.id="av-push-prompt";
   const pushText=make("p","text-xs text-slate-700","Important student alerts are ON by default.");
@@ -350,7 +369,7 @@ export function mountNotificationCenter(){
     finally{pushButton.disabled=false;void refreshPushPrompt();}
   });
   pushPrompt.append(pushButton);panel.append(pushPrompt);
-  const list=make("div","av-notification-list overflow-y-auto overscroll-contain");
+  const list=make("div","av-notification-list");
   const status=make("p","av-alert-status px-3 text-xs text-slate-600");status.id="av-alert-status";status.setAttribute("role","status");status.setAttribute("aria-atomic","true");panel.append(status);
   list.id="av-alert-list";panel.append(list);root.append(panel);
   document.addEventListener("adminerva-menu-open",event=>{if(event.detail!==panel.id){state.open=false;panel.classList.add("hidden");button.setAttribute("aria-expanded","false");}});
@@ -365,7 +384,7 @@ export function mountNotificationCenter(){
   document.addEventListener("adminerva-push-device",event=>{if(event.detail?.uid===state.user?.uid)void refreshPushPrompt();});
   document.addEventListener("adminerva-push-preferences",event=>{if(event.detail?.uid===state.user?.uid)void refreshPushPrompt();});
   window.addEventListener("storage",event=>{if(event.key===settingsKey()){state.muted=restorePreferences();render();}});
-  document.addEventListener("adminerva:role-ready",()=>{schoolOverride=null;announcementContextPending=false;void refreshAnnouncements();});
+  document.addEventListener("adminerva:role-ready",()=>{schoolOverride=null;announcementContextPending=false;render();void refreshAnnouncements();});
   document.addEventListener("adminerva:school-ready",event=>{if(typeof event.detail?.schoolId==="string"){schoolOverride=event.detail.schoolId;announcementContextPending=false;void refreshAnnouncements();}});
   document.addEventListener("adminerva:context-changed",()=>{++notificationContextEpoch;schoolOverride="";announcementContextPending=true;clearAnnouncementFeed();render();});
   const invalidateRoute=()=>{++notificationContextEpoch;render();};
@@ -383,6 +402,7 @@ export function mountNotificationCenter(){
       publishNativeUnreadBadge({native:window.adminervaClient,uid:state.user?.uid,currentUid:auth.currentUser?.uid,count:unreadNotificationCount(collectionItems(),state.muted,state.read)});
     };
     window.addEventListener("adminerva-native-workspace-visible",projectBadge);
+    window.addEventListener("adminerva-native-workspace-foreground",projectBadge);
     document.addEventListener("visibilitychange",projectBadge);
     if(window.adminervaClient.kind==="android")setInterval(projectBadge,60000);
   }

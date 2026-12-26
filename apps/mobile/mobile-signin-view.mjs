@@ -4,6 +4,13 @@
 import {createMobileSignInController,attachMobilePairingLifecycle} from "./mobile-signin-controller.mjs";
 export function mobileSignInPresentation(status){
  const {state,reason}=status;
+ const startErrors={
+  "service-not-ready":"Native sign-in is not enabled or configured for this service yet. Use Adminerva in your browser or contact your administrator. Reinstalling will not fix this.",
+  "rate-limited":"Too many sign-in requests. Try again later; repeatedly pressing Sign in will not help.",
+  "service-unavailable":"The sign-in service is temporarily unavailable. Use Adminerva in your browser or try again later.",
+  "request-timeout":"The sign-in service did not respond in time. Check your connection and try again.",
+  "network-error":"Could not reach the sign-in service. Check your connection or use Adminerva in your browser."
+ };
  const messages={
   idle:"Sign in with your existing Adminerva account. If the app closed unexpectedly, use the same account and school to recover saved device drafts; confirm cloud saving before continuing.",
   starting:"Preparing secure sign-in…",
@@ -16,7 +23,7 @@ export function mobileSignInPresentation(status){
   canceled:"Sign-in canceled. You can start again.",
   expired:"This code has expired. Start again.",
   unavailable:"Authorization is unavailable. Start again.",
-  error:reason==="workspace-recovery"?"The school workspace stopped unexpectedly. Sign in again with the same account and school to recover any saved device drafts. Confirm cloud saving before continuing.":reason==="connection-unavailable"?"You are offline. Reconnect to the internet, then sign in again.":"Sign-in could not finish. Start again.",
+  error:reason==="workspace-recovery"?"The school workspace stopped unexpectedly. Sign in again with the same account and school to recover any saved device drafts. Confirm cloud saving before continuing.":reason==="connection-unavailable"?"You are offline. Reconnect to the internet, then sign in again.":(Object.hasOwn(startErrors,reason)?startErrors[reason]:"Sign-in could not finish. Start again."),
   locked:"The previous session could not be cleared. Contact your administrator before signing in again."
  };
  return {message:messages[state]||messages.error,
@@ -27,7 +34,7 @@ export function mobileSignInPresentation(status){
 }
 export async function mountMobileSignIn(root,{app,observeSessionEnded,...adapters}){
  if(!root||typeof root.querySelector!=="function")throw Error("Missing sign-in container");
- root.innerHTML='<section aria-labelledby="mobile-signin-heading"><h1 id="mobile-signin-heading">School sign-in</h1><p data-status role="status" aria-live="polite"></p><div data-code-region hidden><p>Authorization code</p><output data-code aria-label="Eight-digit authorization code" style="font-size:1.75rem;letter-spacing:.16em;font-variant-numeric:tabular-nums;overflow-wrap:anywhere"></output></div><div style="display:grid;gap:.6rem"><button type="button" data-start style="min-height:44px">Sign in</button><button type="button" data-open style="min-height:44px" hidden>Open browser</button><button type="button" data-check style="min-height:44px" hidden>Check authorization</button><button type="button" data-cancel style="min-height:44px" hidden>Cancel</button></div></section>';
+ root.innerHTML='<section aria-labelledby="mobile-signin-heading"><h3 id="mobile-signin-heading" class="mobile-signin-heading">Browser sign-in</h3><p data-status role="status" aria-live="polite"></p><div class="mobile-signin-code" data-code-region hidden><p>Authorization code</p><output data-code aria-label="Eight-digit authorization code"></output></div><div class="mobile-signin-actions"><button type="button" data-start>Continue in browser</button><button type="button" data-open hidden>Open browser</button><button type="button" data-check hidden>Check authorization</button><button type="button" data-cancel hidden>Cancel</button></div></section>';
  const find=name=>root.querySelector("[data-"+name+"]");
  function render(status){
   const view=mobileSignInPresentation(status);

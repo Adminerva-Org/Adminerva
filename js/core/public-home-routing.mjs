@@ -1,6 +1,6 @@
 /** Public root routing: authenticated users belong on their canonical role home, not a second landing page. */
 import {auth} from "./firebase-core.js?v=1.3.0";
-import {roleHome} from "./session-destination-v4-pilot.mjs?v=20261121-registrar1";
+import {roleHome} from "./session-destination-v4-pilot.mjs?v=20261218-governance1";
 import {onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
 
 let routed=false;
@@ -13,8 +13,9 @@ function canonicalHomeFor(user){
 onAuthStateChanged(auth,user=>{
   if(routed||!user)return;
   routed=true;
-  const home=canonicalHomeFor(user);
+  const home=user.emailVerified?canonicalHomeFor(user):"";
   // Cached role is only a navigation hint. Protected destination guards
   // re-verify authority. If there is no usable hint, login resolves access.
-  location.replace(home||"login.html?continue=1");
+  const target=new URL(home||"login.html?continue=1",location.href);
+  if(target.pathname!==location.pathname)location.replace(target.href);
 });

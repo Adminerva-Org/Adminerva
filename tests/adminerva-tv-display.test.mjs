@@ -1,12 +1,13 @@
 import {issueDeviceCookie,readDeviceCookie} from "../apps/adminerva-tv/gateway/device-session.mjs";
 import {createServer,request as httpRequest} from "node:http";
+import {createHash,webcrypto} from "node:crypto";
 import {createGateway,gatewayConfig,getIdToken} from "../apps/adminerva-tv/gateway/server.mjs";
 import vm from "node:vm";
-import {verifyDisplayOrigin,configureDisplayPwa,checkDisplayRelease,shouldApplyDisplayUpdate,displayReloadGuard} from "../apps/adminerva-tv/pwa.mjs";
+import {verifyDisplayOrigin,checkDisplayOrigin,configureDisplayPwa,checkDisplayRelease,shouldApplyDisplayUpdate,displayReloadGuard} from "../apps/adminerva-tv/pwa.mjs";
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
-import {pairingInput, accessCodeInput, receivedFeed, scheduleMarkers, scheduleCountdown} from "../apps/adminerva-tv/protocol.mjs";
+import {pairingInput, accessCodeInput, receivedFeed, classroomPoster, fetchClassroomPoster, scheduleMarkers, scheduleCountdown, classroomTimetable, classroomScheduleStatus} from "../apps/adminerva-tv/protocol.mjs";
 
 const start = Date.UTC(2026, 11, 10, 1);
 const feed = {label: "Anselm", date: "2026-12-10", timeZone: "Asia/Manila",
@@ -81,9 +82,34 @@ test("only the dedicated origin can start the display or claim a service worker"
   assert.equal(registered,true);
 });
 
+test("secure TV startup retries only temporary failures and still requires exact origin proof", async () => {
+  const location = new URL("https://display.example.invalid/");
+  const check = (fetch, target = location) => checkDisplayOrigin({location:target,fetch});
+  for (const status of [429,500,502,503,504]) {
+    assert.equal(await check(async () => new Response(null,{status})), "retry");
+  }
+  assert.equal(await check(async () => {throw new Error("network down");}), "retry");
+  for (const status of [400,401,403,404]) {
+    assert.equal(await check(async () => new Response(null,{status})), "rejected");
+  }
+  assert.equal(await check(async () => new Response(null)), "rejected");
+  assert.equal(await check(async () => new Response(null,{headers:{"X-Adminerva-TV-Origin":"https://wrong.example"}})), "rejected");
+  assert.equal(await check(async () => assert.fail("invalid location must not fetch"), new URL("https://display.example.invalid/?other=1")), "rejected");
+  assert.equal(await check(async (path,opts) => {
+    assert.equal(path,"/");
+    assert.equal(opts.method,"HEAD");
+    assert.equal(opts.credentials,"omit");
+    assert.equal(opts.redirect,"error");
+    assert.equal(opts.cache,"no-store");
+    assert.ok(opts.signal instanceof AbortSignal);
+    return new Response(null,{headers:{"X-Adminerva-TV-Origin":location.origin}});
+  }), "verified");
+});
+
 test("the TV worker caches only the neutral shell and never intercepts the display API", async () => {
   const script=await readFile(new URL("../apps/adminerva-tv/tv-sw.js",import.meta.url),"utf8");
   const events={}, stored=[], removed=[];
+  let navigationStatus = null;
   const origin="https://display.example.invalid";
   const offline=new Response("<h1>Offline</h1>",{headers:{"Content-Type":"text/html"}});
   const context={
@@ -91,10 +117,11 @@ test("the TV worker caches only the neutral shell and never intercepts the displ
     fetch:async (path,request)=>{
       if(path==="/"&&request.method==="HEAD")return new Response(null,{headers:{"X-Adminerva-TV-Origin":origin}});
       if(path==="/tv-offline.html")return offline;
+      if(navigationStatus!==null)return new Response("Live response",{status:navigationStatus});
       throw Error("Connection down");
     },
     caches:{open:async()=>({put:async(key)=>stored.push(key),match:async()=>offline}),
-      keys:async()=>["adminerva-tv-offline-v0","adminerva-tv-offline-v1","personal-app"],delete:async key=>removed.push(key)},
+      keys:async()=>["adminerva-tv-offline-v0","adminerva-tv-offline-v1","adminerva-tv-offline-v2","personal-app"],delete:async key=>removed.push(key)},
     URL, Response
   };
   vm.runInNewContext(script,context);
@@ -102,13 +129,23 @@ test("the TV worker caches only the neutral shell and never intercepts the displ
   events.install({waitUntil:promise=>{task=promise;}});await task;
   assert.deepEqual(stored,["/tv-offline.html"]);
   events.activate({waitUntil:promise=>{task=promise;}});await task;
-  assert.deepEqual(removed,["adminerva-tv-offline-v0"]);
+  assert.deepEqual(removed,["adminerva-tv-offline-v0","adminerva-tv-offline-v1"]);
   for(const [path,method,mode] of [["/api/class-tv/feed","POST","cors"],["/api/class-tv/pair","GET","navigate"],
     ["/private.html","GET","navigate"],["/?secret=never","GET","navigate"]]){
     events.fetch({request:{url:origin+path,method,mode},respondWith:()=>assert.fail("unexpected fetch interception")});
   }
   events.fetch({request:{url:origin+"/", method:"GET",mode:"navigate"},respondWith:promise=>{response=promise;}});
   assert.equal(await (await response).text(),"<h1>Offline</h1>");
+  for(const status of [503,502,403,429,200]) {
+    navigationStatus=status;
+    events.fetch({request:{url:origin+"/",method:"GET",mode:"navigate"},respondWith:promise=>{response=promise;}});
+    const result=await response;
+    assert.equal(result.status,status>=500?200:status);
+    assert.equal(status>=500?result:await result.text(),status>=500?offline:"Live response");
+  }
+  const offlineHtml=await readFile(new URL("../apps/adminerva-tv/tv-offline.html",import.meta.url),"utf8");
+  assert.match(offlineHtml,/http-equiv="refresh" content="30;url=\/"/);
+  assert.doesNotMatch(offlineHtml,/<script|<iframe|<form/i);
 });
 
 test("the independent manifest points at correctly sized classroom icon files", async () => {
@@ -221,22 +258,22 @@ test("the encrypted device cookie is host-bound, authenticated, time-bound and n
 
 test("gateway resumes a browser after reload and never returns a raw device credential to it",async()=>{
  const config=gatewayConfig(gatewayEnv);
- const forwarded=[];
+ const forwarded=[],forwardedHeaders=[];
  let releaseReply = Response.json({released:true});
  const renewedExpiry=start+30*86400000;
  let feedReply={...feed,leaseExpiresAtMs:renewedExpiry};
  const server=createServer(createGateway({config, now:()=>start, invokeToken:async()=>"fixture.id.token",
   requestUpstream:async(url, options)=>{
-   forwarded.push(JSON.parse(options.body.toString("utf8")));
+   forwarded.push(JSON.parse(options.body.toString("utf8")));forwardedHeaders.push(options.headers);
    if (url.endsWith("/release")) return releaseReply.clone();
    const body=url.endsWith("/pair")?{paired:true,...deviceFixture}:feedReply;
    return Response.json(body);
   }}));
  await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
- const send=async(path,value,cookie)=>new Promise((resolve,reject)=>{
+ const send=async(path,value,cookie,extra={})=>new Promise((resolve,reject)=>{
   const body=JSON.stringify(value);
   const headers={Host:config.host,"X-Adminerva-TV-Client-IP":"192.0.2.8",Origin:config.origin,
-   "Content-Type":"application/json","Content-Length":String(Buffer.byteLength(body)),...(cookie?{Cookie:cookie}:{})};
+   "Content-Type":"application/json","Content-Length":String(Buffer.byteLength(body)),...(cookie?{Cookie:cookie}:{}),...extra};
   const req=httpRequest({host:"127.0.0.1",port:server.address().port,path,method:"POST",headers},res=>{
    let data="";res.on("data",chunk=>{data+=chunk;});res.on("end",()=>resolve({status:res.statusCode,headers:res.headers,data}));
   });req.on("error",reject);req.end(body);
@@ -247,13 +284,17 @@ test("gateway resumes a browser after reload and never returns a raw device cred
   const paired=await send("/api/class-tv/pair",{...scope,pin:"0000000001"});
   assert.equal(paired.status,200);assert.deepEqual(JSON.parse(paired.data),{paired:true});
   const cookie=paired.headers["set-cookie"][0].split(";")[0];
-  const resumed=await send("/api/class-tv/feed",{},cookie);
+  const resumed=await send("/api/class-tv/feed",{},cookie,{"X-Adminerva-TV-Loaded-Release":"b".repeat(64),"X-Adminerva-TV-Gateway-Release":"browser-spoof","X-Adminerva-TV-Shell-Release":"browser-spoof"});
   assert.equal(resumed.status,200);
   assert.equal(JSON.parse(resumed.data).label,feed.label);
   assert.equal(JSON.parse(resumed.data).leaseExpiresAtMs,undefined);
   const renewedCookie=resumed.headers["set-cookie"][0].split(";")[0];
   assert.equal(readDeviceCookie(renewedCookie,config,start,true).expiresAtMs,renewedExpiry);
-  const again=await send("/api/class-tv/feed",{},renewedCookie);
+  assert.match(forwardedHeaders[1]["X-Adminerva-TV-Gateway-Release"],/^[a-f0-9]{64}$/);
+  assert.equal(forwardedHeaders[1]["X-Adminerva-TV-Shell-Release"],"b".repeat(64));
+  assert.equal(forwardedHeaders[0]["X-Adminerva-TV-Gateway-Release"],undefined);
+  const again=await send("/api/class-tv/feed",{},renewedCookie,{"X-Adminerva-TV-Loaded-Release":"malformed","X-Adminerva-TV-Shell-Release":"a".repeat(64)});
+  assert.equal(forwardedHeaders[2]["X-Adminerva-TV-Shell-Release"],undefined);
   assert.equal(again.status,200);assert.equal(again.headers["set-cookie"],undefined);
   feedReply={...feed,leaseExpiresAtMs:start+31*86400000};
   assert.equal((await send("/api/class-tv/feed",{},renewedCookie)).status,503);
@@ -531,4 +572,155 @@ test("anonymous queue projection permits only eligible information channels and 
  for(const bad of [{...queue,current:"Q000"},{...queue,current:"Student A"},{...queue,waitingCount:51},{...queue,expiresAt:start+1000}])assert.equal(receivedFeed({...reply,queue:bad},0).queue,null);
  assert.equal(receivedFeed({...reply,channelType:"lobby"},0).queue,null);
  assert.equal(receivedFeed({...reply,channelType:"faculty"},0).queue,null);
+});
+
+test("classroom school notices project only public safe fields and malformed optional panel fails closed",()=>{
+ const item={title:"School event",body:"Public event",visibleUntil:feed.validUntil,event:{startsAt:start+30000,endsAt:start+60000},authorUid:"not projected"};
+ const good=receivedFeed({...feed,schoolNoticeState:"ready",schoolNotices:[item]},0);
+ assert.equal(good.schoolNoticeState,"ready");
+ assert.deepEqual(good.schoolNotices,[{title:item.title,body:item.body,visibleUntil:item.visibleUntil,event:item.event}]);
+ assert.equal(receivedFeed(feed,0).schoolNoticeState,"unavailable");
+ for(const bad of [{...item,visibleUntil:start},{...item,event:{startsAt:0,endsAt:1}},{...item,title:"" }]){
+   const projected=receivedFeed({...feed,schoolNoticeState:"ready",schoolNotices:[bad]},0);
+   assert.deepEqual(projected.schoolNotices,[]);assert.equal(projected.schoolNoticeState,"unavailable");
+ }
+});
+
+
+test("classroom timetable distinguishes closure, gaps, overlap and unknown data",()=>{
+  const rows=[{startTime:"10:00",endTime:"11:00",subject:"Second"},{startTime:"09:00",endTime:"09:50",subject:"First"}];
+  const at=(h,m=0)=>Date.UTC(2026,11,10,h,m);
+  const zone="Asia/Manila";
+  const table=(attendance="not_recorded",scheduleState="ready",schedule=rows)=>classroomTimetable({attendance:{state:attendance},scheduleState,schedule});
+  const status=(model,h,m)=>classroomScheduleStatus(model,at(h,m),zone);
+  assert.deepEqual(table().rows.map(r=>r.subject),["First","Second"]);
+  assert.equal(status(table(),0,50).kind,"before");
+  assert.equal(status(table(),1,0).kind,"instruction");
+  assert.equal(status(table(),1,50).kind,"gap");
+  assert.equal(status(table(),1,50).countdown.remainingSeconds,600);
+  assert.equal(status(table(),3,0).kind,"finished");
+  assert.equal(status(table("not_scheduled"),1,0).kind,"instruction");
+  assert.equal(status(table("not_recorded","unavailable"),1,0).kind,"unavailable");
+  assert.equal(status(table("not_recorded","ready",[]),1,0).kind,"empty");
+  assert.deepEqual(table("closed"),{state:"closed",rows:[]});
+  assert.equal(status(table("closed"),1,0).countdown,null);
+  assert.equal(status(table("closed"),1,0).kind,"closed");
+  const overlap=table("official","ready",[...rows,{startTime:"09:10",endTime:"09:30",subject:"Conflict"}]);
+  assert.equal(status(overlap,1,15).kind,"overlap");
+  assert.equal(status(overlap,1,15).countdown,null);
+  assert.equal(classroomScheduleStatus(table(),at(1), "Invalid/Zone").kind,"unavailable");
+});
+
+
+test("classroom theme is an allowlisted display preset",()=>{
+ const base={label:"Class",date:"2026-12-13",timeZone:"Asia/Manila",serverNow:1000,validUntil:30000,scheduleState:"ready",itemState:"ready",schedule:[],items:[]};
+ assert.equal(receivedFeed({...base,classroomTheme:"forest"},0).classroomTheme,"forest");
+ assert.equal(receivedFeed({...base,classroomTheme:"url(https://evil.invalid)"},0).classroomTheme,"midnight");
+ assert.equal(receivedFeed(base,0).classroomTheme,"midnight");
+ assert.equal(receivedFeed(base,0).classroomLayout,"standard");
+ assert.equal(receivedFeed({...base,classroomLayout:"bulletin"},0).classroomLayout,"bulletin");
+ assert.equal(receivedFeed(base,0).classroomEffects,false);
+ assert.equal(receivedFeed(base,0).classroomReadingSize,"standard");
+ assert.equal(receivedFeed(base,0).classroomShowAttendance,true);
+ const attendance={state:"official",total:3,present:2,absent:1,late:0,excused:0,unmarked:0};
+ assert.equal(receivedFeed({...base,attendance},0).attendance.total,3);
+ for(const hidden of [false,"false",null]){
+   const feed=receivedFeed({...base,attendance,classroomShowAttendance:hidden},0);
+   assert.equal(feed.classroomShowAttendance,false);
+   assert.deepEqual(feed.attendance,{state:"unavailable"});
+ }
+ assert.deepEqual(receivedFeed({...base,attendance:{state:"closed"},classroomShowAttendance:false},0).attendance,{state:"closed"});
+ assert.equal(receivedFeed({...base,classroomReadingSize:"large"},0).classroomReadingSize,"large");
+ assert.equal(receivedFeed({...base,classroomReadingSize:"arbitrary"},0).classroomReadingSize,"standard");
+ assert.equal(receivedFeed({...base,classroomLayout:"timetable",classroomEffects:true},0).classroomLayout,"timetable");
+ assert.equal(receivedFeed({...base,classroomLayout:"timetable",classroomEffects:true},0).classroomEffects,true);
+ assert.equal(receivedFeed({...base,classroomLayout:"arbitrary",classroomEffects:"true"},0).classroomLayout,"standard");
+ assert.equal(receivedFeed({...base,classroomEffects:"true"},0).classroomEffects,false);
+});
+
+
+test("optional classroom branding is raster-only and defaults to neutral identity",()=>{
+ const base={label:"Class",date:"2026-12-13",timeZone:"Asia/Manila",serverNow:1000,validUntil:30000,scheduleState:"ready",itemState:"ready",schedule:[],items:[]};
+ const logo={mime:"image/jpeg",base64:"/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAoHBwgHBgoICAgLCgoLDhgQDg0NDh0VFhEYIx8lJCIfIiEmKzcvJik0KSEiMEExNDk7Pj4+JS5ESUM8SDc9Pjv/2wBDAQoLCw4NDhwQEBw7KCIoOzs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozv/wAARCAAgACADASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAb/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAAAAX/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCJAUk0AAAAAB//2Q=="};
+ assert.equal(receivedFeed(base,0).schoolName,"");assert.equal(receivedFeed(base,0).schoolLogo,null);
+ const approved=receivedFeed({...base,schoolName:"FS",schoolLogo:{...logo,actorUid:"private"}},0);
+ assert.equal(approved.schoolName,"FS");assert.deepEqual(approved.schoolLogo,logo);
+ const bad=receivedFeed({...base,schoolName:"x".repeat(61),schoolLogo:{url:"https://example.invalid"}},0);
+ assert.equal(bad.schoolName,"");assert.equal(bad.schoolLogo,null);
+});
+
+
+test("gateway media is separately gated and only forwards exact cookie-bound requests and bounded verified JPEG",async()=>{
+ const config=gatewayConfig({...gatewayEnv,ADMINERVA_TV_GATEWAY_MEDIA_ENABLED:"true"});
+ assert.equal(gatewayConfig(gatewayEnv).mediaEnabled,false);assert.equal(config.mediaEnabled,true);
+ const scope={schoolId:"fixture",sectionId:"anselm",yearId:"year-a"};
+ const cookie=issueDeviceCookie({...scope,...deviceFixture},config,start).split(";")[0];
+ const infoCookie=issueDeviceCookie({schoolId:"fixture",channelId:"a".repeat(32),channelType:"lobby",displayMode:"information_tv",...deviceFixture},config,start).split(";")[0];
+ const bytes=Buffer.from([255,216,1,2,255,217]),assetId=createHash("sha256").update(bytes).digest("hex");
+ const value={itemId:"notice",revision:2,assetId};let time=start,forwarded=[],variant="ok";
+ const server=createServer(createGateway({config,now:()=>time,invokeToken:async()=>"fixture.id.token",requestUpstream:async(url,options)=>{
+  forwarded.push({url,body:JSON.parse(options.body.toString()),headers:options.headers});
+  const headers={"Content-Type":"image/jpeg","Content-Length":String(bytes.length),"X-Adminerva-TV-Media-Digest":assetId,"X-Adminerva-TV-Media-Ttl-Ms":"20000","Set-Cookie":"ignored=1"};
+  if(variant==="denied")return Response.json({error:"Unavailable"},{status:403});
+  if(variant==="missing")return Response.json({error:"Unavailable"},{status:404});
+  if(variant==="digest")headers["X-Adminerva-TV-Media-Digest"]="a".repeat(64);
+  if(variant==="length")headers["Content-Length"]="999999";
+  if(variant==="ttl")headers["X-Adminerva-TV-Media-Ttl-Ms"]="30001";
+  return new Response(variant==="corrupt"?Buffer.from([255,216,3,4,255,217]):bytes,{headers});
+ }}));
+ await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
+ const send=(data=value,session=cookie,extra={})=>new Promise((resolve,reject)=>{
+  const body=JSON.stringify(data),headers={Host:config.host,"X-Adminerva-TV-Client-IP":"192.0.2.8",Origin:config.origin,"Content-Type":"application/json","Content-Length":String(Buffer.byteLength(body)),...(session?{Cookie:session}:{}),...extra};
+  const req=httpRequest({host:"127.0.0.1",port:server.address().port,path:"/api/class-tv/media",method:"POST",headers},res=>{
+   const chunks=[];res.on("data",c=>chunks.push(c));res.on("end",()=>resolve({status:res.statusCode,headers:res.headers,bytes:Buffer.concat(chunks)}));
+  });req.on("error",reject);req.end(body);
+ });
+ try{
+  assert.equal((await send(value,null)).status,403);
+  assert.equal((await send(value,infoCookie)).status,404);
+  for(const data of [{...value,schoolId:"foreign"},{...value,token:"fake"},{...value,revision:0},{...value,assetId:"bad"},{...value,url:"https://example.invalid"}])assert.equal((await send(data)).status,400);
+  assert.equal((await send(value,cookie,{Origin:"https://foreign.invalid"})).status,400);assert.equal(forwarded.length,0);
+  const good=await send();assert.equal(good.status,200);assert.deepEqual(good.bytes,bytes);
+  assert.equal(good.headers["cache-control"],"no-store");assert.equal(good.headers["set-cookie"],undefined);
+  assert.equal(good.headers["x-adminerva-tv-media-digest"],assetId);assert.ok(Number(good.headers["x-adminerva-tv-media-ttl-ms"])<=20000);
+  assert.deepEqual(forwarded[0].body,{...scope,deviceId:deviceFixture.deviceId,token:deviceFixture.token,...value});
+  assert.equal(forwarded[0].headers.Cookie,undefined);assert.equal(forwarded[0].headers["X-Adminerva-TV-Gateway-Release"],undefined);
+  for(const bad of ["digest","length","ttl","corrupt","denied","missing"]){variant=bad;const result=await send();assert.equal(result.status,bad==="denied"?403:bad==="missing"?404:503);assert.equal(result.headers["set-cookie"],undefined);}
+  variant="ok";for(let i=0;i<5;i++)assert.equal((await send()).status,200);
+  assert.equal(forwarded.length,12);assert.equal((await send()).status,429);assert.equal(forwarded.length,12);
+  time+=60000;assert.equal((await send()).status,200);
+ }finally{await new Promise(resolve=>server.close(resolve));}
+});
+
+
+test("optional classroom poster projection is bounded and fetch checks exact bytes without credentials",async()=>{
+ const bytes=Buffer.from([255,216,1,2,255,217]),assetId=createHash("sha256").update(bytes).digest("hex");
+ const poster={itemId:"notice",revision:2,assetId,title:"Poster",byteLength:bytes.length,width:32,height:32,visibleUntil:feed.validUntil};
+ assert.deepEqual(receivedFeed({...feed,poster},0).poster,poster);
+ for(const bad of [{revision:0},{assetId:"bad"},{width:9999},{visibleUntil:feed.validUntil-1},{byteLength:131073}])assert.equal(receivedFeed({...feed,poster:{...poster,...bad}},0).poster,undefined);
+ assert.equal(receivedFeed({...feed,itemState:"unavailable",poster},0).poster,undefined);
+ assert.equal(classroomPoster({...poster,url:"https://example.invalid"},feed.validUntil).url,undefined);
+ const headers={"Content-Type":"image/jpeg","Content-Length":String(bytes.length),"X-Adminerva-TV-Media-Digest":assetId,"X-Adminerva-TV-Media-Ttl-Ms":"10000"};
+ const result=await fetchClassroomPoster(poster,{crypto:webcrypto,fetch:async(url,options)=>{
+   assert.equal(url,"/api/class-tv/media");assert.equal(options.cache,"no-store");assert.deepEqual(JSON.parse(options.body),{itemId:"notice",revision:2,assetId});return new Response(bytes,{headers});
+ }});
+ assert.equal(result.src,"data:image/jpeg;base64,"+bytes.toString("base64"));assert.equal(result.ttlMs,10000);
+ assert.equal(await fetchClassroomPoster(poster,{crypto:webcrypto,fetch:async()=>new Response(Buffer.from([255,216,3,4,255,217]),{headers})}),null);
+ assert.equal(await fetchClassroomPoster(poster,{crypto:webcrypto,fetch:async()=>new Response(Buffer.alloc(10),{headers})}),null);
+ assert.equal(await fetchClassroomPoster(poster,{crypto:webcrypto,fetch:async()=>new Response(bytes,{headers:{...headers,"X-Adminerva-TV-Media-Ttl-Ms":"30001"}})}),null);
+ const controller=new AbortController();controller.abort();assert.equal(await fetchClassroomPoster(poster,{signal:controller.signal,fetch:()=>{throw Error("must not fetch")}}),null);
+});
+
+
+test("Info TV headlines reuse approved notice expiry and existing rotation settings",async()=>{
+ const {lobbyHeadline}=await import("../apps/adminerva-tv/protocol.mjs");
+ const rows=[{title:"First",visibleUntil:30000},{title:"Second",visibleUntil:60000}];
+ const settings={rotationSeconds:10};
+ const first=lobbyHeadline(rows,settings,0);assert.equal(first.title,"First");
+ assert.equal(lobbyHeadline(rows,settings,10000).title,"Second");
+ assert.equal(lobbyHeadline(rows,settings,10000,first).title,"First");
+ assert.equal(lobbyHeadline(rows,settings,30000,first).title,"Second");
+ assert.equal(lobbyHeadline([rows[1]],settings,10000,first).title,"Second");
+ assert.equal(lobbyHeadline(rows,settings,60000),null);
+ assert.equal(lobbyHeadline([{title:"Invalid",visibleUntil:undefined}],settings,0),null);
 });

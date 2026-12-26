@@ -55,7 +55,7 @@ test("canonical Assessment Studio separates archived blueprint restore from depl
   assert.match(library,/openBlueprintLifecycle\(item,"archive"\)/);
   assert.match(library,/await perform\(action,\{resourceId:item\.id,expectedRevision:item\.contentRevision,reason\}\)/);
   assert.match(library,/performScoped\(scopedAssessmentApi,action,details\)/);
-  assert.match(shell,/teacher-assessment-library\.mjs\?v=20261212-question-content/);
+  assert.match(shell,/teacher-assessment-library\.mjs\?v=20261215-companion-integrity2/);
 });
 
 test("blueprint archival automatically audits the action and retains original history",()=>{
@@ -135,4 +135,13 @@ test("objective editor surfaces per-question field errors and renders formatted 
  assert.match(library,/createAssessmentContentEditor/);
  for(const path of ["js/student/v4-assessments.mjs","js/repo-review/v4-gradebook.mjs"])assert.match(read(path),/renderAssessmentContent/);
  assert.doesNotMatch(read("js/assessment/question-content.mjs"),/\.innerHTML\s*=/);
+});
+
+test("teacher integrity overview separates readiness from observation and incident review",()=>{
+ assert.match(library,/addStatus\("Exam access",result\.session\.open\?"Open":"Not open"\)/);
+ assert.match(library,/addStatus\("School notice",gates\.informationalNoticePrepared\?/);
+ assert.match(library,/addStatus\("Observation","Off"\)/);
+ assert.match(library,/addStatus\("Incident review","Not available · no observation data"\)/);
+ assert.match(library,/Not live attendance, device presence, monitoring or cheating evidence/);
+ assert.match(library,/exam_companion_stop_session/);
 });

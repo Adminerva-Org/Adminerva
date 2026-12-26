@@ -1,7 +1,12 @@
 name: Signed Adminerva Android release (approval required)
 on:
+  # Acceptance-only candidate. Never sign on merge or publish automatically.
   workflow_dispatch:
     inputs:
+      expected_source_commit:
+        description: Exact validated main commit SHA (40 lowercase hex characters)
+        type: string
+        required: true
       enable_in_app_updates:
         description: Include the independently trusted native updater
         type: boolean
@@ -17,6 +22,13 @@ jobs:
     environment: android-school-pilot
     steps:
       - uses: actions/checkout@v4
+      - name: Require exact reviewed source before signing
+        env:
+          EXPECTED_SOURCE: ${{ inputs.expected_source_commit }}
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_SOURCE" =~ ^[a-f0-9]{40}$ && "$EXPECTED_SOURCE" == "$GITHUB_SHA" ]]
+          [[ "$(git rev-parse HEAD)" == "$EXPECTED_SOURCE" ]]
       - name: Check required signing configuration before building
         env:
           ANDROID_PILOT_CERT_SHA256: ${{ secrets.ANDROID_PILOT_CERT_SHA256 != '' }}
@@ -63,7 +75,7 @@ jobs:
           bash scripts/verify-android-publisher.sh digest "$keydir/digest.txt" "$EXPECTED_CERT_SHA256" >/dev/null
       - name: Prepare and compile canonical Android application
         env:
-          ENABLE_PILOT_UPDATES: ${{ inputs.enable_in_app_updates }}
+          ENABLE_PILOT_UPDATES: ${{ inputs.enable_in_app_updates || false }}
           ANDROID_PILOT_UPDATE_PUBLIC_KEY: ${{ inputs.enable_in_app_updates && vars.ANDROID_PILOT_UPDATE_PUBLIC_KEY || '' }}
           ANDROID_PILOT_CERT_SHA256: ${{ inputs.enable_in_app_updates && secrets.ANDROID_PILOT_CERT_SHA256 || '' }}
         run: |
@@ -93,7 +105,7 @@ jobs:
           KEY_ALIAS: ${{ secrets.ANDROID_PILOT_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.ANDROID_PILOT_KEY_PASSWORD }}
           EXPECTED_CERT_SHA256: ${{ secrets.ANDROID_PILOT_CERT_SHA256 }}
-          ENABLE_PILOT_UPDATES: ${{ inputs.enable_in_app_updates }}
+          ENABLE_PILOT_UPDATES: ${{ inputs.enable_in_app_updates || false }}
         shell: bash
         run: |
           set -euo pipefail
@@ -111,14 +123,18 @@ jobs:
           align="$(dirname "$signer")/zipalign"
           source="$RUNNER_TEMP/adminerva-school-android/android/app/build/outputs/apk/release/app-release-unsigned.apk"
           [[ -f "$source" ]]
+          bash tests/verify-android-signature-fixture.sh "$signer" "$source"
           "$align" -p -f 4 "$source" "$keydir/aligned.apk"
           out="$RUNNER_TEMP/adminerva-signed-pilot"
           mkdir -p "$out"
           version="$(node -p "require('$RUNNER_TEMP/adminerva-school-android/package.json').version")"
+          [[ "$version" == "0.2.4" ]] || { echo "Unexpected pilot acceptance version"; exit 1; }
           apk="$out/Adminerva-School-Pilot-$version-android.apk"
           "$signer" sign --ks "$keydir/publisher.p12" --ks-type PKCS12 --ks-key-alias "$KEY_ALIAS" --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEY_PASSWORD --out "$apk" "$keydir/aligned.apk"
-          "$signer" verify --verbose --print-certs "$apk" > "$keydir/signature-report.txt"
-          actual="$(bash scripts/verify-android-publisher.sh report "$keydir/signature-report.txt" "$expected")"
+          "$signer" verify "$apk"
+          jar="$(dirname "$signer")/lib/apksigner.jar"
+          [[ -f "$jar" ]] || { echo "Android SDK signature verifier library unavailable"; exit 1; }
+          actual="$(java --class-path "$jar" scripts/VerifyAndroidApk.java "$apk" "$expected")"
           "$align" -c -p 4 "$apk"
           aapt="$(dirname "$signer")/aapt"
           [[ -x "$aapt" ]] || { echo "Android package identity tools unavailable"; exit 1; }

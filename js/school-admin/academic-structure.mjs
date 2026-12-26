@@ -2,6 +2,8 @@ import {app} from "../core/firebase-core.js?v=1.3.0";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs?v=4.0.0";
 
+import {filterSections,mountPathwaySuggestions,appendSectionDetails} from "./section-presentation.mjs?v=20261215-1";
+
 const el=id=>document.getElementById(id);
 const api=httpsCallable(getFunctions(app,"asia-southeast1"),"schoolAcademics");
 const status=el("as-status"),form=el("as-edit-form");
@@ -71,7 +73,7 @@ function displayMeta(kind,item){
   }
   if(kind==="sections"){
     const p=programs.find(x=>x.id===item.programId)?.name||item.programId;
-    return [p,item.gradeLevel?levelLabel(item.programId,item.gradeLevel):null,item.pathway||null,"ID: "+item.id].filter(Boolean).join(" · ");
+    return [p,item.gradeLevel?levelLabel(item.programId,item.gradeLevel):null,item.pathway||null].filter(Boolean).join(" · ");
   }
   return "ID: "+item.id;
 }
@@ -127,7 +129,13 @@ function renderList(){
   for(const button of document.querySelectorAll("[data-kind]"))
     button.setAttribute("aria-selected",String(button.dataset.kind===currentKind));
   const host=el("as-list");host.replaceChildren();
-  const records=items(currentKind);
+  const all=items(currentKind),sectionMode=currentKind==="sections",filter=el("as-section-filter-division"),prior=filter.value;
+  el("as-section-filters").hidden=!sectionMode;
+  filter.replaceChildren(new Option("All divisions",""));
+  for(const program of programs)filter.add(new Option(program.name||program.id,program.id));
+  filter.value=programs.some(item=>item.id===prior)?prior:"";
+  const records=sectionMode?filterSections(all,{division:filter.value,query:el("as-section-filter-query").value,programName:id=>programs.find(item=>item.id===id)?.name||id,levelName:levelLabel}):all;
+  if(sectionMode)el("as-section-filter-count").textContent=records.length+" of "+all.length+" sections";
   if(!records.length){
     const p=document.createElement("p");p.className="as-muted";p.textContent="No active records in this category.";host.append(p);return;
   }
@@ -137,6 +145,7 @@ function renderList(){
     const title=document.createElement("strong");title.textContent=item.name||item.id;
     const meta=document.createElement("p");meta.className="as-muted mt-1";meta.textContent=displayMeta(currentKind,item);
     left.append(title,meta);
+    if(sectionMode)appendSectionDetails(left,item.id);
     const edit=document.createElement("button");edit.type="button";edit.className="as-btn";edit.textContent="Edit";
     edit.addEventListener("click",()=>openEditor(item.id));
     row.append(left,edit);host.append(row);
@@ -228,6 +237,9 @@ form.addEventListener("submit",event=>{
     notice.textContent=error?.message||"Changes could not be saved.";notice.hidden=false;
   }).finally(()=>{busy=false;save.disabled=false;save.textContent=original;renderCalendar();});
 });
+mountPathwaySuggestions(el("as-pathway-suggestions"),form.elements.pathway);
+el("as-section-filter-query").addEventListener("input",renderList);
+el("as-section-filter-division").addEventListener("change",renderList);
 form.elements.sectionProgramId.addEventListener("change",()=>{
   updateLevelPicker(form.elements.sectionProgramId.value,"");
 });
@@ -241,7 +253,7 @@ for(const button of document.querySelectorAll("[data-kind]")){
 }
 picker=createTenantSchoolPicker({
   host:el("as-school-switcher"),status,
-  onBeforeChange:async()=>{if(busy)throw Error("Finish saving before switching schools.");++loadSequence;loading=false;calendarIncomplete=false;calendarLoaded=false;years=[];programs=[];terms=[];subjects=[];sections=[];selectedId="";selectedRevision=null;el("as-editor-panel").hidden=true;el("as-list").replaceChildren();el("as-calendar-list").replaceChildren();el("as-calendar-count").textContent="Waiting for verified school access…";calendarOption(el("as-calendar-year"),[],"All school years");calendarOption(el("as-calendar-program"),[],"All programs");},
+  onBeforeChange:async()=>{if(busy)throw Error("Finish saving before switching schools.");++loadSequence;loading=false;calendarIncomplete=false;calendarLoaded=false;years=[];programs=[];terms=[];subjects=[];sections=[];el("as-section-filter-query").value="";el("as-section-filter-division").value="";selectedId="";selectedRevision=null;el("as-editor-panel").hidden=true;el("as-list").replaceChildren();el("as-calendar-list").replaceChildren();el("as-calendar-count").textContent="Waiting for verified school access…";calendarOption(el("as-calendar-year"),[],"All school years");calendarOption(el("as-calendar-program"),[],"All programs");},
   onReady:scope=>{
     if(!scope.current?.roles.includes("school_admin")){say("School administrator access is required.");return;}
     void load();

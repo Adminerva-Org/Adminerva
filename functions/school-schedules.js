@@ -4,6 +4,7 @@ const {FieldValue}=require("firebase-admin/firestore");
 const {createHash}=require("node:crypto");
 const {getSchoolContext,TenantAccessError}=require("./tenant-access.js");
 const {writeSchoolNotification}=require("./school-notifications.js");
+const uniformDrafts=require("./school-uniform-schedule-drafts.js");
 
 function deny(code,message){throw new TenantAccessError(code,message)}
 function schoolYear(value){
@@ -163,6 +164,7 @@ function createSchoolScheduleService({db}){
    admin=ctx.roles.includes("school_admin"),teacher=ctx.roles.includes("teacher");
 
   if(action==="my_student_schedule"){
+   if(ctx.platformOverride)deny("permission-denied","An actual enrolled student account is required.");
    const [school,member]=await Promise.all([schoolRef.get(),memberRef.get()]),m=member.data();
    if(!school.exists||!["active","pilot"].includes(school.data().state)||!member.exists||m.schoolId!==ctx.schoolId||m.status!=="active"||!Array.isArray(m.roles)||!m.roles.includes("student")||
       typeof m.personId!=="string"||! /^[A-Za-z0-9_-]{1,128}$/.test(m.personId))
@@ -200,6 +202,36 @@ function createSchoolScheduleService({db}){
       member.data().schoolId!==ctx.schoolId||member.data().status!=="active"||
       !Array.isArray(member.data().roles)||!member.data().roles.includes("school_admin"))
     deny("permission-denied","School administration access changed before the class schedule was saved.");
+  }
+
+  if(["get_uniform_schedule_draft","save_uniform_schedule_draft"].includes(action)){
+   if(!admin||ctx.platformOverride)deny("permission-denied","Actual School Administrator access is required.");
+   const yearId=periodId(input.yearId),termId=periodId(input.termId),sectionId=periodId(input.sectionId);
+   const ref=db.doc(prefix+"uniform_schedule_drafts/"+createHash("sha256").update(JSON.stringify([yearId,termId,sectionId])).digest("hex"));
+   return db.runTransaction(async tx=>{
+    await requireAdminWrite(tx);
+    const [year,term,section,snap]=await Promise.all([tx.get(db.doc(prefix+"academic_years/"+yearId)),tx.get(db.doc(prefix+"terms/"+termId)),tx.get(db.doc(prefix+"sections/"+sectionId)),tx.get(ref)]);
+    const termData=term.exists?term.data():null;
+    if(!termData||typeof termData.programId!=="string"||! /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(termData.programId))deny("failed-precondition","Choose a verified academic period.");
+    const program=await tx.get(db.doc(prefix+"academic_programs/"+termData.programId));
+    const row=doc=>doc.exists?{...doc.data(),id:doc.id}:null;
+    let scope,prior;
+    try{scope=uniformDrafts.verifyUniformScope({schoolId:ctx.schoolId,yearId,termId,sectionId,year:row(year),term:row(term),section:row(section),program:row(program)});}
+    catch{deny("failed-precondition","Choose a verified active section in the academic period.");}
+    try{prior=uniformDrafts.projectUniformDraft(snap.exists?snap.data():null,scope);}
+    catch{deny("data-loss","Uniform schedule requires institutional review.");}
+    const bounds={startDate:scope.startDate,endDate:scope.endDate};
+    if(action==="get_uniform_schedule_draft")return {...prior,...bounds};
+    if(!Number.isSafeInteger(input.expectedRevision)||input.expectedRevision!==prior.revision||prior.revision===Number.MAX_SAFE_INTEGER)deny("failed-precondition","Uniform draft changed. Reload before saving.");
+    const reason=short(input.reason,500,"Uniform draft change reason",{required:true});
+    if(reason.length<8)deny("invalid-argument","Record a draft change reason.");
+    let settings;try{settings=uniformDrafts.normalizeUniformDraft(input.settings,scope);}catch{deny("invalid-argument","Review weekday labels and dated overrides within the current term.");}
+    const now=FieldValue.serverTimestamp(),next={schoolId:ctx.schoolId,yearId,termId,sectionId,revision:prior.revision+1,state:"draft",settings};
+    if(snap.exists)tx.create(ref.collection("revisions").doc(String(prior.revision)),{...snap.data(),archivedRevisionAt:now});
+    tx.set(ref,{...next,updatedByUid:ctx.uid,updatedAt:now});
+    tx.create(db.collection(prefix+"planning_audit").doc(),{schoolId:ctx.schoolId,actorUid:ctx.uid,action:"uniform_schedule_draft_saved",yearId,termId,sectionId,revision:next.revision,reason,createdAt:now});
+    return {...next,...bounds};
+   });
   }
 
   if(action==="admin_overview"){

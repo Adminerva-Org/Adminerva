@@ -101,8 +101,8 @@ test("wide-screen compact workspace retains canonical log controls and responsiv
   assert.match(css,/\.pl-live-line\{grid-template-columns:77px 48px minmax\(0,1fr\)/);
   assert.match(css,/\.pl-analysis-drawer>summary/);
   assert.match(css,/\.pl-filter-bar\{display:flex;flex-direction:column/);
-  assert.match(page,/css\/platform-logs\.css\?v=20261126-trace-6/);
-  assert.match(page,/js\/core\/platform-logs\.mjs\?v=20261205-related-logs/);
+  assert.match(page,/css\/platform-logs\.css\?v=20261213-investigation2/);
+  assert.match(page,/js\/core\/platform-logs\.mjs\?v=20261225-resilience2/);
   assert.doesNotMatch(viewer,/setDoc|updateDoc|deleteDoc/);
 });
 
@@ -221,10 +221,10 @@ test("panel sizes and loaded-record lookup are available without changing read a
 test("related error investigations retain signature and window on initial load",()=>{
   const viewer=read("js/core/platform-logs.mjs"),operations=read("js/core/platform-operations.mjs");
   assert.match(operations,/new URLSearchParams\(\{fingerprint:key,windowHours:String\(windowHours\(\)\)\}\)/);
-  assert.match(viewer,/if\(initialPattern&&\["24","168","720","1440"\]\.includes\(requestedWindow\)\)\$\("pl-window"\)\.value=requestedWindow/);
+  assert.match(viewer,/if\(!initialUid&&\["24","168","720","1440"\]\.includes\(requestedWindow\)\)\$\("pl-window"\)\.value=requestedWindow/);
   assert.match(viewer,/function chooseGlobal\(\)\{[\s\S]*?if\(state\.view!=="global"\)state\.fingerprint="";[\s\S]*?syncGlobalLocation\(\);/);
   assert.match(viewer,/row\.module\+" \/ "\+row\.action/);
-  assert.match(viewer,/\$\("pl-load-recent"\)\.addEventListener\("click",chooseGlobal\)/);
+  assert.match(viewer,/\$\("pl-load-recent"\)\.addEventListener\("click",loadSelectedView\)/);
 });
 
 
@@ -241,4 +241,497 @@ test("legacy monitoring matches current server preferences to sampled event owne
  assert.match(admin,/where\(documentId\(\),"in",ids\)/);
  assert.match(admin,/record\.id===record\.data\(\)\.ownerUid/);
  assert.doesNotMatch(admin,/collection\(db, "activity_preferences"\), limit\(500\)/);
+});
+
+test("platform administration uses the shared workspace navigation and task-first operations",()=>{
+  for(const file of ["owner-schools.html","system-users.html","platform-logs.html","admin-analytics.html","platform-operations.html"]){
+    const html=read(file);
+    assert.match(html,/id="adminerva-nav"/);
+    assert.doesNotMatch(html,/src="js\/core\/platform-admin-workflow\.mjs/);
+  }
+  const ops=read("platform-operations.html");
+  assert.ok(ops.indexOf('id="opc-incidents"')<ops.indexOf('id="opc-patterns"'));
+  assert.match(ops,/<details class="opc-panel opc-disclosure"><summary>Service health/);
+  assert.match(ops,/id="opc-health-summary"/);
+  const maintenance=read("admin-analytics.html");
+  assert.ok(maintenance.indexOf('id="operations"')<maintenance.indexOf('id="pilot-research"'));
+  assert.match(maintenance,/<details id="pilot-research"/);
+  assert.match(read("js/analytics/platform-pilot-research.mjs"),/panel\.open=true/);
+  const users=read("js/core/platform-users.mjs");
+  assert.match(users,/pu-account-row/);
+  assert.match(users,/pu-detail-meta/);
+});
+
+test("operations attention distinguishes actual signals from missing or bounded coverage",async()=>{
+ const {operationsAttention,probeFreshness}=await import("../js/core/platform-operations-attention.mjs");
+ const sources=Object.fromEntries(["incidents","health","impact","jobs"].map(key=>[key,"available"]));
+ const base={generatedAt:90000000,sources,incidents:[],incidentsTruncated:false,impact:{eventsSampled:20,severityCounts:{failure:0,warning:0}},health:{at:89999999,services:[{state:"healthy"}]},jobs:[{status:"success"}]};
+ assert.equal(operationsAttention(base).headline,"Status incomplete");
+ assert.match(operationsAttention(base).gaps.join(" "),/cleanup outcome coverage incomplete/);
+ const stale={...base,health:{...base.health,at:1}};
+ assert.equal(probeFreshness(stale.health,stale.generatedAt),"stale");
+ assert.equal(operationsAttention(stale).headline,"Status incomplete");
+ assert.match(operationsAttention(stale).gaps.join(" "),/24 hours/);
+ assert.equal(probeFreshness({at:base.generatedAt+1},base.generatedAt),"unknown");
+ assert.equal(operationsAttention({...stale,health:{at:1,services:[{state:"degraded"}]}}).headline,"Review operational signals");
+ const unknown=operationsAttention({});
+ assert.equal(unknown.headline,"Status incomplete");
+ assert.equal(unknown.rows[0].kind,"unknown");
+ const partial=operationsAttention({...base,incidentsTruncated:true,impact:{...base.impact,truncated:true}});
+ assert.equal(partial.headline,"Status incomplete");
+ assert.match(partial.gaps.join(" "),/incident list capped/);
+ const active=operationsAttention({...base,incidents:[{status:"open",severity:"critical"},{status:"resolved",severity:"high"}],health:{at:89999999,services:[{state:"degraded"}]},impact:{eventsSampled:30,severityCounts:{failure:7}},jobs:[{status:"failed"}]});
+ assert.equal(active.headline,"Recorded issues need attention");
+ assert.deepEqual(active.rows.map(row=>row.target),["opc-incidents","opc-health","opc-patterns","opc-jobs","opc-coverage"]);
+ assert.match(active.rows[2].detail,/not an outage verdict/);
+ assert.ok(operationsAttention({...base,health:null,jobs:[{status:"not_observed"}]}).gaps.length>=2);
+});
+
+test("audit form preserves selected account, error pattern and diagnostic view",()=>{
+ assert.match(page,/id="pl-investigation-target"/);
+ const dispatcher=viewer.match(/function loadSelectedView\(\)\{[\s\S]*?\n\}/)?.[0];
+ assert.ok(dispatcher);
+ assert.match(dispatcher,/if\(!requiredReason\(\)\)return/);
+ assert.match(dispatcher,/state\.view==="user"\)void loadAccount\(\)/);
+ assert.match(dispatcher,/state\.view==="recent"\)void loadRecent\(\)/);
+ assert.match(dispatcher,/state\.view==="live"/);
+ assert.match(dispatcher,/else void loadGlobal\(\)/);
+ assert.doesNotMatch(dispatcher,/chooseGlobal|fingerprint=""/);
+ assert.match(viewer,/state\.readConfirmed=false/);
+ assert.match(viewer,/state\.readConfirmed\|\|rows\.length\?summary\[key\]:"—"/);
+});
+
+test("visual metrics preserve unavailable sources, partial buckets and zero observations",async()=>{
+ const {visualMetrics}=await import("../js/core/platform-operations-visuals.mjs");
+ const unknown=visualMetrics({});
+ assert.equal(unknown.events,null);assert.equal(unknown.actions[0].value,null);
+ const trends={eventsSampled:8,observedAccounts:2,bucketHours:1,truncated:true,oldestSampleAt:5400000,summary:{clientObserved:5,serverConfirmed:3},activity:{userActions:3,controlClicks:2,modules:[{module:"studio",events:5}]},series:[{at:0,normal:0,warning:0,failure:0},{at:3600000,normal:2,warning:0,failure:0,backendDurationP95Ms:null},{at:7200000,normal:5,warning:1,failure:0,backendDurationP95Ms:20}]};
+ const m=visualMetrics({sources:{trends:"available"},trends});
+ assert.deepEqual(m.series.map(x=>x.coverage),["uncovered","partial","sampled"]);
+ assert.equal(m.actions.find(x=>x.label==="Control clicks").value,2);
+ assert.equal(m.series[1].latency,null);assert.equal(m.series[2].failure,0);
+ assert.equal(visualMetrics({sources:{trends:"unavailable"},trends}).events,null);
+ assert.equal(visualMetrics({sources:{trends:"available"},trends:{...trends,activity:undefined}}).actions[1].value,null);
+ const ops=read("platform-operations.html"),client=read("js/core/platform-operations.mjs");
+ assert.match(ops,/id="opc-visuals"/);assert.match(ops,/id="opc-detail-content" hidden/);
+ assert.match(client,/Concurrent signed-in users/);assert.match(client,/not connected/i);assert.match(client,/recentBrowserAccounts15m/);assert.match(client,/infrastructure_metrics/);
+ assert.match(client,/view:"details",windowHours/);
+});
+
+test("visual environment charts and account windows remain aggregate and distinguish absent evidence",async()=>{
+ const {visualMetrics}=await import("../js/core/platform-operations-visuals.mjs");
+ const absent=visualMetrics({sources:{trends:"available"},trends:{activity:{}}});
+ assert.deepEqual(absent.distributions.devices,[]);
+ assert.deepEqual(absent.accountWindows,[]);
+ assert.ok(absent.authentication.every(row=>row.value===null));
+ const m=visualMetrics({sources:{trends:"available"},trends:{activity:{authentication:{signedIn:0},distributions:{devices:[{label:"phone",events:4},{label:"unknown",events:1}]},observedAccountWindows:[{hours:.25,accounts:2,capped:true},{hours:24,accounts:3,capped:false}]},bucketHours:1,series:[{at:3600000,observedBrowserAccounts:2}]}});
+ assert.deepEqual(m.distributions.devices,[{label:"phone",value:4},{label:"unknown",value:1}]);
+ assert.equal(m.accountWindows[0].capped,true);
+ assert.equal(m.authentication.find(row=>row.label==="Sign-in events").value,0);
+ assert.equal(m.series[0].browserAccounts,2);
+ assert.deepEqual(visualMetrics({sources:{trends:"unavailable"},trends:{activity:{observedAccountWindows:[{hours:1,accounts:9}]}}}).accountWindows,[]);
+});
+
+
+test("action center follows authoritative incident states and exports only aggregate evidence",async()=>{
+ const {operationsWorklist,executiveOperationsReport}=await import("../js/core/platform-operations-attention.mjs");
+ const at=90000000,base={generatedAt:at,sources:{incidents:"available",health:"available",impact:"available",jobs:"available",monitoring:"available"},incidents:[
+ {id:"low",status:"open",severity:"low",updatedAt:at-1,title:"private title",description:"secret incident content"},
+ {id:"critical",status:"investigating",severity:"critical",updatedAt:at-2},
+ {id:"closed",status:"resolved",severity:"high",updatedAt:at-3},
+ {id:"future",status:"open",severity:"high",updatedAt:at+1},
+ {id:"low",status:"open",severity:"high",updatedAt:at-5}
+ ],incidentsTruncated:true,health:{at:at-1,services:[{state:"degraded"}]},impact:{eventsSampled:10,severityCounts:{failure:2,warning:0}},jobs:[{status:"failed",startedAt:at-10}],monitoring:{policy:{revision:2}}};
+ const work=operationsWorklist(base,24);assert.deepEqual(work.followups.map(x=>x.id),["critical","low"]);assert.equal(work.followups[0].next,"Review evidence and resolution");assert.equal(work.snapshot.active,2);assert.equal(work.snapshot.resolved,1);assert.equal(work.snapshot.invalidIncidents,2);assert.equal(work.snapshot.incidentCoverage,"partial");
+ assert.ok(work.alerts.every(x=>x.target!=="opc-incidents"&&x.target!=="opc-coverage"));assert.equal(work.snapshot.jobsAttention,1);assert.equal(work.snapshot.warnings,0);
+ const report=executiveOperationsReport(work.snapshot);assert.match(report,/Diagnostic window: 24 hours/);assert.match(report,/2 validated active/);assert.doesNotMatch(report,/private title|secret incident content|Incident critical/);
+ const absent=operationsWorklist({generatedAt:at},24);assert.equal(absent.snapshot.active,null);assert.equal(absent.snapshot.events,null);assert.match(executiveOperationsReport(absent.snapshot),/Unavailable/);assert.equal(executiveOperationsReport(operationsWorklist({}).snapshot),null);
+ const next=operationsWorklist({...base,incidents:[{id:"critical",status:"resolved",severity:"critical",updatedAt:at}]},24);assert.equal(next.followups.length,0);assert.equal(next.snapshot.resolved,1);
+ const page=read("platform-operations.html");assert.match(page,/id="opc-action-filter"/);assert.match(page,/id="opc-executive-report" readonly/);assert.match(read("js/core/platform-operations.mjs"),/history\(\{id:item.id\}\)/);
+});
+
+
+test("governance selector retains direct review routes and exact incident handoffs",()=>{
+ const page=read("platform-governance.html"),client=read("js/core/platform-governance.mjs"),ops=read("js/core/platform-operations.mjs");
+ assert.match(page,/<details class="opc-panel pg-tool-picker" id="pg-tool-picker">/);
+ const ids=[...page.matchAll(/id="pg-([a-z]+)-tab"/g)].map(m=>m[1]);assert.equal(ids.length,30);assert.equal(new Set(ids).size,30);
+ assert.match(client,/new URLSearchParams\(\{view:"details",incident:c.id\}\)/);
+ assert.match(ops,/pendingIncident=null;void history\(\{id\}\)/);
+ assert.match(ops,/change_incident_ownership/);
+});
+
+
+test("platform dashboard preferences are allowlisted, workspace-bound and never substitute for acceptance",async()=>{
+ const {normalizeOperationsPreferences,filterIncidentFollowups,platformWorkspaceAdmitted,acceptanceReceiptValid}=await import("../js/core/platform-operations-attention.mjs");
+ assert.deepEqual(normalizeOperationsPreferences({windowHours:999,filter:"private-data",ownership:"user",incidentId:"secret"}),{windowHours:24,filter:"all",ownership:"all"});
+ assert.deepEqual(normalizeOperationsPreferences({windowHours:168,filter:"followups",ownership:"mine"}),{windowHours:168,filter:"followups",ownership:"mine"});
+ const rows=[{ownership:{state:"assigned",uid:"a"}},{ownership:{state:"assigned",uid:"b"}},{ownership:{state:"unassigned"}},{ownership:{state:"unknown"}}];
+ assert.deepEqual(filterIncidentFollowups(rows,"mine","a"),[rows[0]]);assert.deepEqual(filterIncidentFollowups(rows,"unassigned","a"),[rows[2]]);
+ const d={verifiedAccountUid:"a",platformAdmin:"true"};assert.equal(platformWorkspaceAdmitted(d,"a"),true);assert.equal(platformWorkspaceAdmitted(d,"b"),false);assert.equal(platformWorkspaceAdmitted({...d,platformViewSchool:"school-a"},"a"),false);assert.equal(platformWorkspaceAdmitted({...d,platformTestMode:"true"},"a"),false);assert.equal(platformWorkspaceAdmitted({...d,platformAssistMode:"true"},"a"),false);
+ const receipt={contract:"platform-operations-acceptance-v1",authoritySource:"platform_admin_grant",observedAt:100,auditRecorded:true};assert.equal(acceptanceReceiptValid(receipt),true);assert.equal(acceptanceReceiptValid({...receipt,auditRecorded:false}),false);assert.equal(acceptanceReceiptValid({...receipt,contract:"older"}),false);
+ const ops=read("js/core/platform-operations.mjs");assert.match(ops,/adminerva:role-ready/);assert.match(ops,/if\(!valid\(\)\|\|busy\)return/);assert.match(read("platform-operations.html"),/id="opc-owner-filter"/);assert.match(read("platform-governance.html"),/id="pg-tool-search"/);
+});
+
+
+test("operations overview avoids hidden detailed rendering and preserves specialized maintenance handoffs",()=>{
+ const ops=read("js/core/platform-operations.mjs"),page=read("platform-operations.html");
+ assert.match(ops,/if\(!detailView\)\{\s*if\(!overviewRendered\)\{renderVisuals\(data\);overviewRendered=true;\}\s*return;\s*\}\s*if\(detailsRendered\)return;\s*renderDetails\(data\);detailsRendered=true;/);
+ assert.match(ops,/function clear\(\)\{ready=false;loadedOverview=null;overviewRendered=false;detailsRendered=false;/);
+ assert.match(ops,/worklist\.snapshot\.incidentCoverage==="partial"/);
+ assert.match(ops,/const impact=available\("impact"\)\?data\.impact:null,trends=available\("trends"\)/);
+ assert.match(page,/href="admin-analytics.html#operations"/);
+ assert.match(page,/href="admin-analytics.html#pilot-research"/);
+ assert.match(page,/id="opc-acceptance-guide"/);
+ assert.match(read("admin-analytics.html"),/This page retains the existing specialized legacy maintenance and research workflows/);
+});
+
+
+test("scoped platform requests fail closed before invocation and discard late responses",async()=>{
+ const {platformScopedRequest}=await import("../js/core/platform-operations-attention.mjs");
+ let epoch=1,admitted=false,calls=0,denials=0;
+ const scope={capture:()=>epoch,isCurrent:turn=>admitted&&turn===epoch,onDenied:()=>denials++};
+ const invoke=async fields=>{calls++;return fields;};
+ await assert.rejects(platformScopedRequest(invoke,{action:"list_all"},scope),/Verified platform workspace required/);assert.equal(calls,0);
+ admitted=true;assert.deepEqual(await platformScopedRequest(invoke,{action:"list_all"},scope),{action:"list_all"});assert.equal(calls,1);
+ let resolve;const pending=platformScopedRequest(()=>new Promise(r=>resolve=r),{},scope);epoch++;resolve({privateLink:"old-account"});await assert.rejects(pending,/Workspace changed/);
+ const denied=Object.assign(Error("denied"),{code:"functions/permission-denied"});
+ let reject;const late=platformScopedRequest(()=>new Promise((r,j)=>reject=j),{},scope);epoch++;reject(denied);await assert.rejects(late,/Workspace changed/);assert.equal(denials,0);
+ await assert.rejects(platformScopedRequest(async()=>{throw denied;},{},scope),/denied/);assert.equal(denials,1);
+});
+test("platform users and logs share admission and clear sensitive views; uncertain changes require review",()=>{
+ const users=read("js/core/platform-users.mjs"),logs=read("js/core/platform-logs.mjs"),ops=read("js/core/platform-operations.mjs"),gov=read("js/core/platform-governance.mjs");
+ for(const source of [users,logs,ops,gov]){assert.match(source,/platformWorkspaceAdmitted/);assert.match(source,/adminerva:role-ready/);}
+ for(const source of [users,logs])assert.match(source,/platformScopedRequest/);
+ assert.match(users,/\+\+workspaceEpoch;\+\+listRun;\+\+detailRun/);assert.match(users,/pu-reset-link","pu-create-link/);assert.match(users,/creationNeedsRefresh=true/);assert.match(users,/if\(!current\(turn\)\)return;\s*await sendPasswordResetEmail/);
+ assert.match(logs,/\$\("pl-live-console"\)\.replaceChildren\(\)/);assert.match(logs,/state\.byUid\.has\(state\.selectedUid\)/);assert.match(logs,/system-users\.html#"\+new URLSearchParams\(\{account:state.selectedUid\}\)/);
+ assert.match(read("platform-logs.html"),/id="pl-retry-directory"/);assert.match(ops,/clear\(\);\s*status\(e\?\.code==="functions\/failed-precondition"/);assert.match(ops,/Operation confirmed by backend, but refresh failed/);
+});
+
+
+test("notification reconciliation preserves current routing and staged demo quarantine",()=>{
+ const n=read("js/core/notifications.mjs"),help=read("js/core/information-menu.mjs"),nav=read("js/core/adminerva-nav.js"),css=read("css/adminerva-ui.css"),users=read("js/core/platform-users.mjs"),registry=read("js/core/owner-school-registry.mjs");
+ assert.match(n,/captureNotificationRoute/);assert.match(n,/notificationRouteCurrent/);assert.match(n,/publishNativeUnreadBadge/);assert.match(n,/announcementNotificationRows/);
+ assert.match(n,/platformWorkspaceAdmitted/);assert.match(n,/state\.user\?\.uid===auth\.currentUser\?\.uid/);assert.match(n,/escalation\.removeAttribute\("href"\)/);
+ assert.match(n,/platform-governance\.html\?view=support/);
+ assert.match(help,/!event\.defaultPrevented.*!document\.querySelector\("dialog\[open\]"\)/);
+ assert.match(nav,/Utility peers coordinate in the shell/);
+ assert.match(css,/#av-alert-panel \.av-notification-list\{max-height:none;overflow:visible\}/);
+ assert.match(users,/confirmPreserveSchoolRecords:true/);assert.match(users,/schoolRecordsPreserved!==true/);assert.match(users,/if\(!current\(turn\)\)return;\s*await fetchDetail\(uid\);if\(!current\(turn\)\)return;el\("pu-test-status"\)/);
+ assert.match(registry,/quarantinedStagedMemberships:"Quarantined staged identities/);
+});
+
+
+test("urgent unassigned worklist filters validated high/critical cases without broadcast",async()=>{
+ const {operationsWorklist,filterIncidentFollowups,normalizeOperationsPreferences}=await import("../js/core/platform-operations-attention.mjs");
+ const at=90000000;
+ const records=[
+ {id:"critical",status:"open",severity:"critical",updatedAt:at-1,ownership:{state:"unassigned"}},
+ {id:"low",status:"open",severity:"low",updatedAt:at-2,ownership:{state:"unassigned"}},
+ {id:"assigned",status:"investigating",severity:"high",updatedAt:at-3,ownership:{state:"assigned",uid:"owner"}},
+ {id:"unknown",status:"open",severity:"high",updatedAt:at-4,ownership:{state:"unknown"}}
+ ];
+ const work=operationsWorklist({generatedAt:at,sources:{incidents:"available"},incidents:records,incidentsTruncated:true});
+ assert.equal(work.snapshot.unassignedUrgent,1);assert.equal(work.snapshot.incidentCoverage,"partial");
+ assert.deepEqual(filterIncidentFollowups(work.followups,"unassigned_urgent","owner").map(x=>x.id),["critical"]);
+ assert.equal(normalizeOperationsPreferences({ownership:"unassigned_urgent"}).ownership,"unassigned_urgent");
+ assert.equal(operationsWorklist({generatedAt:at}).snapshot.unassignedUrgent,null);
+});
+
+
+test("review deadlines are advisory current-cycle targets, never inferred from last update",async()=>{
+ const {incidentReviewAge,operationsWorklist,filterIncidentFollowups,executiveOperationsReport}=await import("../js/core/platform-operations-attention.mjs");
+ const start=1000000,at=start+4*3600000,base={id:"case",status:"open",severity:"high",createdAt:start,cycleOpenedAt:start,updatedAt:at-1,ownership:{state:"unassigned"}};
+ assert.deepEqual(incidentReviewAge(base,at),{state:"review_due",ageHours:4,targetHours:4,dueAt:at});
+ assert.equal(incidentReviewAge({...base,cycleOpenedAt:undefined},at).state,"unknown");
+ assert.equal(incidentReviewAge({...base,cycleOpenedAt:start-1},at).state,"unknown");
+ assert.equal(incidentReviewAge({...base,cycleOpenedAt:at+1},at).state,"unknown");
+ assert.equal(incidentReviewAge({...base,cycleOpenedAt:at-3600000},at).state,"within_target");
+ const work=operationsWorklist({generatedAt:at,sources:{incidents:"available"},incidents:[base,{...base,id:"older",cycleOpenedAt:null,ownership:{state:"assigned",uid:"owner"}}],incidentsTruncated:true});
+ assert.equal(work.snapshot.reviewDue,1);assert.equal(work.snapshot.ageUnknown,1);assert.equal(work.snapshot.assigned,1);assert.equal(work.snapshot.unassigned,1);
+ assert.deepEqual(filterIncidentFollowups(work.followups,"review_due","owner").map(x=>x.id),["case"]);
+ assert.match(executiveOperationsReport(work.snapshot),/1 review targets due; 1 cycle ages unknown/);
+ assert.equal(operationsWorklist({generatedAt:at}).snapshot.reviewDue,null);
+});
+
+
+test("continuity aggregates distinguish reopened cycles and missing service and resolution evidence",async()=>{
+ const {operationsWorklist,executiveOperationsReport,incidentRecurrence}=await import("../js/core/platform-operations-attention.mjs");
+ const at=10000000,base={status:"open",severity:"high",createdAt:100,cycleOpenedAt:200,updatedAt:300,serviceId:"firestore",serviceRegistered:true,ownership:{state:"assigned",uid:"private-owner"},handoverReviewState:"recorded"};
+ const records=[{...base,id:"case-a"},{...base,id:"case-b",status:"resolved",resolutionReviewState:"recorded",resolutionVerification:"not_verified"},{...base,id:"case-c",cycleOpenedAt:null,serviceId:"private-service",serviceRegistered:false,status:"resolved",resolutionReviewState:"legacy_unstructured"}];
+ assert.equal(incidentRecurrence(base,at),"reopened_cycle");assert.equal(incidentRecurrence({...base,cycleOpenedAt:100},at),"initial_cycle");assert.equal(incidentRecurrence({...base,cycleOpenedAt:400},at),"unknown");
+ const work=operationsWorklist({generatedAt:at,sources:{incidents:"available"},incidents:records,incidentsTruncated:true});
+ assert.equal(work.snapshot.reopened,2);assert.equal(work.snapshot.recurrenceUnknown,1);assert.equal(work.snapshot.resolutionRecorded,1);assert.equal(work.snapshot.resolutionNotVerified,1);assert.equal(work.snapshot.resolutionUnknown,1);assert.equal(work.snapshot.handoverRecorded,1);assert.equal(work.snapshot.serviceUnknown,1);
+ assert.deepEqual(work.snapshot.serviceGroups,[{serviceId:"firestore",total:2,active:1,reopened:2}]);
+ const report=executiveOperationsReport(work.snapshot);assert.match(report,/2 cases in reopened cycles/);assert.doesNotMatch(report,/private-owner|case-a|private-service/);
+ assert.equal(operationsWorklist({generatedAt:at}).snapshot.reopened,null);
+ const page=read("platform-operations.html");assert.match(page,/id="opc-evidence-dialog"/);assert.match(page,/id="opc-continuity-summary"/);
+});
+
+
+test("preventive queue includes resolved incidents and job reliability rejects ambiguous receipts",async()=>{
+ const {operationsWorklist,executiveOperationsReport,jobReliabilityEvidence}=await import("../js/core/platform-operations-attention.mjs");
+ const at=1000000,receipt={startedAt:100,finishedAt:200,durationMs:100,status:"failed"};
+ assert.deepEqual(jobReliabilityEvidence({history:[receipt]},at),{state:"recorded",returned:0,failed:1,skipped:0,observed:1,firstAt:100,lastAt:200});
+ assert.equal(jobReliabilityEvidence({history:[receipt,receipt]},at).state,"unverified");
+ assert.equal(jobReliabilityEvidence({history:[{...receipt,durationMs:9}]},at).state,"unverified");
+ assert.equal(jobReliabilityEvidence({history:[{...receipt,finishedAt:at+1}]},at).state,"unverified");
+ assert.equal(jobReliabilityEvidence({status:"unavailable",history:[]},at).state,"unavailable");
+ const work=operationsWorklist({generatedAt:at,sources:{incidents:"available",jobs:"available"},incidents:[{id:"resolved-private",status:"resolved",severity:"high",updatedAt:500,preventiveState:"pending"},{id:"open-private",status:"open",severity:"high",updatedAt:500,preventiveState:"completed"},{id:"unknown-private",status:"open",severity:"medium",updatedAt:500}],jobs:[{name:"job",history:[receipt]},{name:"missing",history:[]}]});
+ assert.equal(work.preventionQueue[0].id,"resolved-private");assert.equal(work.snapshot.preventionCompleted,1);assert.equal(work.snapshot.preventionUnknown,1);assert.equal(work.snapshot.jobHistoryFailures,1);assert.equal(work.snapshot.jobHistoryUnknown,1);
+ assert.match(executiveOperationsReport(work.snapshot),/1 pending; 1 completion recorded/);assert.doesNotMatch(executiveOperationsReport(work.snapshot),/resolved-private|open-private|unknown-private/);
+ assert.equal(operationsWorklist({generatedAt:at,sources:{jobs:"available"},jobs:[{history:[]}]}).snapshot.jobHistoryFailures,null);
+ assert.equal(operationsWorklist({generatedAt:at}).snapshot.preventionPending,null);
+ assert.match(read("platform-operations.html"),/platform-governance.html\?view=deployments/);
+});
+
+
+test("maintenance planning is embedded in deployment review and explicitly non-executable",()=>{
+ const source=read("js/core/platform-governance.mjs"),page=read("platform-governance.html");
+ assert.match(page,/id="pg-maintenance-boundary"/);
+ assert.match(source,/planning\.id="pg-maintenance-plan"/);
+ assert.match(source,/plan\.authorUid!==owner/);
+ assert.match(source,/result\.plan\?\.maintenanceExecutable!==false/);
+ assert.match(source,/turn!==epoch\|\|uid!==owner\|\|!admitted\(\)\|\|!host\.isConnected/);
+ assert.match(source,/Date\.parse\(start\.value\+"Z"\)/);
+ assert.match(source,/Approve plan only/);
+});
+
+
+test("maintenance observations use the current plan revision and never advertise actual delivery or execution",()=>{
+ const source=read("js/core/platform-governance.mjs");
+ assert.match(source,/Record communication evidence/);
+ assert.match(source,/noticeSchoolId:school.value.trim\(\)/);
+ assert.match(source,/Neither delivery nor institutional acknowledgement is independently verified/);
+ assert.match(source,/No status confirms active work is safe to interrupt/);
+ assert.match(source,/Record post-window review/);
+ assert.match(source,/Recovery is not independently verified/);
+});
+
+
+test("dashboard incident review metrics are local filters and reminder administration is consolidated",()=>{
+ const page=read("platform-operations.html"),source=read("js/core/platform-operations.mjs");
+ assert.match(page,/id="opc-review-metrics"/);assert.match(page,/id="opc-reminder-tools"/);
+ assert.ok(page.indexOf('id="opc-attention-title"')<page.indexOf('id="opc-reminder-tools"'));
+ const metric=source.slice(source.indexOf("function renderReviewMetrics"),source.indexOf("function renderAttention"));
+ assert.match(metric,/snap\.unassignedUrgent/);assert.match(metric,/snap\.reviewDue/);assert.match(metric,/count===null\?"Unavailable"/);
+ assert.match(metric,/incidentCoverage==="partial"/);assert.match(metric,/renderWorklist\(\)/);
+ assert.doesNotMatch(metric,/await |call\(/);
+});
+
+
+test("weekly resource charts compare same metric and reject missing or invalid windows",async()=>{
+ const {weeklyResourceComparison}=await import("../js/core/platform-operations-visuals.mjs");
+ const m={state:"available",previousDays:7,recentDays:7,previous:20,recent:30};
+ assert.deepEqual(weeklyResourceComparison(m),{state:"comparable",previous:20,recent:30,previousWidth:20/30*100,recentWidth:100,changePercent:50});
+ assert.equal(weeklyResourceComparison({...m,previous:0}).changePercent,null);
+ assert.equal(weeklyResourceComparison({...m,previous:0,recent:0}).previousWidth,0);
+ for(const change of [{previousDays:6},{recentDays:0},{recent:null},{previous:-1},{recent:Infinity},{state:"partial"}])assert.equal(weeklyResourceComparison({...m,...change}).state,"not_comparable");
+});
+test("governance handoffs reach exact resource and readiness sections",()=>{
+ const page=read("platform-governance.html"),ops=read("platform-operations.html"),source=read("js/core/platform-governance.mjs");
+ assert.match(page,/id="pg-workspace-links"/);assert.match(page,/platform-operations.html#opc-acceptance-guide/);
+ assert.match(page,/\.pg-tool-picker a\[hidden\]/);assert.match(page,/\.pg-controls\{display:grid;grid-template-columns:minmax\(0,1fr\)\}/);
+ assert.match(source,/platform-operations.html\?view=details#opc-cloud-metrics/);assert.match(source,/platform-operations.html\?view=details#opc-billing-metrics/);
+ assert.match(ops,/platform-governance.html\?view=deployments/);assert.match(ops,/platform-governance.html\?view=trends/);
+ assert.match(source,/execution remains disabled/);
+});
+
+
+test("budget comparison does not imply remaining funds or invent missing cost",async()=>{
+ const {budgetConsumption}=await import("../js/core/platform-operations-visuals.mjs");
+ const base={coverage:"project_month_to_date_reported_cost",state:"reported",budgetPHP:1000,expectedDays:20,totals:[{currency:"PHP",days:20,net:750}],comparison:"reported_below_budget",reportedBudgetPercent:75};
+ assert.deepEqual(budgetConsumption(base),{state:"below",percent:75,width:75,difference:250});
+ assert.deepEqual(budgetConsumption({...base,totals:[{currency:"PHP",days:20,net:1200}],comparison:"reported_at_or_above_budget",reportedBudgetPercent:120}),{state:"at_or_above",percent:120,width:100,difference:-200});
+ assert.deepEqual(budgetConsumption({...base,totals:[{currency:"PHP",days:20,net:-100}],reportedBudgetPercent:-10}),{state:"net_credit",percent:-10,width:0,difference:1100});
+ for(const change of [{state:"partial"},{budgetPHP:null},{totals:[{currency:"PHP",days:19,net:750}]},{totals:[{currency:"USD",days:20,net:750}]},{totals:[...base.totals,...base.totals]},{reportedBudgetPercent:60},{comparison:"not_comparable"}])assert.equal(budgetConsumption({...base,...change}).state,"not_comparable");
+ const ops=read("platform-operations.html"),gov=read("js/core/platform-governance.mjs");
+ assert.match(ops,/<details id="opc-specialized-tools">[\s\S]*?href="admin-analytics.html#operations"/);assert.match(gov,/Not remaining funds, forecast or a spending limit/);assert.match(gov,/if\(reviewDenied\(e\)\|\|!admitted\(\)\)\{clear\(\)/);
+});
+
+
+test("session readiness evidence distinguishes callable, provider data and unverified production acceptance",async()=>{
+ const {readinessObservation,readinessReport,readinessReportRows}=await import("../js/core/platform-operations-attention.mjs");
+ const at=Date.parse("2026-12-25T08:00:00Z");
+ const backend={contract:"platform-operations-acceptance-v1",authoritySource:"platform_admin_grant",observedAt:at,auditRecorded:true};
+ assert.equal(readinessObservation("backend",backend).state,"contract_confirmed");
+ assert.equal(readinessObservation("backend",{...backend,auditRecorded:false}).state,"unverified");
+ assert.equal(readinessObservation("backend",{...backend,observedAt:Number.MAX_SAFE_INTEGER}).state,"unverified");
+ const sources=Object.fromEntries(["impact","trends","incidents","health","jobs","monitoring"].map(k=>[k,"available"]));
+ assert.equal(readinessObservation("overview",{sources,generatedAt:at}).state,"sources_returned");
+ assert.equal(readinessObservation("overview",{sources:{...sources,jobs:"unavailable"},generatedAt:at}).observed,5);
+ assert.equal(readinessObservation("overview",{sources:{impact:"available"},generatedAt:at}).state,"unverified");
+ const end=Math.floor((at-300000)/3600000)*3600000,start=end-24*3600000;
+ const cloud={scope:"configured_project_only",state:"available",generatedAt:at,windowStartAt:start,windowEndAt:end,bucketSeconds:3600,metrics:["reads","writes","deletes","requests","received","sent","cpu","memory","storage"].map(id=>({id,state:"available",points:Array.from({length:24},(_,i)=>({at:start+(i+1)*3600000,value:0}))}))};
+ assert.equal(readinessObservation("infrastructure",cloud).state,"reported");
+ assert.equal(readinessObservation("infrastructure",{...cloud,bucketSeconds:21600}).state,"unverified");
+ assert.equal(readinessObservation("infrastructure",{...cloud,metrics:cloud.metrics.map((m,i)=>i?m:{...m,points:m.points.slice(1)})}).state,"unverified");
+ assert.equal(readinessObservation("infrastructure",{...cloud,metrics:cloud.metrics.map((m,i)=>i?m:{...m,points:m.points.map((p,j)=>j?p:{...p,at:p.at+1})})}).state,"unverified");
+ const missing={...cloud,state:"partial",metrics:cloud.metrics.map((m,i)=>i?m:{...m,state:"partial",points:m.points.map((p,j)=>j?p:{...p,value:null})})};
+ assert.equal(readinessObservation("infrastructure",missing).state,"partial");
+ assert.equal(readinessObservation("infrastructure", {...missing,state:"available"}).state,"unverified");
+ assert.equal(readinessObservation("infrastructure",{...cloud,metrics:cloud.metrics.slice(1)}).state,"unverified");
+ const partial={...cloud,state:"partial",metrics:cloud.metrics.map((m,i)=>i?m:{...m,state:"permission_denied",points:[]})};
+ assert.deepEqual(readinessObservation("infrastructure",partial),{state:"partial",at,observed:8,expected:9});
+ assert.equal(readinessObservation("infrastructure",{...cloud,state:"partial",metrics:cloud.metrics.map(m=>({...m,state:"permission_denied",points:[]}))}).state,"permission_denied");
+ const billing={scope:"configured_project_usage_cost",state:"reported",generatedAt:at,start:"2026-12-18",endExclusive:"2026-12-25",series:Array.from({length:7},(_,i)=>({day:"2026-12-"+(18+i),currency:"PHP",gross:0,credits:0,net:0})),totals:[{currency:"PHP",days:7,gross:0,credits:0,net:0}]};
+ assert.equal(readinessObservation("billing",billing).state,"reported");
+ assert.equal(readinessObservation("billing",{...billing,series:billing.series.slice(1)}).state,"unverified");
+ assert.equal(readinessObservation("billing",{...billing,series:[...billing.series,billing.series[0]]}).state,"unverified");
+ assert.equal(readinessObservation("billing",{...billing,totals:[{...billing.totals[0],net:1}]}).state,"unverified");
+ const credit={...billing,series:billing.series.map((r,i)=>i?r:{...r,credits:-5,net:-5}),totals:[{currency:"PHP",days:7,gross:0,credits:-5,net:-5}]};
+ assert.equal(readinessObservation("billing",credit).state,"reported");
+ assert.equal(readinessObservation("billing",{...billing,series:billing.series.slice(0,3),totals:[{currency:"PHP",days:3,gross:0,credits:0,net:0}]}).state,"partial");
+ assert.equal(readinessObservation("billing",{...billing,totals:[...billing.totals,...billing.totals]}).state,"unverified");
+ assert.equal(readinessObservation("billing",{scope:billing.scope,state:"not_configured"}).state,"not_configured");
+ const report=readinessReport({backend:readinessObservation("backend",{...backend,uid:"private-user"}),infrastructure:readinessObservation("infrastructure",partial),billing:readinessObservation("billing",billing)});
+ assert.match(report,/Cloud Monitoring observations: partial · 8\/9/);
+ assert.match(report,/Overview source coverage: not run/);
+ assert.match(report,/not production acceptance/);assert.doesNotMatch(report,/private-user/);
+ assert.ok(readinessReportRows({}).every(r=>r.state==="not_run"));
+});
+test("operations readiness uses existing requests and clears session evidence on scope denial",()=>{
+ const page=read("platform-operations.html"),ops=read("js/core/platform-operations.mjs");
+ assert.match(page,/id="opc-readiness-evidence"/);
+ assert.match(ops,/function clear\(\)\{ready=false;loadedOverview=null;overviewRendered=false;detailsRendered=false;readinessEvidence=\{\}/);
+ assert.match(ops,/onDenied:\(\)=>\{\+\+epoch;busy=false;clear\(\)/);
+ assert.match(ops,/action==="billing_metrics"\?"billing":action==="infrastructure_metrics"\?"infrastructure":null/);
+ assert.match(ops,/recordReadiness\(kind,result\.state==="ready"\?result\.value:null\)/);
+ assert.match(ops,/readinessEvidence=\{\};observationStore\.clear\(\)/);
+ assert.match(ops,/report=combinedReport\(\)/);
+});
+
+test("continuity and release comparisons retain explicit verification boundaries",()=>{
+ const gov=read("js/core/platform-governance.mjs"),ops=read("platform-operations.html");
+ assert.match(gov,/Administrator access continuity/);
+ assert.match(gov,/Do not revoke your own or another grant based on this summary/);
+ assert.match(gov,/Same commits do not prove compatibility or installed runtime/);
+ assert.match(gov,/ADMINERVA_CLOUD_METRICS_ENABLED=true/);
+ assert.match(gov,/ADMINERVA_BILLING_VIEW/);
+ assert.match(ops,/review administrator access continuity/);
+});
+
+test("retention overview shares explicit outcome states and avoids duplicate flagged job actions",async()=>{
+ const {retentionOverview,retentionReceipt,operationsAttention}=await import("../js/core/platform-operations-attention.mjs");
+ const research={name:"pilotResearchRetention",status:"returned",retentionState:"follow_up_needed",retention:{removed:2,schoolsScanned:1,examined:4,changedOrMissing:1,unverified:1,checkpointConflict:false}};
+ const attachments={name:"schoolFileRetentionCleanup",status:"returned",retentionState:"reported_only",retention:{examined:3,expired:2,skipped:1,failed:0}};
+ const rows=retentionOverview([research,attachments]);
+ assert.equal(rows.length,3);assert.equal(rows[0].state,"unknown");
+ assert.equal(rows[1].attention,true);assert.match(rows[2].detail,/reported expired/);assert.match(rows[2].detail,/not verified/);
+ assert.equal(retentionOverview([research,research])[1].state,"unknown");
+ assert.equal(retentionReceipt({...research,status:"failed"}).state,"unknown");
+ const alerts=operationsAttention({sources:{jobs:"available"},jobs:[{...research,stale:true},attachments]}).rows;
+ assert.equal(alerts.filter(x=>x.title==="Review scheduled jobs").length,1);
+ const cleanup=alerts.find(x=>x.title==="Review cleanup progress");assert.match(cleanup.detail,/School attachments/);assert.doesNotMatch(cleanup.detail,/Pilot research/);
+});
+
+test("Operations Center local navigation reuses only exact same-window workspace routes",async()=>{
+ const {operationsLocalRoute}=await import("../js/core/platform-operations-attention.mjs");
+ const base="https://example.test/Adminerva/platform-operations.html?windowHours=24";
+ assert.deepEqual(operationsLocalRoute("platform-operations.html?view=details&windowHours=24#opc-jobs",base,24),{details:true,target:"opc-jobs",href:"/Adminerva/platform-operations.html?view=details&windowHours=24#opc-jobs"});
+ assert.deepEqual(operationsLocalRoute("?windowHours=24",base,24),{details:false,target:"",href:"/Adminerva/platform-operations.html?windowHours=24"});
+ for(const href of ["?view=details&windowHours=168","?view=details","?view=details&windowHours=24&incident=case1","?windowHours=24&windowHours=24","?view=other&windowHours=24","?windowHours=24#unknown","platform-governance.html?windowHours=24","https://other.test/Adminerva/platform-operations.html?windowHours=24"]){
+  assert.equal(operationsLocalRoute(href,base,24),null,href);
+ }
+ const ops=read("js/core/platform-operations.mjs"),css=read("css/platform-operations.css");
+ const local=ops.slice(ops.indexOf("function switchLocalView("),ops.indexOf("function openAttentionTarget("));
+ assert.match(local,/!current\(\)\|\|busy\|\|!loadedOverview/);
+ assert.match(local,/renderCurrentView\(loadedOverview\)/);
+ assert.doesNotMatch(local,/\b(refresh|call)\(/);
+ assert.match(ops,/window\.history\.replaceState/);
+ assert.match(ops,/window\.addEventListener\("popstate"/);
+ assert.doesNotMatch(css,/grid-column:2;grid-row:1\/3/);
+ assert.match(css,/\.opc-detail-nav a\{[^}]*min-height:44px/);
+});
+
+test("operations adopts canonical experience feedback and places action work before secondary metrics",()=>{
+ const page=read("platform-operations.html"),ops=read("js/core/platform-operations.mjs"),css=read("css/platform-operations.css");
+ assert.ok(page.indexOf('id="opc-attention-title"')<page.indexOf('id="opc-integrations"'));
+ assert.ok(page.indexOf('id="opc-integrations"')<page.indexOf('id="opc-visuals"'));
+ assert.match(ops,/import \{setApplicationState,beginContentLoading\} from "\.\/application-state\.mjs\?v=20261227-ux1"/);
+ assert.match(ops,/setApplicationState\(\$\("opc-status"\),state,value\)/);
+ assert.match(ops,/status\("Loading audited diagnostic sample…","loading"\)/);
+ assert.match(ops,/status\("Saving…","saving"\)/);
+ assert.match(ops,/missing\.length\?"attention":"ready"\)/);
+ assert.match(page,/id="opc-status" data-av-state="loading" role="status"/);
+ assert.match(css,/#opc-status\[data-av-state=error\]/);
+});
+
+test("same-sample provider observations reuse one request and discard late results on clear",async()=>{
+ const {createOperationsObservationStore}=await import("../js/core/platform-operations-attention.mjs");
+ let admitted=true,calls=0,resolve,reject,settled=[];
+ const store=createOperationsObservationStore({request:()=>{calls++;return new Promise((a,b)=>{resolve=a;reject=b;});},isCurrent:()=>admitted,onSettled:(action,result)=>settled.push([action,result.state])});
+ const first=[],second=[];
+ store.subscribe("billing_metrics",e=>first.push(e));
+ assert.equal(calls,0);assert.equal(first.at(-1).state,"idle");
+ let pending=store.load("billing_metrics");assert.equal(calls,1);
+ store.subscribe("billing_metrics",e=>second.push(e));
+ assert.equal(second.at(-1).state,"loading");
+ assert.equal(await store.load("billing_metrics"),false);assert.equal(calls,1);
+ resolve({generatedAt:123});assert.equal(await pending,true);
+ assert.deepEqual(first.at(-1),second.at(-1));assert.equal(settled.length,1);
+ const late=[];store.subscribe("billing_metrics",e=>late.push(e));assert.equal(late.at(-1).value.generatedAt,123);assert.equal(calls,1);
+ pending=store.load("billing_metrics");assert.equal(calls,2);reject(Error("provider unavailable"));assert.equal(await pending,false);assert.equal(first.at(-1).state,"error");
+ pending=store.load("billing_metrics");const oldResolve=resolve;store.clear();
+ const next=[];store.subscribe("billing_metrics",e=>next.push(e));
+ const nextPending=store.load("billing_metrics");oldResolve({generatedAt:999});assert.equal(await pending,false);
+ assert.equal(next.at(-1).state,"loading");resolve({generatedAt:456});assert.equal(await nextPending,true);assert.equal(next.at(-1).value.generatedAt,456);
+ admitted=false;assert.equal(await store.load("directory_metrics"),false);assert.equal(calls,4);
+ await assert.rejects(store.load("create_incident"),/Unknown operations observation/);
+});
+test("provider loaders reuse canonical skeleton and explicitly request refresh",()=>{
+ const ops=read("js/core/platform-operations.mjs");
+ assert.match(ops,/endLoading=beginContentLoading\(output,\{count\}\)/);
+ assert.match(ops,/if\(endLoading\)\{endLoading\(\);endLoading=null;\}/);
+ assert.match(ops,/void observationStore\.load\(action\)/);
+ assert.match(ops,/observationStore\.subscribe\(action,entry=>/);
+ assert.match(ops,/readinessObservation\("billing",result\)\.state/);
+ assert.match(ops,/readinessObservation\("infrastructure",result\)\.state/);
+});
+
+test("governance same-workspace navigation carries only compatible draft target context",async()=>{
+ const {governanceRoute,governanceContext}=await import("../js/core/platform-governance-context.mjs");
+ const url="https://example.test/Adminerva/platform-governance.html?view=scorecard";
+ const views=["audit","scorecard","health","privacy","permission","session"];
+ assert.deepEqual(governanceRoute("?view=health",url,views),{view:"health",href:"/Adminerva/platform-governance.html?view=health"});
+ for(const href of ["?view=unknown","?view=health&school=school-a","?view=health&view=privacy","?view=health&workspace=platform-integrations","?view=health#target","https://other.test/Adminerva/platform-governance.html?view=health","platform-operations.html?view=health"]){
+  assert.equal(governanceRoute(href,url,views),null,href);
+ }
+ assert.deepEqual(governanceContext({needsSchool:true,exact:true,school:"school-a",target:"account_1",reason:"private reason",evidence:{secret:true}},{needsSchool:true,exact:false}),{school:"school-a",target:""});
+ assert.deepEqual(governanceContext({needsSchool:true,exact:true,school:"school-a",target:"account_1"},{needsSchool:false,exact:true}),{school:"",target:"account_1"});
+ assert.deepEqual(governanceContext({needsSchool:true,exact:true,school:"../school",target:"a/b"},{needsSchool:true,exact:true}),{school:"",target:""});
+ assert.deepEqual(governanceContext({needsSchool:false,exact:false,school:"school-a",target:"account_1"},{needsSchool:true,exact:true}),{school:"",target:""});
+});
+test("governance review switching clears evidence and requires a fresh audited request",()=>{
+ const page=read("platform-governance.html"),client=read("js/core/platform-governance.mjs");
+ const change=client.slice(client.indexOf("function changeReview("),client.indexOf('document.querySelector("main.opc").addEventListener'));
+ assert.match(change,/!admitted\(\)\|\|busy/);
+ assert.match(change,/\+\+epoch;clear\(\);selectView\(route.view\)/);
+ assert.match(change,/\$\("pg-comparison"\)\.value="";\$\("pg-reason"\)\.value=""/);
+ assert.doesNotMatch(change,/\bapi\(|localStorage|sessionStorage/);
+ assert.match(client,/beginContentLoading\(\$\("pg-loading"\),\{count:3\}\)/);
+ assert.match(client,/function clear\(\)\{dismissMaintenanceDecision\(\);stopReviewLoading\(\);/);
+ assert.match(client,/if\(turn!==epoch\|\|uid!==owner\)return;\s*if\(!admitted\(\)\)\{roleChanged\(\);return;\}/);
+ assert.match(page,/id="pg-loading" class="pg-loading" hidden/);
+ assert.match(page,/id="pg-title" tabindex="-1"/);
+});
+
+test("maintenance decision confirmation is contextual and never enables execution",async()=>{
+ const {maintenanceDecision,validMaintenanceReason}=await import("../js/core/platform-governance-context.mjs");
+ assert.equal(maintenanceDecision("maintenance_plan").mutation,false);
+ for(const planAction of ["draft","submit","approve","cancel","record_notice","record_readiness","record_closeout"]){
+  const d=maintenanceDecision("change_maintenance_plan",{planAction,revision:3});
+  assert.equal(d.mutation,true);assert.match(d.context,/Reviewed revision 3/);
+ }
+ assert.match(maintenanceDecision("change_maintenance_plan",{planAction:"approve",revision:3}).context,/no execution/);
+ assert.equal(maintenanceDecision("change_maintenance_plan",{planAction:"execute",revision:3}),null);
+ assert.equal(maintenanceDecision("change_maintenance_plan",{planAction:"approve",revision:-1}),null);
+ assert.equal(validMaintenanceReason("   short   "),false);
+ assert.equal(validMaintenanceReason("x".repeat(301)),false);
+ assert.equal(validMaintenanceReason("  Verify planning evidence  "),true);
+ const client=read("js/core/platform-governance.mjs"),page=read("platform-governance.html");
+ assert.match(page,/id="pg-decision-dialog" aria-labelledby="pg-decision-title"/);
+ assert.match(client,/pending\.epoch!==epoch\|\|pending\.owner!==owner\|\|!admitted\(\)\|\|busy\|\|view!=="deployments"\|\|!pending\.host\.isConnected/);
+ assert.match(client,/dismissMaintenanceDecision\(\);void pending\.execute\(reason\)/);
+ assert.match(client,/action==="change_maintenance_plan"\?\{confirm:true\}:\{\}/);
+ assert.doesNotMatch(client,/\b(?:prompt|confirm)\(/);
 });

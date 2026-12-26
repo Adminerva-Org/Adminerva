@@ -352,7 +352,8 @@ export function buildNavigationIA(ctx){
   };
 
   const system=()=>[
-    ws("platform-admin","Platform Administration","owner-schools.html","Institution registry, platform users, operational monitoring and releases",[
+    ws("platform-admin","Platform Administration","platform-operations.html","Institution registry, platform users, operational monitoring and releases",[
+      group("Operations overview",[live("operations-center","Operations Center","platform-operations.html","Visual platform health, costs, diagnostic patterns and incident investigation.")]),
       group("Institutions & Access",[
         live("system-schools","School Registry","owner-schools.html","Provision, activate, suspend, recover and assist verified school tenants."),
         live("system-users","Platform Users","system-users.html","Complete global login directory with audited account and Platform Administrator lifecycle controls.")
@@ -361,29 +362,54 @@ export function buildNavigationIA(ctx){
         live("runtime-lab","Runtime Lab","platform-runtime-lab.html","Platform-only local and browser Java compatibility tests."),
         live("agency-headquarters","AI Agency Headquarters","agency-headquarters.html","Supervised development tasks, manual provider handoffs and executive decisions."),
         live("platform-logs","User Action & System Logs","platform-logs.html","Platform-only read-only log viewing with normal, warning and failure flags across user accounts."),
-        needs("platform-monitoring","Monitoring & Maintenance","admin-analytics.html","Operational telemetry plus revisioned legacy monitoring-assignment and maintenance-policy lifecycle controls; not a school academic administration surface."),
-        live("updates","Updates & Releases","patch-notes.html","Published source-controlled release history. Release entries are reviewed through repository release authority rather than edited as CRUD records."),
-        live("operations-center","Operations Center","platform-operations.html","Platform health, diagnostic patterns and incident investigation.")
+        needs("platform-monitoring","Legacy Maintenance & Research","admin-analytics.html","Explicit historical maintenance, retention, monitoring assignments and research only. Use Operations Center for ordinary monitoring."),
+        live("updates","Updates & Releases","patch-notes.html","Published source-controlled release history. Release entries are reviewed through repository release authority rather than edited as CRUD records.")
       ])
     ]),
-    ws("platform-governance","Governance & Security","future-workspace.html?workspace=platform-governance","Platform roles, permissions, privacy, audit and compliance",[
+    ws("platform-governance","Governance & Security","platform-governance.html?view=audit","Platform roles, permissions, privacy, audit and compliance",[
       group("Access & Security",[
         live("platform-admin-access","Platform Administrator Access","system-users.html?workspace=platform-governance","Grant, retire and restore Platform Administrator authority without deleting login identity."),
         live("governance-roles","School Governance Roles","owner-schools.html?workspace=platform-governance#owner-audit-section","Create, edit, archive, restore and assign platform-defined school governance roles."),
-        future("security-events","Security Events"),future("sessions","Sessions / Access Review"),future("audit-log","Platform Audit Log"),
-        planned("platform-access-review","Access Review","Review platform-level privileged access and lifecycle evidence.",["View privileged access","Review changes"])
+        live("security-events","Security Events","platform-governance.html?view=security","Administrative access and account changes from bounded audit records."),live("sessions","Session Review","platform-governance.html?view=session","Recorded authentication metadata, not live presence"),live("permission-inspector","Permission Inspector","platform-governance.html?view=permission","Review recorded membership and explicit grants for one account and school"),live("account-recovery-review","Account Recovery Review","platform-governance.html?view=recovery","Review identity before using existing recovery controls"),live("audit-log","Platform Audit Log","platform-governance.html?view=audit","Review bounded administrative audit metadata."),
+        live("platform-access-review","Privileged Access Review","platform-governance.html?view=access","Review explicit platform grants and account identity status.")
       ]),
       group("Governance",[
-        future("privacy-governance","Privacy & Data Governance"),future("retention-governance","Retention Policies"),
-        future("compliance","Compliance"),future("incident-response","Incident Management")
+        live("privacy-governance","Privacy & Data Governance","platform-governance.html?view=privacy","Review recorded institutional policy evidence without revealing private references."),live("retention-governance","Retention Policies","platform-governance.html?view=retention","Review recorded retention policy and scheduler receipt."),
+        live("compliance","Compliance Readiness","platform-governance.html?view=compliance","Review institutional compliance prerequisites."),live("incident-response","Incident Management","platform-operations.html?view=details#opc-incidents","Use the existing incident lifecycle."),live("incident-escalation-review","Administrative Support & Escalation","platform-governance.html?view=support","Review platform incident metadata and follow up in the existing incident lifecycle.")
+      ]),
+      group("Continuity & Configuration",[
+        live("backup-evidence","Backup Evidence","platform-governance.html?view=backup","Review recorded school continuity receipt metadata, not stored backup artifacts."),
+        live("disaster-recovery-readiness","Disaster Recovery Readiness","platform-governance.html?view=disaster","Review recovery dependencies and historical attestations."),
+        live("configuration-history","Configuration History","platform-governance.html?view=history","Review existing monitoring flag revision history."),
+        live("rollback-preview","Rollback Preview","platform-governance.html?view=rollback","Compare historical monitoring flags without executing changes.")
+      ]),
+      group("Infrastructure & Resources",[
+        live("integration-review","Integration Health & Configuration","platform-governance.html?view=integrations","Review registered adapter configuration and historical service evidence."),
+        live("dependency-review","Infrastructure Dependencies","platform-governance.html?view=dependencies","Review registered dependencies and recorded service checks."),
+        live("capacity-review","Resource Allocation & Capacity","platform-governance.html?view=capacity","Review fixed project-wide resource observations."),
+        live("budget-review","Budget & Usage Limits","platform-governance.html?view=budget","Review reported costs and known application limits."),
+        live("institution-resource-review","Institutional Usage","platform-governance.html?view=institution","Review exact school-scoped media and attachment policy evidence."),
+        live("institution-quota-review","Institutional Quotas & Warnings","platform-governance.html?view=quotas","Review existing application caps and advisory warnings."),
+        live("resource-trend-review","Resource Trends & Demand","platform-governance.html?view=trends","Compare complete weekly project metric windows."),
+        live("deployment-readiness-review","Deployment & Maintenance Readiness","platform-governance.html?view=deployments","Review recorded workflow evidence and maintenance prerequisites."),
+        live("scheduled-job-review","Scheduled Job History","platform-governance.html?view=jobs","Review registered job execution receipts."),
+        live("feature-rollout-review","Feature Controls & Rollout Governance","platform-governance.html?view=rollout","Review existing monitoring and institutional rollout flags.")
+      ]),
+      group("Institutional Oversight",[
+        live("institution-readiness-scorecard","Institutional Readiness Scorecard","platform-governance.html?view=scorecard","Review existing required setup checks."),
+        live("institution-health-review","School Health Overview","platform-governance.html?view=health","Review school-tagged incidents and bounded setup evidence."),
+        live("institution-module-review","Module Configuration Review","platform-governance.html?view=modules","Review recorded module flags and file policies."),
+        live("institution-comparison","Institutional Comparison","platform-governance.html?view=comparison","Compare like-for-like institutional setup indicators without ranking."),
+        live("institution-data-integrity","Institutional Data Integrity","platform-governance.html?view=integrity","Review canonical aggregate directory and relationship findings."),
+        live("institution-identity-review","Identity & Membership Reconciliation","platform-governance.html?view=identity","Review aggregate identity and membership findings without mutations.")
       ])
     ]),
-    ws("platform-integrations","Integrations","future-workspace.html?workspace=platform-integrations","Platform services, connectors and external systems",[
+    ws("platform-integrations","Integrations","platform-governance.html?view=integrations&workspace=platform-integrations","Platform services, connectors and external systems",[
       group("Core Integrations",[
         future("identity","Identity / SSO"),future("github","GitHub"),future("ai","AI Providers"),
         future("email-sms-platform","Email / SMS"),future("payments","Payment Gateways"),
         future("storage","Storage / Backup"),future("api","API / Webhooks"),
-        planned("integration-health","Integration Health","Review provider connectivity, failures and integration configuration.",["View connections","Review failures"])
+        live("integration-health","Integration Health","platform-governance.html?view=integrations&workspace=platform-integrations","Open the canonical read-only integration evidence review.")
       ])
     ]),
     ws("platform-communications","Communications","platform-announcements.html","Platform broadcasts and reviewed public editorial publishing",[
@@ -392,7 +418,7 @@ export function buildNavigationIA(ctx){
     ws("platform-support","Support","issues.html","Platform reports, documentation and support operations",[
       group("Support",[
         live("reports","Reports & Support","issues.html"),live("wiki","Help / Wiki","wiki.html"),
-        future("knowledge-base","Knowledge Base Management"),future("support-queue","Support Queue")
+        future("knowledge-base","Knowledge Base Management"),live("support-queue","Platform Incident Escalation","platform-governance.html?view=support&workspace=platform-support","Review recorded platform incidents; no private school tickets.")
       ])
     ])
   ];
@@ -458,7 +484,7 @@ export function buildNavigationIA(ctx){
   // workspaces. An explicit Home context keeps those ordinary operational
   // routes and deep links intact while reusing their dashboard content.
   const sharedLanding=systemDefault||(!studentView&&(schoolAdminView||registrarView));
-  const landingRoute=systemDefault?"owner-schools.html":studentView?"student-home.html":
+  const landingRoute=systemDefault?"platform-operations.html":studentView?"student-home.html":
     schoolAdminView?"school-admin.html":registrarView?"school-enrollment.html":"teacher-home.html";
   let homeRoute=landingRoute+(sharedLanding?"?workspace=home":"");
   const home=ws("home","Home",homeRoute,"Your dashboard, opportunities, platform news and applications",[
