@@ -266,7 +266,8 @@ test("operations attention distinguishes actual signals from missing or bounded 
  const {operationsAttention,probeFreshness}=await import("../js/core/platform-operations-attention.mjs");
  const sources=Object.fromEntries(["incidents","health","impact","jobs"].map(key=>[key,"available"]));
  const base={generatedAt:90000000,sources,incidents:[],incidentsTruncated:false,impact:{eventsSampled:20,severityCounts:{failure:0,warning:0}},health:{at:89999999,services:[{state:"healthy"}]},jobs:[{status:"success"}]};
- assert.equal(operationsAttention(base).headline,"No flagged issues in loaded evidence");
+ assert.equal(operationsAttention(base).headline,"Status incomplete");
+ assert.match(operationsAttention(base).gaps.join(" "),/cleanup outcome coverage incomplete/);
  const stale={...base,health:{...base.health,at:1}};
  assert.equal(probeFreshness(stale.health,stale.generatedAt),"stale");
  assert.equal(operationsAttention(stale).headline,"Status incomplete");
@@ -281,7 +282,7 @@ test("operations attention distinguishes actual signals from missing or bounded 
  assert.match(partial.gaps.join(" "),/incident list capped/);
  const active=operationsAttention({...base,incidents:[{status:"open",severity:"critical"},{status:"resolved",severity:"high"}],health:{at:89999999,services:[{state:"degraded"}]},impact:{eventsSampled:30,severityCounts:{failure:7}},jobs:[{status:"failed"}]});
  assert.equal(active.headline,"Recorded issues need attention");
- assert.deepEqual(active.rows.map(row=>row.target),["opc-incidents","opc-health","opc-patterns","opc-jobs"]);
+ assert.deepEqual(active.rows.map(row=>row.target),["opc-incidents","opc-health","opc-patterns","opc-jobs","opc-coverage"]);
  assert.match(active.rows[2].detail,/not an outage verdict/);
  assert.ok(operationsAttention({...base,health:null,jobs:[{status:"not_observed"}]}).gaps.length>=2);
 });
@@ -605,4 +606,18 @@ test("continuity and release comparisons retain explicit verification boundaries
  assert.match(gov,/ADMINERVA_CLOUD_METRICS_ENABLED=true/);
  assert.match(gov,/ADMINERVA_BILLING_VIEW/);
  assert.match(ops,/review administrator access continuity/);
+});
+
+test("retention overview shares explicit outcome states and avoids duplicate flagged job actions",async()=>{
+ const {retentionOverview,retentionReceipt,operationsAttention}=await import("../js/core/platform-operations-attention.mjs");
+ const research={name:"pilotResearchRetention",status:"returned",retentionState:"follow_up_needed",retention:{removed:2,schoolsScanned:1,examined:4,changedOrMissing:1,unverified:1,checkpointConflict:false}};
+ const attachments={name:"schoolFileRetentionCleanup",status:"returned",retentionState:"reported_only",retention:{examined:3,expired:2,skipped:1,failed:0}};
+ const rows=retentionOverview([research,attachments]);
+ assert.equal(rows.length,3);assert.equal(rows[0].state,"unknown");
+ assert.equal(rows[1].attention,true);assert.match(rows[2].detail,/reported expired/);assert.match(rows[2].detail,/not verified/);
+ assert.equal(retentionOverview([research,research])[1].state,"unknown");
+ assert.equal(retentionReceipt({...research,status:"failed"}).state,"unknown");
+ const alerts=operationsAttention({sources:{jobs:"available"},jobs:[{...research,stale:true},attachments]}).rows;
+ assert.equal(alerts.filter(x=>x.title==="Review scheduled jobs").length,1);
+ const cleanup=alerts.find(x=>x.title==="Review cleanup progress");assert.match(cleanup.detail,/School attachments/);assert.doesNotMatch(cleanup.detail,/Pilot research/);
 });

@@ -1,5 +1,5 @@
 import {visualMetrics,scheduledJobMetrics} from "./platform-operations-visuals.mjs?v=20261225-receipts2";
-import {operationsWorklist,executiveOperationsReport,probeFreshness,normalizeOperationsPreferences,filterIncidentFollowups,platformWorkspaceAdmitted,acceptanceReceiptValid,platformScopedRequest,readinessObservation,readinessReportRows,readinessReport} from "./platform-operations-attention.mjs?v=20261225-receipts2";
+import {operationsWorklist,executiveOperationsReport,probeFreshness,normalizeOperationsPreferences,filterIncidentFollowups,platformWorkspaceAdmitted,acceptanceReceiptValid,platformScopedRequest,readinessObservation,readinessReportRows,readinessReport,retentionReceipt,retentionOverview} from "./platform-operations-attention.mjs?v=20261226-retention2";
 import {app,auth} from "./firebase-core.js?v=1.3.0";
 import {onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
@@ -84,8 +84,8 @@ function renderJobs(data){
  el.append(node("strong",row.name+" · "+row.status),node("p","Started "+when(row.startedAt)+" · finished "+when(row.finishedAt)+" · "+(row.durationMs==null?"—":row.durationMs+" ms")+(row.stale?" · stale receipt":"")+(row.prolonged?" · prolonged run":"")+" · "+(row.consecutiveFailures??"Unknown")+" consecutive observed failures"));if(row.historyState==="partial")el.append(node("p","History incomplete or inconsistent; no recovery verdict.","opc-muted"));
  if(row.recoveryState==="return_after_failure_observed")el.append(node("p","A later returned receipt was observed at "+when(row.returnedAfterFailureAt)+". Not proof of downstream recovery.","opc-muted"));
  if(row.recoveryState==="no_later_return_observed")el.append(node("p","No later returned receipt in this bounded history.","opc-muted"));
- if(row.name==="platformDiagnosticRetention")el.append(node("p",retentionReceiptText(row),"opc-muted"));
- if(row.history?.length){const details=node("details");details.append(node("summary","Recent runs"));for(const run of row.history)details.append(node("p",when(run.finishedAt)+" · "+run.status+" · "+run.durationMs+" ms"));el.append(details);}jobs.append(el);}
+ const retention=retentionReceipt(row);if(retention)el.append(node("strong",retention.headline),node("p",retention.detail,"opc-muted"));
+ if(row.history?.length){const details=node("details");details.append(node("summary","Recent runs ("+row.history.length+")"));const line=node("div","","opc-job-timeline");details.append(line);for(const run of row.history){const marker=node("span","","opc-job-marker");marker.dataset.state=run.status;marker.title=when(run.finishedAt)+" · "+run.status+" · "+run.durationMs+" ms";marker.setAttribute("role","img");marker.setAttribute("aria-label",marker.title);line.append(marker);details.append(node("p",marker.title));}el.append(details);}jobs.append(el);}
  if(!jobs.childElementCount)empty(jobs,"No job monitoring response.");
 }
 function renderMonitoring(m){
@@ -213,32 +213,24 @@ function renderDirectoryLoader(host){
  });
  host.append(load,output);
 }
-function retentionReceiptText(row){
- if(!row||row.status!=="returned")return "Diagnostic retention: no returned cleanup evidence for the latest invocation.";
- const r=row.retention;
- if(!["scan_finished","follow_up_needed"].includes(row.retentionState)||!r)return "Diagnostic retention: cleanup outcome not verified by this receipt.";
- return "Diagnostic retention: "+(row.retentionState==="follow_up_needed"?"follow-up sweep needed":"bounded scan finished")+". "+r.deleted+" deleted · "+r.accountsScanned+" accounts scanned · "+r.candidatesExamined+" candidates · "+r.changedOrMissing+" changed or missing · "+r.unverified+" unverified"+(r.checkpointConflict?" · checkpoint conflict":"")+". Not proof of complete deletion or storage savings.";
+function renderRetentionSummary(host,data){
+ const rows=data.sources?.jobs==="available"?retentionOverview(data.jobs):null;
+ if(!rows){host.append(node("p","Cleanup outcome receipts unavailable.","opc-muted"));return;}
+ for(const row of rows){
+  const item=node("div","","opc-item");
+  item.append(node("strong",row.label+" · "+row.headline+(row.stale?" · stale receipt":"")));
+  if(row.attention)item.append(node("p","Review the latest receipt in job details.","opc-muted"));
+  host.append(item);
+ }
+ host.append(node("p","Latest invocation only. No total backlog or deletion certification.","opc-visual-caption"));
 }
-function renderJobVisuals(host,data,detail=false){
+function renderJobVisuals(host,data){
  const model=scheduledJobMetrics(data);
  if(!model.available){host.append(node("p","Scheduled job receipts unavailable.","opc-muted"));return;}
- if(!detail){
-  host.append(node("p",retentionReceiptText(data.jobs.find(row=>row.name==="platformDiagnosticRetention")),"opc-visual-caption"));
-  distributionDonut(host,model.states);
+ distributionDonut(host,model.states);
   host.append(node("p",model.stale+" stale · "+model.prolonged+" prolonged (may overlap). Latest recorded state, not scheduler availability.","opc-visual-caption"));
   barRows(host,model.outcomes);
   host.append(node("p","Up to ten completed receipts per job; incomplete histories excluded from totals. Returned is not proof of all downstream writes.","opc-visual-caption"));
-  return;
- }
- for(const job of model.jobs){
-  const card=node("section","","opc-job-timeline-card");card.append(node("h3",job.name),node("p",job.state+(job.stale?" · stale":"")+(job.prolonged?" · prolonged":""),"opc-visual-caption"));
-  if(job.history.length){
-   const line=node("div","","opc-job-timeline");
-   for(const run of job.history){const marker=node("span","", "opc-job-marker");marker.dataset.state=run.status;marker.title=when(run.finishedAt)+" · "+run.status+" · "+(run.durationMs==null?"Duration unknown":run.durationMs+" ms");marker.setAttribute("role","img");marker.setAttribute("aria-label",marker.title);line.append(marker);}
-   card.append(line,node("p",when(job.history[0].finishedAt)+" → "+when(job.history.at(-1).finishedAt)+(job.historyState==="partial"?" · incomplete history":""),"opc-visual-caption"));
-  }else card.append(node("p","No completed receipt history.","opc-muted"));
-  host.append(card);
- }
 }
 function renderBillingLoader(host,detail=false){
  const output=node("div","","opc-billing-results"),load=button("Load operating costs",async()=>{
@@ -320,7 +312,8 @@ function renderVisuals(data){
  const browsers=metricCard(host,"Browser distribution","Share of recorded browser events, including unknown.",logsHref());distributionDonut(browsers,model.distributions.browsers);
  const os=metricCard(host,"Operating systems","Share of recorded browser events, not unique installations.",logsHref());distributionDonut(os,model.distributions.os);
  const directory=metricCard(host,"Institutions & login accounts","Current directory snapshot; independent of selected time window.",detailHref("opc-directory-metrics"));renderDirectoryLoader(directory);
- const jobs=metricCard(host,"Scheduled job reliability","Latest states and bounded receipt outcomes.",detailHref("opc-job-timelines"));renderJobVisuals(jobs,data);
+ const retention=metricCard(host,"Retention & cleanup","Latest recorded outcomes across the three cleanup workers.",detailHref("opc-jobs"));renderRetentionSummary(retention,data);
+ const jobs=metricCard(host,"Scheduled job reliability","Latest states and bounded receipt outcomes.",detailHref("opc-jobs"));renderJobVisuals(jobs,data);
  const infra=metricCard(host,"Infrastructure traffic & resources","Read-only Google Cloud project metrics; load on demand.",detailHref("opc-cloud-metrics"));
  renderCloudLoader(infra,false);
  const cost=metricCard(host,"Operating costs","Reported Google Cloud project usage and signed credits. On demand; separate billing export required.",detailHref("opc-billing-metrics"));renderBillingLoader(cost);
@@ -364,7 +357,7 @@ function renderIntegrationReadiness(data){
 function render(data){
  recordReadiness("overview",data);
  renderIntegrationReadiness(data);
- sourceStates=data.sources||{};viewLinks();renderAttention(data);if(!detailView)renderVisuals(data);if(detailView){const cloud=$("opc-cloud-metrics");cloud.replaceChildren(node("h2","Infrastructure metrics"),node("p","Cloud Run traffic and utilization, Firestore operations and reported Cloud Storage size for this project. Not total website traffic or exact billing.","opc-muted"));renderCloudLoader(cloud);const cost=$("opc-billing-metrics");cost.replaceChildren(node("h2","Operating cost details"));renderBillingLoader(cost,true);const directory=$("opc-directory-metrics");directory.replaceChildren(node("h2","Institution & account distribution"));renderDirectoryLoader(directory);const timeline=$("opc-job-timelines");timeline.replaceChildren(node("h3","Recent receipt timelines"),node("p","Returned / failed / skipped · at most ten completed receipts per job.","opc-muted"));renderJobVisuals(timeline,data,true);}
+ sourceStates=data.sources||{};viewLinks();renderAttention(data);if(!detailView)renderVisuals(data);if(detailView){const cloud=$("opc-cloud-metrics");cloud.replaceChildren(node("h2","Infrastructure metrics"),node("p","Cloud Run traffic and utilization, Firestore operations and reported Cloud Storage size for this project. Not total website traffic or exact billing.","opc-muted"));renderCloudLoader(cloud);const cost=$("opc-billing-metrics");cost.replaceChildren(node("h2","Operating cost details"));renderBillingLoader(cost,true);const directory=$("opc-directory-metrics");directory.replaceChildren(node("h2","Institution & account distribution"));renderDirectoryLoader(directory);const timeline=$("opc-job-timelines");timeline.replaceChildren(node("p","Latest receipts and recent runs are consolidated below. Expand a job’s history for its timeline.","opc-muted"));}
  const impact=available("impact")?data.impact:null,trends=available("trends")?data.trends:null,host=$("opc-summary");host.replaceChildren();
  const services=data.health?.services||[];const healthLabel=$("opc-health-summary");if(healthLabel)healthLabel.textContent=!available("health")?" · Unavailable":!services.length?" · No probe recorded":" · "+services.filter(row=>row.state==="healthy").length+"/"+services.length+" healthy at last recorded probe"+(probeFreshness(data.health,data.generatedAt)==="recent"?"": " · refresh needed");
  for(const [label,value] of [["Active incidents (loaded)",worklist.snapshot.active===null?"Unavailable":String(worklist.snapshot.active)+(worklist.snapshot.incidentCoverage==="partial"?" (partial)":"")],["Observed accounts",impact?.observedAccounts??"Unavailable"],["Failure events",impact?.severityCounts?.failure??"Unavailable"],["Warnings",impact?.severityCounts?.warning??"Unavailable"],["P95 backend latency",!trends?"Unavailable":trends.backendDurationP95Ms==null?"—":trends.backendDurationP95Ms+" ms"]]){const item=node("div","","opc-stat");item.append(node("span",label),node("strong",value));host.append(item);}

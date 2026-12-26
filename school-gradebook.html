@@ -147,10 +147,12 @@
     <div id="gbV4QueueTools" hidden class="px-3 sm:px-4 py-2 border-b border-slate-200">
       <div class="flex flex-wrap items-center gap-2">
         <label class="flex-1 min-w-[120px]"><span class="sr-only">Search learner</span><input id="gbV4QueueSearch" type="search" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" placeholder="Search learner or section"></label>
-        <label><span class="sr-only">Grading status</span><select id="gbV4QueueFilter" class="rounded-lg border border-slate-300 bg-white px-2 py-2 text-sm"><option value="all">All</option><option value="ungraded">Ungraded</option><option value="draft">Draft</option><option value="published">Published</option><option value="attention">Needs attention</option></select></label>
+        <label><span class="sr-only">Grading status</span><select id="gbV4QueueFilter" class="rounded-lg border border-slate-300 bg-white px-2 py-2 text-sm"><option value="work" data-label="Needs work">Needs work</option><option value="all" data-label="All" selected>All</option><option value="ungraded" data-label="Ungraded">Ungraded</option><option value="draft" data-label="Draft">Draft</option><option value="published" data-label="Published">Published</option><option value="attention" data-label="Needs attention">Needs attention</option></select></label>
+        <button id="gbV4QueueClear" type="button" hidden class="min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-xs font-bold">Show all / clear filters</button>
         <span id="gbV4QueueCount" class="text-xs text-slate-600" role="status"></span>
       </div>
     </div>
+    <p id="gbV4QueueEmpty" hidden class="px-3 sm:px-4 pt-3 text-sm text-slate-600" role="status"></p>
     <div id="gbV4Inbox" class="p-3 sm:p-4 grid gap-1.5"></div>
   </section>
 
@@ -305,5 +307,5 @@
 <script src="js/core/adminerva-loader.js?v=504fd038d9d9"></script>
 <script defer src="js/core/adminerva-nav.js?v=504fd038d9d9"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=504fd038d9d9"></script>
-<script type="module" src="js/repo-review/v4-gradebook.mjs?v=20261226-objective-integration"></script>
+<script type="module" src="js/repo-review/v4-gradebook.mjs?v=20261227-gradebook-work-queue"></script>
 </body></html>
