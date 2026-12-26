@@ -747,7 +747,7 @@ test("routine admin reviews no longer require typed reasons",async()=>{
  assert.match(gov,/if\(action==="maintenance_plan"\)\{void execute/);
  assert.match(gov,/pending\.decision\.requiresReason&&!validMaintenanceReason\(reason\)/);
  for(const promptText of ["Explain why you are claiming","Reason for changing your reminder preference","Reason for reviewing aggregate reminder evidence","Explain the reminder"])assert.ok(!ops.includes(promptText));
- assert.match(ops,/Explain the platform reminder policy change/);
+ assert.match(ops,/reminder_policy:\["Save reminder policy","Policy change reason"/);
 });
 
 test("routine diagnostic browsing uses a fixed audit purpose; detailed histories remain scoped",()=>{
@@ -777,4 +777,20 @@ test("governance catalog finds multi-term destinations and clears stale search o
  assert.match(source,/resetReviewCatalog\(\);\$\("pg-tool-picker"\)\.open=false/);
  assert.match(source,/No matching reviews/);
  assert.match(html,/id="pg-tool-clear"/);
+});
+
+test("operations decisions reuse a single scoped evidence dialog and preserve exact revisions",()=>{
+ const ops=read("js/core/platform-operations.mjs"),page=read("platform-operations.html");
+ assert.doesNotMatch(ops,/\bprompt\(/);
+ assert.match(page,/id="opc-evidence-dialog" aria-labelledby="opc-evidence-heading" aria-describedby="opc-evidence-target opc-evidence-consequence"/);
+ assert.match(ops,/\["resolve","reopen"\]\.includes\(action\)/);
+ assert.match(ops,/row\.epoch!==epoch\|\|row\.uid!==owner/);
+ assert.match(ops,/reviewedAction=\{id:row.id,revision:row.revision,action,epoch,uid:owner,fields:\{\.\.\.fields\}\}/);
+ assert.match(ops,/transition:"reopen",note/);
+ assert.match(ops,/preventionRevision:row.fields.preventionRevision,preventionAction:row.action,note,confirm:true/);
+ assert.match(ops,/policyRevision!==row.revision/);
+ assert.match(ops,/reminderPolicy\?\.revision!==row.revision/);
+ assert.match(ops,/decision.revision!==revision/);
+ assert.ok(page.indexOf('id="opc-attention-list"')<page.indexOf('id="opc-continuity-summary"'));
+ assert.ok(page.indexOf('id="opc-attention-list"')<page.indexOf('id="opc-acceptance-guide"'));
 });
