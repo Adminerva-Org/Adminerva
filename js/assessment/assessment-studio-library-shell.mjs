@@ -402,10 +402,10 @@ if(host){
               <p class="mt-1 text-xs text-slate-600">Select one or more classes. Each class receives an independent deployment with these same settings.</p>
               <input id="tl-deploy-offering-search" type="search" class="tl-input" placeholder="Search subject, section, year or term" autocomplete="off">
               <div class="mb-2 flex flex-wrap gap-2">
-                <button id="tl-deploy-select-visible" type="button" class="tl-action alt">Select visible</button>
+                <button id="tl-deploy-select-visible" type="button" class="tl-action alt" disabled>Select available</button>
                 <button id="tl-deploy-clear" type="button" class="tl-action alt">Clear selection</button>
               </div>
-              <div id="tl-deploy-selected" class="mb-2 flex min-h-10 flex-wrap items-center gap-2" aria-live="polite"></div>
+              <div id="tl-deploy-selected" class="mb-2 flex flex-wrap items-center gap-2" hidden></div>
               <div id="tl-deploy-offerings" class="max-h-52 overflow-y-auto rounded-lg border border-slate-300 bg-white" role="group" aria-label="Assigned classes"></div>
               <p id="tl-deploy-selection-status" class="mt-2 text-xs text-slate-600" role="status">Loading your assigned classes…</p>
               <div id="tl-deploy-variant-review" hidden class="mt-3 rounded-lg border border-violet-200 bg-violet-50 p-3 text-sm text-violet-950" role="status" aria-live="polite"></div>
@@ -502,5 +502,5 @@ if(host){
 
   `;
 
-  await import("../repo-review/teacher-assessment-library.mjs?v=20261218-ai-integration");
+  await import("../repo-review/teacher-assessment-library.mjs?v=20261226-matching-deployment-ux");
 }

@@ -2257,17 +2257,30 @@ function matchingDeployOfferings(){
   const term=el("tl-deploy-offering-search").value.trim().toLocaleLowerCase();
   return deployOfferings.filter(offering=>deploymentOfferingLabel(offering).toLocaleLowerCase().includes(term));
 }
+function eligibleDeploymentIds(visible,selected,existing,succeeded,limit){
+  const remaining=Math.max(0,limit-selected.size),ids=[];
+  for(const {offeringId:id} of visible){
+    if(!id||selected.has(id)||existing.has(id)||succeeded.has(id)||ids.includes(id))continue;
+    if(ids.length>=remaining)break;
+    ids.push(id);
+  }
+  return ids;
+}
 function renderDeploymentOfferings(){
   if(!deployAttempted&&deployVariantReview?.key!==deploySelectionKey())deployVariantReview=null;
   const selected=el("tl-deploy-selected"),list=el("tl-deploy-offerings"),
     status=el("tl-deploy-selection-status"),existing=previouslyDeployedOfferingIds();
+  const focused=document.activeElement,focusId=focused?.dataset?.deploymentOffering,
+    focusWasRebuilt=Boolean(focused&&(list.contains(focused)||selected.contains(focused))),scrollTop=list.scrollTop;
   selected.replaceChildren();list.replaceChildren();
-  const visible=matchingDeployOfferings();
-  if(!deploySelectedOfferings.size){
-    const hint=document.createElement("span");hint.className="text-xs text-slate-500";
-    hint.textContent="No classes selected.";selected.append(hint);
+  const visible=matchingDeployOfferings(),visibleIds=new Set(visible.map(o=>o.offeringId));
+  const outside=[...deploySelectedOfferings].filter(id=>!visibleIds.has(id));
+  selected.hidden=!outside.length;
+  if(outside.length){
+    const hint=document.createElement("span");hint.className="text-xs font-semibold text-slate-600";
+    hint.textContent=outside.length+" selected outside this view";selected.append(hint);
   }
-  for(const id of deploySelectedOfferings){
+  for(const id of outside){
     const offering=deployOfferings.find(entry=>entry.offeringId===id);
     if(!offering)continue;
     const chip=document.createElement("span");
@@ -2276,7 +2289,7 @@ function renderDeploymentOfferings(){
     label.textContent=deploymentOfferingLabel(offering);
     const remove=document.createElement("button");remove.type="button";remove.className="rounded-full px-1 text-blue-800 hover:bg-blue-100";
     remove.setAttribute("aria-label","Remove "+deploymentOfferingLabel(offering));
-    remove.textContent="×";remove.disabled=pendingWrite||deployAttempted;
+    remove.dataset.deploymentOffering=id;remove.textContent="×";remove.disabled=pendingWrite||deployAttempted;
     remove.addEventListener("click",()=>{if(deployAttempted||pendingWrite)return;deploySelectedOfferings.delete(id);deployRequestKeys.delete(id);renderDeploymentOfferings();});
     chip.append(label,remove);selected.append(chip);
   }
@@ -2287,6 +2300,7 @@ function renderDeploymentOfferings(){
     if(already)label.className+=" bg-slate-50 text-slate-500";
     const checkbox=document.createElement("input");checkbox.type="checkbox";
     checkbox.className="mt-1 h-4 w-4 shrink-0";
+    checkbox.dataset.deploymentOffering=offering.offeringId;
     checkbox.checked=deploySelectedOfferings.has(offering.offeringId);
     checkbox.disabled=already||pendingWrite||deployAttempted;
     checkbox.addEventListener("change",()=>{
@@ -2308,8 +2322,10 @@ function renderDeploymentOfferings(){
     empty.textContent=deployOfferings.length?"No classes match this search.":"No active teaching assignments available.";
     list.append(empty);
   }
+  const eligible=eligibleDeploymentIds(visible,deploySelectedOfferings,existing,deploySucceededOfferings,MAX_BULK_DEPLOYMENTS);
   status.textContent=deploySelectedOfferings.size+" selected · "+visible.length+" visible · "+MAX_BULK_DEPLOYMENTS+" maximum per operation."+
-    (existing.size?" Classes already deployed from this blueprint cannot be selected again.":"");
+    (outside.length?" "+outside.length+" selected outside this view.":"")+
+    (existing.size?" Already-deployed classes cannot be selected again.":"");
   const submit=el("tl-deploy-submit");
   submit.disabled=!deployReady||!deploySelectedOfferings.size||pendingWrite||deployRangePending||deployVariantLoading;
   const reviewReady=Boolean(deployVariantReview?.ready&&
@@ -2318,8 +2334,16 @@ function renderDeploymentOfferings(){
     ?"Continue · check variants"
     :"Deploy to "+deploySelectedOfferings.size+" class"+(deploySelectedOfferings.size===1?"":"es");
   updateDeploymentVariantMessage();
-  el("tl-deploy-select-visible").disabled=!deployReady||pendingWrite||deployAttempted;
+  const selectVisible=el("tl-deploy-select-visible");
+  selectVisible.textContent=eligible.length?"Select "+eligible.length+" available":"Select available";
+  selectVisible.disabled=!deployReady||pendingWrite||deployAttempted||!eligible.length;
   el("tl-deploy-clear").disabled=!deploySelectedOfferings.size||pendingWrite||deployAttempted;
+  list.scrollTop=scrollTop;
+  if(focusWasRebuilt){
+    const replacement=[...list.querySelectorAll("[data-deployment-offering]"),...selected.querySelectorAll("[data-deployment-offering]")]
+      .find(control=>control.dataset.deploymentOffering===focusId&&!control.disabled);
+    (replacement||el("tl-deploy-offering-search")).focus({preventScroll:true});
+  }
 }
 function calendarDateStamp(date){
   return [date.getFullYear(),String(date.getMonth()+1).padStart(2,"0"),String(date.getDate()).padStart(2,"0")].join("-");
@@ -2565,14 +2589,11 @@ el("tl-deploy-dialog").addEventListener("close",()=>{
 });
 el("tl-deploy-offering-search").addEventListener("input",renderDeploymentOfferings);
 el("tl-deploy-select-visible").addEventListener("click",()=>{
-  if(deployAttempted||pendingWrite)return;
-  const existing=previouslyDeployedOfferingIds();
-  for(const offering of matchingDeployOfferings()){
-    if(existing.has(offering.offeringId)||deploySucceededOfferings.has(offering.offeringId))continue;
-    if(deploySelectedOfferings.size>=MAX_BULK_DEPLOYMENTS)break;
-    deploySelectedOfferings.add(offering.offeringId);
-  }
+  if(deployAttempted||pendingWrite||!deployReady)return;
+  const ids=eligibleDeploymentIds(matchingDeployOfferings(),deploySelectedOfferings,previouslyDeployedOfferingIds(),deploySucceededOfferings,MAX_BULK_DEPLOYMENTS);
+  for(const id of ids)deploySelectedOfferings.add(id);
   renderDeploymentOfferings();
+  if(el("tl-deploy-select-visible").disabled)el("tl-deploy-offering-search").focus({preventScroll:true});
 });
 el("tl-deploy-clear").addEventListener("click",()=>{
   if(deployAttempted||pendingWrite)return;

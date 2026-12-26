@@ -376,3 +376,24 @@ test("teacher integrity overview separates readiness from observation and incide
  assert.match(library,/Not live attendance, device presence, monitoring or cheating evidence/);
  assert.match(library,/exam_companion_stop_session/);
 });
+
+
+test("class deployment selection shares bounded eligibility and preserves cross-filter context",()=>{
+ const start=library.indexOf("function eligibleDeploymentIds("),end=library.indexOf("function renderDeploymentOfferings()",start);
+ assert.ok(start>=0&&end>start);
+ const eligible=new Function(library.slice(start,end)+";return eligibleDeploymentIds;")();
+ const visible=["a","b","b","c","d","e"].map(offeringId=>({offeringId}));
+ const selected=new Set(["a","hidden"]),existing=new Set(["c"]),succeeded=new Set(["d"]);
+ assert.deepEqual(eligible(visible,selected,existing,succeeded,3),["b"]);
+ assert.deepEqual(eligible(visible,selected,existing,succeeded,9),["b","e"]);
+ assert.deepEqual(eligible(visible,selected,existing,succeeded,2),[]);
+ assert.deepEqual(eligible([],selected,existing,succeeded,9),[]);
+ assert.deepEqual([...selected],["a","hidden"]);
+ assert.match(library,/const outside=\[\.\.\.deploySelectedOfferings\]\.filter\(id=>!visibleIds\.has\(id\)\)/);
+ assert.match(library,/selected\.hidden=!outside\.length/);
+ assert.match(library,/selectVisible\.disabled=.*!eligible\.length/);
+ assert.match(library,/list\.scrollTop=scrollTop/);
+ assert.match(library,/focus\(\{preventScroll:true\}\)/);
+ assert.match(library,/if\(deployAttempted\|\|pendingWrite\|\|!deployReady\)return/);
+ assert.match(shell,/id="tl-deploy-selected"[^>]* hidden/);
+});
