@@ -434,11 +434,12 @@ function renderReminderPreference(result){
  $("opc-reminder-status").textContent=p.state==="invalid"?"Preference requires administrator review.":p.enabled?"Opted in to generic manual in-app incident reminders.":"Not opted in. No new reminders will be queued for you.";
  $("opc-reminder-toggle").textContent=p.enabled?"Opt out":"Opt in";
 }
-async function manageReminderPreference(save=false){
+async function manageReminderPreference(save=false,decision=null){
  if(!valid()||busy)return;
  if(save&&!Number.isSafeInteger(reminderPreference?.revision))return;
  const enabled=save?!reminderPreference.enabled:null,revision=reminderPreference?.revision;
- if(save&&!confirm(enabled?"Opt in to generic in-app reminders for assigned high or critical incidents? No push or email.":"Opt out of new incident reminders? Existing inbox items remain."))return;
+ if(save&&!decision){openEvidenceForm({revision},"reminder_preference",{enabled});return;}
+ if(save&&(decision.revision!==revision||decision.enabled!==enabled))return;
  const reason=enabled?"Enabled own in-app incident reminders":"Disabled own in-app incident reminders";
  const turn=epoch,uid=owner;busy=true;updateButtons();
  try{const result=await call(save?"update_escalation_preference":"escalation_preference",save?{enabled,revision,confirm:true,reason:reason.trim()}:{});if(turn===epoch&&uid===owner&&valid())renderReminderPreference(result);}
@@ -484,12 +485,13 @@ async function manageReminderPolicy(save=false,decision=null){
 }
 $("opc-escalation-policy-load").addEventListener("click",()=>void manageReminderPolicy());
 $("opc-escalation-policy-save").addEventListener("click",()=>void manageReminderPolicy(true));
-async function acknowledgeReminder(row){
- if(!current()||busy||row.ownership?.uid!==owner||!confirm("Confirm you have reviewed this incident and acknowledge its reminder. This does not change the incident lifecycle."))return;
- await mutate("acknowledge_incident_reminder",{incidentId:row.id,revision:row.revision,confirm:true});
+function acknowledgeReminder(row){
+ if(!current()||busy||row.ownership?.uid!==owner)return;
+ openEvidenceForm(row,"acknowledge_reminder");
 }
-async function queueReminder(row){
- if(!current()||busy||!confirm("Queue one generic in-app reminder for this incident's current assigned owner? Delivery requires their verified opt-in. No school details, push or email."))return;
+async function queueReminder(row,confirmed=false){
+ if(!current()||busy)return;
+ if(!confirmed){openEvidenceForm(row,"queue_reminder");return;}
  const reason="Requested generic in-app incident reminder";
  const turn=epoch,uid=owner;busy=true;updateButtons();
  try{
@@ -561,23 +563,28 @@ function openEvidenceForm(row,action,fields={}){
   plan:["Plan preventive action","Preventive action","Record a plan against the current resolved incident.",500],
   complete:["Record preventive completion","Completion observation and remaining limitations","Record operator-reported completion, not independent verification or incident resolution.",500],
   monitoring:["Save monitoring policy","Policy change reason","Change scheduled monitoring and automation for the platform.",300],
-  reminder_policy:["Save reminder policy","Policy change reason","Change manual in-app reminder policy. Automatic delivery remains disabled.",300]
+  reminder_policy:["Save reminder policy","Policy change reason","Change manual in-app reminder policy. Automatic delivery remains disabled.",300],
+  reminder_preference:[fields.enabled?"Opt in to reminders":"Opt out of reminders","","Generic in-app reminders for assigned high or critical incidents only. No push or email. Existing inbox items remain.",0],
+  acknowledge_reminder:["Acknowledge reminder","","Confirm review of this incident reminder. This does not change the incident lifecycle.",0],
+  queue_reminder:["Queue owner reminder","","Queue one generic in-app reminder for the current assigned owner, subject to verified opt-in and cooldown. No school details, push or email.",0]
  };
  if(!Object.hasOwn(decisions,action))return;
  const [title,label,help,max]=decisions[action];
- const policy=action==="monitoring"||action==="reminder_policy";
- if(!policy&&(typeof row.id!=="string"||!row.id))return;
+ const policy=action==="monitoring"||action==="reminder_policy",preference=action==="reminder_preference";
+ if(!policy&&!preference&&(typeof row.id!=="string"||!row.id))return;
  if(["plan","complete"].includes(action)&&!Number.isSafeInteger(fields.preventionRevision))return;
  reviewedAction={id:row.id,revision:row.revision,action,epoch,uid:owner,fields:{...fields}};
  $("opc-evidence-form").reset();
  $("opc-evidence-heading").textContent=title;
- $("opc-evidence-target").textContent=policy?(action==="monitoring"?"Monitoring policy":"Manual reminder policy")+" · revision "+row.revision+" · "+(action==="monitoring"?"Hourly checks: "+(fields.automatedChecks?"on":"off")+" · Automatic incidents: "+(fields.automaticIncidents?"on":"off")+" · Daily digest: "+(fields.dailyDigest?"on":"off"):(fields.manualEnabled?"Manual reminders permitted":"Manual reminders paused")+" · "+fields.cooldownMinutes+" minute cooldown"):"Incident "+row.id+" · revision "+row.revision+" · "+row.status+(["plan","complete"].includes(action)?" · prevention revision "+fields.preventionRevision:"");
+ $("opc-evidence-target").textContent=preference?"Your reminder preference · revision "+row.revision+" · "+(fields.enabled?"Opt in":"Opt out"):policy?(action==="monitoring"?"Monitoring policy":"Manual reminder policy")+" · revision "+row.revision+" · "+(action==="monitoring"?"Hourly checks: "+(fields.automatedChecks?"on":"off")+" · Automatic incidents: "+(fields.automaticIncidents?"on":"off")+" · Daily digest: "+(fields.dailyDigest?"on":"off"):(fields.manualEnabled?"Manual reminders permitted":"Manual reminders paused")+" · "+fields.cooldownMinutes+" minute cooldown"):"Incident "+row.id+" · revision "+row.revision+" · "+row.status+(["plan","complete"].includes(action)?" · prevention revision "+fields.preventionRevision:"");
  $("opc-evidence-consequence").textContent=help;
  $("opc-evidence-note-label").textContent=label;
- $("opc-evidence-note").maxLength=max;
+ $("opc-evidence-note-wrap").hidden=max===0;
+ $("opc-evidence-note").disabled=max===0;$("opc-evidence-note").required=max>0;$("opc-evidence-note").maxLength=max||500;
+ $("opc-evidence-save").textContent=max===0?title:"Confirm and record";
  for(const [id,show] of [["opc-resolution-fields",action==="resolve"],["opc-handover-fields",action==="release"]]){$(id).hidden=!show;$(id).disabled=!show;}
  $("opc-evidence-form-status").textContent="";
- updateButtons();$("opc-evidence-dialog").showModal();$("opc-evidence-note").focus();
+ updateButtons();$("opc-evidence-dialog").showModal();$(max?"opc-evidence-note":"opc-evidence-cancel").focus();
 }
 $("opc-evidence-cancel").addEventListener("click",()=>{if(!busy)$("opc-evidence-dialog").close();});
 $("opc-evidence-dialog").addEventListener("cancel",e=>{if(busy)e.preventDefault();});
@@ -585,6 +592,12 @@ $("opc-evidence-dialog").addEventListener("close",()=>{if(!$("opc-evidence-dialo
 $("opc-evidence-form").addEventListener("submit",async e=>{
  e.preventDefault();const row=reviewedAction;if(!row||!current()||busy||row.epoch!==epoch||row.uid!==owner)return;
  const note=$("opc-evidence-note").value.trim();
+ if(row.action==="reminder_preference"){
+  if(reminderPreference?.revision!==row.revision||row.fields.enabled!==!reminderPreference.enabled){$("opc-evidence-form-status").textContent="Preference changed. Cancel and reload before continuing.";return;}
+  $("opc-evidence-dialog").close();reviewedAction=null;await manageReminderPreference(true,{revision:row.revision,enabled:row.fields.enabled});return;
+ }
+ if(row.action==="acknowledge_reminder"){await mutate("acknowledge_incident_reminder",{incidentId:row.id,revision:row.revision,confirm:true});return;}
+ if(row.action==="queue_reminder"){$("opc-evidence-dialog").close();reviewedAction=null;await queueReminder({id:row.id,revision:row.revision},true);return;}
  if(note.length<12||note.length>(["release","monitoring","reminder_policy"].includes(row.action)?300:500)){$("opc-evidence-form-status").textContent="Provide a complete decision or reason.";return;}
  if(row.action==="resolve"){
   const causeState=$("opc-cause-state").value,causeNote=$("opc-cause-note").value.trim(),verification=$("opc-verification-method").value,verificationNote=$("opc-verification-note").value.trim();
