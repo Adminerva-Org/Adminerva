@@ -308,3 +308,41 @@ export function operationsLocalRoute(href,currentHref,windowHours){
   return {details:view==="details",target,href:url.pathname+url.search+url.hash};
  }catch{return null;}
 }
+
+
+// One in-memory observation per allowlisted read action and loaded overview.
+// Callers own authorization and clear() on every scope/overview invalidation.
+// Explicit refresh replaces the prior result; view changes never invoke a read.
+export function createOperationsObservationStore({request,isCurrent,onSettled=()=>{}}){
+ const allowed=new Set(["directory_metrics","billing_metrics","infrastructure_metrics"]);
+ const entries=new Map(),listeners=new Map();
+ let generation=0;
+ const idle=()=>({state:"idle",value:null});
+ function validate(action){if(!allowed.has(action))throw RangeError("Unknown operations observation");}
+ function publish(action,entry){
+  entries.set(action,entry);
+  for(const listener of listeners.get(action)||[])listener(entry);
+ }
+ function subscribe(action,listener){
+  validate(action);
+  if(!listeners.has(action))listeners.set(action,new Set());
+  listeners.get(action).add(listener);
+  listener(entries.get(action)||idle());
+  return ()=>listeners.get(action)?.delete(listener);
+ }
+ async function load(action){
+  validate(action);
+  if(!isCurrent()||entries.get(action)?.state==="loading")return false;
+  const turn=generation;
+  publish(action,{state:"loading",value:null});
+  let result;
+  try{result={state:"ready",value:await request(action)};}
+  catch{result={state:"error",value:null};}
+  if(turn!==generation||!isCurrent())return false;
+  publish(action,result);
+  onSettled(action,result);
+  return result.state==="ready";
+ }
+ function clear(){generation++;entries.clear();listeners.clear();}
+ return {subscribe,load,clear};
+}
