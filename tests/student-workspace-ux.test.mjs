@@ -143,7 +143,7 @@ test("student assignment views prioritize actionable work and retain historical 
   const rows=[{dataset:{filterGroups:"action",searchText:"programming java"}},{dataset:{filterGroups:"completed",searchText:"immersion"}},{dataset:{filterGroups:"history",searchText:"java exam"}},{dataset:{filterGroups:"action overdue",searchText:"java quiz"}}];
   const search={value:""},count={},empty={};
   const taskViews=["action","waiting","completed","overdue","history","all"].map(key=>({dataset:{taskView:key,label:key},setAttribute(name,value){this[name]=value;}}));
-  const fixture=vm.createContext({list:{querySelectorAll:()=>rows},taskSearch:search,taskView:"action",taskViews,filterCount:count,noMatches:empty});
+  const fixture=vm.createContext({list:{querySelectorAll:()=>rows},taskSearch:search,taskView:"action",taskViews,filterCount:count,noMatches:empty,clearTaskSearch:{},showAllTasks:{}});
   vm.runInContext(filters+"\napplyTaskFilters();",fixture);
   assert.deepEqual(rows.map(row=>row.hidden),[false,true,true,false]);assert.equal(count.textContent,"2 of 4 tasks");
   assert.equal(taskViews[0]["aria-pressed"],"true");assert.equal(taskViews[4].textContent,"history (1)");

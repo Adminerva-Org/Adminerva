@@ -7,13 +7,16 @@
 const {FieldValue}=require("firebase-admin/firestore");
 const {createHash}=require("node:crypto");
 const {getSchoolContext,TenantAccessError}=require("./tenant-access.js");
+const {assertOfferingGradeWritable}=require("./school-grade-write-fence.js");
 const {rowKey,checkId}=require("./school-academics.js");
 const {digestProject}=require("./school-studio-projects.js");
 const {digestEvidence}=require("./school-github-evidence.js");
 const {digestSubmission}=require("./school-assessment-submissions.js");
-const {SOURCE:CHOICE_SOURCE,scoreAnswers,assertChoiceRelease,assertChoiceGradeCapacity}=require("./multiple-choice-assessment.js");
+const {SOURCE:CHOICE_SOURCE,IDENTIFICATION_SOURCE,MATCHING_SOURCE,isObjectiveSource,objectiveQuestions,objectiveKey,checkedObjectiveScores,summarizeChoiceResponses,identificationResponseSummary,previewIdentificationAcceptance,choiceReleaseAllowed,assertChoiceRelease,assertChoiceGradeCapacity}=require("./multiple-choice-assessment.js");
 const {writeSchoolNotification}=require("./school-notifications.js");
 const {studentRecordUidAllowed}=require("./student-account-history.js");
+const {planIdentificationGradeUpdates}=require("./identification-review.js");
+const {summarizeMatchingResponses}=require("./matching-assessment.js");
 const hash=(...values)=>createHash("sha256").update(JSON.stringify(values)).digest("hex");
 function deny(code,message){throw new TenantAccessError(code,message)}
 const DRAFT_SOURCES=new Set(["teacher","internal_ai","external_ai"]);
@@ -87,9 +90,160 @@ function createSchoolGradebookService({db}){
   const task=await taskRef.get();
   if(!task.exists||task.data().schoolId!==ctx.schoolId||
      (!ctx.platformOverride&&(task.data().reviewerUid||task.data().ownerUid)!==ctx.uid)||
-     !["studio","github","text","link",CHOICE_SOURCE].includes(task.data().submissionSource))
+     !["studio","github","text","link",CHOICE_SOURCE,IDENTIFICATION_SOURCE,MATCHING_SOURCE].includes(task.data().submissionSource))
    deny("permission-denied","You are not the currently responsible teacher for this school assessment.");
   const source=task.data().submissionSource,offeringId=task.data().offeringId;
+  if(["choice_summary","matching_summary","identification_review","identification_preview","identification_accept"].includes(input.action)){
+   if(input.action==="choice_summary"?source!==CHOICE_SOURCE:input.action==="matching_summary"?source!==MATCHING_SOURCE:source!==IDENTIFICATION_SOURCE)
+    deny("invalid-argument","Choose the corresponding objective assessment format.");
+   const grantRef=db.doc(prefix+"staff_assignments/"+rowKey(ctx.uid,offeringId));
+   const approvalAction=["identification_preview","identification_accept"].includes(input.action);
+   const responseLimit=approvalAction?100:200;
+   // Consistent review/approval snapshot. Same teacher authority as Gradebook.
+   return db.runTransaction(async tx=>{
+    const [school,member,grant,current,keyDoc,submissions]=await Promise.all([
+     tx.get(schoolRef),tx.get(memberRef),tx.get(grantRef),tx.get(taskRef),
+     tx.get(db.doc(prefix+"assessment_private/"+taskId)),
+     tx.get(db.collection(prefix+"assessment_submissions").where("taskId","==",taskId).limit(responseLimit+1))
+    ]);
+    const task=current.data(),key=keyDoc.data();
+    if(!school.exists||!["active","pilot"].includes(school.data().state)||!task||
+       task.schoolId!==ctx.schoolId||task.offeringId!==offeringId||task.submissionSource!==source||
+       (!ctx.platformOverride&&(!member.exists||member.data().schoolId!==ctx.schoolId||
+        member.data().status!=="active"||!member.data().roles?.includes("teacher")||
+        !grant.exists||grant.data().schoolId!==ctx.schoolId||grant.data().teacherUid!==ctx.uid||
+        grant.data().offeringId!==offeringId||grant.data().status!=="active"||
+        (task.reviewerUid||task.ownerUid)!==ctx.uid)))
+     deny("permission-denied","Your assigned assessment access changed.");
+    if(!key||key.schoolId!==ctx.schoolId||key.taskId!==taskId||
+       key.blueprintId!==task.blueprintId||key.blueprintRevision!==task.blueprintRevision)
+     deny("failed-precondition","The frozen teacher answer key is unavailable.");
+    // A lost acknowledgement must not repeat a grade-changing operation.
+    // Receipt is private, task/actor/selection-bound, and read only after the
+    // same current authorization and frozen-key checks as a new approval.
+    let approvalReceipt=null;
+    if(input.action==="identification_accept"){
+     if(typeof input.previewToken!=="string"||! /^[a-f0-9]{64}$/.test(input.previewToken)||
+        !Array.isArray(input.selections)||!input.selections.length||input.selections.length>100)
+      deny("invalid-argument","Preview the selected answers before approval.");
+     approvalReceipt=keyDoc.ref.collection("identification_approval_receipts").doc(input.previewToken);
+     const receipt=await tx.get(approvalReceipt);
+     if(receipt.exists){
+      const prior=receipt.data();
+      if(prior.schoolId!==ctx.schoolId||prior.taskId!==taskId||prior.offeringId!==offeringId||
+         prior.actorUid!==ctx.uid||prior.selectionDigest!==hash(input.selections))
+       deny("permission-denied","This approval receipt does not belong to the selected operation.");
+      return {...prior.result,alreadyAccepted:true};
+     }
+    }
+    if(submissions.size>responseLimit)deny("resource-exhausted",approvalAction?"Atomic alternative approval is limited to 100 response records. No key or grades changed.":"Response analysis requires pagination for more than 200 response records.");
+    // Do not silently count invalid or ambiguous recovered records.
+    const rows=submissions.docs.filter(doc=>["submitted","reviewed"].includes(doc.data().status));
+    const persons=new Set();
+    const answers=[],bindings=[];
+    for(const doc of rows){
+     const head=doc.data();
+     if(head.schoolId!==ctx.schoolId||head.taskId!==taskId||head.offeringId!==offeringId||
+        head.submissionSource!==source||!head.personId||persons.has(head.personId)||
+        !Number.isSafeInteger(head.currentVersion)||head.currentVersion<1)
+      deny("failed-precondition","A response requires identity or version reconciliation before analysis.");
+     persons.add(head.personId);
+     const [snapshot,person]=await Promise.all([tx.get(doc.ref.collection("versions").doc(String(head.currentVersion))),
+      tx.get(db.doc(prefix+"people/"+checkId(head.personId,"Person ID",128)))]);
+     const row=snapshot.data(),identity=person.data();
+     if(!identity||identity.schoolId!==ctx.schoolId||identity.kind!=="student"||
+        !studentRecordUidAllowed(identity,identity.authUid,head.studentUid)||
+        !row||row.schoolId!==ctx.schoolId||row.taskId!==taskId||row.offeringId!==offeringId||
+        row.studentUid!==head.studentUid||row.personId!==head.personId||row.version!==head.currentVersion||
+        row.submissionSource!==source||row.submissionDigest!==head.submissionDigest||
+        row.submissionDigest!==digestSubmission(source,row.payload))
+      deny("failed-precondition","An immutable response could not be verified.");
+     answers.push(row.payload.answers);
+     bindings.push({submissionId:doc.id,head,identity});
+    }
+    if(source===IDENTIFICATION_SOURCE){
+     const questions=objectiveQuestions(task),accepted=objectiveKey(source,key);
+     const summary=identificationResponseSummary(questions,accepted,task.rubric,answers,{readOnly:!approvalAction});
+     if(["identification_preview","identification_accept"].includes(input.action)){
+      const preview=previewIdentificationAcceptance(questions,accepted,task.rubric,answers,input.selections);
+      const gradeRows=await tx.get(grades.where("taskId","==",taskId).limit(101));
+      if(gradeRows.size===101)deny("resource-exhausted","Identification approval requires grade pagination.");
+      const revision=key.identificationKeyRevision??1;
+      if(!Number.isSafeInteger(revision)||revision<1||revision>=1000)deny("failed-precondition","Identification key revision is invalid or its limit was reached.");
+      const context={schoolId:ctx.schoolId,taskId,offeringId};
+      const records=gradeRows.docs.map(doc=>({id:doc.id,data:doc.data()}));
+      if(records.some(row=>row.id!==hash(taskId,row.data.studentUid)))deny("failed-precondition","A grade has a noncanonical record ID. Reconcile it before approval.");
+      const plan=planIdentificationGradeUpdates({context,questions,key:accepted,rubric:task.rubric,answers,bindings,records,preview});
+      // Read the same authoritative Class Record lock inside the preview/approval
+      // transaction. Existing approval receipts return before this read.
+      let governanceBlocked=false;
+      try{await assertOfferingGradeWritable({db,tx,schoolId:ctx.schoolId,offeringId});}catch(error){
+       if(input.action!=="identification_preview"||error.code!=="failed-precondition")throw error;
+       governanceBlocked=true;
+      }
+      const ready=!governanceBlocked&&task.published===true&&["active","closed"].includes(task.lifecycle||"active")&&
+       !task.choiceResultsReleasedAt&&!records.some(row=>row.data.status==="published")&&
+       choiceReleaseAllowed(task);
+      // Bind the preview to the exact task/window, key, choices, immutable
+      // evidence and current grade records. A transaction retry recomputes it.
+      const token=hash("identification_accept_v1",ctx.schoolId,ctx.uid,taskId,task.revision,
+       task.lifecycle,task.dueAt?.toMillis?.(),task.allowLateSubmissions,revision,accepted,
+       input.selections,bindings.map(({submissionId,head,identity})=>[submissionId,head.currentVersion,head.submissionDigest,head.status,head.personId,identity.authUid,identity.previousAuthUids||[]]),
+       records.map(row=>[row.id,row.data]));
+      const result={taskId,affectedResponses:preview.affectedResponses,pointsAdded:preview.pointsAdded,
+       responses:answers.length,excluded:submissions.size-rows.length,keyRevision:revision,
+       eligibleDrafts:plan.updates.length,eligiblePointsAdded:plan.pointsAdded,manualPreserved:plan.manualPreserved,
+       missingGrades:plan.missingGrades,approvalAllowed:ready,governanceBlocked,previewToken:token};
+      if(input.action==="identification_preview")return {...result,previewOnly:true};
+      if(!ready)deny("failed-precondition","Close the assessment or wait for its deadline before accepting alternatives. Released results require formal grade correction.");
+      if(typeof input.previewToken!=="string"||input.previewToken!==token)
+       deny("failed-precondition","The key, submissions or grades changed. Preview the selected answers again.");
+      const nextRevision=revision+1,now=FieldValue.serverTimestamp();
+      const history=keyDoc.ref.collection("identification_key_revisions");
+      const [priorHistory,nextHistory]=await Promise.all([tx.get(history.doc(String(revision))),tx.get(history.doc(String(nextRevision)))]);
+      const priorKey=priorHistory.data();
+      if(nextHistory.exists||(!priorHistory.exists&&revision!==1)||
+         (priorHistory.exists&&(!priorKey||priorKey.schoolId!==context.schoolId||priorKey.taskId!==taskId||
+          priorKey.offeringId!==offeringId||priorKey.revision!==revision||
+          priorKey.action!==(revision===1?"original_key_preserved":"identification_alternatives_accepted")||
+          hash(priorKey.identificationKey)!==hash(accepted))))
+       deny("failed-precondition","Identification key history requires reconciliation.");
+      // Bound the complete atomic write, including grade revisions and old
+      // and new key history. Never partly apply a large approval.
+      const keyBytes=Buffer.byteLength(JSON.stringify([accepted,preview.key,preview.key]),"utf8");
+      if(keyBytes+plan.writeBytes>4*1024*1024)
+       deny("resource-exhausted","This approval is too large for an atomic update. Select fewer answer groups.");
+      if(!priorHistory.exists)tx.create(history.doc(String(revision)),{
+       ...context,revision,identificationKey:accepted,action:"original_key_preserved",createdAt:now});
+      tx.create(history.doc(String(nextRevision)),{...context,revision:nextRevision,identificationKey:preview.key,
+       selections:input.selections,actorUid:ctx.uid,action:"identification_alternatives_accepted",createdAt:now});
+      tx.update(keyDoc.ref,{identificationKey:preview.key,identificationKeyRevision:nextRevision,updatedAt:now});
+      for(const update of plan.updates){
+       const ref=grades.doc(update.id),next={...update.previous,...update.scores,
+        revision:update.previous.revision+1,identificationKeyRevision:nextRevision,
+        updatedAt:now,reviewSuggested:update.scores.awarded===0};
+       tx.update(ref,{...update.scores,revision:next.revision,identificationKeyRevision:nextRevision,updatedAt:now,reviewSuggested:next.reviewSuggested});
+       tx.create(ref.collection("revisions").doc(String(next.revision)),{...next,action:"identification_grade_recalculated",actorUid:ctx.uid,createdAt:now});
+       tx.create(db.collection(prefix+"grade_audit").doc(),{...context,studentUid:next.studentUid,actorUid:ctx.uid,action:"identification_grade_recalculated",revision:next.revision,keyRevision:nextRevision,createdAt:now});
+      }
+      tx.create(db.collection(prefix+"grade_audit").doc(),{...context,actorUid:ctx.uid,action:"identification_alternatives_accepted",
+       previousKeyRevision:revision,keyRevision:nextRevision,groupCount:input.selections.length,
+       affectedResponses:preview.affectedResponses,recalculatedDrafts:plan.updates.length,
+       manualPreserved:plan.manualPreserved,missingGrades:plan.missingGrades,pointsAdded:plan.pointsAdded,createdAt:now});
+      const approved={taskId,keyRevision:nextRevision,affectedResponses:preview.affectedResponses,
+       recalculatedDrafts:plan.updates.length,pointsAdded:plan.pointsAdded,manualPreserved:plan.manualPreserved,missingGrades:plan.missingGrades};
+      tx.create(approvalReceipt,{...context,actorUid:ctx.uid,selectionDigest:hash(input.selections),result:approved,createdAt:now});
+      return {...approved,alreadyAccepted:false};
+     }
+     if(Buffer.byteLength(JSON.stringify(summary),"utf8")>512*1024)
+      deny("resource-exhausted","Identification review exceeds the current response budget; question-scoped pagination is required.");
+     return {taskId,...summary,approvalCapacityAvailable:submissions.size<=100,excluded:submissions.size-rows.length};
+    }
+    if(source===MATCHING_SOURCE)return {taskId,...summarizeMatchingResponses(objectiveQuestions(task),objectiveKey(source,key),task.rubric,answers),excluded:submissions.size-rows.length};
+    return {taskId,...summarizeChoiceResponses(task.multipleChoiceQuestions,key.multipleChoiceKey,task.rubric,answers),
+     excluded:submissions.size-rows.length};
+   });
+  }
   if(input.action==="list_task_results"){
     const grantRef=db.doc(prefix+"staff_assignments/"+rowKey(ctx.uid,offeringId));
     if(!ctx.platformOverride){
@@ -100,11 +254,12 @@ function createSchoolGradebookService({db}){
          grant.data().offeringId!==offeringId||grant.data().status!=="active")
         deny("permission-denied","This assessment's result access is no longer assigned to you.");
     }
-    const snap=await grades.where("taskId","==",taskId).limit(101).get();
-    if(snap.size===101)deny("resource-exhausted","Assessment results require pagination.");
+    const resultLimit=isObjectiveSource(source)?200:100;
+    const snap=await grades.where("taskId","==",taskId).limit(resultLimit+1).get();
+    if(snap.size>resultLimit)deny("resource-exhausted","Assessment results require pagination.");
     const rows=snap.docs.filter(doc=>doc.data().schoolId===ctx.schoolId&&doc.data().offeringId===offeringId);
     const people=await Promise.all(rows.map(doc=>db.doc(prefix+"people/"+doc.data().personId).get()));
-    return {taskId,results:rows.map((doc,index)=>{
+    return {taskId,bulkPublicationRevisionVersion:1,results:rows.map((doc,index)=>{
       const data=doc.data(),person=people[index];
       return {
         gradeId:doc.id,studentUid:data.studentUid,personId:data.personId,
@@ -133,7 +288,28 @@ function createSchoolGradebookService({db}){
    const rows=snap.docs.filter(doc=>doc.data().schoolId===ctx.schoolId&&
      doc.data().offeringId===offeringId&&doc.data().status==="draft");
    const zeroSkipped=0;
-   const candidates=rows;
+   // New objective clients bind confirmation to the displayed grade revisions.
+   // Older callers retain compatibility, but every transaction pins its query snapshot.
+   let expected=null;
+   if(input.expectedGradeRevisions!==undefined){
+    if(!Array.isArray(input.expectedGradeRevisions)||input.expectedGradeRevisions.length<1||input.expectedGradeRevisions.length>200)
+     deny("invalid-argument","Select 1–200 reviewed grade revisions for publication.");
+    expected=new Map();
+    for(const item of input.expectedGradeRevisions){
+     const id=checkId(item?.gradeId,"Grade ID",128);
+     if(!Number.isInteger(item?.revision)||item.revision<1||expected.has(id))
+      deny("invalid-argument","Each grade requires one valid expected revision.");
+     expected.set(id,item.revision);
+    }
+   }
+   const candidates=expected?rows.filter(doc=>expected.get(doc.id)===(doc.data().revision||1)):rows;
+   const selectedIds=new Set(candidates.map(doc=>doc.id));
+   const alreadyPublished=expected?snap.docs.filter(doc=>doc.data().schoolId===ctx.schoolId&&
+    doc.data().offeringId===offeringId&&doc.data().status==="published"&&
+    expected.has(doc.id)&&doc.data().revision===expected.get(doc.id)+1).length:0;
+   const staleIds=expected?[...expected.keys()].filter(id=>!selectedIds.has(id)&&!snap.docs.some(doc=>
+    doc.id===id&&doc.data().schoolId===ctx.schoolId&&doc.data().offeringId===offeringId&&
+    doc.data().status==="published"&&doc.data().revision===expected.get(id)+1)):[];
    const collectionName=source==="studio"?"studio_submissions":
      source==="github"?"github_evidence":"assessment_submissions";
    const digestOf=data=>source==="studio"?data.contentDigest:
@@ -150,8 +326,8 @@ function createSchoolGradebookService({db}){
    };
    const taskTotal=Array.isArray(task.data().rubric)?
      task.data().rubric.reduce((sum,row)=>sum+Number(row.points||0),0):0;
-   let published=0,failed=0;
-   const failedGradeIds=[];
+   let published=0,failed=staleIds.length;
+   const failedGradeIds=staleIds.slice(0,25);
    for(const record of candidates){
     try{
      let studentUidForNotification=null;
@@ -159,7 +335,7 @@ function createSchoolGradebookService({db}){
       // Recheck current teacher authority and submission-window state inside
       // the objective publication transaction, not only before the loop.
       let objectiveTask=null;
-      if(source===CHOICE_SOURCE){
+      if(isObjectiveSource(source)){
        const [school,member,grant,latest]=await Promise.all([tx.get(schoolRef),tx.get(memberRef),tx.get(grantRef),tx.get(taskRef)]);
        if(!school.exists||!["active","pilot"].includes(school.data().state)||
           !latest.exists||latest.data().schoolId!==ctx.schoolId||latest.data().offeringId!==offeringId||
@@ -172,10 +348,14 @@ function createSchoolGradebookService({db}){
         deny("permission-denied","Objective grade publication authority changed.");
        objectiveTask=latest.data();assertChoiceRelease(objectiveTask);
       }
+      await assertOfferingGradeWritable({db,tx,schoolId:ctx.schoolId,offeringId});
       const current=await tx.get(record.ref);
       if(!current.exists||current.data().status!=="draft")
        deny("failed-precondition","Draft changed before publication.");
       const grade=current.data();
+      if((grade.revision||1)!==(record.data().revision||1)||
+         (expected&&expected.get(record.id)!==(grade.revision||1)))
+       deny("failed-precondition","The selected grade revision changed before publication.");
       if(grade.schoolId!==ctx.schoolId||grade.taskId!==taskId||grade.offeringId!==offeringId||
          typeof grade.awarded!=="number"||!Number.isFinite(grade.awarded)||grade.awarded<0||grade.awarded>taskTotal||
          Number(grade.pending||0)!==0||Number(grade.total)!==taskTotal)
@@ -232,7 +412,7 @@ function createSchoolGradebookService({db}){
      if(failedGradeIds.length<25)failedGradeIds.push(record.id);
     }
    }
-   return {taskId,published,zeroSkipped,failed,failedGradeIds,
+   return {taskId,published,alreadyPublished,zeroSkipped,failed,failedGradeIds,
      remainingDrafts:Math.max(0,rows.length-published)};
   }
 
@@ -278,7 +458,7 @@ function createSchoolGradebookService({db}){
       grant.data().offeringId!==offeringId||
       (currentTask.exists&&(currentTask.data().reviewerUid||currentTask.data().ownerUid)!==ctx.uid)
    );
-   const bindingInvalid=!currentTask.exists||currentTask.data().schoolId!==ctx.schoolId||
+   const bindingInvalid=!currentTask.exists||currentTask.data().schoolId!==ctx.schoolId||currentTask.data().offeringId!==offeringId||currentTask.data().submissionSource!==source||
       !submission.exists||submission.data().schoolId!==ctx.schoolId||
       submission.data().taskId!==taskId||submission.data().studentUid!==studentUid||
       submission.data().offeringId!==offeringId;
@@ -326,7 +506,7 @@ function createSchoolGradebookService({db}){
   }
   if(["save_draft","auto_check"].includes(input.action)){
    const autoCheck=input.action==="auto_check";
-   if(autoCheck&&source!==CHOICE_SOURCE)deny("invalid-argument","Automatic objective checking is only available for multiple-choice assessments.");
+   if(autoCheck&&!isObjectiveSource(source))deny("invalid-argument","Automatic checking is only available for objective assessments.");
    const submissionVersion=input.submissionVersion;
    if(!Number.isInteger(submissionVersion)||submissionVersion<1)
     deny("invalid-argument","Choose the current frozen submission version.");
@@ -337,6 +517,7 @@ function createSchoolGradebookService({db}){
    const auditRef=db.collection(prefix+"grade_audit").doc();
    await db.runTransaction(async tx=>{
     const {task,submission}=await authorize(tx);
+    await assertOfferingGradeWritable({db,tx,schoolId:ctx.schoolId,offeringId});
     const grade=await tx.get(gradeRef);
     if(grade.exists&&grade.data().gradeSchema==="legacy_scalar_v1")
      deny("failed-precondition","This imported historical grade has no saved rubric breakdown. Reconstruct the breakdown without changing its historical score before editing the draft.");
@@ -360,17 +541,17 @@ function createSchoolGradebookService({db}){
     const snapshot=await tx.get(submissionRef.collection("versions").doc(String(submissionVersion)));
     if(!verifyFrozenBinding(snapshot,submission,submissionVersion))
      deny("failed-precondition","The frozen assessment evidence changed, is missing, or belongs to another submission context.");
-    let criteria=input.criteria;
+    let scores,automaticKeyRevision=null;
     if(autoCheck){
      const privateTask=await tx.get(db.doc(prefix+"assessment_private/"+taskId));
      const key=privateTask.exists?privateTask.data():null;
      if(!key||key.schoolId!==ctx.schoolId||key.taskId!==taskId||
         key.blueprintId!==task.blueprintId||key.blueprintRevision!==task.blueprintRevision)
       deny("failed-precondition","The frozen teacher answer key is unavailable.");
-     criteria=scoreAnswers(task.multipleChoiceQuestions,key.multipleChoiceKey,snapshot.data().payload.answers,task.rubric);
-    }
-    const scores=validateScores(criteria,task.rubric);
-    if(source===CHOICE_SOURCE)assertChoiceGradeCapacity(scores.criteria);
+     scores=checkedObjectiveScores(source,objectiveQuestions(task),objectiveKey(source,key),snapshot.data().payload.answers,task.rubric);
+     if(source===IDENTIFICATION_SOURCE)automaticKeyRevision=key.identificationKeyRevision??1;
+    }else scores=validateScores(input.criteria,task.rubric);
+    if(isObjectiveSource(source))assertChoiceGradeCapacity(scores.criteria);
     const revision=grade.exists?(grade.data().revision||0)+1:1;
     if(grade.exists&&grade.data().status!=="draft")
      deny("failed-precondition","Only an unpublished draft may be revised.");
@@ -380,6 +561,7 @@ function createSchoolGradebookService({db}){
      evidenceType:source,submissionId:submissionRef.id,submissionVersion,submissionDigest:evidenceDigest(submission),
      gradeSchema:"rubric_v1",criteria:scores.criteria,awarded:scores.awarded,pending:scores.pending,total:scores.total,
      feedback,draftSource,status:"draft",revision,updatedAt:now,
+     ...(automaticKeyRevision!==null?{identificationKeyRevision:automaticKeyRevision}:{}),
      reviewSuggested:source==="github"||scores.pending>0||scores.awarded===0||input.reviewSuggested===true,
      ...(source==="link"&&(input.onlyIfUngraded===true||input.expectedDraftRevision!==undefined)?{
        linkedArtifactReviewedByUid:ctx.uid,linkedArtifactReviewNote:artifactReviewNote
@@ -412,6 +594,7 @@ function createSchoolGradebookService({db}){
    let result;
    await db.runTransaction(async tx=>{
     const {task,submission}=await authorize(tx);
+    await assertOfferingGradeWritable({db,tx,schoolId:ctx.schoolId,offeringId});
     const grade=await tx.get(gradeRef);
     if(!grade.exists||!["draft","published"].includes(grade.data().status)||
        grade.data().gradeSchema!=="legacy_scalar_v1")
@@ -464,6 +647,7 @@ function createSchoolGradebookService({db}){
    let result,notificationUid=null;
    await db.runTransaction(async tx=>{
     const {task,submission}=await authorize(tx);
+    await assertOfferingGradeWritable({db,tx,schoolId:ctx.schoolId,offeringId});
     const grade=await tx.get(gradeRef);
     if(!grade.exists||grade.data().status!=="published")
      deny("failed-precondition","Only a published grade may use the correction workflow.");
@@ -486,7 +670,7 @@ function createSchoolGradebookService({db}){
      deny("failed-precondition","The student's current verified account is unavailable for grade correction.");
     notificationUid=studentPerson.data().authUid;
     const scores=validateScores(input.criteria,task.rubric);
-    if(source===CHOICE_SOURCE)assertChoiceGradeCapacity(scores.criteria);
+    if(isObjectiveSource(source))assertChoiceGradeCapacity(scores.criteria);
     if(scores.pending>0)
      deny("failed-precondition","Published-grade corrections cannot leave pending rubric points.");
     const now=FieldValue.serverTimestamp(),revision=previous.revision+1;
@@ -516,6 +700,7 @@ function createSchoolGradebookService({db}){
    let result,notificationUid=null;
    await db.runTransaction(async tx=>{
     const {task,submission}=await authorize(tx);
+    await assertOfferingGradeWritable({db,tx,schoolId:ctx.schoolId,offeringId});
     assertChoiceRelease(task);
     const grade=await tx.get(gradeRef);
     if(!grade.exists||grade.data().status!=="draft")
@@ -540,7 +725,7 @@ function createSchoolGradebookService({db}){
      deny("failed-precondition","The student's current verified account is unavailable for grade publication.");
     notificationUid=studentPerson.data().authUid;
     const now=FieldValue.serverTimestamp(),revision=data.revision+1;
-    if(source===CHOICE_SOURCE&&!task.choiceResultsReleasedAt)
+    if(isObjectiveSource(source)&&!task.choiceResultsReleasedAt)
      tx.update(taskRef,{choiceResultsReleasedAt:now,choiceResultsReleasedByUid:ctx.uid});
     tx.update(gradeRef,{status:"published",publishedAt:now,publishedByUid:ctx.uid,
       revision,updatedAt:now});
