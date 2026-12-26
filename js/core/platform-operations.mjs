@@ -84,6 +84,7 @@ function renderJobs(data){
  el.append(node("strong",row.name+" · "+row.status),node("p","Started "+when(row.startedAt)+" · finished "+when(row.finishedAt)+" · "+(row.durationMs==null?"—":row.durationMs+" ms")+(row.stale?" · stale receipt":"")+(row.prolonged?" · prolonged run":"")+" · "+(row.consecutiveFailures??"Unknown")+" consecutive observed failures"));if(row.historyState==="partial")el.append(node("p","History incomplete or inconsistent; no recovery verdict.","opc-muted"));
  if(row.recoveryState==="return_after_failure_observed")el.append(node("p","A later returned receipt was observed at "+when(row.returnedAfterFailureAt)+". Not proof of downstream recovery.","opc-muted"));
  if(row.recoveryState==="no_later_return_observed")el.append(node("p","No later returned receipt in this bounded history.","opc-muted"));
+ if(row.name==="platformDiagnosticRetention")el.append(node("p",retentionReceiptText(row),"opc-muted"));
  if(row.history?.length){const details=node("details");details.append(node("summary","Recent runs"));for(const run of row.history)details.append(node("p",when(run.finishedAt)+" · "+run.status+" · "+run.durationMs+" ms"));el.append(details);}jobs.append(el);}
  if(!jobs.childElementCount)empty(jobs,"No job monitoring response.");
 }
@@ -212,10 +213,17 @@ function renderDirectoryLoader(host){
  });
  host.append(load,output);
 }
+function retentionReceiptText(row){
+ if(!row||row.status!=="returned")return "Diagnostic retention: no returned cleanup evidence for the latest invocation.";
+ const r=row.retention;
+ if(!["scan_finished","follow_up_needed"].includes(row.retentionState)||!r)return "Diagnostic retention: cleanup outcome not verified by this receipt.";
+ return "Diagnostic retention: "+(row.retentionState==="follow_up_needed"?"follow-up sweep needed":"bounded scan finished")+". "+r.deleted+" deleted · "+r.accountsScanned+" accounts scanned · "+r.candidatesExamined+" candidates · "+r.changedOrMissing+" changed or missing · "+r.unverified+" unverified"+(r.checkpointConflict?" · checkpoint conflict":"")+". Not proof of complete deletion or storage savings.";
+}
 function renderJobVisuals(host,data,detail=false){
  const model=scheduledJobMetrics(data);
  if(!model.available){host.append(node("p","Scheduled job receipts unavailable.","opc-muted"));return;}
  if(!detail){
+  host.append(node("p",retentionReceiptText(data.jobs.find(row=>row.name==="platformDiagnosticRetention")),"opc-visual-caption"));
   distributionDonut(host,model.states);
   host.append(node("p",model.stale+" stale · "+model.prolonged+" prolonged (may overlap). Latest recorded state, not scheduler availability.","opc-visual-caption"));
   barRows(host,model.outcomes);

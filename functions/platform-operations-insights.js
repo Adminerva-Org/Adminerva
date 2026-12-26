@@ -32,10 +32,31 @@ function deriveInsights(impact,trends,now){
   collection:{latestClientAt:trends.latestClientAt||null,latestServerAt:trends.latestServerAt||null,unknownReleaseEvents:trends.unknownReleaseEvents||0,releasesObserved:trends.releasesObserved||0,truncated:!!trends.truncated,quotaState:trends.quotaCoverage?"sampled_counters":"not_measured",quotaCoverage:trends.quotaCoverage||null,expectedRelease:"not_verified"},
   summary:{recurringPatterns:patterns.length,serverCandidates:patterns.filter(x=>x.kind==="server_failure_candidate").length,anomalies:anomalies.length,releaseLeads:releaseLeads.length,generatedAt:now}};
 }
+// Only the diagnostic retention worker has this fixed aggregate contract.
+function diagnosticRetentionEvidence(value){
+ if(!value||typeof value!=="object"||Array.isArray(value))return null;
+ const keys=["deleted","accountsScanned","candidatesExamined","changedOrMissing","unverified"];
+ const limits=[8000,1000,8000,8000,9000];
+ const out={};
+ for(let i=0;i<keys.length;i++){
+  const n=value[keys[i]];
+  if(!Number.isSafeInteger(n)||n<0||n>limits[i])return null;
+  out[keys[i]]=n;
+ }
+ for(const key of ["truncated","reachedEnd","checkpointAdvanced","checkpointConflict"]){
+  if(typeof value[key]!=="boolean")return null;
+  out[key]=value[key];
+ }
+ if(out.deleted+out.changedOrMissing>out.candidatesExamined||
+    out.unverified>out.candidatesExamined+out.accountsScanned||
+    out.checkpointAdvanced&&out.checkpointConflict||
+    (!out.reachedEnd||out.changedOrMissing>0||out.unverified>0||out.checkpointConflict)&&!out.truncated)return null;
+ return out;
+}
 async function recordJob({db,name,run,now=Date.now}){
  if(!Object.hasOwn(JOBS,name))throw Error("Unknown scheduled job");
  const ref=db.doc("platform_operations/job_"+name),startedAt=now(),invocationId=randomUUID();
- const receipt=async(status,finishedAt=null)=>{
+ const receipt=async(status,finishedAt=null,result=null)=>{
    try{
     if(!Number.isSafeInteger(startedAt)||startedAt<=0||(finishedAt!==null&&(!Number.isSafeInteger(finishedAt)||finishedAt<startedAt)))return;
     await db.runTransaction(async tx=>{
@@ -47,14 +68,15 @@ async function recordJob({db,name,run,now=Date.now}){
       const durationMs=finishedAt===null?null:finishedAt-startedAt;
       const history=Array.isArray(before.history)?before.history.slice(0,10):[];
       const consecutiveFailures=Number.isSafeInteger(before.consecutiveFailures)&&before.consecutiveFailures>=0?before.consecutiveFailures:0;
-      tx.set(ref,{name,status,startedAt,finishedAt,durationMs,invocationId,
+      const retention=name==="platformDiagnosticRetention"&&status==="returned"?diagnosticRetentionEvidence(result):null;
+      tx.set(ref,{name,status,startedAt,finishedAt,durationMs,invocationId,...(retention?{retention}:{}),
         consecutiveFailures:status==="failed"?Math.min(Number.MAX_SAFE_INTEGER,consecutiveFailures+1):status==="returned"?0:consecutiveFailures,
         history:finishedAt===null?history:[{startedAt,finishedAt,status,durationMs},...history.filter(x=>x?.startedAt!==startedAt)].slice(0,10)});
     });
    }catch{/* telemetry failure must not change the scheduled operation */}
  };
  await receipt("running");
- try{const result=await run();await receipt(result==="platform_job_skipped"?"skipped":"returned",now());return result==="platform_job_skipped"?undefined:result;}
+ try{const result=await run();await receipt(result==="platform_job_skipped"?"skipped":"returned",now(),result);return result==="platform_job_skipped"?undefined:result;}
  catch(error){await receipt("failed",now());throw error;}
 }
 // One allowlisted receipt projection for Operations Center and Governance.
@@ -85,10 +107,15 @@ async function readJobReceipts(db,now){
   const historyState=invalid?"partial":history.length?"recorded":"not_recorded";
   const lastFailure=history.find(x=>x.status==="failed"),laterReturn=lastFailure&&history.find(x=>x.status==="returned"&&x.startedAt>lastFailure.startedAt);
   const recoveryState=invalid?"unknown":!lastFailure?"no_failure_in_sample":laterReturn?"return_after_failure_observed":"no_later_return_observed";
+  if(name==="platformDiagnosticRetention"&&latest.status==="returned"){
+   const retention=diagnosticRetentionEvidence(d.retention);
+   latest.retention=retention;
+   latest.retentionState=retention?(retention.truncated?"follow_up_needed":"scan_finished"):d.retention==null?"not_recorded":"invalid";
+  }
   return {...base,state:"recorded",latest,history,historyState,consecutiveFailures:Number.isSafeInteger(d.consecutiveFailures)&&d.consecutiveFailures>=0?d.consecutiveFailures:null,stale:now-latest.startedAt>(minutes*2+15)*60000,prolonged:latest.status==="running"&&now-latest.startedAt>10*60000,recoveryState,lastFailureAt:invalid?null:lastFailure?.finishedAt??null,returnedAfterFailureAt:invalid?null:laterReturn?.finishedAt??null};
  }));
 }
 async function readJobs(db,now){
- return (await readJobReceipts(db,now)).map(({state,latest,...row})=>({...row,status:latest?.status??(state==="invalid"?"unverified":state==="not_recorded"?"not_observed":"unavailable"),startedAt:latest?.startedAt??null,finishedAt:latest?.finishedAt??null,durationMs:latest?.durationMs??null}));
+ return (await readJobReceipts(db,now)).map(({state,latest,...row})=>({...row,status:latest?.status??(state==="invalid"?"unverified":state==="not_recorded"?"not_observed":"unavailable"),startedAt:latest?.startedAt??null,finishedAt:latest?.finishedAt??null,durationMs:latest?.durationMs??null,...(row.name==="platformDiagnosticRetention"?{retention:latest?.retention??null,retentionState:latest?.retentionState??"not_recorded"}:{})}));
 }
 module.exports={deriveInsights,recordJob,readJobs,readJobReceipts,JOBS};

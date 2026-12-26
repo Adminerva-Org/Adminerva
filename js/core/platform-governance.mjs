@@ -325,6 +325,11 @@ function renderOperationsReview(result,school){
   if(result?.coverage!=="registered_job_receipts"||!Array.isArray(result.jobs))throw Error("Job evidence unavailable");
   for(const job of result.jobs){
    const details=["Expected interval: "+job.expectedIntervalMinutes+" minutes · "+human(job.state),job.latest?human(job.latest.status)+" · started "+time(job.latest.startedAt)+" · finished "+time(job.latest.finishedAt):"No verified latest receipt", "Consecutive failures: "+display(job.consecutiveFailures),"History: "+human(job.historyState)+(job.stale?" · stale receipt":"")+(job.prolonged?" · prolonged execution":"")];
+   if(job.name==="platformDiagnosticRetention"){
+    const r=job.latest?.retention,s=job.latest?.retentionState;
+    if(r&&["scan_finished","follow_up_needed"].includes(s))details.push((s==="follow_up_needed"?"Follow-up sweep needed":"Bounded scan finished")+": "+r.deleted+" deleted; "+r.accountsScanned+" accounts scanned; "+r.candidatesExamined+" candidates; "+r.changedOrMissing+" changed or missing; "+r.unverified+" unverified"+(r.checkpointConflict?"; checkpoint conflict":"")+". Not proof of complete deletion or storage savings.");
+    else details.push("Diagnostic cleanup outcome not verified by latest receipt.");
+   }
    if(job.recoveryState==="return_after_failure_observed")details.push("Later returned receipt: "+time(job.returnedAfterFailureAt)+"; downstream recovery not verified.");
    if(job.recoveryState==="no_later_return_observed")details.push("No later returned receipt in bounded history.");
    for(const h of job.history)details.push(human(h.status)+" · "+time(h.startedAt)+" → "+time(h.finishedAt)+" · "+h.durationMs+" ms");

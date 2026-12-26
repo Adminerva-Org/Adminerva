@@ -1169,3 +1169,27 @@ test("new receipt integrity deployment step is recognized as exact deployment ev
  const result=await inspectDeploymentSteps({run,fetcher:async()=>({ok:true,json:async()=>({total_count:1,jobs:[{run_id:19,run_attempt:2,head_sha:run.sha,steps:[{name:"Deploy scheduled receipt integrity consumers",status:"completed",conclusion:"success"}]}]})})});
  assert.equal(result.state,"deployment_step_succeeded");
 });
+
+test("diagnostic retention receipts distinguish bounded completion from follow-up and never expose raw output",async()=>{
+ const {readJobs,readJobReceipts}=require("../functions/platform-operations-insights.js");
+ const name="platformDiagnosticRetention",path="platform_operations/job_"+name;
+ const docs=new Map(),db={doc:path=>({path,get:async()=>({exists:docs.has(path),data:()=>docs.get(path)})}),runTransaction:async fn=>fn({get:async ref=>({data:()=>docs.get(ref.path)}),set:(ref,row)=>docs.set(ref.path,row)})};
+ let clock=1000;
+ const valid={deleted:4,accountsScanned:2,candidatesExamined:4,changedOrMissing:0,unverified:0,truncated:false,reachedEnd:true,checkpointAdvanced:false,checkpointConflict:false};
+ const run=async result=>recordJob({db,name,run:async()=>result,now:()=>++clock});
+ const read=async()=> (await readJobs(db,clock)).find(x=>x.name===name);
+ const partial={...valid,candidatesExamined:6,changedOrMissing:1,unverified:1,truncated:true,reachedEnd:false,checkpointAdvanced:true,accountId:"private-account",cursor:"private-cursor"};
+ assert.equal(await run(partial),partial);
+ let row=await read();
+ assert.equal(row.status,"returned");assert.equal(row.retentionState,"follow_up_needed");assert.equal(row.retention.deleted,4);
+ assert.deepEqual(row.retention,(await readJobReceipts(db,clock)).find(x=>x.name===name).latest.retention);
+ assert.doesNotMatch(JSON.stringify([row,docs.get(path)]),/private-account|private-cursor/);
+ await run(valid);assert.equal((await read()).retentionState,"scan_finished");
+ await run({...valid,deleted:9});assert.equal((await read()).retentionState,"not_recorded");
+ docs.set(path,{...docs.get(path),retention:{...valid,checkpointConflict:true}});
+ assert.equal((await read()).retentionState,"invalid");
+ await assert.rejects(recordJob({db,name,run:async()=>{throw Error("cleanup failed");},now:()=>++clock}),/cleanup failed/);
+ row=await read();assert.equal(row.status,"failed");assert.equal(row.retention,null);
+ await recordJob({db,name:"pilotResearchRetention",run:async()=>valid,now:()=>++clock});
+ assert.equal(docs.get("platform_operations/job_pilotResearchRetention").retention,undefined);
+});
