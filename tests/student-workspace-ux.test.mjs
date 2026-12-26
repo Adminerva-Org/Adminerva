@@ -394,3 +394,12 @@ test("subject stream action filters reuse authoritative assignment states and ex
  assert.ok(source.includes("picker.scope.assertLease(lease)"));
  const html=readFileSync(new URL("../student-subject.html",import.meta.url),"utf8");assert.ok(html.includes('id="subjectNextActions"'));assert.ok(html.includes('id="subjectStreamClear"'));
 });
+
+test("subject workspace progressive status read is fenced to its original school and account",()=>{
+ const source=readFileSync(new URL("../js/student/classroom-subject.mjs",import.meta.url),"utf8");
+ assert.ok(source.includes("while(next<queue.length&&stillCurrent())"));
+ assert.ok(source.includes("turn===epoch&&auth.currentUser?.uid===lease.uid&&picker.scope.current?.schoolId===lease.schoolId"));
+ assert.ok(source.includes('availability.statusLoading?"Checking status…"'));
+ assert.ok(source.includes('if(!preserveLimit)streamLimit=20'));
+ assert.ok(source.includes('subjectUid!==user?.uid'));
+});
