@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       expected_source_commit:
-        description: Exact validated main commit SHA (40 lowercase hex characters)
+        description: Approved immutable v0.2.4 mainline source SHA
         type: string
         required: true
       enable_in_app_updates:
@@ -20,15 +20,26 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     environment: android-school-pilot
+    env:
+      APPROVED_SOURCE: "504fd038d9d965276d93c3fa735d4e2cc05b2a66"
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
       - name: Require exact reviewed source before signing
         env:
           EXPECTED_SOURCE: ${{ inputs.expected_source_commit }}
         run: |
           set -euo pipefail
-          [[ "$EXPECTED_SOURCE" =~ ^[a-f0-9]{40}$ && "$EXPECTED_SOURCE" == "$GITHUB_SHA" ]]
-          [[ "$(git rev-parse HEAD)" == "$EXPECTED_SOURCE" ]]
+          # The workflow itself still executes only from main with owner approval.
+          # v0.2.4 has one independently reviewed source, not an arbitrary ref.
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          [[ "$EXPECTED_SOURCE" =~ ^[a-f0-9]{40}$ && "$EXPECTED_SOURCE" == "$APPROVED_SOURCE" ]]
+          git merge-base --is-ancestor "$APPROVED_SOURCE" "$GITHUB_SHA"
+          git checkout --detach "$APPROVED_SOURCE"
+          [[ "$(git rev-parse HEAD)" == "$APPROVED_SOURCE" ]]
+          echo "Pinned build source: $APPROVED_SOURCE; workflow source: $GITHUB_SHA"
       - name: Check required signing configuration before building
         env:
           ANDROID_PILOT_CERT_SHA256: ${{ secrets.ANDROID_PILOT_CERT_SHA256 != '' }}
@@ -144,7 +155,10 @@ jobs:
           grep -Fq "package: name='io.adminerva.mobile.schoolpilot' versionCode='$version_code' versionName='$version'" "$keydir/package-report.txt" || { echo "Android pilot identity or version mismatch"; exit 1; }
           bash scripts/verify-android-pilot-apk.sh "$aapt" "$apk" "$version" "$ENABLE_PILOT_UPDATES"
           (cd "$out" && sha256sum ./*.apk > SHA256SUMS.txt)
-          node scripts/create-native-candidate-receipt.mjs android "$version" "$apk" "$actual" "$ENABLE_PILOT_UPDATES"
+          # The unchanged receipt schema records actual compiled source, not
+          # the newer dispatch workflow commit. Run ID/attempt remain genuine.
+          [[ "$(git rev-parse HEAD)" == "$APPROVED_SOURCE" ]]
+          GITHUB_SHA="$APPROVED_SOURCE" node scripts/create-native-candidate-receipt.mjs android "$version" "$apk" "$actual" "$ENABLE_PILOT_UPDATES"
       - uses: actions/upload-artifact@v4
         with:
           name: Adminerva-Android-Signed-Release-PENDING-ACCEPTANCE

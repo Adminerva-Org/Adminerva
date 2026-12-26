@@ -26,8 +26,12 @@ jobs:
       RUN_ID: ${{ inputs.signed_run_id }}
       VERSION: "0.2.4"
       TAG: android-pilot-v0.2.4
+      APPROVED_SOURCE: "504fd038d9d965276d93c3fa735d4e2cc05b2a66"
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
@@ -42,10 +46,15 @@ jobs:
           [[ "$RUN_ID" =~ ^[1-9][0-9]{0,19}$ ]]
           run="$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID")"
           jq -e --arg repo "$GH_REPO" '.head_repository.full_name == $repo and .head_branch == "main" and .workflow_id == 451260386 and .conclusion == "success" and (.head_sha | test("^[a-f0-9]{40}$"))' <<< "$run" >/dev/null
-          source="$(jq -r .head_sha <<< "$run")"
+          workflow_source="$(jq -r .head_sha <<< "$run")"
           attempt="$(jq -r .run_attempt <<< "$run")"
-          artifact="$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/artifacts" | jq -ce --arg sha "$source" --argjson run "$RUN_ID" '[.artifacts[] | select(.expired == false and .workflow_run.id == $run and .workflow_run.head_sha == $sha and .name == "Adminerva-Android-Signed-Release-PENDING-ACCEPTANCE" and (.digest | test("^sha256:[a-f0-9]{64}$")))] | if length == 1 then .[0] else error("Expected exactly one signed artifact") end')"
-          echo "SOURCE_SHA=$source" >> "$GITHUB_ENV"
+          # Bind the artifact to the real dispatch revision and the receipt
+          # independently to the approved compiled revision.
+          git merge-base --is-ancestor "$APPROVED_SOURCE" "$workflow_source"
+          git merge-base --is-ancestor "$workflow_source" "$GITHUB_SHA"
+          artifact="$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/artifacts" | jq -ce --arg sha "$workflow_source" --argjson run "$RUN_ID" '[.artifacts[] | select(.expired == false and .workflow_run.id == $run and .workflow_run.head_sha == $sha and .name == "Adminerva-Android-Signed-Release-PENDING-ACCEPTANCE" and (.digest | test("^sha256:[a-f0-9]{64}$")))] | if length == 1 then .[0] else error("Expected exactly one signed artifact") end')"
+          echo "SOURCE_SHA=$APPROVED_SOURCE" >> "$GITHUB_ENV"
+          echo "WORKFLOW_SOURCE_SHA=$workflow_source" >> "$GITHUB_ENV"
           echo "RUN_ATTEMPT=$attempt" >> "$GITHUB_ENV"
           mkdir -p "$RUNNER_TEMP/android-download"
           gh run download "$RUN_ID" --name Adminerva-Android-Signed-Release-PENDING-ACCEPTANCE --dir "$RUNNER_TEMP/android-download"
@@ -81,6 +90,6 @@ jobs:
             cmp "$dir/Adminerva-Pilot-$VERSION-android-universal.apk" "$existing/Adminerva-Pilot-$VERSION-android-universal.apk"
             gh release view "$TAG" --json isDraft,isPrerelease | jq -e '.isDraft == false and .isPrerelease == true' >/dev/null
           else
-            gh release create "$TAG" "$dir/Adminerva-Pilot-$VERSION-android-universal.apk" "$dir/SHA256SUMS.txt" --target "$SOURCE_SHA" --title "Adminerva Android Pilot $VERSION — signed owner acceptance" --prerelease --latest=false --notes "Pilot identity APK signed with the existing Adminerva publisher. Installs over the existing pilot; owner installation and device acceptance only; school sign-in and student rollout remain independently restricted. No automatic updater or exam monitoring enabled. Source $SOURCE_SHA; signed run $RUN_ID."
+            gh release create "$TAG" "$dir/Adminerva-Pilot-$VERSION-android-universal.apk" "$dir/SHA256SUMS.txt" --target "$SOURCE_SHA" --title "Adminerva Android Pilot $VERSION — signed owner acceptance" --prerelease --latest=false --notes "Pilot identity APK signed with the existing Adminerva publisher. Installs over the existing pilot; owner installation and device acceptance only; school sign-in and student rollout remain independently restricted. No automatic updater or exam monitoring enabled. Source $SOURCE_SHA; signing workflow revision $WORKFLOW_SOURCE_SHA; signed run $RUN_ID."
           fi
           gh release view "$TAG" --json url,assets
