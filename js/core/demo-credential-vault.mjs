@@ -3,7 +3,7 @@ export function createDemoVaultControls({el,call,isCurrent,isBusy}){
   const section=el("pu-vault"),status=el("pu-vault-status"),field=el("pu-vault-password"),
     output=el("pu-vault-revealed"),check=el("pu-vault-check"),save=el("pu-vault-save"),
     reveal=el("pu-vault-reveal"),forget=el("pu-vault-forget"),hide=el("pu-vault-hide"),copy=el("pu-vault-copy");
-  let epoch=0,account=null,scope=null,receipt=null,pending=false,hideTimer=null,operatorGrantStatus="unknown";
+  let epoch=0,account=null,scope=null,receipt=null,pending=false,hideTimer=null,operatorGrantStatus="unknown",legacyOnly=false;
   const inFlight=new Set();
   function clearSecret(){
     clearTimeout(hideTimer);hideTimer=null;field.value="";output.value="";output.hidden=true;
@@ -14,19 +14,21 @@ export function createDemoVaultControls({el,call,isCurrent,isBusy}){
     const blocked=!active||pending||isBusy()||inFlight.has(account?.uid);
     check.disabled=blocked;
     save.textContent=receipt?.resetPending?"Retry pending password":receipt?.saved&&receipt?.currentCopy!==false?"Change password":"Set & save password";
-    save.disabled=blocked||!eligible||(receipt?.resetPending?receipt?.canResume!==true:receipt?.canSet!==true);
+    save.hidden=legacyOnly&&receipt?.resetPending!==true;
+    save.disabled=blocked||!eligible||(receipt?.resetPending?receipt?.canResume!==true:legacyOnly||receipt?.canSet!==true);
     field.disabled=save.disabled||receipt?.resetPending===true;
+    if(field.parentElement)field.parentElement.hidden=legacyOnly;
     reveal.disabled=blocked||!eligible||receipt?.saved!==true||receipt?.currentCopy===false||receipt?.resetPending===true;
     forget.disabled=blocked||receipt?.saved!==true||receipt?.resetPending===true;
   }
   function reset(){
-    epoch++;account=null;scope=null;receipt=null;pending=false;operatorGrantStatus="unknown";clearSecret();
+    epoch++;account=null;scope=null;receipt=null;pending=false;operatorGrantStatus="unknown";legacyOnly=false;clearSecret();
     section.hidden=true;status.textContent="";render();
   }
-  function configure({target,memberships,testAccount,visible,operatorGrant}){
+  function configure({target,memberships,testAccount,visible,operatorGrant,legacy=false}){
     reset();
     if(!visible||!target?.uid||!isCurrent())return;
-    account=target;
+    account=target;legacyOnly=legacy===true;
     operatorGrantStatus=["active","none","archived"].includes(operatorGrant)?operatorGrant:"unknown";
     const drafts=(memberships||[]).filter(row=>row.status==="active"&&row.schoolState==="draft"&&row.productionAuthorized===false&&
       row.roles?.length===1&&row.roles[0]==="school_admin");
@@ -97,6 +99,7 @@ export function createDemoVaultControls({el,call,isCurrent,isBusy}){
       status.textContent=receipt.resetPending?(receipt.canResume?"The previous update was unconfirmed. Retry the same encrypted password here; no new entry is needed.":Number.isSafeInteger(receipt.retryAfterMs)?"The previous update is unconfirmed. Recheck status after "+new Date(receipt.retryAfterMs).toLocaleTimeString()+". Only the same pending password may be retried.":"A pending update requires the initiating administrator. Other changes and reveals are blocked."):
         ["set_password","resume_password"].includes(action)?"New login password set and encrypted copy saved. Reveal or copy it here.":
         action==="reveal"?"Saved password revealed for 30 seconds. A later external password change may invalidate it.":
+        receipt.eligible&&legacyOnly?(receipt.saved&&receipt.currentCopy!==false?"Previously saved copy available. It may be outdated after a reset link is used.":"No current saved copy. Use Password recovery above to set a new password."):
         receipt.eligible?(receipt.canSet?(receipt.saved&&receipt.currentCopy!==false?"Saved copy available. Reveal or change it here.":"Enter a new password (at least 12 characters) and select Set & save password. No old password or email link is required."):
           "Direct password setting is not available for this login or backend version. Refresh after the backend release; no manual copy will be saved by this button."):
         receipt.saved?"A saved copy exists. Demo eligibility is not confirmed; removal only.":scope?"No saved copy. Check eligibility before saving.":"No eligible demo school membership is shown for this login. Review its school memberships before saving.";

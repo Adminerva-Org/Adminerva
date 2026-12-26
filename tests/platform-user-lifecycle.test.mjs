@@ -508,6 +508,12 @@ test("vault sets new demo password directly and never sends a manual save reques
   assert.equal(el("pu-vault-save").textContent,"Change password");
   assert.equal(el("pu-vault-reveal").disabled,false);
   assert.match(el("pu-vault-status").textContent,/New login password set/);
+  vault.configure({target:{uid:targetUid},visible:true,legacy:true,operatorGrant:"active",memberships:[{schoolId,schoolState:"draft",productionAuthorized:false,status:"active",roles:["school_admin"]}]});
+  el("pu-vault-check").click();await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(el("pu-vault-save").hidden,true);
+  assert.equal(el("pu-vault-save").disabled,true);
+  assert.equal(el("pu-vault-password").disabled,true);
+  assert.match(el("pu-vault-status").textContent,/Use Password recovery above/);
   vault.reset();
  }finally{
   if(oldDocument===undefined)delete globalThis.document;else globalThis.document=oldDocument;
@@ -549,4 +555,25 @@ test("vault retry uses the same pending password without accepting another entry
   if(oldWindow===undefined)delete globalThis.window;else globalThis.window=oldWindow;
   if(oldConfirm===undefined)delete globalThis.confirm;else globalThis.confirm=oldConfirm;
  }
+});
+
+
+test("System Users prioritizes audited reset-link recovery without a permanent reason field",()=>{
+ const html=readFileSync(new URL("../system-users.html",import.meta.url),"utf8");
+ const ui=readFileSync(new URL("../js/core/platform-users.mjs",import.meta.url),"utf8");
+ assert.ok(html.indexOf('id="pu-reset-password"')<html.indexOf('id="pu-vault-legacy"'));
+ assert.match(html,/<details id="pu-vault-legacy"[^>]*hidden>/);
+ assert.doesNotMatch(html,/id="pu-reason"/);
+ assert.match(ui,/action==="reset_password"\?"Administrator requested a password reset link\.":action==="update_profile"\?"Administrator updated account display name\.":administrativeReason\(action\)/);
+ assert.match(ui,/const value=prompt\(/);
+ assert.match(ui,/visible:legacyVisible,legacy:true/);
+ assert.match(ui,/url\.origin==="https:\/\/"\+app\.options\.authDomain/);
+ assert.match(ui,/window\.open\(url,"_blank","noopener,noreferrer"\)/);
+ assert.match(ui,/resetTurn!==resetLinkEpoch/);
+ assert.match(ui,/visibilitychange",\(\)=>\{if\(document\.hidden\)clearResetLink\(\)/);
+});
+
+test("ordinary account creation and display-name updates use fixed audit purposes",()=>{
+ const ui=readFileSync(new URL("../js/core/platform-users.mjs",import.meta.url),"utf8"),page=readFileSync(new URL("../system-users.html",import.meta.url),"utf8");
+ assert.doesNotMatch(page,/id="pu-create-reason"/);assert.doesNotMatch(ui,/pu-create-reason/);assert.match(ui,/Administrator created a standalone login account/);assert.match(ui,/Administrator updated account display name/);
 });
