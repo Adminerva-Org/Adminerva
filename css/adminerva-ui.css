@@ -1788,3 +1788,26 @@ body main > header[class*="mb-8"],body main > header[class*="mb-6"] {
 @media(max-width:760px){
   .av-home-editorial-items>.av-content-skeleton:nth-child(n+2){display:none}
 }
+
+/* Shared operational interaction feedback; status remains text-first. */
+:root{--av-motion-feedback:120ms;--av-motion-standard:180ms}
+.av-settings-savebar .av-settings-status{min-width:0;overflow-wrap:anywhere;margin:0;line-height:1.45}
+.av-settings-savebar .av-settings-status:empty{display:none}
+.av-settings-savebar .av-primary-button{margin-inline-start:auto;flex:none;white-space:normal;max-width:100%}
+.av-settings-savebar .av-primary-button[aria-busy="true"]{cursor:wait}
+.av-settings-savebar .av-settings-status[data-av-state="saving"]{font-weight:650;color:#1d4f72}
+.av-settings-savebar .av-settings-status[data-av-state="saved"]{font-weight:650;color:#166534}
+.av-settings-savebar .av-settings-status[data-av-state="attention"]{font-weight:650;color:#854d0e}
+.av-settings-savebar .av-settings-status[data-av-state="error"]{font-weight:650;color:#991b1b}
+.av-home-editorial-empty:is([data-av-state="attention"],[data-av-state="error"]){font-weight:650;line-height:1.5;overflow-wrap:anywhere}
+.av-home-editorial-empty[data-av-state="attention"]{color:#854d0e}
+.av-home-editorial-empty[data-av-state="error"]{color:#991b1b}
+.av-settings-actions :is(.av-primary-button,.av-secondary-button,.av-secondary-link):focus-visible,
+.av-settings-savebar .av-primary-button:focus-visible{outline:2px solid #08788a;outline-offset:3px}
+.av-settings-actions :is(button,a):not(:disabled):active,
+.av-settings-savebar button:not(:disabled):active{filter:brightness(.92)}
+@media(prefers-reduced-motion:no-preference){
+  html:not([data-motion="reduce"]):not([data-adminerva-reduce-motion="true"]):not([data-adminerva-experience="quick"]) .av-settings-actions :is(.av-primary-button,.av-secondary-button,.av-secondary-link),
+  html:not([data-motion="reduce"]):not([data-adminerva-reduce-motion="true"]):not([data-adminerva-experience="quick"]) .av-settings-savebar .av-primary-button{transition:filter var(--av-motion-feedback) ease,background-color var(--av-motion-standard) ease}
+}
+@media(max-width:900px){.av-settings-savebar .av-primary-button{margin-inline-start:0}}

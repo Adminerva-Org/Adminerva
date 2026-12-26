@@ -4,7 +4,7 @@
  * Private classroom/school updates must come from authenticated backend services.
  */
 import {loadPublicChannel} from './public-content.mjs?v=20261121-1';
-import {setApplicationState,editorialAvailability,beginContentLoading} from './application-state.mjs?v=20261227-ux1';
+import {setApplicationState,editorialAvailability,beginContentLoading} from './application-state.mjs?v=20261227-ux2';
 
 const main=document.querySelector('main[data-home-experience]');
 if(main){

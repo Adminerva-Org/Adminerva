@@ -5,6 +5,7 @@ import {
   enableDevicePush,disableDevicePush,syncDevicePush,sendTestPush
 } from "../core/push-notifications.mjs?v=1.4.0";
 import {describeMobileSettings} from "../core/app-compatibility.mjs";
+import {setApplicationState} from "../core/application-state.mjs?v=20261227-ux2";
 import {resolveStaffRole} from "../core/staff-session.mjs?v=1.3.10";
 import {mountCollectionPreferences} from "./collection-preferences.mjs?v=20261128-privacy-1";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
@@ -105,8 +106,8 @@ if(root){
       </section>
 
       <div class="av-settings-savebar">
-        <p data-preference-status role="status" class="av-settings-status" hidden></p>
-        <button type="submit" class="av-primary-button">Save preferences</button>
+        <p data-preference-status role="status" aria-live="polite" aria-atomic="true" class="av-settings-status"></p>
+        <button type="submit" class="av-primary-button" disabled>Save preferences</button>
       </div>
     </form>`;
   mountCollectionPreferences(root.querySelector("[data-collection-preferences]"));
@@ -136,7 +137,18 @@ if(root){
   const testPush=root.querySelector("[data-test-push]");
   const disablePush=root.querySelector("[data-disable-push]");
   const pushStatus=root.querySelector("[data-push-status]");
-  let owner="",muted=new Set(),authVersion=0,savingPreferences=false,pushTurn=0;
+  let owner="",muted=new Set(),authVersion=0,savingPreferences=false,pushTurn=0,preferenceRevision=0;
+  const preferenceForm=root.querySelector("form");
+  const preferenceStatus=root.querySelector("[data-preference-status]");
+  const preferenceSubmit=root.querySelector("button[type=submit]");
+  function showPreferenceStatus(state,message){
+    setApplicationState(preferenceStatus,state,message);
+  }
+  preferenceForm.addEventListener("change",event=>{
+    if(!owner||auth.currentUser?.uid!==owner||!event.target.matches("[data-density],[data-reduce-motion],[data-usage-analytics],[data-push-master],[data-notification-options] input,[data-push-options] input"))return;
+    preferenceRevision++;
+    if(!savingPreferences)showPreferenceStatus("attention","Unsaved changes.");
+  });
   function refreshMobileInfo(){
     const panel=root.querySelector("[data-mobile-app-info]");
     const info=owner===auth.currentUser?.uid?describeMobileSettings(window.adminervaClient,owner):null;
@@ -227,7 +239,8 @@ if(root){
     owner=user?.uid||"";const version=++authVersion;
     refreshMobileInfo();
     pushStatus.textContent="";
-    root.querySelector("button[type=submit]").disabled=!owner;
+    preferenceSubmit.disabled=!owner||savingPreferences;
+    preferenceRevision=0;
     try{const saved=JSON.parse(localStorage.getItem("Adminerva_notif_preferences_"+owner)||"[]");muted=new Set(Array.isArray(saved)?saved:[]);}catch{muted=new Set();}
     for(const input of options.querySelectorAll("input"))input.checked=!muted.has(input.value);
     try{
@@ -236,8 +249,7 @@ if(root){
       root.querySelector("[data-usage-analytics]").checked=localStorage.getItem("Adminerva_analytics_consent")==="granted";
     }catch{}
     if(staff){const admin=root.querySelector("[data-release-admin]");if(admin){admin.hidden=true;if(user)void resolveStaffRole(user).then(role=>{if(version===authVersion)admin.hidden=role!=="admin";}).catch(()=>{});}}
-    const preferenceStatus=root.querySelector("[data-preference-status]");
-    preferenceStatus.hidden=true;preferenceStatus.textContent="";
+    showPreferenceStatus("ready","");
     if(!owner){
       setPushBusy(true);pushStatus.textContent="Sign in to manage push.";
     }else{
@@ -277,10 +289,13 @@ if(root){
     finally{if(current()){setPushBusy(false);void refreshPush();}}
   });
 
-  root.querySelector("form").addEventListener("submit",async event=>{
+  preferenceForm.addEventListener("submit",async event=>{
     event.preventDefault();if(savingPreferences||!owner||auth.currentUser?.uid!==owner)return;
-    const uid=owner,version=authVersion,submit=root.querySelector("button[type=submit]");
+    const uid=owner,version=authVersion,revision=preferenceRevision,submit=preferenceSubmit;
+    const current=()=>version===authVersion&&owner===uid&&auth.currentUser?.uid===uid;
     let localSaved=false;savingPreferences=true;submit.disabled=true;
+    submit.setAttribute("aria-busy","true");submit.textContent="Saving preferences…";
+    showPreferenceStatus("saving","Saving local and account preferences…");
     try{
       for(const input of options.querySelectorAll("input")){if(input.checked)muted.delete(input.value);else muted.add(input.value);}
       const reduced=root.querySelector("[data-reduce-motion]").checked,density=root.querySelector("[data-density]").value;
@@ -293,14 +308,16 @@ if(root){
       localSaved=true;
       document.dispatchEvent(new CustomEvent("adminerva-notification-preferences",{detail:{uid}}));
       await savePushPreferences(values,uid);
-      if(version!==authVersion||owner!==uid)return;
+      if(!current())return;
       if(values.enabled&&typeof Notification!=="undefined"&&Notification.permission==="granted")void syncDevicePush();
-      const preferenceStatus=root.querySelector("[data-preference-status]");
-      preferenceStatus.hidden=false;preferenceStatus.textContent="Saved.";
+      if(preferenceRevision!==revision)showPreferenceStatus("attention","Earlier preferences saved. New changes still need saving.");
+      else showPreferenceStatus("saved","Preferences saved.");
     }catch(error){
-      const preferenceStatus=root.querySelector("[data-preference-status]");
-      if(version===authVersion&&owner===uid){preferenceStatus.hidden=false;preferenceStatus.textContent=(localSaved?"Local preferences saved; cloud push settings not saved: ":"Couldn’t save: ")+error.message;}
-    }finally{savingPreferences=false;submit.disabled=!owner;}
+      if(current())showPreferenceStatus(localSaved?"attention":"error",(localSaved?"Local preferences saved; cloud push settings not saved: ":"Couldn’t save: ")+error.message);
+    }finally{
+      savingPreferences=false;submit.disabled=!owner||auth.currentUser?.uid!==owner;
+      submit.removeAttribute("aria-busy");submit.textContent="Save preferences";
+    }
   });
   root.querySelector("[data-clear-interface]")?.addEventListener("click",()=>{
     if(savingPreferences||!owner)return;
@@ -310,7 +327,7 @@ if(root){
     root.querySelector("[data-density]").value="comfortable";root.querySelector("[data-reduce-motion]").checked=false;
     muted.clear();for(const input of options.querySelectorAll("input"))input.checked=true;
     document.dispatchEvent(new CustomEvent("adminerva-notification-preferences",{detail:{uid:owner}}));
-    const preferenceStatus=root.querySelector("[data-preference-status]");preferenceStatus.hidden=false;preferenceStatus.textContent="Local interface preferences reset.";
+    showPreferenceStatus("attention","Local interface preferences reset. Cloud push settings were not changed.");
   });
   root.querySelector("[data-send-release]")?.addEventListener("click",async event=>{
     const button=event.currentTarget,status=root.querySelector("[data-release-status]");button.disabled=true;status.textContent="Loading latest release…";

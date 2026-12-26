@@ -104,6 +104,7 @@ test('content loading placeholders are decorative, bounded and cleaned without r
   const region={ownerDocument:doc,getAttribute:k=>attrs.get(k)??null,setAttribute:(k,v)=>attrs.set(k,v),removeAttribute:k=>attrs.delete(k),append:(...nodes)=>children.push(...nodes)};
   const real={id:'real-content'};children.push(real);
   const end=beginContentLoading(region,{count:99});
+  const overlapping=beginContentLoading(region,{count:2});
   assert.equal(attrs.get('aria-busy'),'true');
   assert.equal(children.length,7);
   for(const card of children.slice(1)){
@@ -112,6 +113,9 @@ test('content loading placeholders are decorative, bounded and cleaned without r
     assert.equal(card.children.length,3);
   }
   end();end();
+  assert.equal(children.length,7);
+  assert.equal(attrs.get('aria-busy'),'true');
+  overlapping();overlapping();
   assert.deepEqual(children,[real]);
   assert.equal(attrs.has('aria-busy'),false);
   attrs.set('aria-busy','false');

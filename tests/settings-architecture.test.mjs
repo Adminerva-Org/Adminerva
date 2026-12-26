@@ -148,3 +148,16 @@ test("existing settings shows account-bound native information and ignores retir
  assert.ok(css.includes("env(safe-area-inset-bottom,0px)"));
  assert.ok(css.includes(".av-mobile-device-details"));
 });
+
+test("account preference feedback distinguishes pending, confirmed, partial and newer unsaved changes",()=>{
+ const prefs=read("js/settings/account-preferences.mjs"),css=read("css/adminerva-ui.css");
+ assert.match(prefs,/aria-live="polite" aria-atomic="true" class="av-settings-status"/);
+ assert.ok(prefs.includes('showPreferenceStatus("saving","Saving local and account preferences…")'));
+ assert.ok(prefs.includes('if(!current())return;'));
+ assert.ok(prefs.indexOf('await savePushPreferences(values,uid)')<prefs.indexOf('showPreferenceStatus("saved","Preferences saved.")'));
+ assert.ok(prefs.includes('if(preferenceRevision!==revision)showPreferenceStatus("attention"'));
+ assert.ok(prefs.includes('localSaved?"attention":"error"'));
+ assert.ok(prefs.includes('preferenceSubmit.disabled=!owner||savingPreferences'));
+ assert.ok(prefs.includes('submit.removeAttribute("aria-busy")'));
+ for(const state of ["saving","saved","attention","error"])assert.ok(css.includes('[data-av-state="'+state+'"]'));
+});
