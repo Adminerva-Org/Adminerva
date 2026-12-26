@@ -1,21 +1,29 @@
 import {weeklyResourceComparison,budgetConsumption} from "./platform-operations-visuals.mjs?v=20261225-resource-review2";
 import {platformWorkspaceAdmitted,retentionReceipt} from "./platform-operations-attention.mjs?v=20261226-retention2";
+import {setApplicationState,beginContentLoading} from "./application-state.mjs?v=20261227-ux1";
+import {governanceRoute,governanceContext} from "./platform-governance-context.mjs?v=20261227-context1";
 import {app,auth} from "./firebase-core.js?v=1.3.0";
 import {onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 const $=id=>document.getElementById(id),api=httpsCallable(getFunctions(app,"asia-southeast1"),"platformOperations");
 const views={audit:["Platform Audit Log","Bounded administrative audit metadata; reasons, notes and private payloads are excluded.","governance_audit"],security:["Security Events","Administrative access and account changes only; not a complete sign-in or threat log.","governance_security"],access:["Privileged Access Review","Explicit platform administrator grants and verified identity status; not all effective authority or legacy owner access.","governance_access"],permission:["Permission Inspector","Inspect one exact account and institution. Recorded membership and explicit grants only; not a resource-level access decision.","governance_permission"],session:["Session Review","Recorded authentication timestamps only. Last sign-in and token-valid-after are not live sessions.","governance_session"],recovery:["Account Recovery Review","Review one exact identity before using existing authorized Platform Users recovery controls.","governance_recovery"],backup:["Backup Evidence","Review one school’s existing continuity export receipt. This is not a backup artifact verification or restore test.","governance_backup"],disaster:["Disaster Recovery Readiness","Review historical continuity evidence and unresolved recovery dependencies for one registered institution.","governance_disaster"],history:["Configuration History","Review bounded changes to the existing scheduled monitoring flags, not all infrastructure configuration.","governance_config_history"],rollback:["Rollback Preview","Compare an earlier recorded monitoring revision with the reviewed current revision. No changes are applied.","governance_config_history"],integrations:["Integration Health & Configuration","Review adapter configuration and historical service observations without querying provider credentials.","governance_integrations"],dependencies:["Infrastructure Dependencies","Review registered dependency context and recorded probe evidence; not a discovered live service topology.","governance_dependencies"],capacity:["Resource Allocation & Capacity","Review fixed project-wide resource observations. Capacity limits and school allocation are not verified.","governance_capacity"],budget:["Budget & Usage Limits","Review reported completed UTC days, configured budget and known application limits. No billing or quota changes.","governance_budget"],institution:["Institutional Usage Report","Review registered display media and file-policy metadata for one exact institution, not total storage or cost.","governance_institution_usage"],quotas:["Institutional Quotas & Warnings","Review existing application limits and advisory warnings from one school’s registered media and file policy.","governance_institution_quotas"],trends:["Resource Trends & Demand","Compare two complete seven-day windows of existing project-level metrics. Not a capacity forecast.","governance_trends"],deployments:["Deployment History & Maintenance Readiness","Review recorded workflow observations, release impact, prior rollback candidates and maintenance prerequisites. Maintenance planning is separate from execution; no service interruption or rollback is performed.","governance_deployment_readiness"],scorecard:["Institutional Readiness Scorecard","Canonical setup checks for an exact active, non-demo school. Not a production certification.","governance_school_readiness"],health:["School Health Overview","Recorded setup evidence and explicitly school-tagged incidents. Not live uptime.","governance_school_health"],modules:["Module Configuration Review","Review registered AI and storage flags, attachment policy and display media registry. Other modules are not evaluated.","governance_school_modules"],comparison:["Institutional Comparison","Compare the same setup indicators for two eligible institutions; no ranking or academic outcome comparison.","governance_school_comparison"],integrity:["Institutional Data Integrity","Aggregate findings from the canonical directory and placement reconciliation. No individual records are displayed.","governance_data_integrity"],identity:["Identity & Membership Reconciliation","Review aggregate identity, membership and invitation findings for one school; no account changes.","governance_data_identity"],privacy:["Privacy & Data Governance","Review recorded institutional authority, privacy decisions and permission attestations without reading policy text or credentials.","governance_data_privacy"],retention:["Retention Policy Oversight","Review institutional policy metadata, attachment retention and the global cleanup scheduler receipt. Not deletion verification.","governance_data_retention"],compliance:["Institutional Compliance Readiness","Review recorded policy prerequisites and outstanding verification. No legal certification.","governance_compliance"],jobs:["Scheduled Job Execution History","Review recorded execution receipts and bounded history for registered jobs. No job is triggered.","governance_jobs"],rollout:["Feature Controls & Rollout Governance","Review existing monitoring controls and one institution’s recorded rollout flags. No changes applied.","governance_rollout"],support:["Administrative Support & Escalation","Prioritize recorded platform incidents, without reading private school support reports.","governance_support"]};
-const requested=new URLSearchParams(location.search).get("view")||"audit",view=Object.hasOwn(views,requested)?requested:null,mode=view?views[view]:null;
-const exact=["permission","session","recovery"].includes(view),schoolReview=["backup","disaster"].includes(view),configReview=["history","rollback"].includes(view),resourceReview=["integrations","dependencies","capacity","budget"].includes(view),institutionReview=["institution","quotas"].includes(view),readinessReview=["trends","deployments"].includes(view),oversightReview=["scorecard","health","modules","comparison"].includes(view),dataReview=["integrity","identity","privacy","retention"].includes(view),operationsReview=["compliance","jobs","rollout","support"].includes(view),structured=exact||schoolReview||configReview||resourceReview||institutionReview||readinessReview||oversightReview||dataReview||operationsReview,needsSchool=view==="permission"||schoolReview||institutionReview||oversightReview||dataReview||["compliance","rollout"].includes(view);
+let view=null,mode=null,exact,schoolReview,configReview,resourceReview,institutionReview,readinessReview,oversightReview,dataReview,operationsReview,structured,needsSchool;
+function selectView(requested){
+ view=Object.hasOwn(views,requested)?requested:null;mode=view?views[view]:null;
+ exact=["permission","session","recovery"].includes(view),schoolReview=["backup","disaster"].includes(view),configReview=["history","rollback"].includes(view),resourceReview=["integrations","dependencies","capacity","budget"].includes(view),institutionReview=["institution","quotas"].includes(view),readinessReview=["trends","deployments"].includes(view),oversightReview=["scorecard","health","modules","comparison"].includes(view),dataReview=["integrity","identity","privacy","retention"].includes(view),operationsReview=["compliance","jobs","rollout","support"].includes(view),structured=exact||schoolReview||configReview||resourceReview||institutionReview||readinessReview||oversightReview||dataReview||operationsReview,needsSchool=view==="permission"||schoolReview||institutionReview||oversightReview||dataReview||["compliance","rollout"].includes(view);
+}
+selectView(new URLSearchParams(location.search).get("view")||"audit");
 let epoch=0,owner="",busy=false,rows=[],page=0;
 const el=(tag,value="")=>{const n=document.createElement(tag);n.textContent=String(value);return n;};
 const human=v=>String(v??"unknown").replaceAll("_"," ");
 const time=v=>Number.isFinite(v)&&v>0?new Date(v).toLocaleString("en-PH",{timeZone:"Asia/Manila"})+" PHT":"Not recorded";
-const status=v=>$("pg-status").textContent=v;
+const status=(v,state="attention")=>setApplicationState($("pg-status"),state,v);
 const reviewDenied=e=>/^(?:functions\/)?(?:permission-denied|unauthenticated)$/.test(String(e?.code||""));
 const admitted=()=>Boolean(mode&&owner&&auth.currentUser?.uid===owner&&platformWorkspaceAdmitted($("adminerva-nav").dataset,owner));
 function sync(){ $("pg-load").disabled=busy||!admitted();for(const id of ["pg-target","pg-school","pg-comparison","pg-reason"])$(id).disabled=busy||!admitted(); }
-function clear(){rows=[];page=0;$("pg-results").hidden=true;$("pg-rows").replaceChildren();$("pg-filter").value="";$("pg-coverage").textContent="";$("pg-page").textContent="";$("pg-exact").replaceChildren();$("pg-preview").replaceChildren();}
+let endReviewLoading=null;
+function stopReviewLoading(){if(endReviewLoading){endReviewLoading();endReviewLoading=null;}$("pg-loading").hidden=true;}
+function clear(){stopReviewLoading();rows=[];page=0;$("pg-results").hidden=true;$("pg-rows").replaceChildren();$("pg-filter").value="";$("pg-coverage").textContent="";$("pg-page").textContent="";$("pg-exact").replaceChildren();$("pg-preview").replaceChildren();}
 function render(){
  if(structured)return;
  const q=$("pg-filter").value.trim().toLowerCase(),filtered=rows.filter(r=>Object.values(r).some(v=>String(v??"").toLowerCase().includes(q))),pages=Math.max(1,Math.ceil(filtered.length/25));
@@ -77,7 +85,7 @@ function renderConfiguration(result,reason){
 }
 async function previewRollback(item,revision,reason){
  if(!admitted()||busy)return;
- const turn=epoch,uid=owner;busy=true;sync();const host=$("pg-preview");host.replaceChildren(el("p","Loading revision-checked preview…"));status("Checking current configuration…");
+ const turn=epoch,uid=owner;busy=true;sync();const host=$("pg-preview");host.replaceChildren(el("p","Loading revision-checked preview…"));status("Checking current configuration…","loading");
  try{
   const result=(await api({action:"governance_rollback_preview",reason,auditId:item.id,expectedRevision:revision})).data;
   if(turn!==epoch||uid!==owner||!admitted())return;
@@ -86,7 +94,7 @@ async function previewRollback(item,revision,reason){
   for(const change of result.changes)panel.append(el("p",(flagNames[change.key]||change.key)+": "+flagText(change.current)+" → "+flagText(change.proposed)+(change.changed?" · change":" · unchanged")));
   if(result.enablesMonitoring)panel.append(el("p","Warning: the historical settings would enable one or more automated monitoring functions."));
   panel.append(el("p","No settings applied. Use the existing revisioned Operations Center policy controls only after independent review."));
-  host.replaceChildren(panel);status("Preview loaded; no changes applied.");host.scrollIntoView({block:"nearest"});
+  host.replaceChildren(panel);status("Preview loaded; no changes applied.","ready");host.scrollIntoView({block:"nearest"});
  }catch(e){if(turn===epoch&&uid===owner){if(reviewDenied(e)||!admitted()){clear();status("Verified Platform Administrator access required. Review cleared.");}else{host.replaceChildren(el("p","Preview unavailable. Reload history and review the current revision."));status("Rollback preview not confirmed.");}}}
  finally{if(turn===epoch){busy=false;sync();}}
 }
@@ -350,7 +358,13 @@ function renderOperationsReview(result,school){
   $("pg-coverage").textContent="Bounded platform incident sample, ordered by recorded severity. No private ticket data, assignment, escalation notification or SLA enforcement.";
  }
 }
-if(mode){$("pg-title").textContent=mode[0];$("pg-description").textContent=mode[1];$("pg-current-tool").textContent="· "+mode[0];$("pg-"+view+"-tab").setAttribute("aria-current","page");}else{$("pg-tool-picker").open=true;}
+function configureView(){
+ for(const link of $("pg-tool-picker").querySelectorAll("a[aria-current]"))link.removeAttribute("aria-current");
+ if(mode){$("pg-title").textContent=mode[0];$("pg-description").textContent=mode[1];$("pg-current-tool").textContent="· "+mode[0];$("pg-"+view+"-tab").setAttribute("aria-current","page");}else{$("pg-title").textContent="Governance & Security";$("pg-description").textContent="Choose an available review.";$("pg-current-tool").textContent="";$("pg-tool-picker").open=true;}
+ $("pg-maintenance-boundary").hidden=view!=="deployments";$("pg-target-wrap").hidden=!exact;$("pg-target").required=exact;$("pg-school-wrap").hidden=!needsSchool;$("pg-school").required=needsSchool;$("pg-comparison-wrap").hidden=view!=="comparison";$("pg-comparison").required=view==="comparison";$("pg-list-controls").hidden=structured;
+ $("pg-reason-wrap").hidden=view==="access";$("pg-reason").required=Boolean(mode&&view!=="access");
+}
+configureView();
 $("pg-tool-search").addEventListener("input",()=>{
  const query=$("pg-tool-search").value.trim().toLowerCase();let count=0;
  for(const group of $("pg-tool-picker").querySelectorAll("nav")){
@@ -359,8 +373,30 @@ $("pg-tool-search").addEventListener("input",()=>{
  }
  $("pg-tool-count").textContent=count+" matching tool links";
 });
-$("pg-maintenance-boundary").hidden=view!=="deployments";$("pg-target-wrap").hidden=!exact;$("pg-target").required=exact;$("pg-school-wrap").hidden=!needsSchool;$("pg-school").required=needsSchool;$("pg-comparison-wrap").hidden=view!=="comparison";$("pg-comparison").required=view==="comparison";$("pg-list-controls").hidden=structured;
-$("pg-reason-wrap").hidden=view==="access";$("pg-reason").required=Boolean(mode&&view!=="access");
+function changeReview(route,{push=true}={}){
+ if(!route||!admitted()||busy)return false;
+ if(route.view===view)return true;
+ const previous={needsSchool,exact,school:$("pg-school").value,target:$("pg-target").value};
+ ++epoch;clear();selectView(route.view);configureView();
+ const next=governanceContext(previous,{needsSchool,exact});
+ $("pg-school").value=next.school;$("pg-target").value=next.target;$("pg-comparison").value="";$("pg-reason").value="";
+ $("pg-tool-picker").open=false;
+ if(push){try{window.history.pushState(null,"",route.href);}catch{location.href=route.href;return true;}}
+ status(next.school||next.target?"Target carried forward for review. Confirm it and enter a new investigation reason.":"Select the required context and load a new review.");
+ sync();$("pg-title").focus();return true;
+}
+$("pg-tool-picker").addEventListener("click",event=>{
+ if(event.defaultPrevented||event.button!==0||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;
+ const link=event.target?.closest?.("a[href]");if(!link||link.target||link.hasAttribute("download"))return;
+ const route=governanceRoute(link.href,location.href,Object.keys(views));
+ if(!route)return;
+ if(busy){event.preventDefault();return;}
+ if(changeReview(route))event.preventDefault();
+});
+window.addEventListener("popstate",()=>{
+ const route=governanceRoute(location.href,location.href,Object.keys(views));
+ if(!changeReview(route,{push:false}))location.reload();
+});
 $("pg-form").addEventListener("submit",async e=>{
  e.preventDefault();if(!admitted()||busy)return;
  const reason=$("pg-reason").value.trim();if(view!=="access"&&(reason.length<12||reason.length>300)){status("Enter a 12–300 character investigation reason.");return;}
@@ -368,7 +404,7 @@ $("pg-form").addEventListener("submit",async e=>{
  const comparisonSchoolId=$("pg-comparison").value.trim();
  if(view==="comparison"&&(!comparisonSchoolId||comparisonSchoolId===reviewSchoolId)){status("Enter two different exact institution IDs.");return;}
  if(exact&&!targetUid||needsSchool&&!reviewSchoolId){status("Enter the required exact account or institution ID.");return;}
- const turn=epoch,uid=owner;busy=true;clear();sync();status("Loading audited review…");
+ const turn=epoch,uid=owner;busy=true;clear();sync();status("Loading audited review…","loading");$("pg-loading").hidden=false;endReviewLoading=beginContentLoading($("pg-loading"),{count:3});
  try{
   const result=(await api({action:mode[2],...(view==="access"?{}:{reason}),...(exact?{targetUid}:{}),...(needsSchool?{reviewSchoolId}:{}),...(view==="comparison"?{comparisonSchoolId}:{})})).data;
   if(turn!==epoch||uid!==owner||!admitted())return;
@@ -394,8 +430,8 @@ $("pg-form").addEventListener("submit",async e=>{
    rows=result.rows;
    $("pg-coverage").textContent=result.sources.map(s=>s.source+": "+human(s.state)+(s.capped?" (newest 100 only)":"")).join(" · ")+(view==="security"?" · "+result.scannedRows+" audit rows reviewed; absence is not proof of security.":"");
   }
-  $("pg-results").hidden=false;render();status(view==="deployments"?"Review loaded. Planning records can be changed only through confirmed planning actions; execution remains disabled.":"Review loaded; records are read-only.");
- }catch(e){if(turn===epoch&&uid===owner){clear();status(reviewDenied(e)||!admitted()?"Verified Platform Administrator access required. Review cleared.":"Review unavailable. Retry.");}}
+  stopReviewLoading();$("pg-results").hidden=false;render();status(view==="deployments"?"Review loaded. Planning records can be changed only through confirmed planning actions; execution remains disabled.":"Review loaded; records are read-only.","ready");
+ }catch(e){if(turn===epoch&&uid===owner){clear();if(reviewDenied(e)||!admitted()){for(const id of ["pg-reason","pg-target","pg-school","pg-comparison"])$(id).value="";}status(reviewDenied(e)||!admitted()?"Verified Platform Administrator access required. Review cleared.":"Review unavailable. Retry.","error");}}
  finally{if(turn===epoch){busy=false;sync();}}
 });
 $("pg-filter").addEventListener("input",()=>{page=0;render();});$("pg-prev").addEventListener("click",()=>{page--;render();});$("pg-next").addEventListener("click",()=>{page++;render();});
