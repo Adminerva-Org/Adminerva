@@ -74,3 +74,17 @@ test("page cursors never grant school, offering, post or revoked enrollment acce
  try{await assert.rejects(call("student",{action:"list",pageVersion:1,postCursor:cursor}),{code:"permission-denied"});await assert.rejects(call("student",{action:"list_comments",postId:"p000",commentCursor}),{code:"permission-denied"});}
  finally{await ref.update({status:"active"});}
 });
+
+test("material topic is scoped, explicit, editable and preserved by older clients",async()=>{
+ const created=await call("teacher",{action:"create",kind:"material",title:"Loops",body:"Learning resource",topicLabel:" Week 3   Loops "});
+ assert.equal(created.topicLabel,"Week 3 Loops");
+ const first=await call("student",{action:"list",pageVersion:1});assert.equal(first.materialTopicsVersion,1);
+ assert.equal(first.posts.find(row=>row.postId===created.postId)?.topicLabel,"Week 3 Loops");
+ const changed=await call("teacher",{action:"update",postId:created.postId,expectedRevision:1,title:"Loops",body:"Updated"});
+ assert.equal(changed.topicLabel,"Week 3 Loops");
+ const cleared=await call("teacher",{action:"update",postId:created.postId,expectedRevision:2,title:"Loops",body:"Updated",topicLabel:""});
+ assert.equal(cleared.topicLabel,"");
+ await assert.rejects(call("teacher",{action:"create",kind:"material",title:"Invalid",topicLabel:"x".repeat(101)}),{code:"invalid-argument"});
+ const student=await call("student",{action:"create",body:"Student post",topicLabel:"Not a teacher topic"});assert.equal(student.topicLabel,"");
+ await assert.rejects(call("outsider",{action:"update",postId:created.postId,expectedRevision:3,title:"Unauthorized",topicLabel:"Other"}),{code:"permission-denied"});
+});

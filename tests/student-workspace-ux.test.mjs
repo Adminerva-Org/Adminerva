@@ -375,3 +375,81 @@ test("subject title switcher uses compact names without losing verified offering
   assert.ok(source.includes('if(busy||discussionBusy||!auth.currentUser)return;'));
   assert.ok(source.includes('button.setAttribute("aria-current","true")'));
 });
+
+test("teacher Classroom prioritizes the existing action queue and keeps local filters scoped",()=>{
+ const html=readFileSync(new URL("../teacher-classroom.html",import.meta.url),"utf8");
+ const source=readFileSync(new URL("../js/assessment/classroom-stream.mjs",import.meta.url),"utf8");
+ assert.ok(html.indexOf('id="teacherClassroomActionQueuePanel"')<html.indexOf('id="teacherClassroomPreparationCount"'));
+ assert.ok(html.includes('id="teacherClassroomRosterSearch"'));
+ assert.ok(html.includes('id="teacherClassroomFilterClear"'));
+ assert.ok(source.includes('const visible=students.filter(row=>!term||String(row.name||"").toLowerCase().includes(term))'));
+ assert.ok(source.includes('const students=rosterStudents.filter(row=>row.status==="active")'));
+ assert.ok(source.includes('keepDraft();resetClassroomFilters();requestedOfferingId=select.value'));
+ assert.ok(source.includes('finally{endStream();endRoster();}'));
+ assert.ok(source.includes('loadedOffering!==current()?.offeringId||!student?.personId'));
+});
+
+test("teacher Classroom filters loaded assessments without treating publication as exam access",()=>{
+ const source=readFileSync(new URL("../js/assessment/classroom-stream.mjs",import.meta.url),"utf8");
+ const start=source.indexOf("function classroomWorkMatches("),end=source.indexOf("function renderClasswork(",start);
+ const ctx=vm.createContext({});vm.runInContext(source.slice(start,end),ctx);
+ const match=vm.runInContext("classroomWorkMatches",ctx);
+ const item={title:"Quarterly Assessment",assessmentType:"Quiz",published:true,lifecycle:"active",canReview:true,dueAt:2000};
+ assert.equal(match(item,{},"upcoming","quarterly quiz",1000),true);
+ assert.equal(match({...item,lifecycle:"closed"},{},"upcoming","",1000),false);
+ assert.equal(match({...item,published:false},{},"draft","",1000),true);
+ assert.equal(match(item,undefined,"review","",1000),false);
+ assert.equal(match(item,{draftGrades:2},"review","",1000),true);
+ assert.equal(match({...item,canReview:false},{awaitingGrade:2},"review","",1000),false);
+ assert.ok(source.includes("Review status is incomplete."));
+});
+test("teacher composer scopes browser draft identity and checks publication receipts",()=>{
+ const source=readFileSync(new URL("../js/assessment/classroom-stream.mjs",import.meta.url),"utf8");
+ assert.ok(source.includes("composerDraftKey!==draftKey(composerOffering)"));
+ assert.ok(source.includes("Browser storage unavailable. Draft retained on this page only"));
+ assert.ok(source.includes("if(confirmReceipt&&!confirmReceipt(receipt))"));
+ assert.ok(source.indexOf("if(confirmReceipt&&!confirmReceipt(receipt))")<source.indexOf("if(after)after();"));
+ assert.ok(source.includes('receipt.postId===details.postId&&receipt.revision===details.expectedRevision+1'));
+});
+
+test("teacher Classroom does not report complete review or material coverage from incomplete data",()=>{
+ const source=readFileSync(new URL("../js/assessment/classroom-stream.mjs",import.meta.url),"utf8");
+ assert.ok(source.includes("Review counts are incomplete."));
+ assert.ok(source.includes("Linked preparation could not load."));
+ assert.ok(source.includes("No materials in the loaded posts."));
+ assert.ok(source.includes('el("teacherClassroomLink").addEventListener("invalid"'));
+});
+
+test("Classroom handoffs preserve verified school and offering and do not silently select another class",()=>{
+ const source=readFileSync(new URL("../js/assessment/classroom-stream.mjs",import.meta.url),"utf8");
+ const start=source.indexOf("function classroomDestination("),end=source.indexOf("function verifiedClassroom(",start);
+ const ctx=vm.createContext({URLSearchParams});vm.runInContext(source.slice(start,end),ctx);
+ const choose=vm.runInContext("initialClassroomChoice",ctx),href=vm.runInContext("classroomDestination",ctx);
+ const items=[{offeringId:"a"},{offeringId:"b"}];
+ assert.equal(choose(items,"","b","school-a","school-a"),"b");
+ assert.equal(choose(items,"","retired","school-a","school-a"),"");
+ assert.equal(choose(items,"","b","school-b","school-a"),"");
+ assert.equal(choose(items,"retired","","","school-a"),"");
+ assert.equal(choose(items,"","","","school-a"),"");
+ assert.equal(choose([items[0]],"","","","school-a"),"a");
+ assert.equal(href("school-gradebook.html","school-a",{view:"review",offeringId:"a",task:"t"}),"school-gradebook.html?schoolId=school-a&view=review&offeringId=a&task=t");
+ assert.equal(href("class-record.html","",{offering:"a"}),"");
+ assert.ok(source.includes('loadedOffering===item.offeringId'));
+});
+
+test("teacher materials use explicit public topic metadata and preserve publication capability",()=>{
+ const source=readFileSync(new URL("../js/assessment/classroom-stream.mjs",import.meta.url),"utf8");
+ assert.ok(source.includes("materialTopicsAvailable=stream.materialTopicsVersion===1"));
+ assert.ok(source.includes("details.topicLabel===undefined||receipt.topicLabel===details.topicLabel"));
+ assert.ok(source.includes("topic:post.topicLabel"));
+ assert.ok(source.includes("Finish or clear your current unpublished draft"));
+ const server=readFileSync(new URL("../functions/school-classroom-stream.js",import.meta.url),"utf8");
+ const start=server.indexOf("function materialTopicLabel("),end=server.indexOf("function millis(",start);
+ const label=vm.runInNewContext(server.slice(start,end)+"\nmaterialTopicLabel;",{deny:(code,message)=>{throw Error(message)}});
+ assert.equal(label("material","teacher"," Week 3   Loops "),"Week 3 Loops");
+ assert.equal(label("material","teacher",undefined,"Existing"),"Existing");
+ assert.equal(label("material","teacher","","Existing"),"");
+ assert.equal(label("material","student","Private"),"");
+ assert.equal(label("announcement","teacher","Private"),"");
+ assert.throws(()=>label("material","teacher","x".repeat(101)),/100 characters/);
+});
