@@ -4,7 +4,7 @@
  * Private classroom/school updates must come from authenticated backend services.
  */
 import {loadPublicChannel} from './public-content.mjs?v=20261121-1';
-import {setApplicationState,editorialAvailability} from './application-state.mjs?v=20261130-1';
+import {setApplicationState,editorialAvailability,beginContentLoading} from './application-state.mjs?v=20261227-ux1';
 
 const main=document.querySelector('main[data-home-experience]');
 if(main){
@@ -40,12 +40,19 @@ if(main){
   status.setAttribute('role','status');
   status.setAttribute('aria-live','polite');
   setApplicationState(status,'loading','Finding the latest published discoveries…');
-  container.append(head,cards,status);
+  const endContentLoading=beginContentLoading(cards,{count:3});
+  container.append(head,status,cards);
   const anchor=main.querySelector('.av-activity-stage')||main.querySelector('.av-home-hero,.av-guest-motion-hero,.av-public-hero,header');
   const editorialSlot=main.querySelector('[data-student-home-slot="editorial"], [data-admin-home-editorial], [data-home-slot="editorial"]');
   if(editorialSlot)editorialSlot.append(container);else if(main.hasAttribute('data-home-stable'))main.append(container);else if(anchor)anchor.after(container);else main.prepend(container);
   const channels=['announcements','weekly-pulse','opportunities','experiences'];
-  const result=await Promise.allSettled(channels.map(channel=>loadPublicChannel(channel,{role})));
+  // The real request owns completion; placeholders never represent published records.
+  let result;
+  try {
+    result=await Promise.allSettled(channels.map(channel=>loadPublicChannel(channel,{role})));
+  } finally {
+    endContentLoading();
+  }
   const available=new Map(channels.map((channel,index)=>[
     channel,result[index].status==='fulfilled'?result[index].value:[]
   ]));

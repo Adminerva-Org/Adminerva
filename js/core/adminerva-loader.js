@@ -24,6 +24,10 @@ loaderStyle.textContent=`
 @keyframes avEmblemBreathe{0%,100%{transform:scale(.94)}50%{transform:scale(1.06)}}
 @keyframes avSweep{0%{transform:translateX(-110%)}100%{transform:translateX(400%)}}
 @media (prefers-reduced-motion:reduce){.av-loader-orbit,.av-loader-emblem,#subtleLoader::after{animation:none!important}#subtleLoader::after{width:100%;opacity:.45}}
+/* In-app preference and Quick mode use the same static, truthful status. */
+html:is([data-motion="reduce"],[data-adminerva-reduce-motion="true"],[data-adminerva-experience="quick"]) :is(.av-loader-orbit,.av-loader-emblem),
+html:is([data-motion="reduce"],[data-adminerva-reduce-motion="true"],[data-adminerva-experience="quick"]) #subtleLoader::after{animation:none!important;transition:none!important}
+html:is([data-motion="reduce"],[data-adminerva-reduce-motion="true"],[data-adminerva-experience="quick"]) #subtleLoader::after{width:100%;opacity:.45}
 /* One loading animation system: legacy overlays and secondary spinner/pulse motion stay visually suppressed. */
 .av-legacy-loader-suppressed{display:none!important}
 :is(#executionOverlay,#issuesFeed,#assignmentsFeed,#commitListContainer,#studentAssessmentsContainer,#submissionFeed) :is(.animate-spin,.animate-pulse),
