@@ -29,6 +29,8 @@
     .pa-tabs button{min-height:44px;padding:.55rem .9rem;border:1px solid #cbd5e1;border-radius:8px;background:#fff;white-space:nowrap}
     .pa-tabs button[aria-selected="true"]{color:#fff;background:#155eaa}
     [hidden]{display:none!important}
+    .pa-shell dialog:not([open]){display:none!important;pointer-events:none}
+    .pa-shell dialog[open]{margin:auto;max-width:calc(100vw - 1rem);max-height:calc(100dvh - 1rem);overflow:auto;overscroll-behavior:contain}
     @media(max-width:720px){.pa-layout,.pa-academic-grid{grid-template-columns:minmax(0,1fr)}#pa-person-search,.pa-legacy-request-controls{grid-template-columns:minmax(0,1fr)!important}.pa-shell{padding:.75rem}.pa-cards{grid-template-columns:repeat(2,minmax(0,1fr))}.pa-tabs{margin-left:-.75rem;margin-right:-.75rem;padding:0 .75rem;scroll-snap-type:x proximity}.pa-tabs button{scroll-snap-align:start;flex:0 0 auto}}
     @media(max-width:480px){.pa-cards{grid-template-columns:minmax(0,1fr)}.pa-row{align-items:stretch}.pa-row>.pa-action,.pa-row>button.pa-action{width:100%}}
   </style>
@@ -153,109 +155,8 @@
           <p id="pa-add-person-help" class="pa-muted">This creates a directory identity only. For normal new-student intake, use <a href="school-enrollment.html" style="font-weight:800;text-decoration:underline">Enrollment &amp; Registration</a>; use this form for staff or reviewed directory exceptions.</p>
         </form>
       </div>
-      <dialog id="pa-person-detail-dialog" aria-labelledby="pa-person-detail-title" style="width:min(680px,calc(100vw - 1rem));max-height:88dvh;overflow:auto;border:0;border-radius:14px;padding:1.3rem">
-        <div>
-          <div style="display:flex;justify-content:space-between;gap:1rem;align-items:flex-start">
-            <div><h2 id="pa-person-detail-title" style="font-size:1.25rem;font-weight:800">Person details</h2><p id="pa-person-detail-meta" class="pa-muted"></p></div>
-            <button id="pa-person-detail-close" type="button" class="pa-action" style="background:#475569">Close</button>
-          </div>
-          <div class="pa-cards" style="margin-top:1rem">
-            <div class="pa-card"><span class="pa-muted">School access</span><strong id="pa-person-detail-access">—</strong></div>
-            <div class="pa-card"><span class="pa-muted">Academic relationships</span><strong id="pa-person-detail-relationships">—</strong></div>
-          </div>
-          <section id="pa-detail-placement-card" class="pa-card" style="margin-top:1rem" hidden>
-            <h3 style="font-weight:750">Section placement &amp; class roster</h3>
-            <p class="pa-muted">Assign this existing student to an active section and academic period. The section's active subject rosters update together; the account and earlier work are preserved.</p>
-            <section id="pa-detail-current-placement" style="margin-top:.75rem;padding:.8rem;border:1px solid #cbd5e1;border-radius:12px" hidden>
-              <strong>Current placement</strong>
-              <p id="pa-detail-current-placement-summary" class="pa-muted" style="margin-top:.35rem"></p>
-              <label id="pa-detail-placement-end-reason-wrap" style="display:block;margin-top:.65rem">Placement change reason
-                <input id="pa-detail-placement-end-reason" class="pa-field" minlength="12" maxlength="500" placeholder="Explain why this current placement should end">
-              </label>
-              <button id="pa-detail-placement-end" type="button" class="pa-action" style="margin-top:.65rem;background:#9a3412">End current placement</button>
-              <p class="pa-muted" style="margin-top:.4rem">Ending a pre-canonical placement preserves its enrollment history. You can assign a new section afterward.</p>
-            </section>
-            <form id="pa-detail-placement-form" style="display:grid;gap:.65rem;margin-top:.7rem">
-              <input name="personId" type="hidden">
-              <label>Academic year<select class="pa-field" name="yearId" required></select></label>
-              <label>Academic period<select class="pa-field" name="termId" required></select></label>
-              <label>Section<select class="pa-field" name="sectionId" required></select></label>
-              <label id="pa-detail-placement-reason-wrap" hidden>Reason for section move<input name="moveReason" class="pa-field" minlength="12" maxlength="140" placeholder="Explain the placement change"></label>
-              <p id="pa-detail-placement-preview" class="pa-muted">Select the section and academic period to preview subjects.</p>
-              <button type="submit" class="pa-action">Assign section &amp; update rosters</button>
-              <p id="pa-detail-placement-status" class="pa-muted" role="status"></p>
-            </form>
-          </section>
-          <div id="pa-person-detail-actions" style="display:flex;gap:.5rem;flex-wrap:wrap;margin-top:1rem">
-            <button type="button" class="pa-action" data-pa-open-tab="access">Roles &amp; access</button>
-            <button type="button" class="pa-action" data-pa-open-tab="invites" style="background:#475569">Invitations</button>
-            <button id="pa-person-detail-classes-action" type="button" class="pa-action" data-pa-open-tab="classes" style="background:#0f766e">Teaching &amp; classes</button>
-            <a id="pa-person-detail-enrollment-action" class="pa-action" href="school-enrollment.html" style="display:none;align-items:center;text-decoration:none;background:#0f766e">Enrollment &amp; Registration</a>
-            <a id="pa-person-detail-records-action" class="pa-action" href="school-student-records.html" style="display:none;align-items:center;text-decoration:none;background:#1d4ed8">Student Records / 201 File</a>
-          </div>
-          <p id="pa-person-detail-account-readiness" class="pa-muted" role="status" style="margin-top:.75rem">Account readiness unavailable.</p>
-          <p id="pa-staff-appointment-unavailable" class="pa-muted" hidden>Staff appointments require an actual School Administrator in an Active or Pilot school, or a designated demo draft. A personnel appointment does not grant login access.</p>
-          <section id="pa-staff-appointment-card" class="pa-card" style="margin-top:1rem" hidden>
-            <h3 style="font-weight:750">Staff appointment</h3>
-            <p class="pa-muted">Official personnel classification and management designation. This controls announcement audiences; it does not grant administrative or departmental access.</p>
-            <form id="pa-staff-appointment-form" style="display:grid;gap:.65rem;margin-top:.7rem">
-              <label>Personnel classification<select name="classification" class="pa-field" required><option value="">Choose classification</option><option value="faculty">Faculty</option><option value="non_teaching">Non-Teaching Personnel</option><option value="both">Faculty and Non-Teaching</option></select></label>
-              <label>Management level<select name="managementLevel" class="pa-field"><option value="none">Not management</option><option value="middle">Middle Management</option><option value="executive">Executive Management</option></select></label>
-              <label>Official position title<input name="positionTitle" class="pa-field" maxlength="140" placeholder="e.g. Subject Area Coordinator"></label>
-              <div style="display:flex;flex-wrap:wrap;gap:.5rem">
-                <button type="submit" class="pa-action">Save appointment</button>
-                <button type="button" id="pa-staff-appointment-end" class="pa-action" style="background:#9a3412" hidden>End appointment</button>
-              </div>
-              <p id="pa-staff-appointment-status" class="pa-muted" role="status"></p>
-            </form>
-          </section>
-          <section id="pa-account-recovery-card" class="pa-card" style="margin-top:1rem" hidden>
-            <h3 style="font-weight:750">Student account recovery</h3>
-            <p class="pa-muted">Use this when an existing student's previous login is unavailable and a newly verified login was accidentally linked to another student record. The existing student record remains canonical; registrations, classes and historical academic records are not copied or recreated.</p>
-            <form id="pa-account-recovery-form" style="display:grid;gap:.65rem;margin-top:.7rem">
-              <input name="personId" type="hidden">
-              <label>Find the newly linked account<input id="pa-account-recovery-search" type="search" class="pa-field" autocomplete="off" placeholder="Search the duplicate student name"></label>
-              <label>Replacement login<select id="pa-account-recovery-replacement" name="replacementPersonId" class="pa-field" required><option value="">Search for a linked student account</option></select></label>
-              <button id="pa-account-recovery-preview" type="button" class="pa-action" style="background:#0f766e">Preview recovery</button>
-              <div id="pa-account-recovery-summary" class="pa-muted" role="status">Preview the account replacement before saving.</div>
-              <a id="pa-account-recovery-reconcile" class="pa-action" href="school-enrollment.html" style="display:none;align-items:center;justify-content:center;text-decoration:none;background:#1d4ed8">Open enrollment reconciliation</a>
-              <label>Recovery reason<textarea name="reason" class="pa-field" minlength="20" maxlength="500" rows="3" required placeholder="Previous login cannot be recovered; move the newly verified login to this existing student record"></textarea></label>
-              <button id="pa-account-recovery-confirm" type="submit" class="pa-action" style="background:#9a3412" disabled>Recover student account</button>
-              <p class="pa-muted">Automatic recovery stops if the duplicate record already has an official registration, active class enrollment, grades, submissions, evidence, repository configuration, Class Record grades or private assessment history. Those cases require reviewed manual reconciliation.</p>
-            </form>
-          </section>
-          <section id="pa-legacy-identity-card" class="pa-card" style="margin-top:1rem" hidden>
-            <h3 style="font-weight:750">Legacy identity reconciliation</h3>
-            <p class="pa-muted">Use only when this canonical student is correct but older compatibility assignments cannot locate the historical student record. Search and select all verified records belonging to this learner, including existing club access. This does not change enrollment, grades, submissions, Studio work or the student's current login.</p>
-            <form id="pa-legacy-identity-form" style="display:grid;gap:.65rem;margin-top:.7rem">
-              <input name="personId" type="hidden">
-              <input name="expectedRevision" type="hidden">
-              <label>Find historical student record<input id="pa-legacy-identity-search" type="search" class="pa-field" autocomplete="off" placeholder="Legacy name, email, student number, section or record ID"></label>
-              <button id="pa-legacy-identity-find" type="button" class="pa-action" style="background:#0f766e">Find legacy records</button>
-              <div id="pa-legacy-identity-current" class="pa-muted">No legacy identity is linked yet.</div>
-              <div id="pa-legacy-identity-candidates" role="list" aria-live="polite"></div>
-              <label>Reconciliation reason<textarea name="reason" class="pa-field" minlength="20" maxlength="500" rows="3" required placeholder="Reviewed historical student record belongs to this canonical learner and is needed for compatibility assignments"></textarea></label>
-              <button id="pa-legacy-identity-link" type="submit" class="pa-action" style="background:#9a3412" disabled>Link selected legacy records</button>
-              <p class="pa-muted">Adminerva will never auto-link a candidate by name alone. A legacy record already linked to another canonical person is blocked.</p>
-            </form>
-          </section>
-          <section class="pa-card" style="margin-top:1rem"><h3 style="font-weight:750">Invitations</h3><div id="pa-person-detail-invites"></div></section>
-          <section class="pa-card" style="margin-top:1rem"><h3 style="font-weight:750">Enrollments / teaching assignments</h3><div id="pa-person-detail-links"></div></section>
-          <section class="pa-card" style="margin-top:1rem"><h3 style="font-weight:750">Recent audit history</h3><div id="pa-person-detail-audit"></div></section>
-        </div>
-      </dialog>
-      <dialog id="pa-invitation-lifecycle-dialog" aria-labelledby="pa-invitation-lifecycle-title" style="width:min(500px,calc(100vw - 1rem));border:0;border-radius:14px;padding:1.3rem">
-        <form id="pa-invitation-lifecycle-form">
-          <h2 id="pa-invitation-lifecycle-title" style="font-size:1.2rem;font-weight:750">Revoke invitation</h2>
-          <p id="pa-invitation-lifecycle-target" class="pa-muted"></p>
-          <p class="pa-muted">Revoking prevents this invitation from being accepted. The invitation and its audit history remain retained.</p>
-          <label>Reason<input name="reason" class="pa-field" minlength="12" maxlength="500" required placeholder="Explain why this invitation should be revoked"></label>
-          <div style="display:flex;gap:.5rem;flex-wrap:wrap">
-            <button id="pa-invitation-lifecycle-confirm" class="pa-action" type="submit" style="background:#9a3412">Revoke invitation</button>
-            <button id="pa-invitation-lifecycle-cancel" class="pa-action" type="button" style="background:#475569">Cancel</button>
-          </div>
-        </form>
-      </dialog>
+      
+      
       <dialog id="pa-person-dialog" aria-labelledby="pa-person-dialog-title" style="width:min(500px,calc(100vw - 1rem));border:0;border-radius:14px;padding:1.3rem">
         <form id="pa-person-dialog-form">
           <h2 id="pa-person-dialog-title" style="font-size:1.2rem;font-weight:750">Update person</h2>
@@ -339,6 +240,7 @@
         <p id="pa-batch-staff-status" class="pa-muted" role="status">Load existing unlinked staff profiles to begin.</p>
         <p id="pa-batch-staff-authority" class="pa-muted"></p>
         <a id="pa-batch-staff-assist" href="owner-schools.html" hidden>Open this school in Platform School Registry</a>
+        <a id="pa-batch-staff-registry" href="owner-schools.html" hidden>Review prepared accounts in this school registry</a>
         <form id="pa-batch-staff-form" hidden>
           <fieldset id="pa-batch-staff-fields" style="display:grid;gap:.6rem;min-width:0">
             <div id="pa-batch-staff-picker" aria-label="Select existing staff profiles" style="display:grid;gap:.4rem;max-height:16rem;overflow:auto"></div>
@@ -353,20 +255,21 @@
             </details>
             <div id="pa-batch-staff-rows" style="display:grid;gap:.6rem"></div>
             <label id="pa-batch-staff-provision-wrap" hidden><input id="pa-batch-staff-provision" type="checkbox" disabled> Also create new logins and request password setup emails (System Admin Assist only).</label>
+            <button type="button" id="pa-batch-staff-review-existing" class="pa-action" style="background:#475569">Check existing invitations &amp; logins (read-only)</button>
             <button type="submit" class="pa-action">Review &amp; prepare batch</button>
           </fieldset>
         </form>
         <p id="pa-batch-staff-outcome" class="pa-muted" role="status" aria-live="polite" style="margin:.6rem 0;overflow-wrap:anywhere"></p>
-        <dialog id="pa-batch-staff-confirm-dialog" aria-labelledby="pa-batch-staff-confirm-title" style="width:min(540px,calc(100vw - 1rem));max-height:85dvh;overflow:auto;border:0;border-radius:14px;padding:1.1rem">
+        <section id="pa-batch-staff-confirm-panel" aria-labelledby="pa-batch-staff-confirm-title" hidden class="pa-card" style="margin:.65rem 0;border-color:#7fb8d2;overflow-wrap:anywhere">
           <h3 id="pa-batch-staff-confirm-title" style="font-size:1.15rem;font-weight:750">Confirm staff preparation</h3>
           <p id="pa-batch-staff-confirm-summary" style="margin:.6rem 0"></p>
           <p id="pa-batch-staff-confirm-help" class="pa-muted"></p>
           <ul id="pa-batch-staff-confirm-list" style="padding-left:1.2rem;list-style:disc;overflow-wrap:anywhere;margin:.7rem 0"></ul>
           <div style="display:grid;gap:.5rem">
             <button type="button" id="pa-batch-staff-confirm-accept" class="pa-action">Prepare eligible staff</button>
-            <button type="button" id="pa-batch-staff-confirm-cancel" class="pa-action" style="background:#475569" autofocus>Cancel — no changes</button>
+            <button type="button" id="pa-batch-staff-confirm-cancel" class="pa-action" style="background:#475569">Cancel — no changes</button>
           </div>
-        </dialog>
+        </section>
         <div id="pa-batch-staff-results" aria-live="polite" style="display:grid;gap:.4rem;margin-top:.6rem;overflow-wrap:anywhere"></div>
       </section>
       <section id="pa-legacy-requests-panel" class="pa-card" hidden style="max-width:760px;margin-top:1rem">
@@ -542,6 +445,109 @@
         </dialog>
       </div>
     </section>
+    <dialog id="pa-person-detail-dialog" aria-labelledby="pa-person-detail-title" style="width:min(680px,calc(100vw - 1rem));max-height:88dvh;overflow:auto;border:0;border-radius:14px;padding:1.3rem">
+        <div>
+          <div style="display:flex;justify-content:space-between;gap:1rem;align-items:flex-start">
+            <div><h2 id="pa-person-detail-title" style="font-size:1.25rem;font-weight:800">Person details</h2><p id="pa-person-detail-meta" class="pa-muted"></p></div>
+            <button id="pa-person-detail-close" type="button" class="pa-action" style="background:#475569">Close</button>
+          </div>
+          <div class="pa-cards" style="margin-top:1rem">
+            <div class="pa-card"><span class="pa-muted">School access</span><strong id="pa-person-detail-access">—</strong></div>
+            <div class="pa-card"><span class="pa-muted">Academic relationships</span><strong id="pa-person-detail-relationships">—</strong></div>
+          </div>
+          <section id="pa-detail-placement-card" class="pa-card" style="margin-top:1rem" hidden>
+            <h3 style="font-weight:750">Section placement &amp; class roster</h3>
+            <p class="pa-muted">Assign this existing student to an active section and academic period. The section's active subject rosters update together; the account and earlier work are preserved.</p>
+            <section id="pa-detail-current-placement" style="margin-top:.75rem;padding:.8rem;border:1px solid #cbd5e1;border-radius:12px" hidden>
+              <strong>Current placement</strong>
+              <p id="pa-detail-current-placement-summary" class="pa-muted" style="margin-top:.35rem"></p>
+              <label id="pa-detail-placement-end-reason-wrap" style="display:block;margin-top:.65rem">Placement change reason
+                <input id="pa-detail-placement-end-reason" class="pa-field" minlength="12" maxlength="500" placeholder="Explain why this current placement should end">
+              </label>
+              <button id="pa-detail-placement-end" type="button" class="pa-action" style="margin-top:.65rem;background:#9a3412">End current placement</button>
+              <p class="pa-muted" style="margin-top:.4rem">Ending a pre-canonical placement preserves its enrollment history. You can assign a new section afterward.</p>
+            </section>
+            <form id="pa-detail-placement-form" style="display:grid;gap:.65rem;margin-top:.7rem">
+              <input name="personId" type="hidden">
+              <label>Academic year<select class="pa-field" name="yearId" required></select></label>
+              <label>Academic period<select class="pa-field" name="termId" required></select></label>
+              <label>Section<select class="pa-field" name="sectionId" required></select></label>
+              <label id="pa-detail-placement-reason-wrap" hidden>Reason for section move<input name="moveReason" class="pa-field" minlength="12" maxlength="140" placeholder="Explain the placement change"></label>
+              <p id="pa-detail-placement-preview" class="pa-muted">Select the section and academic period to preview subjects.</p>
+              <button type="submit" class="pa-action">Assign section &amp; update rosters</button>
+              <p id="pa-detail-placement-status" class="pa-muted" role="status"></p>
+            </form>
+          </section>
+          <div id="pa-person-detail-actions" style="display:flex;gap:.5rem;flex-wrap:wrap;margin-top:1rem">
+            <button type="button" class="pa-action" data-pa-open-tab="access">Roles &amp; access</button>
+            <button type="button" class="pa-action" data-pa-open-tab="invites" style="background:#475569">Invitations</button>
+            <button id="pa-person-detail-classes-action" type="button" class="pa-action" data-pa-open-tab="classes" style="background:#0f766e">Teaching &amp; classes</button>
+            <a id="pa-person-detail-enrollment-action" class="pa-action" href="school-enrollment.html" style="display:none;align-items:center;text-decoration:none;background:#0f766e">Enrollment &amp; Registration</a>
+            <a id="pa-person-detail-records-action" class="pa-action" href="school-student-records.html" style="display:none;align-items:center;text-decoration:none;background:#1d4ed8">Student Records / 201 File</a>
+          </div>
+          <p id="pa-person-detail-account-readiness" class="pa-muted" role="status" style="margin-top:.75rem">Account readiness unavailable.</p>
+          <p id="pa-staff-appointment-unavailable" class="pa-muted" hidden>Staff appointments require an actual School Administrator in an Active or Pilot school, or a designated demo draft. A personnel appointment does not grant login access.</p>
+          <section id="pa-staff-appointment-card" class="pa-card" style="margin-top:1rem" hidden>
+            <h3 style="font-weight:750">Staff appointment</h3>
+            <p class="pa-muted">Official personnel classification and management designation. This controls announcement audiences; it does not grant administrative or departmental access.</p>
+            <form id="pa-staff-appointment-form" style="display:grid;gap:.65rem;margin-top:.7rem">
+              <label>Personnel classification<select name="classification" class="pa-field" required><option value="">Choose classification</option><option value="faculty">Faculty</option><option value="non_teaching">Non-Teaching Personnel</option><option value="both">Faculty and Non-Teaching</option></select></label>
+              <label>Management level<select name="managementLevel" class="pa-field"><option value="none">Not management</option><option value="middle">Middle Management</option><option value="executive">Executive Management</option></select></label>
+              <label>Official position title<input name="positionTitle" class="pa-field" maxlength="140" placeholder="e.g. Subject Area Coordinator"></label>
+              <div style="display:flex;flex-wrap:wrap;gap:.5rem">
+                <button type="submit" class="pa-action">Save appointment</button>
+                <button type="button" id="pa-staff-appointment-end" class="pa-action" style="background:#9a3412" hidden>End appointment</button>
+              </div>
+              <p id="pa-staff-appointment-status" class="pa-muted" role="status"></p>
+            </form>
+          </section>
+          <section id="pa-account-recovery-card" class="pa-card" style="margin-top:1rem" hidden>
+            <h3 style="font-weight:750">Student account recovery</h3>
+            <p class="pa-muted">Use this when an existing student's previous login is unavailable and a newly verified login was accidentally linked to another student record. The existing student record remains canonical; registrations, classes and historical academic records are not copied or recreated.</p>
+            <form id="pa-account-recovery-form" style="display:grid;gap:.65rem;margin-top:.7rem">
+              <input name="personId" type="hidden">
+              <label>Find the newly linked account<input id="pa-account-recovery-search" type="search" class="pa-field" autocomplete="off" placeholder="Search the duplicate student name"></label>
+              <label>Replacement login<select id="pa-account-recovery-replacement" name="replacementPersonId" class="pa-field" required><option value="">Search for a linked student account</option></select></label>
+              <button id="pa-account-recovery-preview" type="button" class="pa-action" style="background:#0f766e">Preview recovery</button>
+              <div id="pa-account-recovery-summary" class="pa-muted" role="status">Preview the account replacement before saving.</div>
+              <a id="pa-account-recovery-reconcile" class="pa-action" href="school-enrollment.html" style="display:none;align-items:center;justify-content:center;text-decoration:none;background:#1d4ed8">Open enrollment reconciliation</a>
+              <label>Recovery reason<textarea name="reason" class="pa-field" minlength="20" maxlength="500" rows="3" required placeholder="Previous login cannot be recovered; move the newly verified login to this existing student record"></textarea></label>
+              <button id="pa-account-recovery-confirm" type="submit" class="pa-action" style="background:#9a3412" disabled>Recover student account</button>
+              <p class="pa-muted">Automatic recovery stops if the duplicate record already has an official registration, active class enrollment, grades, submissions, evidence, repository configuration, Class Record grades or private assessment history. Those cases require reviewed manual reconciliation.</p>
+            </form>
+          </section>
+          <section id="pa-legacy-identity-card" class="pa-card" style="margin-top:1rem" hidden>
+            <h3 style="font-weight:750">Legacy identity reconciliation</h3>
+            <p class="pa-muted">Use only when this canonical student is correct but older compatibility assignments cannot locate the historical student record. Search and select all verified records belonging to this learner, including existing club access. This does not change enrollment, grades, submissions, Studio work or the student's current login.</p>
+            <form id="pa-legacy-identity-form" style="display:grid;gap:.65rem;margin-top:.7rem">
+              <input name="personId" type="hidden">
+              <input name="expectedRevision" type="hidden">
+              <label>Find historical student record<input id="pa-legacy-identity-search" type="search" class="pa-field" autocomplete="off" placeholder="Legacy name, email, student number, section or record ID"></label>
+              <button id="pa-legacy-identity-find" type="button" class="pa-action" style="background:#0f766e">Find legacy records</button>
+              <div id="pa-legacy-identity-current" class="pa-muted">No legacy identity is linked yet.</div>
+              <div id="pa-legacy-identity-candidates" role="list" aria-live="polite"></div>
+              <label>Reconciliation reason<textarea name="reason" class="pa-field" minlength="20" maxlength="500" rows="3" required placeholder="Reviewed historical student record belongs to this canonical learner and is needed for compatibility assignments"></textarea></label>
+              <button id="pa-legacy-identity-link" type="submit" class="pa-action" style="background:#9a3412" disabled>Link selected legacy records</button>
+              <p class="pa-muted">Adminerva will never auto-link a candidate by name alone. A legacy record already linked to another canonical person is blocked.</p>
+            </form>
+          </section>
+          <section class="pa-card" style="margin-top:1rem"><h3 style="font-weight:750">Invitations</h3><div id="pa-person-detail-invites"></div></section>
+          <section class="pa-card" style="margin-top:1rem"><h3 style="font-weight:750">Enrollments / teaching assignments</h3><div id="pa-person-detail-links"></div></section>
+          <section class="pa-card" style="margin-top:1rem"><h3 style="font-weight:750">Recent audit history</h3><div id="pa-person-detail-audit"></div></section>
+        </div>
+      </dialog>
+    <dialog id="pa-invitation-lifecycle-dialog" aria-labelledby="pa-invitation-lifecycle-title" style="width:min(500px,calc(100vw - 1rem));border:0;border-radius:14px;padding:1.3rem">
+        <form id="pa-invitation-lifecycle-form">
+          <h2 id="pa-invitation-lifecycle-title" style="font-size:1.2rem;font-weight:750">Revoke invitation</h2>
+          <p id="pa-invitation-lifecycle-target" class="pa-muted"></p>
+          <p class="pa-muted">Revoking prevents this invitation from being accepted. The invitation and its audit history remain retained.</p>
+          <label>Reason<input name="reason" class="pa-field" minlength="12" maxlength="500" required placeholder="Explain why this invitation should be revoked"></label>
+          <div style="display:flex;gap:.5rem;flex-wrap:wrap">
+            <button id="pa-invitation-lifecycle-confirm" class="pa-action" type="submit" style="background:#9a3412">Revoke invitation</button>
+            <button id="pa-invitation-lifecycle-cancel" class="pa-action" type="button" style="background:#475569">Cancel</button>
+          </div>
+        </form>
+      </dialog>
   </section>
 </main>
 <script defer src="js/core/release-footer.js?v=d86060d161df"></script>
@@ -549,7 +555,7 @@
 <script defer src="js/core/adminerva-nav.js?v=d86060d161df"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=d86060d161df"></script>
 <script type="module" src="js/school-admin/legacy-directory-adoption.mjs?v=20261120-assist-context"></script>
-<script type="module" src="js/school-admin/people-access.mjs?v=d86060d161df"></script>
+<script type="module" src="js/school-admin/people-access.mjs?v=20261227-recovery2"></script>
 <script type="module" src="js/school-admin/workflow-shell.mjs?v=d86060d161df"></script>
 </body>
 </html>

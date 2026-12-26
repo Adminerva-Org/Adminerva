@@ -1,5 +1,5 @@
 "use strict";
-const {getSchoolContext,TenantAccessError,checkedSchoolId,verifiedUid,assertOrdinarySchoolIdentity}=require("./tenant-access.js");
+const {getSchoolContext,TenantAccessError,checkedSchoolId,verifiedUid,assertOrdinarySchoolIdentity,isDraftDemoSchool}=require("./tenant-access.js");
 const {FieldValue,Timestamp}=require("firebase-admin/firestore");
 const {createHash}=require("node:crypto");
 const {rosterEmailHash}=require("./school-roster-identity.js");
@@ -7,16 +7,22 @@ const {validLegacyStudentId}=require("./legacy-student-identity.js");
 const {readAccountReadiness}=require("./student-account-readiness.js");
 const {readStaffAppointment,changeStaffAppointment,refFor:staffAppointmentRef}=require("./staff-appointments.js");
 function invalid(message){throw new TenantAccessError("invalid-argument",message)}
-function assertBatchStaffInvitationHistory({schoolId,personId,email,invitationId,personMatches,emailMatches}){
+function recoverableDemoRevocation(row){return row?.status==="revoked"&&!row.acceptedAt&&!row.acceptedByUid&&!row.demoAdmissionReview;}
+function assertBatchStaffInvitationHistory({schoolId,personId,email,invitationId,personMatches,emailMatches,recoveryRevisions=null,role}){
+  const recovered=new Set();
   for(const snap of [personMatches,emailMatches]){
     if(!Array.isArray(snap?.docs)||snap.size>50||snap.docs.length>50)
       throw new TenantAccessError("failed-precondition","Invitation history is too large for batch preparation. Review the staff record individually.");
     for(const doc of snap.docs){
       const row=doc.data();
+      if(recoveryRevisions&&row?.schoolId===schoolId&&row.personId===personId&&row.requestedRole===role&&recoverableDemoRevocation(row)&&recoveryRevisions.get(doc.id)===(Number(row.revision)||1)){
+        recovered.add(doc.id);continue;
+      }
       if(doc.id!==invitationId||row?.schoolId!==schoolId||row.personId!==personId||row.email!==email||row.status!=="pending")
         throw new TenantAccessError("failed-precondition","Conflicting invitation history. Review this staff record and email individually before preparing another account.");
     }
   }
+  if(recoveryRevisions&&recovered.size!==recoveryRevisions.size)throw new TenantAccessError("failed-precondition","Revoked invitation review changed. Refresh staff before preparing another invitation.");
 }
 
 function assertDemoAdmissionBlocked(school){
@@ -706,7 +712,8 @@ function createPeopleDirectoryService({db,platformSummaryOnly=false}) {
           invitationId:doc.id,status:doc.data().status,requestedRole:doc.data().requestedRole,
           expiresAt:doc.data().expiresAt?.toMillis?.()||null,
           acceptedAt:doc.data().acceptedAt?.toMillis?.()||null,
-          revision:Number(doc.data().revision)||1
+          revision:Number(doc.data().revision)||1,
+          ...(ctx.demoDraftPreparation===true&&ctx.platformOverride===true&&input.platformMode==="assist"&&data.kind==="staff"&&recoverableDemoRevocation(doc.data())?{recoverableDemoRevocation:true}:{})
         })),
         relationships:relationships.docs.filter(doc=>doc.data().schoolId===ctx.schoolId).map(doc=>
           data.kind==="student"?{
@@ -1478,6 +1485,14 @@ function createPeopleDirectoryService({db,platformSummaryOnly=false}) {
       if(batch&&ctx.platformOverride&&input.platformMode!=="assist")
         throw new TenantAccessError("permission-denied","Batch staff preparation requires explicit System Admin Assist.");
       const linkedPersonId=id(input.personId);
+      let recoveryRevisions=null;
+      if(input.reviewedRevocations!==undefined){
+        if(!batch||!ctx.platformOverride||!ctx.demoDraftPreparation||input.platformMode!=="assist")throw new TenantAccessError("permission-denied","Revoked invitation recovery requires explicit demo System Admin Assist.");
+        const rows=input.reviewedRevocations;
+        if(!Array.isArray(rows)||!rows.length||rows.length>49)invalid("Review revoked invitations before recovery.");
+        recoveryRevisions=new Map();
+        for(const row of rows){const key=id(row?.invitationId);if(recoveryRevisions.has(key)||!Number.isSafeInteger(row.revision)||row.revision<1)invalid("Review current revoked invitation revisions.");recoveryRevisions.set(key,row.revision);}
+      }
       const invitationId=createHash("sha256").update(input.role+"\0"+email).digest("hex").slice(0,48);
       const ref=db.collection("schools/"+ctx.schoolId+"/invitations").doc(invitationId);
       const audit=db.collection("schools/"+ctx.schoolId+"/directory_audit").doc();
@@ -1499,12 +1514,13 @@ function createPeopleDirectoryService({db,platformSummaryOnly=false}) {
           const school=await tx.get(schoolRef);
           if(!school.exists||!["draft","active","pilot"].includes(school.data().state))
             throw new TenantAccessError("failed-precondition","School setup is unavailable.");
+          if(recoveryRevisions&&!isDraftDemoSchool(school.data()))throw new TenantAccessError("failed-precondition","Demo school designation changed.");
           const invitations=db.collection("schools/"+ctx.schoolId+"/invitations");
           const [personMatches,emailMatches]=await Promise.all([
             tx.get(invitations.where("personId","==",linkedPersonId).limit(51)),
             tx.get(invitations.where("email","==",email).limit(51))
           ]);
-          assertBatchStaffInvitationHistory({schoolId:ctx.schoolId,personId:linkedPersonId,email,invitationId,personMatches,emailMatches});
+          assertBatchStaffInvitationHistory({schoolId:ctx.schoolId,personId:linkedPersonId,email,invitationId,personMatches,emailMatches,recoveryRevisions,role:input.role});
         }
         if(existing.exists) {
           const prior=existing.data();
@@ -1519,6 +1535,12 @@ function createPeopleDirectoryService({db,platformSummaryOnly=false}) {
               action:"invitation_renewed",invitationId,createdAt:now});
             return;
           }
+          if(recoveryRevisions&&prior.schoolId===ctx.schoolId&&prior.personId===linkedPersonId&&prior.email===email&&prior.requestedRole===input.role&&recoverableDemoRevocation(prior)&&recoveryRevisions.get(invitationId)===(Number(prior.revision)||1)){
+            const now=FieldValue.serverTimestamp(),revision=(Number(prior.revision)||1)+1;
+            tx.update(ref,{status:"pending",expiresAt:Timestamp.fromMillis(Date.now()+7*24*60*60*1000),revision,updatedAt:now,updatedByUid:ctx.uid});
+            tx.create(audit,{schoolId:ctx.schoolId,actorUid:ctx.uid,personId:linkedPersonId,action:"demo_invitation_reissued",invitationId,revision,previousRevision:revision-1,createdAt:now});
+            return;
+          }
           throw new TenantAccessError("already-exists","This invitation has already been processed. Use the recovery workflow.");
         }
         const now=FieldValue.serverTimestamp();
@@ -1528,7 +1550,7 @@ function createPeopleDirectoryService({db,platformSummaryOnly=false}) {
           // Invitation does not confer active membership. Approval is a separate server action.
           acceptedByUid:null,revision:1});
         tx.create(audit,{schoolId:ctx.schoolId,actorUid:ctx.uid,
-          action:"create_invitation",invitationId,createdAt:now});
+          action:"create_invitation",invitationId,personId:linkedPersonId,...(recoveryRevisions?{reviewedRevocationIds:[...recoveryRevisions.keys()]}:{}),createdAt:now});
       });
       return {invitationId,status:"pending"};
     }

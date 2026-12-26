@@ -230,15 +230,17 @@ test("awaited explicit confirmation starts writes only after approval and scope 
   if(mode==="scope")assert.equal(result[0].state,"review_unavailable");
  }
 });
-test("staff confirmation is an explicit in-page dialog with cancellation and local progress",()=>{
+test("staff confirmation is a non-modal section with cancellation, tab navigation and local progress",()=>{
  const read=path=>readFileSync(new URL("../"+path,import.meta.url),"utf8");
  const client=read("js/school-admin/people-access.mjs"),html=read("people-access.html");
- assert.match(html,/id="pa-batch-staff-confirm-dialog"/);
+ assert.match(html,/<section id="pa-batch-staff-confirm-panel"[^>]*hidden/);
+ assert.doesNotMatch(html,/id="pa-batch-staff-confirm-dialog"/);
+ assert.match(html,/dialog:not\(\[open\]\)\{display:none!important;pointer-events:none\}/);
  assert.match(html,/id="pa-batch-staff-outcome"/);
  assert.match(client,/confirmReview:async reviewed=>/);
- assert.match(client,/dialog\.showModal\(\)/);
- assert.match(client,/close\("prepare"\)/);
- assert.match(client,/close\("cancel"\)/);
+ assert.match(client,/panel\.hidden=false/);
+ assert.match(client,/settleStaffBatchConfirmation\(activeTab\(\)==="invites"\)/);
+ assert.match(client,/if\(target!=="invites"&&staffBatchConfirmation\)settleStaffBatchConfirmation\(false\)/);
  assert.match(client,/isMissingStaffLogin\(error\)/);
 });
 
@@ -254,4 +256,38 @@ test("reviewed roster enrollment and school-access confirmation avoid duplicate 
  assert.doesNotMatch(access,/\bconfirm\(/);
  assert.match(page,/id="pa-access-change-confirm"[^>]*type="submit"/);
  assert.match(page,/id="pa-access-reason-label"/);
+});
+
+test("reload recovery reviews existing preparations without opening confirmation or invoking writes",async()=>{
+ const rows=[{personId:"a"},{personId:"b"}],calls=[];
+ const results=await prepareStaffBatch(rows,{reviewOnly:true,provision:true,checkScope(){},
+  review:async row=>{calls.push(row.personId);return row.personId==="a"?{existingLogin:true,invitation:"Matching pending invitation"}:{blocked:"Conflict"};},
+  confirmReview:()=>assert.fail("Read-only recovery must not confirm"),
+  invite:()=>assert.fail("Read-only recovery must not write"),
+  createLogin:()=>assert.fail("Read-only recovery must not create login"),
+  sendSetup:()=>assert.fail("Read-only recovery must not send email")});
+ assert.deepEqual(calls,["a","b"]);assert.deepEqual(results.map(row=>row.state),["review_complete","review_blocked"]);
+ assert.equal(results[0].review.existingLogin,true);
+ assert.ok(results.every(row=>!row.invitationConfirmed&&!row.loginConfirmed&&!row.emailRequestConfirmed));
+ await assert.rejects(prepareStaffBatch(rows,{reviewOnly:true,checkScope(){},invite:()=>assert.fail("No review cannot write")}),/read-only review/);
+});
+
+test("demo revoked history recovery is exact, revision-bound and rejects cross-person or prior admission",()=>{
+ const {assertBatchStaffInvitationHistory}=require("../functions/people-directory.js");
+ const row={schoolId:"demo",personId:"p",email:"a@example.test",requestedRole:"teacher",status:"revoked",revision:2};
+ const snap=(id,data)=>({size:1,docs:[{id,data:()=>data}]});
+ const input={schoolId:"demo",personId:"p",email:"a@example.test",invitationId:"exact",role:"teacher",personMatches:snap("exact",row),emailMatches:snap("exact",row),recoveryRevisions:new Map([["exact",2]])};
+ assert.doesNotThrow(()=>assertBatchStaffInvitationHistory(input));
+ assert.throws(()=>assertBatchStaffInvitationHistory({...input,recoveryRevisions:new Map([["exact",1]])}),/Conflicting/);
+ for(const altered of [{...row,personId:"other"},{...row,schoolId:"other"},{...row,acceptedByUid:"prior"},{...row,demoAdmissionReview:{status:"prepared_only"}},{...row,requestedRole:"registrar"}])
+   assert.throws(()=>assertBatchStaffInvitationHistory({...input,emailMatches:snap("exact",altered)}),/Conflicting/);
+ const record={person:{personId:"p",kind:"staff",status:"active",revision:1,accountLinked:false},invitations:[{invitationId:"exact",status:"revoked",requestedRole:"teacher",revision:2,recoverableDemoRevocation:true}]};
+ assert.deepEqual(staffInvitationReview({personId:"p",role:"teacher",expectedPersonRevision:1},record,"exact").reviewedRevocations,[{invitationId:"exact",revision:2}]);
+ assert.ok(staffInvitationReview({personId:"p",role:"teacher",expectedPersonRevision:1},{...record,invitations:[{...record.invitations[0],recoverableDemoRevocation:false}]},"exact").blocked);
+});
+test("person inspection dialogs live outside hidden tab panels and close before tab shortcut",()=>{
+ const client=readFileSync(new URL("../js/school-admin/people-access.mjs",import.meta.url),"utf8"),html=readFileSync(new URL("../people-access.html",import.meta.url),"utf8");
+ assert.ok(html.indexOf('<dialog id="pa-person-detail-dialog"')>html.indexOf('id="pa-access"'));
+ assert.match(client,/if\(detail\?\.open&&detail\.contains\(button\)\)/);
+ assert.match(client,/\+\+detailRun;detail\.close\(\);\s*}\s*setTab\(tab\)/);
 });
