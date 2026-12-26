@@ -641,3 +641,16 @@ test("Operations Center local navigation reuses only exact same-window workspace
  assert.doesNotMatch(css,/grid-column:2;grid-row:1\/3/);
  assert.match(css,/\.opc-detail-nav a\{[^}]*min-height:44px/);
 });
+
+test("operations adopts canonical experience feedback and places action work before secondary metrics",()=>{
+ const page=read("platform-operations.html"),ops=read("js/core/platform-operations.mjs"),css=read("css/platform-operations.css");
+ assert.ok(page.indexOf('id="opc-attention-title"')<page.indexOf('id="opc-integrations"'));
+ assert.ok(page.indexOf('id="opc-integrations"')<page.indexOf('id="opc-visuals"'));
+ assert.match(ops,/import \{setApplicationState\} from "\.\/application-state\.mjs"/);
+ assert.match(ops,/setApplicationState\(\$\("opc-status"\),state,value\)/);
+ assert.match(ops,/status\("Loading audited diagnostic sample…","loading"\)/);
+ assert.match(ops,/status\("Saving…","saving"\)/);
+ assert.match(ops,/missing\.length\?"attention":"ready"\)/);
+ assert.match(page,/id="opc-status" data-av-state="loading" role="status"/);
+ assert.match(css,/#opc-status\[data-av-state=error\]/);
+});
