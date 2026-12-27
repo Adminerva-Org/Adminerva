@@ -428,3 +428,12 @@ test("material assessment navigation joins only the current authorized assignmen
  assert.deepEqual(Array.from(topics(foreign,[post],"x")),[]);
  assert.ok(source.includes("link.href=taskHref(related)"));
 });
+
+test("material sequence orders explicit week labels numerically without inventing missing weeks",()=>{
+ const source=readFileSync(new URL("../js/student/classroom-subject.mjs",import.meta.url),"utf8");
+ const start=source.indexOf("function materialTopicName("),end=source.indexOf("function materialTopicMatches(",start);
+ const order=vm.runInNewContext(source.slice(start,end)+"\nmaterialSequence;");
+ const rows=[{post:{topicLabel:"Week 10",postId:"a"},time:1},{post:{topicLabel:"Week 2",postId:"b"},time:1},{post:{topicLabel:"",postId:"c"},time:5},{post:{topicLabel:"Review",postId:"d"},time:2},{post:{topicLabel:"Week 2",postId:"e"},time:3}];
+ assert.deepEqual(Array.from(order(rows),x=>x.post.postId),["e","b","a","d","c"]);
+ assert.equal(rows[0].post.postId,"a");
+});

@@ -808,3 +808,27 @@ test("student staging reviews every selected registration before explicit confir
  const failed=await run({fail:true});assert.deepEqual(failed.result.results.map(row=>row.state),["email_unverified","stage_unconfirmed","verified_login"]);assert.equal(failed.calls.includes("stage:c"),false);
  for(const options of [{cancel:true},{unavailable:true}])assert.equal((await run(options)).calls.some(value=>value.startsWith("stage:")),false);
 });
+
+test("synthetic staff staging has one explicit selection confirmation and a fixed audit purpose",async()=>{
+ const {readFileSync}=await import("node:fs");
+ const source=readFileSync(new URL("../js/core/owner-school-registry.mjs",import.meta.url),"utf8");
+ const section=source.slice(source.indexOf("async function loadDemoStaffCandidates"),source.indexOf("async function loadDemoStudentPreparation"));
+ assert.ok(section.includes("stageDemoStaffSelection(items"));
+ assert.match(section,/!confirmInput\.checked\|\|!form\.reportValidity\(\)/);
+ assert.match(section,/confirmInput\.checked=false;syncSelection\(\)/);
+ assert.match(section,/reason:"Review and stage selected verified synthetic staff identities for demo-only access\."/);
+ assert.doesNotMatch(section,/\bconfirm\(/);
+ assert.doesNotMatch(section,/Synthetic-only staging reason/);
+});
+
+test("compact school registry directly returns between selected institution and directory",async()=>{
+ const {readFileSync}=await import("node:fs");
+ const client=readFileSync(new URL("../js/core/owner-school-registry.mjs",import.meta.url),"utf8");
+ const page=readFileSync(new URL("../owner-schools.html",import.meta.url),"utf8");
+ assert.match(page,/id="owner-current" tabindex="-1"/);
+ assert.match(page,/id="owner-open-selected"[^>]*hidden/);
+ assert.match(page,/id="owner-return-directory"/);
+ assert.match(client,/registryReady&&selected&&!actions.hidden\)byId\("owner-current"\)\.focus\(\)/);
+ assert.match(client,/registryReady\)byId\("owner-school-search"\)\.focus\(\)/);
+ assert.match(client,/byId\("owner-open-selected"\)\.hidden=!selected/);
+});

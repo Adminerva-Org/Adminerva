@@ -449,8 +449,20 @@ function linkedAssignmentTopics(task,posts,offeringId){
   if(!offeringId||task?.offeringId!==offeringId)return [];
   return [...new Set(posts.filter(post=>post.kind==="material"&&post.relatedTaskId===task.taskId&&typeof post.topicLabel==="string").map(post=>post.topicLabel.trim()).filter(Boolean))].sort((a,b)=>a.localeCompare(b));
 }
+function materialTopicName(post){return typeof post?.topicLabel==="string"?post.topicLabel.trim():"";}
+function compareMaterialTopics(a,b){
+  if(a===b)return 0;if(!a)return 1;if(!b)return -1;
+  const week=value=>{const m=/^Week ([1-9][0-9]?)(?:\b|$)/i.exec(value);return m?Number(m[1]):null;};
+  const aw=week(a),bw=week(b);
+  if(aw!==null&&bw!==null&&aw!==bw)return aw-bw;
+  if(aw!==null&&bw===null)return -1;if(aw===null&&bw!==null)return 1;
+  return a.localeCompare(b);
+}
 function materialTopicChoices(posts){
-  return [...new Set(posts.filter(post=>post.kind==="material").map(post=>typeof post.topicLabel==="string"?post.topicLabel.trim():"").filter(Boolean))].sort((a,b)=>a.localeCompare(b));
+  return [...new Set(posts.filter(post=>post.kind==="material").map(materialTopicName).filter(Boolean))].sort(compareMaterialTopics);
+}
+function materialSequence(items){
+  return [...items].sort((a,b)=>compareMaterialTopics(materialTopicName(a.post),materialTopicName(b.post))||b.time-a.time||String(a.post.postId||"").localeCompare(String(b.post.postId||"")));
 }
 function materialTopicMatches(post,selected){
   return !selected||post.kind==="material"&&(selected==="__none__"?!post.topicLabel:selected==="topic:"+post.topicLabel);
@@ -483,15 +495,19 @@ function paintStream(){
   for(const task of tasks){const state=stateFor(task,statuses.get(task.taskId),grades.get(task.taskId));if(subjectTaskMatches(filter,state)&&matches([task.title,task.description,task.instructions,...linkedAssignmentTopics(task,posts,current?.offeringId)]))items.push({time:task.postedAt||task.opensAt||0,type:"task",task});}
   if(filter==="all"||filter==="grade")for(const grade of grades.values()){const task=tasks.find(task=>task.taskId===grade.taskId);if(matches([task?.title,grade.feedback]))items.push({time:grade.publishedAt||0,type:"grade",grade,task});}
   items.sort((a,b)=>["action","waiting"].includes(filter)?(Number(statuses.get(a.task.taskId)?.status==="reopened"?statuses.get(a.task.taskId)?.revisionDueAt:a.task.dueAt)||Number.MAX_SAFE_INTEGER)-(Number(statuses.get(b.task.taskId)?.status==="reopened"?statuses.get(b.task.taskId)?.revisionDueAt:b.task.dueAt)||Number.MAX_SAFE_INTEGER):b.time-a.time);
+  const grouped=filter==="material"&&!topic&&topics.length>0;
+  if(grouped)items.splice(0,items.length,...materialSequence(items));
   const statusFilter=["action","waiting"].includes(filter),unknownStatus=statusFilter&&tasks.some(task=>stateFor(task,statuses.get(task.taskId),grades.get(task.taskId)).unknown);
   const incomplete=(["material","announcement","post","all"].includes(filter)&&availability.posts===false)||(["task","action","waiting","grade","all"].includes(filter)&&availability.assignments===false)||(["grade","all"].includes(filter)&&availability.grades===false)||unknownStatus;
   const coverage=availability.statusLoading&&statusFilter?" Checking submission status.":incomplete?" Some matching activity may be unavailable.":"";
-  el("subjectStreamCount").textContent=current?(Math.min(items.length,streamLimit)+pinnedHost.children.length)+" of "+(items.length+pinnedHost.children.length)+" matching loaded items shown."+(historyAvailable?" Older classroom posts are available; search covers loaded activity.":"")+coverage:"";
+  el("subjectStreamCount").textContent=current?(Math.min(items.length,streamLimit)+pinnedHost.children.length)+" of "+(items.length+pinnedHost.children.length)+" matching loaded items shown."+(grouped?" Grouped by teacher-published topic; pinned resources remain above.":"")+(historyAvailable?" Older classroom posts are available; search covers loaded activity.":"")+coverage:"";
   if(!items.length&&!pinnedHost.children.length){
     host.append(make("div","rounded-2xl border border-dashed border-slate-300 bg-white p-6 text-center",!current?"Classroom activity is not available.":availability.statusLoading&&statusFilter?"Checking work status…":incomplete?"Some matching activity could not be loaded. Refresh to retry.":filter!=="all"||term?historyAvailable?"No loaded activity matches. Load older posts to continue searching.":"No activity matches these filters.":Object.values(availability).some(value=>value===false)?"Some classroom activity is unavailable. Refresh to try again.":"Nothing has been posted in this classroom yet. New announcements, assignments and results will appear here."));
     return;
   }
+  let lastTopic=null;
   for(const item of items.slice(0,streamLimit)){
+    if(grouped&&item.type==="post"){const name=materialTopicName(item.post);if(name!==lastTopic){host.append(make("h3","text-sm font-extrabold text-slate-800 pt-3 break-words",name||"Other materials"));lastTopic=name;}}
     if(item.type==="post")host.append(postCard(item.post));
     else if(item.type==="task")host.append(assignmentCard(item.task,statuses.get(item.task.taskId),grades.get(item.task.taskId)));
     else host.append(gradeCard(item.grade,item.task));
