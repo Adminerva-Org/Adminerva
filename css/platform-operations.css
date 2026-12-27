@@ -60,3 +60,5 @@
  .opc-attention-row{align-items:stretch;flex-direction:column}
  .opc-attention-row button{align-self:flex-start}
 }
+
+.opc button.opc-review-metric[aria-pressed="true"]{border-color:var(--av-primary,#2755c8);background:var(--av-surface-muted,#f8fafd)}
