@@ -131,7 +131,7 @@ export function operationsWorklist(data={},windowHours=24){
   if(item.handoverReviewState==="recorded")handoverRecorded++;else if(!["not_recorded","recorded"].includes(item.handoverReviewState))handoverUnknown++;
   const next={open:"Review and acknowledge",acknowledged:"Begin investigation",investigating:"Review evidence and resolution"}[item.status];
   const ownership=item.ownership?.state==="assigned"&&safeId(item.ownership.uid)?{state:"assigned",uid:item.ownership.uid}:item.ownership?.state==="unassigned"?{state:"unassigned",uid:null}:{state:"unknown",uid:null};
-  followups.push({id:item.id,status:item.status,severity:item.severity,updatedAt:item.updatedAt,ownership,recurrence,handoverRecorded:item.handoverReviewState==="recorded",reviewAge:incidentReviewAge(item,at),next:ownership.state==="unassigned"&&["critical","high"].includes(item.severity)?"Review and claim ownership":next,kind:item.severity==="critical"||item.severity==="high"?"failure":"attention"});
+  followups.push({id:item.id,title:typeof item.title==="string"&&item.title.trim().length>0&&item.title.length<=150?item.title.trim():null,status:item.status,severity:item.severity,updatedAt:item.updatedAt,ownership,recurrence,handoverRecorded:item.handoverReviewState==="recorded",reviewAge:incidentReviewAge(item,at),next:ownership.state==="unassigned"&&["critical","high"].includes(item.severity)?"Review and claim ownership":next,kind:item.severity==="critical"||item.severity==="high"?"failure":"attention"});
  }
  followups.sort((a,b)=>rank[a.severity]-rank[b.severity]||Number(b.reviewAge.state==="review_due")-Number(a.reviewAge.state==="review_due")||activeStates.indexOf(a.status)-activeStates.indexOf(b.status)||b.updatedAt-a.updatedAt);
  const gaps=[...attention.gaps];
