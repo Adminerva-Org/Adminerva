@@ -62,3 +62,5 @@
 }
 
 .opc button.opc-review-metric[aria-pressed="true"]{border-color:var(--av-primary,#2755c8);background:var(--av-surface-muted,#f8fafd)}
+
+@media(min-width:681px){.opc-review-metrics{grid-template-columns:repeat(auto-fit,minmax(min(100%,10rem),1fr))}}@media(max-width:350px){.opc-review-metrics{grid-template-columns:minmax(0,1fr)}}
