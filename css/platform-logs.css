@@ -617,3 +617,6 @@ body{background:#f2f5fa;color:#102139;font-family:system-ui,-apple-system,BlinkM
 .pl-access-disclosure .pl-purpose-intro{min-width:0}.pl-access-disclosure .pl-purpose{grid-template-columns:minmax(145px,215px) minmax(0,1fr)}.pl-access-disclosure .pl-purpose-form{min-width:0}.pl-access-disclosure .pl-actions{min-width:0}
 @media(max-width:780px){.pl-access-disclosure .pl-purpose{grid-template-columns:minmax(0,1fr)}.pl-access-disclosure .pl-purpose-intro{display:flex;flex-wrap:wrap;gap:.3rem}.pl-console-toolbar .pl-button,.pl-quick-filter{min-height:40px}}
 @media(max-width:420px){.pl-access-disclosure .pl-purpose-form{grid-template-columns:minmax(0,1fr)}.pl-access-disclosure .pl-actions{grid-column:1/-1}.pl-access-disclosure .pl-actions button{min-height:44px}.pl-investigation-target{font-size:.73rem}}
+
+/* Routine reviews require no typed purpose; use the full form width. */
+#pl-reason-label[hidden],#pl-reason[hidden]{display:none!important}.pl-purpose-form.pl-routine-purpose{grid-template-columns:minmax(0,1fr);align-items:center}.pl-purpose-form.pl-routine-purpose .pl-actions{grid-column:1/-1;grid-row:auto}.pl-purpose-form.pl-routine-purpose .pl-actions button{min-height:44px}

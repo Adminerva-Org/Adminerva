@@ -101,8 +101,8 @@ test("wide-screen compact workspace retains canonical log controls and responsiv
   assert.match(css,/\.pl-live-line\{grid-template-columns:77px 48px minmax\(0,1fr\)/);
   assert.match(css,/\.pl-analysis-drawer>summary/);
   assert.match(css,/\.pl-filter-bar\{display:flex;flex-direction:column/);
-  assert.match(page,/css\/platform-logs\.css\?v=20261213-investigation2/);
-  assert.match(page,/js\/core\/platform-logs\.mjs\?v=20261225-resilience2/);
+  assert.match(page,/css\/platform-logs\.css\?v=20261227-reason1/);
+  assert.match(page,/js\/core\/platform-logs\.mjs\?v=20261227-reason1/);
   assert.doesNotMatch(viewer,/setDoc|updateDoc|deleteDoc/);
 });
 
@@ -193,7 +193,7 @@ test("inspector is bounded to authorized loaded operations and resets with view 
 });
 
 test("stream-first workspace preserves audit reason and adds quick filters",()=>{
- assert.match(page,/id="pl-access-disclosure"/);assert.match(page,/data-filter="failure"/);assert.match(page,/id="pl-focus-mode"/);assert.match(page,/id="pl-milliseconds"/);assert.match(viewer,/function markAudited/);assert.match(viewer,/reason changed/i);assert.match(css,/pl-directory-collapsed/);
+ assert.match(page,/id="pl-access-disclosure"/);assert.match(page,/data-filter="failure"/);assert.match(page,/id="pl-focus-mode"/);assert.match(page,/id="pl-milliseconds"/);assert.match(viewer,/function markAudited/);assert.match(viewer,/purpose changed/i);assert.match(css,/pl-directory-collapsed/);
 });
 
 test("operation timeline connects explicit parent spans but excludes other accounts, sessions and unrelated overlap",()=>{
@@ -706,7 +706,7 @@ test("governance review switching clears evidence and requires a fresh audited r
  const change=client.slice(client.indexOf("function changeReview("),client.indexOf('document.querySelector("main.opc").addEventListener'));
  assert.match(change,/!admitted\(\)\|\|busy/);
  assert.match(change,/\+\+epoch;clear\(\);selectView\(route.view\)/);
- assert.match(change,/\$\("pg-comparison"\)\.value="";\$\("pg-reason"\)\.value=""/);
+ assert.match(change,/\$\("pg-comparison"\)\.value=""/);
  assert.doesNotMatch(change,/\bapi\(|localStorage|sessionStorage/);
  assert.match(client,/beginContentLoading\(\$\("pg-loading"\),\{count:3\}\)/);
  assert.match(client,/function clear\(\)\{dismissMaintenanceDecision\(\);stopReviewLoading\(\);/);
@@ -731,7 +731,66 @@ test("maintenance decision confirmation is contextual and never enables executio
  const client=read("js/core/platform-governance.mjs"),page=read("platform-governance.html");
  assert.match(page,/id="pg-decision-dialog" aria-labelledby="pg-decision-title"/);
  assert.match(client,/pending\.epoch!==epoch\|\|pending\.owner!==owner\|\|!admitted\(\)\|\|busy\|\|view!=="deployments"\|\|!pending\.host\.isConnected/);
- assert.match(client,/dismissMaintenanceDecision\(\);void pending\.execute\(reason\)/);
+ assert.match(client,/dismissMaintenanceDecision\(\);void pending\.execute\(pending\.decision\.requiresReason\?reason:/);
  assert.match(client,/action==="change_maintenance_plan"\?\{confirm:true\}:\{\}/);
  assert.doesNotMatch(client,/\b(?:prompt|confirm)\(/);
+});
+
+test("routine admin reviews no longer require typed reasons",async()=>{
+ const {maintenanceDecision}=await import("../js/core/platform-governance-context.mjs");
+ for(const planAction of ["draft","submit","approve","record_notice","record_readiness","record_closeout"])assert.equal(maintenanceDecision("change_maintenance_plan",{planAction,revision:1}).requiresReason,false);
+ assert.equal(maintenanceDecision("change_maintenance_plan",{planAction:"cancel",revision:1}).requiresReason,true);
+ assert.equal(maintenanceDecision("maintenance_plan").requiresReason,false);
+ const page=read("platform-governance.html"),gov=read("js/core/platform-governance.mjs"),ops=read("js/core/platform-operations.mjs");
+ assert.doesNotMatch(page,/id="pg-reason(?:-wrap)?"/);
+ assert.doesNotMatch(gov,/\$\("pg-reason"\)/);
+ assert.match(gov,/if\(action==="maintenance_plan"\)\{void execute/);
+ assert.match(gov,/pending\.decision\.requiresReason&&!validMaintenanceReason\(reason\)/);
+ for(const promptText of ["Explain why you are claiming","Reason for changing your reminder preference","Reason for reviewing aggregate reminder evidence","Explain the reminder"])assert.ok(!ops.includes(promptText));
+ assert.match(ops,/reminder_policy:\["Save reminder policy","Policy change reason"/);
+});
+
+test("routine diagnostic browsing uses a fixed audit purpose; detailed histories remain scoped",()=>{
+ const viewer=read("js/core/platform-logs.mjs"),page=read("platform-logs.html"),css=read("css/platform-logs.css");
+ assert.match(viewer,/const ROUTINE_DIAGNOSTIC_PURPOSE="Routine platform diagnostic review"/);
+ const reason=viewer.slice(viewer.indexOf("function requiredReason()"),viewer.indexOf("function account("));
+ assert.match(reason,/!state.eligible\|\|!admitted\(\)/);
+ assert.match(reason,/if\(state.view!=="user"\)return ROUTINE_DIAGNOSTIC_PURPOSE/);
+ assert.match(reason,/value.length<12\|\|value.length>300/);
+ const target=viewer.slice(viewer.indexOf("function chooseAccount("),viewer.indexOf("function chooseOverview("));
+ assert.match(target,/if\(state.view!=="user"\|\|state.selectedUid!==uid\)\$\("pl-reason"\)\.value=""/);
+ assert.doesNotMatch(target,/void loadAccount\(/);
+ const live=viewer.slice(viewer.indexOf("function chooseLive()"),viewer.indexOf("async function loadDirectory("));
+ assert.doesNotMatch(live,/startLive\(\)/);
+ assert.match(viewer,/\$\("pl-reason"\)\.hidden=!individual/);
+ assert.match(page,/id="pl-reason-label" for="pl-reason" hidden/);
+ assert.match(css,/#pl-reason-label\[hidden\],#pl-reason\[hidden\]\{display:none!important\}/);
+});
+
+test("governance catalog finds multi-term destinations and clears stale search on selection",async()=>{
+ const {governanceToolMatches}=await import("../js/core/platform-governance-context.mjs");
+ assert.equal(governanceToolMatches("school privacy","Privacy Governance","School Data"),true);
+ assert.equal(governanceToolMatches("privacy   school","Privacy Governance","School Data"),true);
+ assert.equal(governanceToolMatches("school finance","Privacy Governance","School Data"),false);
+ assert.equal(governanceToolMatches("","Audit Log","Governance"),true);
+ const source=read("js/core/platform-governance.mjs"),html=read("platform-governance.html");
+ assert.match(source,/resetReviewCatalog\(\);\$\("pg-tool-picker"\)\.open=false/);
+ assert.match(source,/No matching reviews/);
+ assert.match(html,/id="pg-tool-clear"/);
+});
+
+test("operations decisions reuse a single scoped evidence dialog and preserve exact revisions",()=>{
+ const ops=read("js/core/platform-operations.mjs"),page=read("platform-operations.html");
+ assert.doesNotMatch(ops,/\bprompt\(/);
+ assert.match(page,/id="opc-evidence-dialog" aria-labelledby="opc-evidence-heading" aria-describedby="opc-evidence-target opc-evidence-consequence"/);
+ assert.match(ops,/\["resolve","reopen"\]\.includes\(action\)/);
+ assert.match(ops,/row\.epoch!==epoch\|\|row\.uid!==owner/);
+ assert.match(ops,/reviewedAction=\{id:row.id,revision:row.revision,action,epoch,uid:owner,fields:\{\.\.\.fields\}\}/);
+ assert.match(ops,/transition:"reopen",note/);
+ assert.match(ops,/preventionRevision:row.fields.preventionRevision,preventionAction:row.action,note,confirm:true/);
+ assert.match(ops,/policyRevision!==row.revision/);
+ assert.match(ops,/reminderPolicy\?\.revision!==row.revision/);
+ assert.match(ops,/decision.revision!==revision/);
+ assert.ok(page.indexOf('id="opc-attention-list"')<page.indexOf('id="opc-continuity-summary"'));
+ assert.ok(page.indexOf('id="opc-attention-list"')<page.indexOf('id="opc-acceptance-guide"'));
 });
