@@ -190,10 +190,10 @@ export function executiveOperationsReport(snapshot){
 // Presentation preferences contain only fixed enums, never case IDs or data.
 export function normalizeOperationsPreferences(value){
  const v=value&&typeof value==="object"?value:{};
- return {windowHours:[24,168,720].includes(v.windowHours)?v.windowHours:24,filter:["all","followups","alerts","coverage"].includes(v.filter)?v.filter:"all",ownership:["all","mine","unassigned","unassigned_urgent","review_due"].includes(v.ownership)?v.ownership:"all"};
+ return {windowHours:[24,168,720].includes(v.windowHours)?v.windowHours:24,filter:["all","followups","alerts","coverage"].includes(v.filter)?v.filter:"all",ownership:["all","mine","mine_due","unassigned","unassigned_urgent","review_due"].includes(v.ownership)?v.ownership:"all"};
 }
 export function filterIncidentFollowups(rows,scope,uid){
- return (Array.isArray(rows)?rows:[]).filter(row=>scope==="mine"?Boolean(uid&&row.ownership?.state==="assigned"&&row.ownership.uid===uid):scope==="review_due"?row.reviewAge?.state==="review_due":scope==="unassigned_urgent"?row.ownership?.state==="unassigned"&&["critical","high"].includes(row.severity):scope==="unassigned"?row.ownership?.state==="unassigned":true);
+ return (Array.isArray(rows)?rows:[]).filter(row=>scope==="mine"||scope==="mine_due"?Boolean(uid&&row.ownership?.state==="assigned"&&row.ownership.uid===uid&&(scope==="mine"||row.reviewAge?.state==="review_due")):scope==="review_due"?row.reviewAge?.state==="review_due":scope==="unassigned_urgent"?row.ownership?.state==="unassigned"&&["critical","high"].includes(row.severity):scope==="unassigned"?row.ownership?.state==="unassigned":true);
 }
 export function platformWorkspaceAdmitted(dataset,uid){
  return Boolean(uid&&dataset?.verifiedAccountUid===uid&&dataset.platformAdmin==="true"&&!dataset.platformViewSchool&&dataset.platformTestMode!=="true"&&dataset.platformAssistMode!=="true");
