@@ -406,7 +406,7 @@ test("subject workspace progressive status read is fenced to its original school
 
 test("student material topics filter existing published resource posts without new data sources",()=>{
  const source=readFileSync(new URL("../js/student/classroom-subject.mjs",import.meta.url),"utf8");
- const start=source.indexOf("function materialTopicChoices("),end=source.indexOf("function paintStream(",start);
+ const start=source.indexOf("function materialTopicName("),end=source.indexOf("function paintStream(",start);
  const ctx=vm.createContext({});vm.runInContext(source.slice(start,end),ctx);
  const choices=vm.runInContext("materialTopicChoices",ctx),match=vm.runInContext("materialTopicMatches",ctx);
  const posts=[{kind:"material",topicLabel:"Week 2"},{kind:"material",topicLabel:"Week 2"},{kind:"material",topicLabel:"Week 1"},{kind:"material"},{kind:"post",topicLabel:"Private"}];
