@@ -62,6 +62,22 @@ async function activeOfferingPeople(db,prefix,offeringId){
  return people;
 }
 
+// Explicit school-scoped rollout: preparation and publication are separate.
+// Reject the entire configuration if the allowlist or flags are malformed.
+function matchingRolloutConfiguration(env={}){
+ const preparation=env.ADMINERVA_MATCHING_PREPARATION_ENABLED;
+ const lifecycle=env.ADMINERVA_MATCHING_LIFECYCLE_ENABLED;
+ const raw=env.ADMINERVA_MATCHING_SCHOOLS;
+ const validFlag=value=>value===undefined||value==="true"||value==="false";
+ const ids=typeof raw==="string"?raw.split(",").map(value=>value.trim()):[];
+ const validId=value=>typeof value==="string"&&/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(value);
+ const valid=validFlag(preparation)&&validFlag(lifecycle)&&ids.length>0&&ids.every(validId);
+ const schools=new Set(valid?ids:[]);
+ const matchingPreparationEnabled=schoolId=>valid&&preparation==="true"&&validId(schoolId)&&schools.has(schoolId);
+ const matchingLifecycleEnabled=schoolId=>matchingPreparationEnabled(schoolId)&&lifecycle==="true";
+ return {matchingPreparationEnabled,matchingLifecycleEnabled};
+}
+
 function createSchoolAssessmentService({db,identificationDeploymentEnabled=false,matchingPreparationEnabled=null,matchingLifecycleEnabled=null}){
  const examIntegrityStatus=createExamIntegrityStatusService({db});
  const examPolicyDraft=createExamPolicyDraftService({db});
@@ -71,7 +87,7 @@ function createSchoolAssessmentService({db,identificationDeploymentEnabled=false
   if(["exam_policy_draft_get","exam_policy_draft_save","exam_policy_notice_approve","exam_policy_notice_withdraw"].includes(input.action))return examPolicyDraft({ctx,input});
   const identificationDeployReady=identificationDeploymentEnabled===true||
     (typeof identificationDeploymentEnabled==="function"&&identificationDeploymentEnabled(ctx.schoolId)===true);
-  // Test-only preparation gate. No public capability or production registration.
+  // Server-owned preparation and publication gates; default to disabled.
   const matchingPrepareReady=typeof matchingPreparationEnabled==="function"&&matchingPreparationEnabled(ctx.schoolId)===true;
   const matchingLifecycleReady=matchingPrepareReady&&typeof matchingLifecycleEnabled==="function"&&matchingLifecycleEnabled(ctx.schoolId)===true;
   const prefix="schools/"+ctx.schoolId+"/";
@@ -147,8 +163,8 @@ function createSchoolAssessmentService({db,identificationDeploymentEnabled=false
     await assertOfferingGradeWritable({db,tx,schoolId:ctx.schoolId,offeringId});
     // Only non-confidential blueprint fields; copy by value, never reference mutable
     // private answer keys or share grants in a student-visible deployment.
-    // Gate is server-owned, never taken from callable input. The production
-    // service keeps its default false until coordinated frontend/backend release.
+    // Gate is server-owned, never taken from callable input. Default false
+    // until explicit school rollout configuration is supplied.
     if(original.defaultSubmissionSource===MATCHING_SOURCE&&!matchingPrepareReady)
       deny("failed-precondition","Matching is available for private preparation only. No deployment method is enabled.");
     if((source===MATCHING_SOURCE)!==(original.defaultSubmissionSource===MATCHING_SOURCE))
@@ -519,7 +535,7 @@ function createSchoolAssessmentService({db,identificationDeploymentEnabled=false
         offeringId:data.offeringId,title:data.title||"Assessment"};return;
     }
     // Closing the rollout gate blocks new publication, not access to issued work.
-    // A separate test-only lifecycle gate leaves production publication disabled.
+    // A separate lifecycle gate controls new publication.
     if(publish&&data.submissionSource===MATCHING_SOURCE&&!matchingLifecycleReady)
       deny("failed-precondition","Matching publication is not enabled.");
     if(publish&&data.submissionSource===IDENTIFICATION_SOURCE&&!identificationDeployReady)
@@ -1009,4 +1025,4 @@ function createSchoolAssessmentService({db,identificationDeploymentEnabled=false
   deny("invalid-argument","Unknown school assessment operation.");
  };
 }
-module.exports={createSchoolAssessmentService,timestamp,activeOfferingPeople};
+module.exports={createSchoolAssessmentService,matchingRolloutConfiguration,timestamp,activeOfferingPeople};
