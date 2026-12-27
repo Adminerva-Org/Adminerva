@@ -384,7 +384,7 @@ test("teacher Classroom prioritizes the existing action queue and keeps local fi
  assert.ok(html.includes('id="teacherClassroomFilterClear"'));
  assert.ok(source.includes('const visible=students.filter(row=>!term||String(row.name||"").toLowerCase().includes(term))'));
  assert.ok(source.includes('const students=rosterStudents.filter(row=>row.status==="active")'));
- assert.ok(source.includes('keepDraft();resetClassroomFilters();requestedOfferingId=select.value'));
+ assert.ok(source.includes('keepDraft();resetClassroomFilters();pendingMaterialHandoff=null;requestedOfferingId=select.value'));
  assert.ok(source.includes('finally{endStream();endRoster();}'));
  assert.ok(source.includes('loadedOffering!==current()?.offeringId||!student?.personId'));
 });
