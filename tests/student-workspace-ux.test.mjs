@@ -463,3 +463,15 @@ test("material assessment references require published same-offering tasks",()=>
  assert.equal(eligible({...row,published:false},"a","x"),false);assert.equal(eligible({...row,lifecycle:"archived"},"a","x"),false);
  const source=readFileSync(new URL("../js/assessment/classroom-stream.mjs",import.meta.url),"utf8");assert.ok(source.includes("receipt.relatedTaskId===details.relatedTaskId"));
 });
+
+test("planner handoff prepares only a verified empty classroom draft",()=>{
+ const source=readFileSync(new URL("../js/assessment/classroom-stream.mjs",import.meta.url),"utf8");
+ const start=source.indexOf("function materialHandoffSeed("),end=source.indexOf("function consumeMaterialHandoff(",start);
+ const seed=vm.runInNewContext(source.slice(start,end)+"\nmaterialHandoffSeed;",{draftHasContent:row=>Boolean(row.title||row.body||row.topic)});
+ const req={schoolId:"a",offeringId:"x",week:"Week 3"},ctx={schoolId:"a",offeringId:"x"};
+ assert.equal(seed(req,ctx,{},true).topic,"Week 3");assert.equal(seed(req,ctx,{title:"Keep"},true).preserve,true);
+ assert.equal(seed(req,{...ctx,schoolId:"b"},{},true),null);assert.equal(seed(req,{...ctx,offeringId:"y"},{},true),null);
+ assert.equal(seed({...req,week:"private content"},ctx,{},true).topic,"");assert.equal(seed(req,ctx,{},false).topic,"");
+ const planner=readFileSync(new URL("../js/lesson-review/planner-school-options.mjs",import.meta.url),"utf8");
+ assert.ok(planner.includes('context.platformOverride'));assert.ok(planner.includes('context?.uid===workspaceUid()'));
+});

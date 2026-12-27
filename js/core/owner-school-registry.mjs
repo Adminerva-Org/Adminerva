@@ -72,6 +72,7 @@ function choose(id,afterWrite=false){
   for(const button of schoolList.querySelectorAll("button"))
     button.setAttribute("aria-pressed",String(button.dataset.schoolId===id));
   actions.hidden=!selected;
+  byId("owner-open-selected").hidden=!selected;
   if(!selected)return;
   byId("owner-state-summary").textContent=selected.state||"Unknown";
   byId("owner-admin-summary").textContent="Checking…";
@@ -469,7 +470,7 @@ async function loadDemoStaffCandidates(){
       const email=document.createElement("span");email.textContent=item.email;
       const state=document.createElement("p"),conflict=item.reservationState==="review_required";
       state.textContent=conflict?"Existing designation requires individual reconciliation.":item.reservationState==="reserved"?"Reserved — ready to stage":item.reviewed?"Reviewed — ready to reserve":"Needs verified-login review";
-      pick.disabled=conflict;pick.addEventListener("change",syncSelection);picks.push({item,pick,state,conflict});
+      pick.disabled=conflict;pick.addEventListener("change",()=>{confirmInput.checked=false;syncSelection();});picks.push({item,pick,state,conflict});
       card.append(label,email,state);list.append(card);
     }
     function syncSelection(){
@@ -478,23 +479,21 @@ async function loadDemoStaffCandidates(){
       count.textContent=total+" selected; maximum "+DEMO_STAFF_STAGE_LIMIT+".";
       submit.disabled=!total;
     }
-    selectAll.addEventListener("click",()=>{if(busy||!current())return;let count=picks.filter(row=>row.pick.checked).length;for(const row of picks)if(!row.conflict&&!row.pick.checked&&count<DEMO_STAFF_STAGE_LIMIT){row.pick.checked=true;count++;}syncSelection();});
+    selectAll.addEventListener("click",()=>{if(busy||!current())return;let count=picks.filter(row=>row.pick.checked).length;for(const row of picks)if(!row.conflict&&!row.pick.checked&&count<DEMO_STAFF_STAGE_LIMIT){row.pick.checked=true;count++;}confirmInput.checked=false;syncSelection();});
     const confirmLabel=document.createElement("label"),confirmInput=document.createElement("input");confirmInput.type="checkbox";confirmInput.required=true;
-    confirmLabel.append(confirmInput,document.createTextNode(" I confirm every selected exact login is intended only for synthetic demonstration."));
-    const reason=document.createElement("input");reason.className="own-field";reason.required=true;reason.minLength=12;reason.maxLength=500;reason.placeholder="Reason for synthetic-only staging";reason.setAttribute("aria-label","Synthetic-only staging reason");
+    confirmLabel.append(confirmInput,document.createTextNode(" I confirm the selected exact logins are synthetic-only. Review, reservation and staging will leave ordinary school access suspended."));
     const submit=document.createElement("button");submit.type="submit";submit.className="own-button";submit.textContent="Review, reserve & stage selected staff";
     const summary=document.createElement("p");summary.setAttribute("role","status");
-    form.append(hint,selectAll,count,list,confirmLabel,reason,submit,summary);host.append(form);syncSelection();
+    form.append(hint,selectAll,count,list,confirmLabel,submit,summary);host.append(form);syncSelection();
     form.addEventListener("submit",async event=>{
       event.preventDefault();if(busy||!current()||submit.disabled||!confirmInput.checked||!form.reportValidity())return;
       const items=picks.filter(row=>row.pick.checked).map(row=>row.item);
-      if(!confirm("Review, reserve and stage "+items.length+" selected synthetic logins in "+schoolId+"?\n"+items.map(item=>item.displayName+" · "+item.email).join("\n")+"\nOrdinary school access remains suspended."))return;
       const scopeTurn=workspaceEpoch;busy=true;button.disabled=true;
       for(const field of form.elements)field.disabled=true;
       const checkScope=()=>{if(!current()||!currentWorkspace(scopeTurn)||selected.revision!==schoolRevision)throw Error("School or account changed.");};
       const labels={not_started:"Not started",review_required:"Candidate changed — reload before action",reviewing:"Checking exact verified identity",reserving:"Reserving demo-only identity",staging:"Linking suspended membership",staged:"Staged — ordinary sign-in remains suspended",unconfirmed:"Outcome unconfirmed — reload before another operation"};
       try{
-        const outcome=await stageDemoStaffSelection(items,{schoolId,schoolRevision,reason:reason.value,checkScope,
+        const outcome=await stageDemoStaffSelection(items,{schoolId,schoolRevision,reason:"Review and stage selected verified synthetic staff identities for demo-only access.",checkScope,
           readCandidates:()=>execute("list_demo_staff_candidates",{schoolId}),execute,
           onChange:results=>{if(!current())return;for(const entry of results){const row=picks.find(value=>value.item.personId===entry.item.personId);if(row)row.state.textContent=labels[entry.state]+(entry.errorCode?" ("+entry.errorCode+")":"");}}});
         if(current())summary.textContent=outcome.results.filter(row=>row.state==="staged").length+" staged. "+(outcome.stopped?"Stopped at an uncertain outcome; reload to reconcile.":"Reload candidates or review prepared accounts for password management and class setup.");
@@ -926,11 +925,13 @@ function renderSchoolList(){
     const name=document.createElement("strong");name.textContent=school.displayName;
     const meta=document.createElement("span");meta.className="own-muted";
     meta.textContent=school.state+" · "+school.schoolId+" · "+(school.tenantPurpose==="demo"?"demo":isLegacyProvisioning(school)?"legacy migration":"standard");
-    button.append(name,meta);button.addEventListener("click",()=>{if(!busy&&selected?.schoolId!==school.schoolId){choose(school.schoolId);byId("owner-school-count").textContent=visible.length+" matching · "+schools.length+" loaded";}});
+    button.append(name,meta);button.addEventListener("click",()=>{if(!busy&&selected?.schoolId!==school.schoolId){choose(school.schoolId);byId("owner-school-count").textContent=visible.length+" matching · "+schools.length+" loaded";if(selected?.schoolId===school.schoolId&&matchMedia("(max-width: 960px)").matches)byId("owner-current").focus();}});
     item.append(button);schoolList.append(item);
   }
   if(!visible.length){const blank=document.createElement("p");blank.className="own-muted";blank.textContent=schools.length?"No matching institutions.":"No schools have been provisioned.";schoolList.append(blank);}
 }
+byId("owner-open-selected").addEventListener("click",()=>{if(admitted()&&registryReady&&selected&&!actions.hidden)byId("owner-current").focus();});
+byId("owner-return-directory").addEventListener("click",()=>{if(admitted()&&registryReady)byId("owner-school-search").focus();});
 for(const id of ["owner-school-search","owner-school-state"])byId(id).addEventListener(id.endsWith("search")?"input":"change",renderSchoolList);
 async function refresh(prefer=selected?.schoolId){
   const turn=workspaceEpoch;
@@ -1328,6 +1329,7 @@ function clearRegistry(){
   resetSchoolForms();cancelGovernanceRoleEdit({quiet:true});
   for(const id of ["owner-create","owner-onboarding-admin","owner-governance-lifecycle-form"])byId(id)?.reset();
   const lifecycle=byId("owner-governance-lifecycle-dialog");if(lifecycle?.open)lifecycle.close();
+  byId("owner-open-selected").hidden=true;
   byId("owner-school-search").value="";byId("owner-school-count").textContent="Directory not loaded.";
   byId("owner-registry-reload").disabled=!admitted();
 }
