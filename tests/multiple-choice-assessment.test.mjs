@@ -511,3 +511,36 @@ test("objective release and coursework revisions fail closed on malformed persis
  response.setEnabled(true);assert.equal(navigator.disabled,false);assert.equal(next.disabled,false);
  assert.deepEqual(response.read(),[{questionId:"p1",optionId:"a"}]);
 });
+
+ test("Matching production rollout requires explicit well-formed school-scoped preparation and lifecycle gates",()=>{
+ const {matchingRolloutConfiguration}=require("../functions/school-assessments.js");
+ const indexSource=readFileSync(new URL("../functions/index.js",import.meta.url),"utf8");
+
+ const enabled={ADMINERVA_MATCHING_PREPARATION_ENABLED:"true",ADMINERVA_MATCHING_LIFECYCLE_ENABLED:"true",ADMINERVA_MATCHING_SCHOOLS:" school-a , school-b "};
+ const check=(env,school,prepare,publish)=>{
+  const gates=matchingRolloutConfiguration(env);
+  assert.equal(gates.matchingPreparationEnabled(school),prepare);
+  assert.equal(gates.matchingLifecycleEnabled(school),publish);
+ };
+ check({},"school-a",false,false);
+ check(enabled,"school-a",true,true);
+ check(enabled,"school-b",true,true);
+ check(enabled,"school-c",false,false);
+ check(enabled,"School-a",false,false);
+ check({...enabled,ADMINERVA_MATCHING_LIFECYCLE_ENABLED:"false"},"school-a",true,false);
+ check({...enabled,ADMINERVA_MATCHING_LIFECYCLE_ENABLED:undefined},"school-a",true,false);
+ check({...enabled,ADMINERVA_MATCHING_PREPARATION_ENABLED:"false"},"school-a",false,false);
+ check({...enabled,ADMINERVA_MATCHING_PREPARATION_ENABLED:undefined},"school-a",false,false);
+ for(const value of ["TRUE","1",true,null,""]){
+  check({...enabled,ADMINERVA_MATCHING_PREPARATION_ENABLED:value},"school-a",false,false);
+  check({...enabled,ADMINERVA_MATCHING_LIFECYCLE_ENABLED:value},"school-a",false,false);
+ }
+ for(const value of ["","*","school-a,*","school-a,","school-a,,school-b","school-a,other/school","school-a, bad id","school-a,"+"x".repeat(129),undefined,["school-a"]])
+  check({...enabled,ADMINERVA_MATCHING_SCHOOLS:value},"school-a",false,false);
+ for(const school of [undefined,null,{}, " school-a ","*"])check(enabled,school,false,false);
+ const snapshot=matchingRolloutConfiguration(enabled);enabled.ADMINERVA_MATCHING_SCHOOLS="school-c";
+ assert.equal(snapshot.matchingLifecycleEnabled("school-a"),true);
+ assert.equal(snapshot.matchingLifecycleEnabled("school-c"),false);
+ assert.match(indexSource,/matchingRolloutConfiguration\(process\.env\)/);
+ assert.match(indexSource,/createSchoolAssessmentService\(\{db,identificationDeploymentEnabled,\.\.\.matchingRollout\}\)/);
+});
