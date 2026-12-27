@@ -83,6 +83,7 @@ if(host){
     #schoolAssessmentStudioHost .tl-choice-option input[type=radio]{appearance:none!important;box-sizing:border-box!important;width:20px!important;height:20px!important;min-width:20px!important;min-height:20px!important;max-width:20px!important;max-height:20px!important;padding:0!important;margin:0!important;aspect-ratio:1;display:grid;place-content:center;border:1.5px solid #94a3b8;border-radius:5px;background:#fff;cursor:pointer;flex-shrink:0}
     #schoolAssessmentStudioHost .tl-choice-option input[type=radio]:checked{background:#15803d;border-color:#15803d}
     #schoolAssessmentStudioHost .tl-choice-option input[type=radio]:checked::before{content:"";display:block;width:.35rem;height:.65rem;border:solid white;border-width:0 2px 2px 0;transform:rotate(45deg)}
+    #schoolAssessmentStudioHost .tl-choice-option input[type=checkbox]{width:20px!important;height:20px!important;min-width:20px!important;min-height:20px!important;max-width:20px!important;max-height:20px!important;margin:0!important;padding:0!important;accent-color:#15803d;cursor:pointer;flex-shrink:0}
     #schoolAssessmentStudioHost .tl-choice-option .tl-choice-key-target{display:flex;align-items:center;justify-content:center;width:100%;height:44px;min-height:44px;margin:.15rem 0 0;padding:0;cursor:pointer;border-radius:8px}
     #schoolAssessmentStudioHost .tl-choice-key-target:hover{background:#e2e8f0}
     #schoolAssessmentStudioHost .tl-choice-key-target:has(input:focus-visible){outline:2px solid #2563eb;outline-offset:1px}

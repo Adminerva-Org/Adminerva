@@ -166,6 +166,13 @@ function updateChoiceTotal(){
 }
 // Copy the current editor values, not the last saved blueprint. Regenerate
 // all IDs and map the selected answer to its new option; never mutate the source.
+function convertChoiceDraftMode(drafts,multiple){
+ if(!multiple&&drafts.some(q=>(q.correctOptionIds||[]).length>1))
+  throw Error("To switch to single-answer questions, reduce each answer key to at most one selected option first.");
+ return drafts.map(({correctOptionId,correctOptionIds,selectionMode,...q})=>multiple?
+  {...q,selectionMode:"multiple",correctOptionIds:correctOptionIds||(correctOptionId?[correctOptionId]:[])}:
+  {...q,correctOptionId:correctOptionIds?.[0]||correctOptionId||null});
+}
 function copyChoiceDraft(row){
  const prompt=row.querySelector("[data-choice-prompt]").value;
  const points=row.querySelector("[data-choice-points]").value;
@@ -416,6 +423,7 @@ function loadChoiceQuestions(questions=[]){
 }
 function readChoiceQuestions(multiple=false){
  const rows=[...el("tl-choice-questions").children];
+ if(rows.some(row=>(row.dataset.selectionMode==="multiple")!==multiple))throw Error("Question response mode does not match this draft. Review the answer keys before saving.");
  if(!rows.length)throw Error("Add at least one multiple-choice question.");
  let first=null,invalidCount=0;
  const questions=[];
@@ -1467,6 +1475,7 @@ function renderQualityFinding(host,finding,source){
 }
 
 function openQuestionSetGenerator(source="multiple_choice"){
+ if(form.elements.defaultSubmissionSource.value==="multiple_answer")return;
  if(pendingWrite||!editorDialog.open||form.elements.defaultSubmissionSource.value!==source)return;
  const identification=source==="identification";
  if(identification&&!identificationDraftReady)return;
@@ -1579,6 +1588,7 @@ function openRubricGenerator(){
 }
 
 function inspectQuality(){
+ if(form.elements.defaultSubmissionSource.value==="multiple_answer")return;
  if(pendingWrite||!editorDialog.open||form.elements.defaultSubmissionSource.value!=="multiple_choice")return;
  const panel=el("tl-ai-quality-panel"),rows=qualityRows(),fingerprint=JSON.stringify(rows),epoch=aiEditorEpoch,lease=picker.scope.lease();
  const targets=[...el("tl-choice-questions").children],plain=[];
@@ -1705,6 +1715,7 @@ window.addEventListener("pagehide",captureEditorRecovery);
 document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="hidden")captureEditorRecovery();});
 
 function edit(item){
+  if(item.defaultSubmissionSource==="multiple_answer"&&!multipleAnswerDraftReady){say("Multiple-answer preparation is not available yet. Refresh and retry.");return;}
   clearAuthoringAI();editorCreateKey=null;editing=item;editorStatus();
   form.elements.title.value=item.title;
   form.elements.description.value=item.description||"";
@@ -2792,15 +2803,15 @@ form.elements.defaultSubmissionSource.addEventListener("change",()=>{
  if(editing&&editing.defaultSubmissionSource!==next&&(next==="multiple_answer"||editing.defaultSubmissionSource==="multiple_answer")){
   control.value=editing.defaultSubmissionSource;editorStatus("Create a separate blueprint to change the objective response format.");return;
  }
+ if(next==="multiple_answer")clearAuthoringAI();
  if(["multiple_choice","multiple_answer"].includes(next)){
   const rows=[...el("tl-choice-questions").children],multiple=next==="multiple_answer";
   if(rows.some(row=>(row.dataset.selectionMode==="multiple")!==multiple)){
    const drafts=rows.map(row=>row.snapshotRecovery());
-   if(!multiple&&drafts.some(q=>(q.correctOptionIds||[]).length>1)){
-    control.value="multiple_answer";editorStatus("To switch to single-answer questions, reduce each answer key to at most one selected option first.");toggleStudioProjectProfile();return;
-   }
-   clearAuthoringAI();
-   loadChoiceQuestions(drafts.map(({correctOptionId,correctOptionIds,selectionMode,...q})=>multiple?{...q,selectionMode:"multiple",correctOptionIds:correctOptionIds|| (correctOptionId?[correctOptionId]:[])}:{...q,correctOptionId:correctOptionIds?.[0]||correctOptionId||null}));
+   let converted;
+   try{converted=convertChoiceDraftMode(drafts,multiple);}
+   catch(error){control.value="multiple_answer";editorStatus(error.message);toggleStudioProjectProfile();return;}
+   clearAuthoringAI();loadChoiceQuestions(converted);
   }
  }
  toggleStudioProjectProfile();
