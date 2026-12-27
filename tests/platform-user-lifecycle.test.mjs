@@ -577,3 +577,17 @@ test("ordinary account creation and display-name updates use fixed audit purpose
  const ui=readFileSync(new URL("../js/core/platform-users.mjs",import.meta.url),"utf8"),page=readFileSync(new URL("../system-users.html",import.meta.url),"utf8");
  assert.doesNotMatch(page,/id="pu-create-reason"/);assert.doesNotMatch(ui,/pu-create-reason/);assert.match(ui,/Administrator created a standalone login account/);assert.match(ui,/Administrator updated account display name/);
 });
+
+test("recovery clipboard feedback is scoped and never claims an unsuccessful copy",()=>{
+ const ui=readFileSync(new URL("../js/core/platform-users.mjs",import.meta.url),"utf8");
+ const html=readFileSync(new URL("../system-users.html",import.meta.url),"utf8");
+ const copy=ui.slice(ui.indexOf("async function copyInput("),ui.indexOf('for(const id of ["pu-search"'));
+ assert.match(copy,/input.value===value/);
+ assert.match(copy,/input.closest\("dialog"\)\?\.open/);
+ assert.match(copy,/resetTurn===resetLinkEpoch/);
+ assert.match(copy,/copied=document.execCommand\("copy"\)===true/);
+ assert.match(copy,/copied\?"saved":"attention"/);
+ assert.match(copy,/Automatic copy unavailable/);
+ assert.match(ui,/setApplicationState\(actionStatus,action==="reset_password"\?"loading":"saving"/);
+ assert.match(html,/Ordinary display-name edits are automatically audited/);
+});
