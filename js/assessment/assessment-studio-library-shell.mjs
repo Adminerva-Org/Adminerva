@@ -230,6 +230,7 @@ if(host){
                 <select name="defaultSubmissionSource" class="tl-input">
                   <option value="text">Written response</option>
                   <option value="multiple_choice">Multiple choice</option>
+                  <option value="multiple_answer" disabled>Multiple answer · private draft</option>
                   <option value="identification" disabled>Identification · private draft</option>
                    <option value="matching" disabled>Matching Type · private draft</option>
                   <option value="link">Submission link</option>
@@ -265,7 +266,7 @@ if(host){
             <div class="flex flex-wrap items-center justify-between gap-2"><h3 class="font-extrabold text-slate-900">2. Questions &amp; answer key</h3><div class="flex flex-wrap gap-2"><button type="button" class="tl-action alt" id="tl-ai-question-set">Generate question set with AI</button><button type="button" class="tl-action alt" id="tl-ai-quality">Quality inspection</button></div></div>
             <section id="tl-ai-question-set-panel" class="rounded-lg border border-indigo-200 bg-indigo-50 p-3 space-y-3 mt-2" hidden aria-label="Review AI generated question set"></section>
             <section id="tl-ai-quality-panel" class="rounded-lg border border-indigo-200 bg-indigo-50 p-3 space-y-3 mt-2" hidden aria-label="Question quality findings"></section>
-            <p class="mt-1 mb-3 text-xs text-slate-600">Select one correct answer for each question using the check control. Points are calculated automatically. The answer key stays private.</p>
+            <p id="tl-choice-instructions" class="mt-1 mb-3 text-xs text-slate-600">Select one correct answer for each question using the check control. Points are calculated automatically. The answer key stays private.</p>
             <fieldset class="mb-3"><legend class="text-sm font-extrabold text-slate-800">General settings</legend>
               <div class="tl-choice-settings">
                 <label class="tl-choice-setting"><input type="checkbox" name="shuffleQuestions"><span><strong>Shuffle questions</strong><span class="block text-xs text-slate-600 mt-1">Vary question order for each student.</span></span></label>
@@ -503,5 +504,5 @@ if(host){
 
   `;
 
-  await import("../repo-review/teacher-assessment-library.mjs?v=20261227-preview-key-visibility");
+  await import("../repo-review/teacher-assessment-library.mjs?v=20261227-multiple-answer-private");
 }

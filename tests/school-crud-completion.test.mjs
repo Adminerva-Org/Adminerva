@@ -55,7 +55,7 @@ test("canonical Assessment Studio separates archived blueprint restore from depl
   assert.match(library,/openBlueprintLifecycle\(item,"archive"\)/);
   assert.match(library,/await perform\(action,\{resourceId:item\.id,expectedRevision:item\.contentRevision,reason\}\)/);
   assert.match(library,/performScoped\(scopedAssessmentApi,action,details\)/);
-  assert.match(shell,/teacher-assessment-library\.mjs\?v=20261227-preview-key-visibility/);
+  assert.match(shell,/teacher-assessment-library\.mjs\?v=20261227-multiple-answer-private/);
 });
 
 test("blueprint archival automatically audits the action and retains original history",()=>{
@@ -273,7 +273,7 @@ test("identification authoring and deployment negotiate a separate school capabi
  assert.match(library,/Private preparation · deployment pending/);
  assert.match(library,/identificationDeploymentReady=identificationDraftReady&&deployed\.identificationDeploymentVersion===1/);
  assert.match(library,/item\.defaultSubmissionSource==="identification"&&!identificationDeploymentReady/);
- assert.match(library,/\["multiple_choice","identification","matching"\]\.includes\(item\.defaultSubmissionSource\)/);
+ assert.match(library,/\["multiple_choice","identification","matching","multiple_answer"\]\.includes\(item\.defaultSubmissionSource\)/);
  assert.match(shell,/<option value="identification" disabled>Identification in Adminerva<\/option>/);
  assert.match(library,/row\.readIdentification/);
 });
