@@ -402,6 +402,9 @@ Required additions:
 
 ### Priority 4 — Complete System Administration
 
+**2026-12-27 — System Users recovery continuity (#679):** Prior reconciled head passed quality 51996125526, CodeQL 51996125575 and packaging 51996125507. Reconcile with merged #688 and current shared shell at `f005f5537ecf45e8e7c9184b13776e4bf22d229b`. Apply existing shared application-state feedback to recovery/account actions, fence clipboard completion to the same visible dialog, value and workspace/reset epoch, check actual fallback copy result instead of claiming success, and correct the ordinary display-name audit explanation. Responsive recovery buttons use 44px touch targets and shared surface/ink/border tokens. Existing verified reset URL and private credential safeguards remain. JS syntax parsed, focused regression coverage added; fresh integrated CI and merge/publication pending. No live account or credential changes performed.
+
+
 **2026-12-27 — Ordinary Platform Users actions:** reconcile #679 with current main, preserve canonical reset-link workflow and legacy encrypted pending recovery; remove typed reasons from standalone account creation and ordinary display-name edits using fixed action-specific audit metadata. Preserve exact target, authorization, recovery URL validation and explicit authority/status explanations. Fresh CI and publication pending.
 
 
