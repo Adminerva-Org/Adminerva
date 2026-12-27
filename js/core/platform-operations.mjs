@@ -174,7 +174,7 @@ function switchLocalView(route,push=true){
  if(push&&location.pathname+location.search+location.hash!==route.href){
   try{window.history.pushState(null,"",route.href);}catch{location.href=route.href;return true;}
  }
- lastViewSearch=location.search;updateButtons();
+ lastViewSearch=location.search;document.dispatchEvent(new CustomEvent("adminerva:navigation-context-changed"));updateButtons();
  const target=route.target?$(route.target):null;
  focusTarget(target&&(!target.closest("[hidden]"))?target:$("opc-view-"+(detailView?"details":"overview")));
  return true;
