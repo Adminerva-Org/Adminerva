@@ -129,6 +129,74 @@ function normalizeQuestions(input){
    ...(Object.keys(learningSupport).length?{learningSupport}:{})};
  });
 }
+// Multiple-answer foundation only. The deployed single-answer dispatch stays
+// unchanged until the authoring, response, summary and capability contracts
+// are integrated. Reuse the canonical option/content and rubric validation.
+function canonicalMultipleSelection(options,selected,min=0){
+ if(!Array.isArray(selected)||selected.length<min||selected.length>options.length||
+    new Set(selected).size!==selected.length||selected.some(id=>!options.some(o=>o.id===id)))
+  fail("Invalid or duplicate multiple-answer option IDs.");
+ const ids=new Set(selected);
+ return options.filter(o=>ids.has(o.id)).map(o=>o.id);
+}
+function freezeMultipleAnswerQuestions(input){
+ if(!Array.isArray(input)||!input.length)fail("Add at least one multiple-answer question.");
+ const rows=normalizeQuestions(input.map(q=>{
+  if(!q||q.selectionMode!=="multiple"||Object.prototype.hasOwnProperty.call(q,"correctOptionId")||
+     !Array.isArray(q.correctOptionIds)||q.correctOptionIds.length<2)
+   fail("Select at least two correct options for each multiple-answer question.");
+  // Only reuse legacy shape validation; the synthetic single key never leaves this function.
+  return {...q,correctOptionId:q.correctOptionIds[0]};
+ }));
+ const questions=rows.map(q=>({...publicQuestion(q),selectionMode:"multiple"}));
+ const key=rows.map((q,i)=>({questionId:q.id,correctOptionIds:canonicalMultipleSelection(q.options,input[i].correctOptionIds,2),
+  ...(q.learningSupport?{learningSupport:q.learningSupport}:{})}));
+ const rubric=questionRubric(rows);
+ assertChoiceAuthoringCapacity(rows);
+ if(Buffer.byteLength(JSON.stringify({questions,key,rubric}),"utf8")>CHOICE_CONTENT_BUDGET_BYTES)
+  fail("Multiple-answer content exceeds the assessment storage budget.");
+ return {questions,key,rubric};
+}
+function normalizeMultipleAnswerResponses(questions,input){
+ if(!Array.isArray(questions)||!questions.length||!Array.isArray(input)||input.length>questions.length)
+  fail("Invalid multiple-answer response.");
+ // Validate frozen public shape with temporary keys, not real answer data.
+ const verified=freezeMultipleAnswerQuestions(questions.map(q=>{
+  if(!q||Object.prototype.hasOwnProperty.call(q,"correctOptionId")||
+     Object.prototype.hasOwnProperty.call(q,"correctOptionIds")||Object.prototype.hasOwnProperty.call(q,"learningSupport"))
+   fail("Multiple-answer public question contains private data.");
+  return {...q,correctOptionIds:q.options?.slice(0,2).map(o=>o?.id)};
+ })).questions;
+ const byId=new Map(verified.map(q=>[q.id,q])),seen=new Map();
+ for(const answer of input){
+  const q=byId.get(answer?.questionId);
+  if(!q||seen.has(q.id)||Object.keys(answer).some(k=>!["questionId","optionIds"].includes(k)))
+   fail("Invalid, duplicate or unknown multiple-answer response.");
+  seen.set(q.id,canonicalMultipleSelection(q.options,answer.optionIds));
+ }
+ return verified.filter(q=>seen.get(q.id)?.length).map(q=>({questionId:q.id,optionIds:seen.get(q.id)}));
+}
+function checkedMultipleAnswerScores(questions,key,answers,rubric){
+ if(!Array.isArray(questions)||!Array.isArray(key)||key.length!==questions.length||
+    !Array.isArray(rubric)||rubric.length!==questions.length)
+  fail("Frozen multiple-answer key or rubric is unavailable.");
+ const selected=new Map(normalizeMultipleAnswerResponses(questions,answers).map(a=>[a.questionId,a.optionIds]));
+ const frozen=freezeMultipleAnswerQuestions(questions.map((q,i)=>{
+  if(key[i]?.questionId!==q.id)fail("Frozen multiple-answer key does not match the question set.");
+  return {...q,correctOptionIds:key[i].correctOptionIds,learningSupport:key[i].learningSupport};
+ }));
+ if(JSON.stringify(frozen.rubric)!==JSON.stringify(rubric.map(({name,points})=>({name,points}))))
+  fail("Frozen multiple-answer points do not match the deployed rubric.");
+ const items=frozen.questions.map((q,i)=>{
+  const actual=selected.get(q.id),entry=frozen.key[i],correct=!!actual&&
+   actual.length===entry.correctOptionIds.length&&actual.every((id,j)=>id===entry.correctOptionIds[j]);
+  const outcome=!actual?"Unanswered":correct?"Correct":"Incorrect";
+  const support=entry.learningSupport||{},feedback=correct?support.correctFeedback:support.incorrectFeedback;
+  return {awardedPoints:correct?q.points:0,pendingPoints:0,comment:feedback?outcome+" · "+feedback:outcome};
+ });
+ return normalizedObjectiveScores(items,rubric);
+}
+
 function assertChoiceAuthoringCapacity(questions){
  const rubric=questionRubric(questions);
  if(rubric.reduce((sum,row)=>sum+row.points,0)>MAX_DEPLOYMENT_POINTS)
@@ -433,4 +501,4 @@ function assertChoiceRelease(task,now=Date.now()){
  if(!choiceReleaseAllowed(task,now))
   throw new TenantAccessError("failed-precondition","Close the objective assessment or wait until its submission window ends before publishing grades.");
 }
-module.exports={SOURCE,IDENTIFICATION_SOURCE,MATCHING_SOURCE,isObjectiveSource,objectiveQuestions,objectiveKey,projectIdentificationQuestions,freezeObjectiveQuestions,normalizeObjectiveAnswers,checkedObjectiveScores,normalizeIdentificationMatching,identificationMatchValue,normalizeIdentificationQuestions,freezeIdentificationQuestions,normalizeIdentificationAnswers,scoreIdentificationAnswers,checkedIdentificationScores,identificationResponseSummary,previewIdentificationAcceptance,normalizeLearningSupport,hasLearningSupport,hintsAllowed,projectChoiceHints,hasChoiceContent,normalizeChoiceContent,normalizeChoiceSettings,choicePresentation,normalizeQuestions,questionRubric,freezeQuestions,normalizeAnswers,scoreAnswers,checkedChoiceScores,summarizeChoiceResponses,choiceReleaseAllowed,assertChoiceRelease,assertChoiceAuthoringCapacity,assertChoiceGradeCapacity,CHOICE_CONTENT_BUDGET_BYTES,MAX_DEPLOYMENT_POINTS};
+module.exports={freezeMultipleAnswerQuestions,normalizeMultipleAnswerResponses,checkedMultipleAnswerScores,SOURCE,IDENTIFICATION_SOURCE,MATCHING_SOURCE,isObjectiveSource,objectiveQuestions,objectiveKey,projectIdentificationQuestions,freezeObjectiveQuestions,normalizeObjectiveAnswers,checkedObjectiveScores,normalizeIdentificationMatching,identificationMatchValue,normalizeIdentificationQuestions,freezeIdentificationQuestions,normalizeIdentificationAnswers,scoreIdentificationAnswers,checkedIdentificationScores,identificationResponseSummary,previewIdentificationAcceptance,normalizeLearningSupport,hasLearningSupport,hintsAllowed,projectChoiceHints,hasChoiceContent,normalizeChoiceContent,normalizeChoiceSettings,choicePresentation,normalizeQuestions,questionRubric,freezeQuestions,normalizeAnswers,scoreAnswers,checkedChoiceScores,summarizeChoiceResponses,choiceReleaseAllowed,assertChoiceRelease,assertChoiceAuthoringCapacity,assertChoiceGradeCapacity,CHOICE_CONTENT_BUDGET_BYTES,MAX_DEPLOYMENT_POINTS};

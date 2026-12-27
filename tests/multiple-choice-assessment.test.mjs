@@ -511,3 +511,68 @@ test("objective release and coursework revisions fail closed on malformed persis
  response.setEnabled(true);assert.equal(navigator.disabled,false);assert.equal(next.disabled,false);
  assert.deepEqual(response.read(),[{questionId:"p1",optionId:"a"}]);
 });
+
+ test("Matching production rollout requires explicit well-formed school-scoped preparation and lifecycle gates",()=>{
+ const {matchingRolloutConfiguration}=require("../functions/school-assessments.js");
+ const indexSource=readFileSync(new URL("../functions/index.js",import.meta.url),"utf8");
+
+ const enabled={ADMINERVA_MATCHING_PREPARATION_ENABLED:"true",ADMINERVA_MATCHING_LIFECYCLE_ENABLED:"true",ADMINERVA_MATCHING_SCHOOLS:" school-a , school-b "};
+ const check=(env,school,prepare,publish)=>{
+  const gates=matchingRolloutConfiguration(env);
+  assert.equal(gates.matchingPreparationEnabled(school),prepare);
+  assert.equal(gates.matchingLifecycleEnabled(school),publish);
+ };
+ check({},"school-a",false,false);
+ check(enabled,"school-a",true,true);
+ check(enabled,"school-b",true,true);
+ check(enabled,"school-c",false,false);
+ check(enabled,"School-a",false,false);
+ check({...enabled,ADMINERVA_MATCHING_LIFECYCLE_ENABLED:"false"},"school-a",true,false);
+ check({...enabled,ADMINERVA_MATCHING_LIFECYCLE_ENABLED:undefined},"school-a",true,false);
+ check({...enabled,ADMINERVA_MATCHING_PREPARATION_ENABLED:"false"},"school-a",false,false);
+ check({...enabled,ADMINERVA_MATCHING_PREPARATION_ENABLED:undefined},"school-a",false,false);
+ for(const value of ["TRUE","1",true,null,""]){
+  check({...enabled,ADMINERVA_MATCHING_PREPARATION_ENABLED:value},"school-a",false,false);
+  check({...enabled,ADMINERVA_MATCHING_LIFECYCLE_ENABLED:value},"school-a",false,false);
+ }
+ for(const value of ["","*","school-a,*","school-a,","school-a,,school-b","school-a,other/school","school-a, bad id","school-a,"+"x".repeat(129),undefined,["school-a"]])
+  check({...enabled,ADMINERVA_MATCHING_SCHOOLS:value},"school-a",false,false);
+ for(const school of [undefined,null,{}, " school-a ","*"])check(enabled,school,false,false);
+ const snapshot=matchingRolloutConfiguration(enabled);enabled.ADMINERVA_MATCHING_SCHOOLS="school-c";
+ assert.equal(snapshot.matchingLifecycleEnabled("school-a"),true);
+ assert.equal(snapshot.matchingLifecycleEnabled("school-c"),false);
+ assert.match(indexSource,/matchingRolloutConfiguration\(process\.env\)/);
+ assert.match(indexSource,/createSchoolAssessmentService\(\{db,identificationDeploymentEnabled,\.\.\.matchingRollout\}\)/);
+});
+
+ test("multiple-answer foundation uses exact canonical selection and remains unregistered",()=>{
+ const {freezeMultipleAnswerQuestions,normalizeMultipleAnswerResponses,checkedMultipleAnswerScores,isObjectiveSource}=require("../functions/multiple-choice-assessment.js");
+
+ const options=[{id:"a",text:"Alpha"},{id:"b",text:"Beta"},{id:"c",text:"Gamma"}];
+ const draft=[{id:"m1",prompt:"Select two.",points:3,selectionMode:"multiple",options,correctOptionIds:["c","a"],learningSupport:{correctFeedback:"Well done"}},{id:"m2",prompt:"Select all.",points:2,selectionMode:"multiple",options,correctOptionIds:["a","b","c"]}];
+ const frozen=freezeMultipleAnswerQuestions(draft);
+ assert.deepEqual(frozen.key[0].correctOptionIds,["a","c"]);
+ assert.equal(frozen.questions[0].selectionMode,"multiple");
+ assert.equal(JSON.stringify(frozen.questions).includes("correctOption"),false);
+ assert.equal(JSON.stringify(frozen.questions).includes("learningSupport"),false);
+ assert.deepEqual(frozen.rubric,[{name:"Question 1",points:3},{name:"Question 2",points:2}]);
+ const correct=[{questionId:"m2",optionIds:["c","b","a"]},{questionId:"m1",optionIds:["c","a"]}];
+ assert.deepEqual(normalizeMultipleAnswerResponses(frozen.questions,correct),[{questionId:"m1",optionIds:["a","c"]},{questionId:"m2",optionIds:["a","b","c"]}]);
+ const score=answers=>checkedMultipleAnswerScores(frozen.questions,frozen.key,answers,frozen.rubric);
+ assert.equal(score(correct).awarded,5);
+ assert.equal(score(correct).total,5);
+ assert.equal(score(correct).criteria[0].comment,"Correct · Well done");
+ for(const ids of [["a"],["a","b"],["a","b","c"]])assert.equal(score([{questionId:"m1",optionIds:ids}]).awarded,0);
+ assert.equal(score([]).criteria[0].comment,"Unanswered");
+ assert.deepEqual(normalizeMultipleAnswerResponses(frozen.questions,[{questionId:"m1",optionIds:[]}]),[]);
+ for(const ids of [["a","a"],["a","x"],["a"],[]])assert.throws(()=>freezeMultipleAnswerQuestions([{...draft[0],correctOptionIds:ids}]));
+ assert.throws(()=>freezeMultipleAnswerQuestions([{...draft[0],correctOptionId:"a"}]));
+ assert.throws(()=>freezeMultipleAnswerQuestions([draft[0],draft[0]]));
+ assert.throws(()=>freezeMultipleAnswerQuestions([{...draft[0],selectionMode:"single"}]));
+ for(const answers of [[{questionId:"m1",optionIds:["a","a"]}],[{questionId:"m1",optionIds:["x"]}],[{questionId:"x",optionIds:[]}],[{questionId:"m1",optionIds:[]},{questionId:"m1",optionIds:["a"]}],[{questionId:"m1",optionIds:["a"],correct:true}],[{questionId:"m1",optionId:"a"}]])assert.throws(()=>score(answers));
+ assert.throws(()=>checkedMultipleAnswerScores(frozen.questions,frozen.key.slice().reverse(),correct,frozen.rubric));
+ assert.throws(()=>checkedMultipleAnswerScores(frozen.questions,frozen.key,correct,[{name:"Question 1",points:4},frozen.rubric[1]]));
+ assert.throws(()=>normalizeMultipleAnswerResponses([{...frozen.questions[0],correctOptionIds:["a","c"]}],[]));
+ assert.equal(isObjectiveSource("multiple_answer"),false);
+ assert.throws(()=>freezeQuestions(draft));
+});

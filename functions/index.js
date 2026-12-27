@@ -188,11 +188,12 @@ exports.schoolClassTvDisplay=onRequest({
   proxySecret:()=>classTvProxy.value()
 }));
 
-const {createSchoolAssessmentService}=require("./school-assessments.js");
+const {createSchoolAssessmentService,matchingRolloutConfiguration}=require("./school-assessments.js");
 // Explicit school allowlist; absent, malformed or disabled settings fail closed.
 const identificationDeploymentEnabled=schoolId=>process.env.ADMINERVA_IDENTIFICATION_DEPLOYMENT_ENABLED==="true"&&
   String(process.env.ADMINERVA_IDENTIFICATION_DEPLOYMENT_SCHOOLS||"").split(",").map(value=>value.trim()).includes(schoolId);
-exports.schoolAssessments=onCall(callOptions,safeCallable(createSchoolAssessmentService({db,identificationDeploymentEnabled}),{diagnosticsService:"schoolAssessments"}));
+const matchingRollout=matchingRolloutConfiguration(process.env);
+exports.schoolAssessments=onCall(callOptions,safeCallable(createSchoolAssessmentService({db,identificationDeploymentEnabled,...matchingRollout}),{diagnosticsService:"schoolAssessments"}));
 // Native sign-in stays fail-closed until signed-client and school acceptance.
 const {createNativeClientHandoffService}=require("./native-client-handoff.js");
 const {createNativeHandoffLimiter}=require("./native-handoff-rate-limit.js");
