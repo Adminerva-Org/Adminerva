@@ -822,7 +822,7 @@ test("operations reminder confirmations require no typed explanation and retain 
 test("action shortcuts prioritize urgent and personal work without duplicate controls",()=>{
  const ops=read("js/core/platform-operations.mjs"),html=read("platform-operations.html");
  assert.match(ops,/filterIncidentFollowups\(worklist.followups,"mine",owner\)\.length/);
- assert.match(ops,/\["Urgent unassigned",snap.unassignedUrgent,"unassigned_urgent"\],\["Review targets due",snap.reviewDue,"review_due"\],\["My active cases",mine,"mine"\],\["All active cases",snap.active,"all"\]/);
+ assert.match(ops,/\["Urgent unassigned",snap.unassignedUrgent,"unassigned_urgent"\],\["My reviews due",mineDue,"mine_due"\],\["My active cases",mine,"mine"\],\["Review targets due",snap.reviewDue,"review_due"\],\["All active cases",snap.active,"all"\]/);
  assert.match(ops,/card\.setAttribute\("aria-pressed"/);
  assert.doesNotMatch(html,/id="opc-review-unassigned"/);
 });
@@ -836,4 +836,16 @@ test("compact navigation retains every canonical governance review and updates t
  assert.match(gov,/if\(view==="audit"\)\$\("pg-tool-picker"\)\.open=true/);
  assert.match(gov,/governanceRoute\(location.href,admittedReviewHref,Object.keys\(views\)\)/);
  for(const client of [gov,ops])assert.match(client,/document.dispatchEvent\(new CustomEvent\("adminerva:navigation-context-changed"\)\)/);
+});
+
+test("personal due work is limited to the verified owner and known due cycles",async()=>{
+ const {filterIncidentFollowups,normalizeOperationsPreferences}=await import("../js/core/platform-operations-attention.mjs");
+ const rows=[{id:"mine-due",ownership:{state:"assigned",uid:"owner"},reviewAge:{state:"review_due"}},{id:"mine-unknown",ownership:{state:"assigned",uid:"owner"},reviewAge:{state:"unknown"}},{id:"other",ownership:{state:"assigned",uid:"other"},reviewAge:{state:"review_due"}},{id:"unassigned",ownership:{state:"unassigned"},reviewAge:{state:"review_due"}}];
+ assert.deepEqual(filterIncidentFollowups(rows,"mine_due","owner").map(r=>r.id),["mine-due"]);
+ assert.deepEqual(filterIncidentFollowups(rows,"mine_due",""),[]);
+ assert.equal(normalizeOperationsPreferences({ownership:"mine_due"}).ownership,"mine_due");
+ const ops=read("js/core/platform-operations.mjs"),page=read("platform-operations.html");
+ assert.match(ops,/item.title\|\|"Incident "\+item.id/);
+ assert.match(ops,/status\("Loading exact incident history…","loading"\)/);
+ assert.match(page,/option value="mine_due"/);
 });
