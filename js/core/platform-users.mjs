@@ -1,5 +1,6 @@
 import {platformWorkspaceAdmitted,platformScopedRequest} from "./platform-operations-attention.mjs?v=20261225-resilience1";
 import {app,auth} from "./firebase-core.js?v=1.3.0";
+import {setApplicationState} from "./application-state.mjs?v=20261227-ux1";
 import {demoMailbox,matchesDemoMailbox} from "./demo-account-discovery.mjs?v=20261225-demo-directory1";
 import {createDemoVaultControls} from "./demo-credential-vault.mjs?v=20261226-recovery1";
 import {sendPasswordResetEmail,onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
@@ -26,7 +27,7 @@ function clearResetLink(){
   resetLinkEpoch++;
   el("pu-reset-link").value="";
   el("pu-reset-output").hidden=true;
-  el("pu-reset-status").textContent="";
+  delete el("pu-reset-status").dataset.avState;el("pu-reset-status").textContent="";
 }
 function resetLegacyVault(){
   vault.reset();
@@ -373,7 +374,7 @@ async function runDetailAction(action,payload,message){
   vault.invalidate();clearResetLink();
   const resetTurn=resetLinkEpoch,actionStatus=el(action==="reset_password"?"pu-reset-status":"pu-action-status");
   setBusy(true,message);
-  actionStatus.textContent=message;
+  setApplicationState(actionStatus,action==="reset_password"?"loading":"saving",message);
   try{
     const result=(await api({action,uid,reason,...payload})).data;
     if(!current(turn)||currentAccount?.uid!==uid)return;
@@ -385,16 +386,16 @@ async function runDetailAction(action,payload,message){
       el("pu-reset-link").value=url;el("pu-reset-output").hidden=false;
     }else await fetchDetail(uid);
     if(!current(turn))return;
-    actionStatus.textContent=
+    setApplicationState(actionStatus,"saved",
       action==="update_profile"?"Account profile updated.":
       action==="disable"?"Account disabled. Historical school records were not deleted.":
       action==="restore"?"Account restored and may sign in again.":
       action==="grant_platform_admin"?"Platform Administrator authority granted.":
       action==="archive_platform_admin"?"Platform Administrator authority retired. The login account was not deleted.":
       action==="restore_platform_admin"?"Platform Administrator authority restored.":
-      "Password reset link generated. Share it only through a trusted channel.";
+      "Password reset link generated. Share it only through a trusted channel.");
   }catch(error){
-    if(current(turn)&&(action!=="reset_password"||resetTurn===resetLinkEpoch))actionStatus.textContent=error?.message||"The account operation could not be completed.";
+    if(current(turn)&&(action!=="reset_password"||resetTurn===resetLinkEpoch))setApplicationState(actionStatus,"error",error?.message||"The account operation could not be completed.");
   }finally{
     if(current(turn)){setBusy(false);
     if(currentAccount){
@@ -405,12 +406,15 @@ async function runDetailAction(action,payload,message){
   }
 }
 async function copyInput(input,statusTarget){
-  const turn=workspaceEpoch,value=input.value;if(!value||!current(turn))return;
-  try{await navigator.clipboard.writeText(value);if(current(turn))statusTarget.textContent="Link copied to clipboard.";}
+  const turn=workspaceEpoch,value=input.value,resetTurn=resetLinkEpoch;
+  const active=()=>current(turn)&&input.value===value&&Boolean(input.closest("dialog")?.open)&&(input.id!=="pu-reset-link"||resetTurn===resetLinkEpoch);
+  if(!value||!active())return;
+  try{await navigator.clipboard.writeText(value);if(active())setApplicationState(statusTarget,"saved","Link copied to clipboard.");}
   catch{
-    if(!current(turn))return;
-    input.focus();input.select();document.execCommand("copy");
-    statusTarget.textContent="Link copied to clipboard.";
+    if(!active())return;
+    let copied=false;
+    try{input.focus();input.select();copied=document.execCommand("copy")===true;}catch{}
+    if(active())setApplicationState(statusTarget,copied?"saved":"attention",copied?"Link copied to clipboard.":"Automatic copy unavailable. Copy the selected link manually if needed.");
   }
 }
 
