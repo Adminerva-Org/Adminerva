@@ -1,5 +1,5 @@
 import {visualMetrics,scheduledJobMetrics} from "./platform-operations-visuals.mjs?v=20261225-receipts2";
-import {operationsWorklist,executiveOperationsReport,probeFreshness,normalizeOperationsPreferences,filterIncidentFollowups,platformWorkspaceAdmitted,acceptanceReceiptValid,platformScopedRequest,readinessObservation,readinessReportRows,readinessReport,retentionReceipt,retentionOverview,operationsLocalRoute,createOperationsObservationStore} from "./platform-operations-attention.mjs?v=20261227-observations1";
+import {operationsWorklist,executiveOperationsReport,probeFreshness,normalizeOperationsPreferences,filterIncidentFollowups,platformWorkspaceAdmitted,acceptanceReceiptValid,platformScopedRequest,readinessObservation,readinessReportRows,readinessReport,retentionReceipt,retentionOverview,operationsLocalRoute,createOperationsObservationStore} from "./platform-operations-attention.mjs?v=20261227-personal1";
 import {setApplicationState,beginContentLoading} from "./application-state.mjs?v=20261227-ux1";
 import {app,auth} from "./firebase-core.js?v=1.3.0";
 import {onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
@@ -207,7 +207,8 @@ function renderWorklist(){
 function renderReviewMetrics(snap){
  const host=$("opc-review-metrics");host.replaceChildren();
  const mine=snap.active===null?null:filterIncidentFollowups(worklist.followups,"mine",owner).length;
- const metrics=[["Urgent unassigned",snap.unassignedUrgent,"unassigned_urgent"],["Review targets due",snap.reviewDue,"review_due"],["My active cases",mine,"mine"],["All active cases",snap.active,"all"]];
+ const mineDue=snap.active===null?null:filterIncidentFollowups(worklist.followups,"mine_due",owner).length;
+ const metrics=[["Urgent unassigned",snap.unassignedUrgent,"unassigned_urgent"],["My reviews due",mineDue,"mine_due"],["My active cases",mine,"mine"],["Review targets due",snap.reviewDue,"review_due"],["All active cases",snap.active,"all"]];
  for(const [label,count,filter] of metrics){
   const card=button("",()=>{if(!current()||busy)return;$("opc-action-filter").value="followups";$("opc-owner-filter").value=filter;$("opc-followup-page").value="0";savePreferences();renderWorklist();$("opc-attention-list").setAttribute("tabindex","-1");$("opc-attention-list").focus({preventScroll:true});$("opc-attention-list").scrollIntoView({block:"nearest",behavior:"instant"});});
   card.className="opc-review-metric";card.dataset.filter=filter;card.disabled=count===null;card.setAttribute("aria-pressed",String($("opc-action-filter").value==="followups"&&$("opc-owner-filter").value===filter));
