@@ -25,7 +25,14 @@
     .pu-dialog::backdrop{background:#020617aa}
     [hidden]{display:none!important}
     @media(max-width:640px){.pu-shell{padding:.7rem}}
-  </style>
+  /* Recovery controls use the shared theme and keep sensitive links inside the dialog. */
+.pu-dialog{color:var(--av-ink,#14243c);background:var(--av-surface,#fff);overflow:auto;max-width:calc(100vw - 1rem)}
+.pu-dialog .pu-input{background:var(--av-surface,#fff);color:var(--av-ink,#14243c);border-color:var(--av-border-strong,#bfcde0)}
+.pu-dialog :is(#pu-reset-status,#pu-action-status)[data-av-state]:not(:empty){padding:.55rem .65rem;border:1px solid var(--av-border,#dce4f0);border-inline-start:3px solid var(--av-primary,#2755c8);border-radius:.45rem;background:var(--av-surface-muted,#f8fafd);color:var(--av-ink,#14243c);overflow-wrap:anywhere}
+.pu-dialog :is(#pu-reset-status,#pu-action-status)[data-av-state=error]{border-inline-start-color:#b91c1c}
+.pu-dialog :is(#pu-reset-status,#pu-action-status)[data-av-state=attention]{border-inline-start-color:#b45309}
+@media(max-width:480px){.pu-dialog #pu-reset-output .pu-btn,.pu-dialog #pu-reset-password{width:100%;min-height:44px}.pu-dialog #pu-reset-output .flex{display:grid;grid-template-columns:minmax(0,1fr)}}
+</style>
 <link rel="stylesheet" href="css/platform-admin-workflow.css?v=d86060d161df"></head>
 <body id="pageBody" class="hidden bg-slate-50 min-h-screen text-slate-900">
 <div id="adminerva-nav" data-module="admin" data-page="system-users"></div>
@@ -150,7 +157,7 @@
           <button id="pu-lifecycle" class="pu-btn warn" type="button">Disable account</button>
         </div>
       </div>
-      <p class="text-xs text-slate-500 mt-2">Profile, platform authority and account status changes request an audit reason only when selected.</p>
+      <p class="text-xs text-slate-500 mt-2">Platform authority and account status changes request an audit reason when selected. Ordinary display-name edits are automatically audited.</p>
       <p id="pu-action-status" class="text-sm text-slate-600 mt-3" role="status" aria-live="polite"></p>
     </section>
 
@@ -250,6 +257,6 @@
 <script src="js/core/adminerva-loader.js?v=d86060d161df"></script>
 <script defer src="js/core/adminerva-nav.js?v=d86060d161df"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=d86060d161df"></script>
-<script type="module" src="js/core/platform-users.mjs?v=20261227-recovery2"></script>
+<script type="module" src="js/core/platform-users.mjs?v=20261227-recovery3"></script>
 </body>
 </html>
