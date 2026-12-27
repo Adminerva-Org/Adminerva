@@ -826,3 +826,14 @@ test("action shortcuts prioritize urgent and personal work without duplicate con
  assert.match(ops,/card\.setAttribute\("aria-pressed"/);
  assert.doesNotMatch(html,/id="opc-review-unassigned"/);
 });
+
+test("compact navigation retains every canonical governance review and updates the shared shell",()=>{
+ const nav=read("js/core/navigation-ia.mjs"),page=read("platform-governance.html"),gov=read("js/core/platform-governance.mjs"),ops=read("js/core/platform-operations.mjs");
+ const section=nav.slice(nav.indexOf('ws("platform-governance"'),nav.indexOf('ws("platform-integrations"'));
+ const views=[...section.matchAll(/platform-governance\.html\?view=([a-z_]+)/g)].map(m=>m[1]);
+ assert.ok(views.length>=30);
+ for(const view of views)assert.ok(page.includes('platform-governance.html?view='+view+'"'),view);
+ assert.match(gov,/if\(view==="audit"\)\$\("pg-tool-picker"\)\.open=true/);
+ assert.match(gov,/governanceRoute\(location.href,admittedReviewHref,Object.keys\(views\)\)/);
+ for(const client of [gov,ops])assert.match(client,/document.dispatchEvent\(new CustomEvent\("adminerva:navigation-context-changed"\)\)/);
+});
