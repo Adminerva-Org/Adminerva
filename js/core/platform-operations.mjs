@@ -199,7 +199,7 @@ function renderWorklist(){
  $("opc-followup-prev").disabled=page===0;$("opc-followup-next").disabled=(page+1)*pageSize>=total;
  $("opc-followup-summary").textContent=total?"Showing "+(page*pageSize+1)+"–"+Math.min(total,(page+1)*pageSize)+" of "+total+" matching active incident(s)":"No matching validated active incidents in loaded sample.";
  const append=(kind,title,detail,action)=>{const card=node("article","","opc-attention-row");card.dataset.kind=kind;const info=node("div");info.append(node("strong",title),node("p",detail));card.append(info,action);host.append(card);};
- if(showFollowups)for(const item of followups.slice(page*pageSize,(page+1)*pageSize))append(item.kind,"Incident "+item.id,item.severity+" · "+item.status+" · "+ownershipLabel(item.ownership)+" · "+item.next+(item.handoverRecorded?" · handover recorded":"")+(item.recurrence==="reopened_cycle"?" · reopened cycle":"")+" · "+(item.reviewAge.state==="unknown"?"Cycle age unknown":item.reviewAge.ageHours.toFixed(1)+" h open · "+(item.reviewAge.state==="review_due"?"Review target due":"Within review target"))+" · updated "+when(item.updatedAt),button("Review case",()=>void history({id:item.id})));
+ if(showFollowups)for(const item of followups.slice(page*pageSize,(page+1)*pageSize))append(item.kind,item.title||"Incident "+item.id,item.severity+" · "+item.status+" · "+ownershipLabel(item.ownership)+" · "+item.next+(item.handoverRecorded?" · handover recorded":"")+(item.recurrence==="reopened_cycle"?" · reopened cycle":"")+" · "+(item.reviewAge.state==="unknown"?"Cycle age unknown":item.reviewAge.ageHours.toFixed(1)+" h open · "+(item.reviewAge.state==="review_due"?"Review target due":"Within review target"))+" · updated "+when(item.updatedAt),button("Review case",()=>void history({id:item.id})));
  if(showAlerts)for(const item of worklist.alerts)append(item.kind,item.title,item.detail,button("Review",()=>openAttentionTarget(item.target)));
  if(showCoverage&&worklist.gaps.length)append("unknown","Coverage needs review",worklist.gaps.join(" · ")+".",button("Review coverage",()=>openAttentionTarget("opc-coverage")));
  if(!host.childElementCount)empty(host,"No matching items in the loaded evidence. Missing records are not proof of operational health.");
@@ -635,7 +635,7 @@ function appendContinuityEvidence(host,result){
 }
 async function history(row,pattern=null){
  if(!current()||busy)return;
- const turn=epoch,uid=owner,hours=windowHours();busy=true;updateButtons();
+ const turn=epoch,uid=owner,hours=windowHours();busy=true;updateButtons();status("Loading exact incident history…","loading");
  try{
   const result=await call("incident_history",pattern?{fingerprint:pattern.key}:{incidentId:row.id});
   if(turn!==epoch||uid!==owner||auth.currentUser?.uid!==uid||windowHours()!==hours||!current())return;
@@ -665,8 +665,8 @@ async function history(row,pattern=null){
    for(const item of result.history||[])host.append(node("p",when(item.at)+" · "+item.transition+" · "+(item.from?item.from+" → ":"")+item.to+(Object.hasOwn(item,"assignmentFrom")?" · owner "+(item.assignmentFrom||"unassigned")+" → "+(item.assignmentTo||"unassigned"):"")+" · "+item.note+(item.resolutionReview?.state==="recorded"?" · Cause "+item.resolutionReview.causeState+": "+item.resolutionReview.causeNote+" · "+item.resolutionReview.verification+": "+item.resolutionReview.verificationNote:"")+(item.handoverReview?.state==="recorded"?" · Next action: "+item.handoverReview.nextAction:""),"opc-item"));
    if(!result.history?.length)host.append(node("p","No transition history observed.","opc-muted"));
   }
-  $("opc-history-dialog").showModal();
- }catch{if(turn===epoch)status("Exact incident or history unavailable. Refresh and retry.");}
+  $("opc-history-dialog").showModal();status("Exact incident history loaded.","ready");
+ }catch{if(turn===epoch&&uid===owner&&valid())status("Exact incident or history unavailable. Refresh and retry.","error");}
  finally{if(turn===epoch){busy=false;updateButtons();}}
 }
 for(const id of ["opc-action-filter","opc-owner-filter"])$(id).addEventListener("change",()=>{if(!valid())return;savePreferences();$("opc-followup-page").value="0";renderWorklist();});
