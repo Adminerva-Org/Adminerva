@@ -1,7 +1,7 @@
 import {resolveAccountAccess} from "./staff-session-v4-pilot.mjs?v=20261225-demo-entry1";
 import {ensureGuestRequest} from "./admission-service.mjs?v=1.3.0";
 import {activateConnectionOwner,writeConnectionPreferences,clearConnectionPreferences} from "./connection-cache.mjs?v=1.3.0";
-import {sessionDestination,rememberedWorkspace,invitationEntryDestination} from "./session-destination-v4-pilot.mjs?v=20261229-invite-entry";
+import {sessionDestination,rememberedWorkspace,invitationEntryDestination,rosterEntryDestination} from "./session-destination-v4-pilot.mjs?v=20261229-roster";
 /** Approved-account sign-in and access feedback. */
 import { db, auth } from "../core/firebase-core.js?v=1.3.0";
 import {
@@ -20,14 +20,16 @@ import {createInvitedPasswordAccount} from "./invitation-password-account.mjs?v=
 const errBox = document.getElementById("loginErrorBox");
 let signingIn = false;
 let continuing=false,authReady=false;
-const invitationEntry=invitationEntryDestination(new URLSearchParams(location.search).get("returnTo"));
+const requestedEntry=new URLSearchParams(location.search).get("returnTo");
+const invitationEntry=invitationEntryDestination(requestedEntry),rosterEntry=rosterEntryDestination(requestedEntry);
+const publicSchoolEntry=invitationEntry||rosterEntry;
 function openInvitationEntry(user){
-  if(!invitationEntry||!user?.emailVerified||!user.email||auth.currentUser?.uid!==user.uid)return false;
+  if(!publicSchoolEntry||!user?.emailVerified||!user.email||auth.currentUser?.uid!==user.uid)return false;
   // The destination is public. Its callable still requires the exact verified
   // email, pending invitation and eligible school; no cached role is granted.
   clearConnectionPreferences();
   for(const key of ["Adminerva_Role","Adminerva_Mock_Role","Adminerva_Impersonate"])localStorage.removeItem(key);
-  location.replace(invitationEntry.destination);return true;
+  location.replace(publicSchoolEntry.destination);return true;
 }
 function setLoginControls(disabled){
  for(const node of document.querySelectorAll('#loginForm input,#loginForm button,#loginContinueBtn,#loginSwitchBtn,#loginVerificationPanel button'))node.disabled=disabled;
@@ -78,8 +80,8 @@ async function verifyLoginEmail(action){
       status.textContent="Verification email requested. Open the link in your inbox or spam folder, then choose Check verification.";
     }else if(user.emailVerified){
       await getIdToken(user,true);assertCurrent();
-      status.textContent=invitationEntry?"Email verified. Opening your invitation…":"Email verified. Continue to your workspace.";
-      if(invitationEntry&&openInvitationEntry(user))return;
+      status.textContent=publicSchoolEntry?"Email verified. Opening school account activation…":"Email verified. Continue to your workspace.";
+      if(publicSchoolEntry&&openInvitationEntry(user))return;
       errBox?.classList.add("hidden");
     }else{
       status.textContent="Email verification is still pending. Open the emailed link and check again.";
@@ -181,7 +183,7 @@ const handleOAuthLogin = async (provider, providerType, passwordLogin=null) => {
       }else showError("Email verification required","You signed in to your existing account. Verify its email below to continue; no school access was granted.");
       return;
     }
-    if(invitationEntry){
+    if(publicSchoolEntry){
       await getIdToken(result.user,true);
       if(auth.currentUser?.uid!==result.user.uid||!result.user.emailVerified)throw Error("Account verification changed. Sign in again.");
       if(openInvitationEntry(result.user))return;

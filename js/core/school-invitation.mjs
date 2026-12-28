@@ -1,5 +1,5 @@
 import {app,auth} from "./firebase-core.js?v=1.3.0";
-import {invitationEntryDestination,acceptedInvitationDestination} from "./session-destination-v4-pilot.mjs?v=20261229-invite-entry";
+import {invitationEntryDestination,rosterEntryDestination,acceptedInvitationDestination} from "./session-destination-v4-pilot.mjs?v=20261229-roster";
 import {onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 const functions=getFunctions(app,"asia-southeast1");
@@ -12,7 +12,7 @@ const form=document.getElementById("join-form"),account=document.getElementById(
   submit=document.getElementById("join-submit");
 const params=new URLSearchParams(location.search);
 const school=params.get("schoolId"),invitation=params.get("invitationId");
-const rosterMode=params.get("mode")==="roster"&&school==="manila-cathedral-school";
+const rosterEntry=rosterEntryDestination("join-school.html"+location.search),rosterMode=Boolean(rosterEntry);
 const demoMode=params.get("mode")==="demo-check";
 const exactEntry=!rosterMode&&!demoMode?invitationEntryDestination("join-school.html"+location.search):null;
 const previewHost=document.getElementById("join-demo-classes");
@@ -48,12 +48,13 @@ if(exactEntry){
 }
 
 if(rosterMode){
-  title.textContent="Activate your Manila Cathedral School account";
+  title.textContent="Activate your student account";
   intro.textContent="Sign in with the same verified email recorded during school enrollment. You do not need an individual invitation ID.";
   help.textContent="If your verified email is not recognized, ask the School Administrator or Registrar to check your enrollment record. The activation link itself does not grant school access.";
   document.getElementById("join-school-field").hidden=true;
   document.getElementById("join-invite-field").hidden=true;
   form.elements.invitationId.required=false;
+  form.elements.schoolId.readOnly=true;form.elements.invitationId.value="";
   submit.textContent="Activate my student account";
 }
 
@@ -79,9 +80,9 @@ if(!auth.currentUser){
   verifyLink.textContent="Open account verification";account.append(verifyLink);
 }else{
   account.textContent=rosterMode
-    ?"Signed in with a verified account. Adminerva will match this email to the active Manila Cathedral School enrollment roster."
+    ?"Signed in as "+auth.currentUser.email+". Adminerva will check this email against your official school registration."
     :"Signed in as "+auth.currentUser.email+". Invitation approval is checked by the server. If this is not the invited email, switch accounts.";
-  if(!rosterMode){
+  {
     const switchLink=document.createElement("a");switchLink.href="login.html?switch=1&returnTo="+encodeURIComponent("join-school.html"+location.search);
     switchLink.textContent="Use a different account";account.append(" ",switchLink);
   }
@@ -164,6 +165,7 @@ form.addEventListener("submit",async event=>{
       }
       return;
     }
+    if(rosterMode&&(schoolId!==rosterEntry.schoolId||invitationId))throw Error("Open your original student activation link again.");
     if(exactEntry&&(schoolId!==exactEntry.schoolId||invitationId!==(exactEntry.invitationId||"")))throw Error("Open the original invitation again.");
     const data=rosterMode
       ?(await rosterAction({schoolId})).data
@@ -174,9 +176,13 @@ form.addEventListener("submit",async event=>{
     if(rosterMode){
       message.textContent=(data.alreadyActive?"School access is already active for ":"School access activated for ")+
         (data.displayName||"this student")+".";
+      const destination=data.role==="student"?acceptedInvitationDestination(data,schoolId):"";
+      if(!destination)throw Error("Student access result could not be confirmed. Retry the original activation link.");
       const home=document.createElement("a");
-      home.href="student-home.html";home.textContent="Open your student workspace";
+      home.href=destination;home.textContent="Open your student workspace";
       status.append(message," ",home);
+      try{sessionStorage.setItem("Adminerva_last_verified_school_"+actor,schoolId);}catch{}
+      form.hidden=true;location.assign(destination);return;
     }else{
       const destination=acceptedInvitationDestination(data,schoolId);
       if(!destination)throw Error("School access result could not be confirmed. Retry the original invitation.");

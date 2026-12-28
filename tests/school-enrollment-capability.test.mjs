@@ -202,3 +202,16 @@ test("roster activation is school-neutral for production-authorized standard sch
  assert.equal(enabledRosterActivation("manila-cathedral-school",{...school,state:"pilot",productionAuthorized:false}),true);
  assert.equal(enabledRosterActivation("manila-cathedral-school",{...school,tenantPurpose:"demo"}),false);
 });
+
+test("registered student entry retains exact school through sign-in and is not an invitation signup",async()=>{
+ const {rosterEntryDestination,invitationEntryDestination,acceptedInvitationDestination}=await import("../js/core/session-destination-v4-pilot.mjs");
+ const link="join-school.html?mode=roster&schoolId=new-school";
+ assert.deepEqual(rosterEntryDestination(link),{schoolId:"new-school",destination:link});
+ assert.deepEqual(rosterEntryDestination("join-school.html?schoolId=new-school&mode=roster"),{schoolId:"new-school",destination:link});
+ assert.equal(invitationEntryDestination(link),null);
+ for(const invalid of [link+"&schoolId=other-school",link+"&mode=demo-check",link+"&invitationId="+"a".repeat(48),link+"&email=learner@example.test",link+"#hash","https://other.test/"+link,"../"+link,"join-school.html?mode=roster&schoolId=bad/tenant"])assert.equal(rosterEntryDestination(invalid),null);
+ assert.equal(acceptedInvitationDestination({schoolId:"new-school",role:"student",status:"active"},"new-school"),"student-home.html?schoolId=new-school");
+ const read=path=>readFileSync(new URL("../"+path,import.meta.url),"utf8");
+ assert.match(read("js/core/login.js"),/const publicSchoolEntry=invitationEntry\|\|rosterEntry/);
+ assert.match(read("js/core/login.js"),/createButton.hidden=!invitationEntry\?\.invitationId/);
+});

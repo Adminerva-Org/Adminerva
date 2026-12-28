@@ -60,6 +60,22 @@ export function invitationEntryDestination(candidate){
   if(!/^[a-z][a-z0-9-]{1,63}$/.test(schoolId)||(invitationId!==null&&!/^[a-f0-9]{48}$/.test(invitationId)))return null;
   return {destination:"join-school.html?schoolId="+schoolId+(invitationId?"&invitationId="+invitationId:""),schoolId,invitationId};
 }
+// Public registration-linked entry, with no student identity in the URL.
+export function rosterEntryDestination(candidate){
+  if(typeof candidate!=="string"||!candidate.startsWith("join-school.html?"))return null;
+  const values=Object.create(null);
+  try{
+    for(const part of candidate.slice("join-school.html?".length).split("&")){
+      const pieces=part.split("=");
+      if(pieces.length!==2)return null;
+      const key=decodeURIComponent(pieces[0]),value=decodeURIComponent(pieces[1]);
+      if(!["schoolId","mode"].includes(key)||Object.hasOwn(values,key))return null;
+      values[key]=value;
+    }
+  }catch{return null;}
+  if(values.mode!=="roster"||!(/^[a-z][a-z0-9-]{1,63}$/).test(values.schoolId||""))return null;
+  return {schoolId:values.schoolId,destination:"join-school.html?mode=roster&schoolId="+values.schoolId};
+}
 export function acceptedInvitationDestination(receipt,schoolId){
   if(!/^[a-z][a-z0-9-]{1,63}$/.test(schoolId||"")||receipt?.schoolId!==schoolId||receipt.status!=="active")return "";
   const pages={teacher:"teacher-home.html",registrar:"school-enrollment.html",student:"student-home.html"};
