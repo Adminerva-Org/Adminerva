@@ -466,7 +466,7 @@ test("material assessment references require published same-offering tasks",()=>
 
 test("planner handoff prepares only a verified empty classroom draft",()=>{
  const source=readFileSync(new URL("../js/assessment/classroom-stream.mjs",import.meta.url),"utf8");
- const start=source.indexOf("function materialHandoffSeed("),end=source.indexOf("function consumeMaterialHandoff(",start);
+ const start=source.indexOf("function materialHandoffSeed("),end=source.indexOf("async function consumeMaterialHandoff(",start);
  const seed=vm.runInNewContext(source.slice(start,end)+"\nmaterialHandoffSeed;",{draftHasContent:row=>Boolean(row.title||row.body||row.topic)});
  const req={schoolId:"a",offeringId:"x",week:"Week 3"},ctx={schoolId:"a",offeringId:"x"};
  assert.equal(seed(req,ctx,{},true).topic,"Week 3");assert.equal(seed(req,ctx,{title:"Keep"},true).preserve,true);
