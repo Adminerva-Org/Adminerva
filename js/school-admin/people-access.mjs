@@ -2188,15 +2188,26 @@ async function submitForm(form,action,details,{provisionName=""}={}) {
         try{
           picker.scope.assertLease(lease);
           if(auth.currentUser?.uid!==actorUid||picker.scope.current?.platformOverride!==true||assistMode()!=="assist"||!["teacher","registrar"].includes(details.role))throw Error("Authority changed");
-          progress.textContent="Creating the new login…";
+          progress.textContent="Checking the invited email…";
+          let existingLogin=null;
+          try{existingLogin=(await platformUserApi({action:"lookup",query:details.email})).data?.account;
+            if(!existingLogin?.uid||existingLogin.email?.toLowerCase()!==details.email.toLowerCase())throw Error("Account lookup not confirmed");
+          }catch(error){if(!isMissingStaffLogin(error))throw error;}
+          picker.scope.assertLease(lease);
+          if(auth.currentUser?.uid!==actorUid)throw Error("Account context changed");
+          if(existingLogin){
+            progress.textContent=existingLogin.disabled?"Invitation saved; the existing login is disabled and needs account recovery.":existingLogin.emailVerified?"Invitation saved; existing verified login retained. No password reset needed.":"Invitation saved; existing login retained. The recipient needs to verify their email.";
+          }else{
+          progress.textContent="Preparing the missing login…";
           const result=(await platformUserApi({action:"create",email:details.email,displayName:provisionName,reason:"Prepare explicitly invited "+details.role+" login for school "+lease.schoolId+"."})).data;
           created=true;picker.scope.assertLease(lease);
           if(auth.currentUser?.uid!==actorUid||result.account?.email?.toLowerCase()!==details.email.toLowerCase())throw Error("Account context changed");
           await sendPasswordResetEmail(auth,result.account.email);
           picker.scope.assertLease(lease);
           progress.textContent="Login created; Firebase accepted the password setup email request. The recipient must set a password and verify the mailbox. "+(draft?"School invitation acceptance is not available in this draft.":"Then confirm the school invitation.")+" Delivery is not independently confirmed.";
+          }
         }catch(error){
-          progress.textContent=created?"Login created, but setup email was not confirmed. Do not recreate the account; use Forgot password with the exact email.":"Invitation saved. Login creation was not confirmed (an account may already exist). Check System Users before retrying. No existing password was reset.";
+          progress.textContent=created?"Login created, but setup email was not confirmed. Do not recreate the account; use Forgot password with the exact email.":"Invitation saved. Login setup could not be confirmed. Check this exact email before retrying. No existing password was reset.";
         }
       }
     }

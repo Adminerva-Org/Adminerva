@@ -229,7 +229,7 @@
         <label>Requested role<select name="role" class="pa-field"><option id="pa-invite-role-student" value="student">Student</option><option value="teacher">Teacher</option><option value="registrar">Registrar</option></select></label>
         <label>Staff / student profile<select id="pa-invite-person" name="personId" class="pa-field" required><option value="" disabled selected>Loading profiles…</option></select></label>
         <label id="pa-invite-name-wrap" hidden>Full name<input id="pa-invite-name" name="displayName" autocomplete="off" maxlength="140" class="pa-field" disabled></label>
-        <label id="pa-invite-provision-wrap" hidden style="gap:.65rem;align-items:flex-start;margin:.75rem 0"><input id="pa-invite-provision" disabled type="checkbox" style="width:20px;height:20px;flex:none"><span>Also create a new login and request password setup by email (System Admin Assist only). Existing logins will not be reset.</span></label>
+        <label id="pa-invite-provision-wrap" hidden style="gap:.65rem;align-items:flex-start;margin:.75rem 0"><input id="pa-invite-provision" disabled type="checkbox" style="width:20px;height:20px;flex:none"><span>Prepare login if needed (System Admin Assist). Reuse existing accounts; send password setup only for a newly created login.</span></label>
         <button type="submit" class="pa-action">Create invitation</button>
         <p id="pa-invite-help" class="pa-muted">The invitation is tied to this school person record. Acceptance links the verified account to that person; it still does not create an enrollment or teaching assignment.</p>
         <div id="pa-invitation-result" role="status" aria-live="polite"></div>
@@ -556,7 +556,7 @@
 <script defer src="js/core/adminerva-nav.js?v=56fb45f4965f"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=56fb45f4965f"></script>
 <script type="module" src="js/school-admin/legacy-directory-adoption.mjs?v=20261120-assist-context"></script>
-<script type="module" src="js/school-admin/people-access.mjs?v=20261229-invite"></script>
+<script type="module" src="js/school-admin/people-access.mjs?v=20261229-invite2"></script>
 <script type="module" src="js/school-admin/workflow-shell.mjs?v=56fb45f4965f"></script>
 </body>
 </html>
