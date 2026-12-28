@@ -535,8 +535,9 @@ async function refreshAfterDecision({turn,uid,hours,reviewId,followupPage,receip
  busy=false;const refreshed=await refresh({followupPage});
  if(turn!==epoch||uid!==owner||!valid()||hours!==windowHours())return false;
  if(!refreshed){status(receipt+" Overview refresh failed; reload before any further action.","attention");return false;}
- if(reviewId&&current()&&!busy){await history({id:reviewId},null,receipt);return true;}
- status(receipt+" Overview refreshed.","ready");return true;
+ const overviewStatus=$("opc-status").textContent,overviewState=$("opc-status").dataset.avState==="attention"?"attention":"ready";
+ if(reviewId&&current()&&!busy){await history({id:reviewId},null,receipt+" "+overviewStatus);return true;}
+ status(receipt+" "+overviewStatus,overviewState);return true;
 }
 async function mutate(action,fields){
  if(!current()||busy)return false;
@@ -645,7 +646,8 @@ async function history(row,pattern=null,receipt=""){
  try{
   const result=await call("incident_history",pattern?{fingerprint:pattern.key}:{incidentId:row.id});
   if(turn!==epoch||uid!==owner||auth.currentUser?.uid!==uid||windowHours()!==hours||!current())return;
-  if(!pattern&&result?.incident?.id!==row.id)throw Error("Exact incident response mismatch.");
+  const expectedId=pattern?"pattern_"+pattern.key:row.id;
+  if(result?.incidentId!==expectedId||(result.incident?result.incident.id!==expectedId:!pattern))throw Error("Exact incident response mismatch.");
   const host=$("opc-history");host.replaceChildren();historyIncidentId=null;
   $("opc-history-receipt").textContent=receipt;$("opc-history-receipt").hidden=!receipt;
   if(!result.incident){
@@ -655,6 +657,7 @@ async function history(row,pattern=null,receipt=""){
    const latest=result.incident,actions=node("div","","opc-actions");
    host.append(node("h3",latest.title),node("p",latest.severity+" · "+latest.status+" · revision "+latest.revision+" · "+ownershipLabel(latest.ownership)+" · "+when(latest.updatedAt)),node("p",latest.description));
    appendIncidentActions(actions,latest);
+   host.append(node("h3","Available actions"),actions);
    appendContinuityEvidence(host,result);
    const p=result.prevention;
    if(p){host.append(node("h3","Preventive follow-up"),node("p",p.state.replaceAll("_"," ")));
@@ -669,11 +672,11 @@ async function history(row,pattern=null,receipt=""){
     if(reminder.canAcknowledge===true&&latest.ownership?.uid===owner)actions.append(button("Acknowledge reminder",()=>void acknowledgeReminder(latest)));
    }
    if(latest.diagnosticEvidence)actions.append(link(latest.diagnosticEvidence.fingerprint));
-   host.append(actions,node("h3","Recorded transitions"),node("p",result.historyTruncated?"Newest 30 transitions; older history retained.":"Up to 30 recorded transitions.","opc-muted"));
+   host.append(node("h3","Recorded transitions"),node("p",result.historyTruncated?"Newest 30 transitions; older history retained.":"Up to 30 recorded transitions.","opc-muted"));
    for(const item of result.history||[])host.append(node("p",when(item.at)+" · "+item.transition+" · "+(item.from?item.from+" → ":"")+item.to+(Object.hasOwn(item,"assignmentFrom")?" · owner "+(item.assignmentFrom||"unassigned")+" → "+(item.assignmentTo||"unassigned"):"")+" · "+item.note+(item.resolutionReview?.state==="recorded"?" · Cause "+item.resolutionReview.causeState+": "+item.resolutionReview.causeNote+" · "+item.resolutionReview.verification+": "+item.resolutionReview.verificationNote:"")+(item.handoverReview?.state==="recorded"?" · Next action: "+item.handoverReview.nextAction:""),"opc-item"));
    if(!result.history?.length)host.append(node("p","No transition history observed.","opc-muted"));
   }
-  $("opc-history-dialog").showModal();historyIncidentId=result.incident?.id||null;status("Exact incident history loaded.","ready");
+  $("opc-history-dialog").showModal();historyIncidentId=result.incident?.id||null;$("opc-history-heading").focus();status("Exact incident history loaded.","ready");
  }catch{if(turn===epoch&&uid===owner&&valid()){historyIncidentId=null;$("opc-history").replaceChildren();$("opc-history-receipt").hidden=true;$("opc-history-receipt").textContent="";status((receipt?receipt+" ":"")+"Exact incident or history unavailable. Refresh and retry.","error");}}
  finally{if(turn===epoch){busy=false;updateButtons();}}
 }
