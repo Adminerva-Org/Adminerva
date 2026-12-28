@@ -496,7 +496,7 @@ async function queueReminder(row,confirmed=false){
  if(!current()||busy)return;
  if(!confirmed){openEvidenceForm(row,"queue_reminder");return;}
  const reason="Requested generic in-app incident reminder";
- const turn=epoch,uid=owner,hours=windowHours(),reviewId=incidentReviewContinuation("queue_incident_reminder",{incidentId:row.id},historyIncidentId,$("opc-history-dialog").open),followupPage=Number($("opc-followup-page").value)||0;busy=true;updateButtons();
+ const turn=epoch,uid=owner,hours=windowHours(),reviewId=incidentReviewContinuation("queue_incident_reminder",{incidentId:row.id},historyIncidentId,$("opc-history-dialog").open),followupPage=Number($("opc-followup-page").value)||0;busy=true;updateButtons();showDecisionSaving(reviewId);
  try{
   const result=await call("queue_incident_reminder",{incidentId:row.id,revision:row.revision,confirm:true,reason:reason.trim()});
   if(turn!==epoch||uid!==owner||!valid())return;
@@ -531,6 +531,10 @@ function syncCurrentRoute(){
  lastViewSearch=location.search;
 }
 async function refresh({followupPage=0}={}){if(!valid()||busy)return false;const turn=epoch,uid=owner,hours=windowHours();busy=true;clear();updateButtons();status("Loading audited diagnostic sample…","loading");try{const data=await call("overview");if(turn!==epoch||uid!==owner||!valid()||hours!==windowHours())return;$("opc-followup-page").value=String(followupPage);render(data);loadedWindow=hours;ready=true;syncCurrentRoute();$("opc-content").hidden=false;if(detailView&&location.hash){const target=$(location.hash.slice(1));if(target&&$("opc-detail-content").contains(target))focusTarget(target);}const missing=Object.keys(sourceStates).filter(key=>!available(key));status((missing.length?"Partial refresh — unavailable: "+missing.join(", ")+". ":"Updated ")+when(data.generatedAt),missing.length?"attention":"ready");return true;}catch(e){if(turn===epoch){clear();status(e?.code==="functions/permission-denied"?"Platform Administrator access required.":"Could not load Operations Center. Check connection and retry.","error");}return false;}finally{if(turn===epoch){busy=false;updateButtons();if(current()&&pendingIncident){const id=pendingIncident;pendingIncident=null;void history({id});}}}}
+function showDecisionSaving(reviewId){
+ if(reviewId){const feedback=$("opc-history-receipt");feedback.hidden=false;setApplicationState(feedback,"saving","Recording the decision…");}
+ if($("opc-evidence-dialog").open)setApplicationState($("opc-evidence-form-status"),"saving","Recording the decision…");
+}
 async function refreshAfterDecision({turn,uid,hours,reviewId,followupPage,receipt}){
  busy=false;const refreshed=await refresh({followupPage});
  if(turn!==epoch||uid!==owner||!valid()||hours!==windowHours())return false;
@@ -541,7 +545,7 @@ async function refreshAfterDecision({turn,uid,hours,reviewId,followupPage,receip
 }
 async function mutate(action,fields){
  if(!current()||busy)return false;
- const turn=epoch,uid=owner,hours=windowHours(),reviewId=incidentReviewContinuation(action,fields,historyIncidentId,$("opc-history-dialog").open),followupPage=Number($("opc-followup-page").value)||0;busy=true;updateButtons();status("Saving…","saving");
+ const turn=epoch,uid=owner,hours=windowHours(),reviewId=incidentReviewContinuation(action,fields,historyIncidentId,$("opc-history-dialog").open),followupPage=Number($("opc-followup-page").value)||0;busy=true;updateButtons();status("Saving…","saving");showDecisionSaving(reviewId);
  try{
   await call(action,fields);
   if(turn!==epoch||uid!==owner||!valid())return false;
@@ -649,7 +653,7 @@ async function history(row,pattern=null,receipt=""){
   const expectedId=pattern?"pattern_"+pattern.key:row.id;
   if(result?.incidentId!==expectedId||(result.incident?result.incident.id!==expectedId:!pattern))throw Error("Exact incident response mismatch.");
   const host=$("opc-history");host.replaceChildren();historyIncidentId=null;
-  $("opc-history-receipt").textContent=receipt;$("opc-history-receipt").hidden=!receipt;
+  setApplicationState($("opc-history-receipt"),"saved",receipt);$("opc-history-receipt").hidden=!receipt;
   if(!result.incident){
    host.append(node("p","No incident exists for this exact diagnostic signature.","opc-muted"));
    if(pattern&&available("incidents"))host.append(button("Create incident",()=>{$("opc-history-dialog").close();openIncident(pattern);}));
