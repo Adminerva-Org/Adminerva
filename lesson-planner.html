@@ -161,6 +161,8 @@
             </select>
           </label>
           <p id="plannerClassContextStatus" class="mt-2 text-xs text-cyan-900">Loading your verified teaching assignments…</p>
+          <button id="plannerClassroomMaterial" type="button" disabled class="av-secondary-button mt-3 min-h-11">Prepare classroom material</button>
+          <p id="plannerClassroomMaterialStatus" class="text-xs text-cyan-900 mt-1" role="status">Choose an assigned classroom first. Only the selected week label is carried over; private plan content is not copied.</p>
           <button id="plannerAlignmentClear" type="button" hidden class="av-secondary-button min-h-11 mt-2">Remove planned curriculum link</button>
           <details id="plannerClassDelivery" hidden class="mt-3 rounded-lg border bg-white p-3"><summary class="font-semibold cursor-pointer">Class curriculum and instruction</summary><div data-delivery-host class="mt-3 space-y-3"></div></details>
           <details id="plannerCoordinatorReview" hidden class="mt-3 rounded-lg border bg-white p-3"><summary class="font-semibold cursor-pointer">Department curriculum and lesson reviews</summary><div data-coordinator-review-host class="mt-3 space-y-3"></div></details>
@@ -899,7 +901,7 @@
 <script src="js/core/adminerva-loader.js?v=33858eb5516f"></script>
     <script type="module" src="js/core/auth-guard-v4-pilot.js?v=33858eb5516f"></script>
     <script type="module" src="js/lesson-review/lesson-firebase.js?v=20261229-curriculum-reconcile1"></script>
-    <script type="module" src="js/lesson-review/planner-school-options.mjs?v=20261229-curriculum-reconcile1"></script>
+    <script type="module" src="js/lesson-review/planner-school-options.mjs?v=20261229-curriculum-classroom1"></script>
     <script type="module" src="js/lesson-review/ai-engine.js?v=20261229-curriculum-reconcile1"></script>
     <script type="module" src="js/lesson-review/document-exporter.js?v=1.4.28"></script>
     <!-- 🚀 NEW: Importing the existing settings logic so we don't duplicate code -->

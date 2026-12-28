@@ -6,7 +6,7 @@ import {app,auth} from "../core/firebase-core.js?v=1.3.0";
 import {resolveStaffRole} from "../core/staff-session.mjs?v=1.3.0";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs?v=4.0.1";
-import {workspaceOnReady,lessonStorage} from "./workspace-session.mjs?v=1.3.0";
+import {workspaceOnReady,lessonStorage,workspaceUid} from "./workspace-session.mjs?v=1.3.0";
 import {loadSchoolOptions,fillSchoolDatalist} from "../core/school-options.mjs?v=1.3.0";
 import {isLegacyScheduleYear,legacyScheduleNotice} from "./legacy-schedule-compat.mjs?v=1.4.18";
 
@@ -32,6 +32,28 @@ deliveryPanel?.addEventListener("toggle",()=>{if(deliveryPanel.open)showOfficial
 field("plannerAlignmentClear")?.addEventListener("click",()=>{if(window.currentCurriculumAlignment&&confirm("Remove the planned curriculum link? Saved revisions remain unchanged.")){window.currentCurriculumAlignment=null;window.protectPlannerDraft?.();showOfficialMap({refreshAlignment:true});}});
 document.addEventListener("adminerva:lesson-storage-changed",()=>showOfficialMap({refreshAlignment:true}));
 let serial=0,picker=null,offerings=[],sectionRecords=[],pendingOfferingId=requestedOfferingId||String(window.pendingPlannerOfferingId||"");
+
+function plannerMaterialRoute(context,offering,selectedWeek){
+  if(!context?.schoolId||!context.roles?.includes("teacher")||context.platformOverride||!offering?.offeringId)return "";
+  const week=String(selectedWeek||"").trim();
+  const q=new URLSearchParams({schoolId:context.schoolId,offeringId:offering.offeringId,draftMaterial:"1"});
+  if(/^Week [1-9][0-9]?$/.test(week))q.set("materialWeek",week);
+  return "teacher-classroom.html?"+q.toString()+"#class-stream";
+}
+let materialContextLease=null;
+function currentMaterialRoute(){
+  const context=picker?.scope.current,selected=field("lpClassOffering").value;
+  try{
+    if(!materialContextLease||!context||context?.uid!==workspaceUid()||context.schoolId!==window.currentPlannerSchoolId||selected!==window.currentPlannerOfferingId)return "";
+    picker.scope.assertLease(materialContextLease);
+    return plannerMaterialRoute(context,offerings.find(row=>row.offeringId===selected),field("lpCourseWeek").value);
+  }catch{return "";}
+}
+function updateClassroomMaterial(){
+  const button=field("plannerClassroomMaterial");if(!button)return;
+  const ready=Boolean(currentMaterialRoute());button.disabled=!ready;
+  field("plannerClassroomMaterialStatus").textContent=ready?"Prepare student-facing material in the selected class. Only the selected week label is carried over; private plan content is not copied.":"Choose an assigned classroom first. Private lesson content is not copied.";
+}
 
 function classLabel(item){
   return [item.subjectName,item.sectionName,item.termName,item.yearName].filter(Boolean).join(" · ");
@@ -70,7 +92,7 @@ function applyOffering(id,{announce=true}={}){
     window.currentPlannerClassContext=null;
     showOfficialMap();if(select)select.value="";
     if(status)status.textContent="Reusable preparation mode. Choose an assigned class when you want verified class context.";
-    return true;
+    updateClassroomMaterial();return true;
   }
   const item=offerings.find(row=>row.offeringId===id);if(!item){pendingOfferingId=id;return false;}
   if(!openPlanContextCompatible(item)){
@@ -105,7 +127,7 @@ function applyOffering(id,{announce=true}={}){
   }
   if(status)status.textContent="Class context: "+classLabel(item)+
     ". Saving keeps this association for navigation, but the lesson remains reusable private preparation.";
-  if(announce)window.protectPlannerDraft?.();
+  updateClassroomMaterial();if(announce)window.protectPlannerDraft?.();
   if(announce)document.dispatchEvent(new CustomEvent("adminerva:planner-class-context",{detail:{
     schoolId:window.currentPlannerSchoolId,offeringId:item.offeringId,sectionId:item.sectionId,
     subjectId:item.subjectId,yearId:item.yearId,termId:item.termId
@@ -117,11 +139,12 @@ window.setPlannerOfferingContext=id=>applyOffering(String(id||""),{announce:fals
 async function canonicalRefresh(){
   if(!picker?.scope.current)throw Error("Choose a verified school to load assigned classes.");
   const turn=++serial,label=field("plannerCatalogStatus"),lease=picker.scope.lease();
+  materialContextLease=null;updateClassroomMaterial();
   label.textContent="Loading verified teaching assignments…";
   const response=await academicsApi({schoolId:lease.schoolId,action:"planning_options",assignmentScope:"teacher"});
   picker.scope.assertLease(lease);if(turn!==serial)return;
   const choices=response.data||{};
-  offerings=choices.offerings||[];sectionRecords=choices.sectionRecords||[];
+  offerings=choices.offerings||[];sectionRecords=choices.sectionRecords||[];materialContextLease=lease;
   fillList("plannerSubjectChoices",[field("lpSubject").value,...(choices.subjects||[])]);
   fillList("plannerProgramChoices",[field("lpProgram").value,...(choices.programs||[])]);
   fillList("plannerSchoolYears",[field("lpSchoolYear").value,...(choices.schoolYears||[])]);
@@ -131,12 +154,13 @@ async function canonicalRefresh(){
     select.add(new Option(classLabel(item),item.offeringId));
   if(previous&&offerings.some(item=>item.offeringId===previous))applyOffering(previous,{announce:false});
   else if(previous){pendingOfferingId=previous;applyOffering("",{announce:false});}
-  label.textContent=offerings.length+
+  updateClassroomMaterial();label.textContent=offerings.length+
     " assigned class"+(offerings.length===1?"":"es")+" loaded from Classes & Scheduling. "+
     (offerings.length?"Choose one for class context or keep this lesson reusable.":"No active teaching assignments are available; School Admin must assign the class first.")+
     (isLegacyScheduleYear(field("lpSchoolYear").value.trim())?" "+legacyScheduleNotice():"");
 }
 async function legacyFallback(error){
+  materialContextLease=null;updateClassroomMaterial();
   if(picker?.scope.current?.compatibilityMode==="v4_only"||window.plannerCanonicalRequested||!await resolveStaffRole(auth.currentUser))throw Error("Verified school teaching choices are unavailable; retry.");
   const turn=++serial,label=field("plannerCatalogStatus");
   const choices=await loadSchoolOptions({schoolYear:field("lpSchoolYear").value.trim(),gradeLevel:field("lpGradeLevel").value});
@@ -158,7 +182,11 @@ window.refreshPlannerSchoolChoices=refresh;
 
 workspaceOnReady(async()=>{
   if(!field("lpSubject").value)field("lpSubject").value=window.currentPlanSubject||lessonStorage.getItem("Adminerva_defaultSubject")||"";
-  field("lpClassOffering").addEventListener("change",()=>{if(applyOffering(field("lpClassOffering").value))window.protectPlannerDraft?.();});
+  field("lpClassOffering").addEventListener("change",()=>{if(applyOffering(field("lpClassOffering").value))window.protectPlannerDraft?.();updateClassroomMaterial();});
+  field("plannerClassroomMaterial").addEventListener("click",()=>{
+    const route=currentMaterialRoute();if(!route){updateClassroomMaterial();return;}
+    const link=document.createElement("a");link.href=route;link.target="_blank";link.rel="noopener noreferrer";link.click();
+  });
   for(const id of ["lpSubject","lpProgram","lpAcademicTerm"]){field(id)?.addEventListener("change",()=>{if(window.currentPlannerOfferingId)applyOffering("",{announce:false});window.protectPlannerDraft?.();});}
   for(const id of ["lpSchoolYear","lpGradeLevel"])field(id).addEventListener("change",()=>{
     if(window.currentPlannerOfferingId)applyOffering("",{announce:false});
@@ -170,9 +198,9 @@ workspaceOnReady(async()=>{
       if(coordinatorCurriculumUnsaved())throw Error("Save or discard your curriculum draft before switching schools.");
       if(window.currentPlan?.length)throw Error("Finish this lesson and reopen the planner before switching schools.");
       clearCoordinatorReviewScope();window.invalidatePlannerLibrary?.();
-      ++serial;offerings=[];sectionRecords=[];pendingOfferingId="";
+      ++serial;offerings=[];sectionRecords=[];pendingOfferingId="";materialContextLease=null;
       window.currentPlannerOfferingId="";window.currentPlannerSchoolId="";window.currentPlannerClassContext=null;showOfficialMap();
-      field("lpClassOffering").replaceChildren(new Option("Reusable preparation · no single class selected",""));
+      field("lpClassOffering").replaceChildren(new Option("Reusable preparation · no single class selected",""));updateClassroomMaterial();
     },
     onReady:scope=>{void refresh();void refreshPlanningMode();setCoordinatorReviewScope(scope);}
   });
