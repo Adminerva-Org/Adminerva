@@ -394,6 +394,9 @@ function configureView(){
 
 }
 configureView();
+// Keep the existing catalog discoverable from the compact Reviews entry.
+if(view==="audit")$("pg-tool-picker").open=true;
+let admittedReviewHref=location.href;
 function filterReviewCatalog(){
  const query=$("pg-tool-search").value.trim();let count=0,total=0;
  for(const group of $("pg-tool-picker").querySelectorAll("nav")){
@@ -409,13 +412,15 @@ $("pg-tool-clear").addEventListener("click",()=>{resetReviewCatalog();$("pg-tool
 filterReviewCatalog();
 function changeReview(route,{push=true}={}){
  if(!route||!admitted()||busy)return false;
- if(route.view===view){resetReviewCatalog();$("pg-tool-picker").open=false;$("pg-title").focus();return true;}
+ if(route.view===view){admittedReviewHref=location.href;resetReviewCatalog();$("pg-tool-picker").open=false;$("pg-title").focus();return true;}
  const previous={needsSchool,exact,school:$("pg-school").value,target:$("pg-target").value};
  ++epoch;clear();selectView(route.view);configureView();
  const next=governanceContext(previous,{needsSchool,exact});
  $("pg-school").value=next.school;$("pg-target").value=next.target;$("pg-comparison").value="";
  resetReviewCatalog();$("pg-tool-picker").open=false;
  if(push){try{window.history.pushState(null,"",route.href);}catch{location.href=route.href;return true;}}
+ admittedReviewHref=location.href;
+ document.dispatchEvent(new CustomEvent("adminerva:navigation-context-changed"));
  status(next.school||next.target?"Target carried forward for review. Confirm it and load the review.":"Select the required context and load a new review.");
  sync();$("pg-title").focus();return true;
 }
@@ -428,7 +433,7 @@ document.querySelector("main.opc").addEventListener("click",event=>{
  if(changeReview(route))event.preventDefault();
 });
 window.addEventListener("popstate",()=>{
- const route=governanceRoute(location.href,location.href,Object.keys(views));
+ const route=governanceRoute(location.href,admittedReviewHref,Object.keys(views));
  if(!changeReview(route,{push:false}))location.reload();
 });
 $("pg-form").addEventListener("submit",async e=>{
