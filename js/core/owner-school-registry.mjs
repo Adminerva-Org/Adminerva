@@ -1,7 +1,7 @@
 import {platformWorkspaceAdmitted,platformScopedRequest} from "./platform-operations-attention.mjs?v=20261225-resilience1";
 import {app,auth} from "./firebase-core.js?v=1.3.0";
 import {normalizeDemoStudentBatch,prepareDemoStudentBatch,stageDemoStudentBatch} from "./demo-student-batch.mjs?v=20261227-stage";
-import {stageDemoStaffSelection,DEMO_STAFF_STAGE_LIMIT} from "./demo-staff-stage.mjs?v=20261229-preflight";
+import {stageDemoStaffSelection,DEMO_STAFF_STAGE_LIMIT,demoStaffBlockerLabels} from "./demo-staff-stage.mjs?v=20261229-outcomes";
 import {sendPasswordResetEmail,onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 const functions=getFunctions(app,"asia-southeast1");
@@ -498,12 +498,15 @@ async function loadDemoStaffCandidates(){
       const scopeTurn=workspaceEpoch;busy=true;button.disabled=true;
       for(const field of form.elements)field.disabled=true;
       const checkScope=()=>{if(!current()||!currentWorkspace(scopeTurn)||selected.revision!==schoolRevision)throw Error("School or account changed.");};
-      const labels={not_started:"Not started",review_required:"Candidate changed or login not verified — reload before action",reviewing:"Checking exact verified identity",reserving:"Reserving demo-only identity",staging:"Linking suspended membership",staged:"Staged — ordinary sign-in remains suspended",unconfirmed:"Outcome unconfirmed — reload before another operation"};
+      const labels={not_started:"Not started",review_required:"Candidate changed or login not verified — reload before action",reviewing:"Checking exact verified identity",reserving:"Reserving demo-only identity",staging:"Linking suspended membership",staged:"Staged — ordinary sign-in remains suspended",blocked:"Blocked — no write for this step",unconfirmed:"Outcome unconfirmed — reload before another operation"};
       try{
         const outcome=await stageDemoStaffSelection(items,{schoolId,schoolRevision,reason:"Review and stage selected verified synthetic staff identities for demo-only access.",checkScope,
           readCandidates:()=>execute("list_demo_staff_candidates",{schoolId}),execute,
-          onChange:results=>{if(!current())return;for(const entry of results){const row=picks.find(value=>value.item.personId===entry.item.personId);if(row)row.state.textContent=labels[entry.state]+(entry.errorCode?" ("+entry.errorCode+")":"");}}});
-        if(current())summary.textContent=outcome.results.filter(row=>row.state==="staged").length+" staged. "+(outcome.stopped?"Stopped at an uncertain outcome; reload to reconcile.":"Reload candidates or review prepared accounts for password management and class setup.");
+          onChange:results=>{if(!current())return;for(const entry of results){const row=picks.find(value=>value.item.personId===entry.item.personId);if(row)row.state.textContent=labels[entry.state]+(entry.blocker?" · "+demoStaffBlockerLabels[entry.blocker]:"")+(entry.errorCode?" · "+entry.phase+" ("+entry.errorCode+")":"");}}});
+        if(current()){
+          const staged=outcome.results.filter(row=>row.state==="staged").length,blocked=outcome.results.filter(row=>row.state==="blocked"||row.state==="review_required").length,failed=outcome.results.find(row=>row.state==="unconfirmed");
+          summary.textContent=staged+" staged; "+blocked+" need individual review. "+(failed?"Stopped at "+failed.item.displayName+" · "+failed.phase+" ("+failed.errorCode+"). Use Review and stage staff identities to reconcile before retrying; previous confirmed steps are retained.":"Review prepared accounts or reload candidates. Confirmed candidate blockers did not interrupt other eligible identities.");
+        }
       }catch{if(current())summary.textContent="Outcome requires review. Reload candidates before retrying.";}
       finally{if(currentWorkspace(scopeTurn))busy=false;if(current())button.disabled=false;}
     });
