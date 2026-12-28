@@ -277,6 +277,18 @@ function renderRegistrations(){
     identityLink.textContent="Identity & access";identityLink.href="people-access.html?personId="+encodeURIComponent(item.personId)+schoolQuery+"#people";
     if(picker.scope.current.roles.includes("school_admin"))actions.append(identityLink);
     else if(item.accountReadiness!=="school_access_active"){const note=document.createElement("span");note.className="en-muted";note.textContent="School Admin handles identity recovery";actions.append(note);}
+    if(item.status==="active"&&item.accountReadiness==="verified_email_activation_pending"){
+      const schoolId=picker.scope.current.schoolId,lease=picker.scope.lease();
+      const activationUrl=new URL("join-school.html",location.href);activationUrl.searchParams.set("mode","roster");activationUrl.searchParams.set("schoolId",schoolId);
+      const copy=document.createElement("button");copy.type="button";copy.className="en-btn secondary";copy.textContent="Copy student activation link";
+      copy.addEventListener("click",async()=>{
+        try{picker.scope.assertLease(lease);await navigator.clipboard.writeText(activationUrl.href);picker.scope.assertLease(lease);copy.textContent="Copied — share with student";}
+        catch{copy.textContent="Copy unavailable — use activation link";}
+      });
+      const link=document.createElement("a");link.className="en-btn secondary";link.href=activationUrl.href;link.target="_blank";link.rel="noopener";link.textContent="Activation page";
+      link.addEventListener("click",event=>{try{picker.scope.assertLease(lease);}catch{event.preventDefault();}});
+      actions.append(copy,link);
+    }
     const recordsLink=document.createElement("a");recordsLink.className="en-btn secondary";recordsLink.style.cssText="display:inline-flex;align-items:center;text-decoration:none";
     recordsLink.textContent="201 file";recordsLink.href="school-student-records.html?personId="+encodeURIComponent(item.personId)+schoolQuery;actions.append(recordsLink);
     const historyButton=document.createElement("button");historyButton.type="button";historyButton.className="en-btn secondary";historyButton.textContent="History";

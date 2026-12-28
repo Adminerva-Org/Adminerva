@@ -215,3 +215,51 @@ test("registered student entry retains exact school through sign-in and is not a
  assert.match(read("js/core/login.js"),/const publicSchoolEntry=invitationEntry\|\|rosterEntry/);
  assert.match(read("js/core/login.js"),/createButton.hidden=!invitationEntry\?\.invitationId/);
 });
+
+test("eligible registration has a direct school-scoped student activation link",()=>{
+ const ui=readFileSync(new URL("../js/school-admin/enrollment.mjs",import.meta.url),"utf8");
+ assert.match(ui,/item.status==="active"&&item.accountReadiness==="verified_email_activation_pending"/);
+ assert.match(ui,/activationUrl.searchParams.set\("mode","roster"\);activationUrl.searchParams.set\("schoolId",schoolId\)/);
+ assert.match(ui,/picker.scope.assertLease\(lease\);await navigator.clipboard.writeText\(activationUrl.href\)/);
+});
+test("new-school student activation atomically binds only the official registered identity",async()=>{
+ const {createSchoolRosterActivationService}=require("../functions/school-roster-activation.js");
+ const {rosterEmailHash}=require("../functions/school-roster-identity.js");
+ const schoolId="new-school",uid="learner",personId="p",email="student@example.test",root="schools/"+schoolId+"/";
+ const school={state:"active",productionAuthorized:true,compatibilityMode:"v4_only",provisioningMode:"standard"};
+ const person={schoolId,kind:"student",status:"active",activationEmailHash:rosterEmailHash(email),accountResponsibility:"student",revision:1,displayName:"Learner"};
+ const registration={schoolId,personId,status:"active",accountResponsibility:"student",studentEmailRequired:true,revision:1};
+ for(const mode of ["eligible","guardian","no_registration","other_uid","duplicate","stale_index","demo","draft","unverified","reserved","staff_membership"]){
+  const rows=new Map([["platform_schools/"+schoolId,{...school}],[root+"people/"+personId,{...person}],[root+"student_registrations/reg",{...registration}]]);
+  if(mode==="guardian")rows.get(root+"student_registrations/reg").accountResponsibility="guardian";
+  if(mode==="no_registration")rows.delete(root+"student_registrations/reg");
+  if(mode==="other_uid")rows.get(root+"people/"+personId).authUid="other";
+  if(mode==="duplicate")rows.set(root+"people/other",{...person});
+  if(mode==="stale_index")rows.set("platform_users/"+uid+"/memberships/"+schoolId,{schoolId,status:"active",roles:["student"],revision:1});
+  if(mode==="demo")rows.get("platform_schools/"+schoolId).tenantPurpose="demo";
+  if(mode==="draft")rows.get("platform_schools/"+schoolId).state="draft";
+  if(mode==="reserved")rows.set("platform_test_accounts/"+uid,{kind:"demo",status:"reserved",schoolId:"demo-school",uid});
+  if(mode==="staff_membership")rows.set(root+"memberships/"+uid,{schoolId,personId,status:"active",roles:["teacher"],revision:1});
+  let serial=0;
+  const snap=path=>({id:path.split("/").at(-1),ref:ref(path),exists:rows.has(path),data:()=>rows.get(path)});
+  const ref=path=>({path,get:async()=>snap(path)});
+  const collection=(path,filters=[],cap=Infinity)=>({
+   doc:id=>ref(path+"/"+(id||"audit-"+(++serial))),where:(field,op,value)=>collection(path,[...filters,[field,value]],cap),limit:n=>collection(path,filters,n),
+   get:async()=>{const docs=[...rows.keys()].filter(key=>key.startsWith(path+"/")&&key.split("/").length===path.split("/").length+1&&filters.every(([field,value])=>rows.get(key)[field]===value)).slice(0,cap).map(snap);return {docs,size:docs.length};}
+  });
+  const writes=[],db={doc:ref,collection,runTransaction:async fn=>{
+   const pending=[],result=await fn({get:r=>r.get(),set:(r,v)=>pending.push([r.path,v]),update:(r,v)=>pending.push([r.path,{...rows.get(r.path),...v}]),create:(r,v)=>pending.push([r.path,v])});
+   for(const [path,value] of pending){rows.set(path,value);writes.push(path);}return result;
+  }};
+  const service=createSchoolRosterActivationService({db}),request={auth:{uid,token:{email,email_verified:mode!=="unverified"}},data:{schoolId}};
+  if(mode!=="eligible"){await assert.rejects(service(request),undefined,mode);assert.equal(writes.length,0,mode);continue;}
+  const result=await service(request);
+  assert.equal(result.schoolId,schoolId);assert.equal(result.role,"student");assert.equal(result.status,"active");
+  assert.equal(rows.get(root+"people/"+personId).authUid,uid);
+  assert.equal(rows.get(root+"memberships/"+uid).personId,personId);
+  assert.deepEqual(rows.get(root+"memberships/"+uid).roles,["student"]);
+  assert.equal(rows.get("platform_users/"+uid+"/memberships/"+schoolId).status,"active");
+  assert.equal(rows.get(root+"student_registrations/reg").accountLinked,true);
+  const count=writes.length;assert.equal((await service(request)).alreadyActive,true);assert.equal(writes.length,count);
+ }
+});
