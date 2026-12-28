@@ -101,7 +101,7 @@ test("wide-screen compact workspace retains canonical log controls and responsiv
   assert.match(css,/\.pl-live-line\{grid-template-columns:77px 48px minmax\(0,1fr\)/);
   assert.match(css,/\.pl-analysis-drawer>summary/);
   assert.match(css,/\.pl-filter-bar\{display:flex;flex-direction:column/);
-  assert.match(page,/css\/platform-logs\.css\?v=20261227-reason1/);
+  assert.match(page,/css\/platform-logs\.css\?v=20261229-admin-theme1/);
   assert.match(page,/js\/core\/platform-logs\.mjs\?v=20261229-render1/);
   assert.doesNotMatch(viewer,/setDoc|updateDoc|deleteDoc/);
 });
@@ -870,17 +870,51 @@ test("incident continuation is exact, contextual and never changes the reviewed 
 });
 
 test("operations and governance dark surfaces follow the device palette with readable status text",()=>{
- const css=read("css/platform-operations.css"),dark=css.slice(css.indexOf("@media (prefers-color-scheme: dark)"));
+ const css=read("css/platform-operations.css"),shared=read("css/platform-admin-workflow.css"),dark=shared.slice(shared.indexOf("@media (prefers-color-scheme: dark)"))+"\n"+css.slice(css.indexOf("@media (prefers-color-scheme: dark)"));
  const token=name=>{const found=dark.match(new RegExp("--"+name+":(#[0-9a-f]{6})"));assert.ok(found,name);return found[1]};
  const luminance=hex=>hex.slice(1).match(/../g).map(s=>parseInt(s,16)/255).map(v=>v<=0.04045?v/12.92:((v+.055)/1.055)**2.4).reduce((a,v,i)=>a+v*[.2126,.7152,.0722][i],0);
  const contrast=(a,b)=>{const x=luminance(a),y=luminance(b);return (Math.max(x,y)+.05)/(Math.min(x,y)+.05)};
  for(const bg of ["av-bg","av-surface","av-surface-muted"])for(const fg of ["av-ink","av-muted","opc-link","opc-danger","opc-warning","opc-healthy"])assert.ok(contrast(token(fg),token(bg))>=4.5,fg+" / "+bg);
  assert.ok(contrast("#ffffff",token("av-primary"))>=4.5);
  assert.ok(contrast(token("opc-focus"),token("av-surface"))>=3);
- assert.match(dark,/\.opc\{[\s\S]*color-scheme:dark/);
+ assert.match(dark,/:is\(\.opc,\.pl-shell,\.pu-shell,\.pu-dialog,\.own-shell\[data-home-experience="platform"\]\)\{[\s\S]*color-scheme:dark/);
  assert.match(dark,/forced-colors:active/);
  assert.match(dark,/data-coverage=partial/);
- for(const path of ["platform-operations.html","platform-governance.html"])assert.match(read(path),/platform-operations\.css\?v=20261229-theme1/);
+ for(const path of ["platform-operations.html","platform-governance.html"])assert.match(read(path),/platform-operations\.css\?v=20261229-admin-theme1/);
+});
+
+test("platform directories and logs reuse scoped theme without changing diagnostic authority",()=>{
+ const shared=read("css/platform-admin-workflow.css"),logs=read("css/platform-logs.css"),ops=read("css/platform-operations.css");
+ const marker=/css\/platform-admin-workflow\.css\?v=20261229-admin-theme2/;
+ for(const path of ["platform-operations.html","platform-governance.html","platform-logs.html","system-users.html","owner-schools.html"])assert.match(read(path),marker);
+ assert.equal((shared.match(/--av-bg:#0d1929/g)||[]).length,1);
+ assert.doesNotMatch(ops,/--av-bg:#0d1929/);
+ assert.match(logs,/\.pl-shell :is\(\.pl-flag\[data-level=failure\]/);
+ assert.match(logs,/data-coverage=unsampled/);
+ assert.match(logs,/\.pl-shell \.pl-filter-status\{max-height:none;overflow-wrap:anywhere\}/);
+ assert.match(logs,/\.pl-shell :is\(\.pl-console-toolbar \.pl-button,[^}]+min-height:44px/);
+ assert.match(shared,/\.pu-dialog \.pu-btn\{min-height:44px/);
+ assert.match(shared,/\.pu-shell \.pu-account-row \.pu-btn\{width:100%\}/);
+});
+
+test("registry uses shared theme and directories batch their presentation",()=>{
+ const shared=read("css/platform-admin-workflow.css"),owner=read("js/core/owner-school-registry.mjs"),users=read("js/core/platform-users.mjs");
+ assert.match(shared,/\.own-shell \.own-list button\[aria-pressed=true\]/);
+ assert.match(shared,/\.own-shell #owner-onboarding \.own-onboard-actions\{display:grid/);
+ const schools=owner.slice(owner.indexOf("function renderSchoolList()"),owner.indexOf('byId("owner-open-selected").addEventListener'));
+ assert.match(schools,/const fragment=document.createDocumentFragment\(\)/);
+ assert.match(schools,/schoolList.replaceChildren\(fragment\)/);
+ assert.match(schools,/choose\(school.schoolId\)/);
+ const render=users.slice(users.indexOf("function render()"),users.indexOf("async function loadAll()"));
+ assert.match(render,/const filters=\{query:el\("pu-search"\)/);
+ assert.match(render,/for\(const item of items\)/);
+ assert.match(render,/if\(visible\(item,filters\)\)rows.push\(item\)/);
+ assert.match(render,/for\(const \[id,value\] of Object.entries\(metrics\)\)/);
+ assert.match(render,/list.replaceChildren\(fragment\)/);
+ assert.doesNotMatch(render,/items.filter\(/);
+ assert.match(render,/rows.slice\(start,end\)/);
+ assert.match(read("owner-schools.html"),/owner-school-registry\.mjs\?v=20261229-admin-theme2/);
+ assert.match(read("system-users.html"),/platform-users\.mjs\?v=20261229-directory1/);
 });
 
 
