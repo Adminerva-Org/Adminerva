@@ -415,7 +415,11 @@ test("invitation sign-in reaches the public acceptance page before unrelated dir
  assert.ok(resume.indexOf("openInvitationEntry(user)")<resume.indexOf("resolveAccountAccess(user)"));
  assert.ok(fresh.indexOf("openInvitationEntry(result.user)")<fresh.indexOf("resolveAccountAccess(result.user)"));
  assert.match(fresh,/passwordLogin\?\.create&&!invitationEntry\?\.invitationId/);
- assert.match(fresh,/await createUserWithEmailAndPassword/);
+ assert.match(fresh,/passwordLogin.create\?await createInvitedPasswordAccount/);
+ const signup=read("js/core/invitation-password-account.mjs");
+ assert.match(signup,/!exact\?\.invitationId\|\|exact.invitationId!==entry.invitationId\|\|exact.schoolId!==entry.schoolId\|\|auth.currentUser/);
+ assert.match(signup,/return createUserWithEmailAndPassword\(auth,email.trim\(\),password\)/);
+ assert.doesNotMatch(login,/createUserWithEmailAndPassword\(/);
  assert.match(page,/id="invitationCreateAccountBtn"[^>]*hidden disabled/);
  assert.match(join,/acceptedInvitationDestination\(data,schoolId\)/);
  assert.match(join,/auth\.currentUser\?\.uid!==actor\|\|!auth\.currentUser\?\.emailVerified/);

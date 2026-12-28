@@ -13,9 +13,10 @@ import {
   signOut,
   GithubAuthProvider,
   GoogleAuthProvider,
-  signInWithPopup,signInWithEmailAndPassword,createUserWithEmailAndPassword,sendPasswordResetEmail,sendEmailVerification,reload,getIdToken,setPersistence,browserSessionPersistence,browserLocalPersistence,
+  signInWithPopup,signInWithEmailAndPassword,sendPasswordResetEmail,sendEmailVerification,reload,getIdToken,setPersistence,browserSessionPersistence,browserLocalPersistence,
 } from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
 
+import {createInvitedPasswordAccount} from "./invitation-password-account.mjs?v=20261229";
 const errBox = document.getElementById("loginErrorBox");
 let signingIn = false;
 let continuing=false,authReady=false;
@@ -161,7 +162,7 @@ const handleOAuthLogin = async (provider, providerType, passwordLogin=null) => {
       if(auth.currentUser)throw Error("Account changed. Use the existing session or sign out first.");
     }
     if(passwordLogin?.create&&!invitationEntry?.invitationId)throw Error("Open your original school invitation to create an account.");
-    const result = passwordLogin?(passwordLogin.create?await createUserWithEmailAndPassword(auth,passwordLogin.email,passwordLogin.password):await signInWithEmailAndPassword(auth,passwordLogin.email,passwordLogin.password)):await signInWithPopup(auth, provider);
+    const result = passwordLogin?(passwordLogin.create?await createInvitedPasswordAccount({auth,entry:invitationEntry,email:passwordLogin.email,password:passwordLogin.password}):await signInWithEmailAndPassword(auth,passwordLogin.email,passwordLogin.password)):await signInWithPopup(auth, provider);
     if(passwordLogin)passwordLogin.password="";
     const email = result.user.email?.toLowerCase().trim();
 

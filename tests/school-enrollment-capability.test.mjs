@@ -36,6 +36,9 @@ test("password login and setup reuse existing verified account and school access
  assert.match(settings,/fresh.personId!==personId/);
  assert.match(settings,/linkWithCredential\(user,EmailAuthProvider.credential\(email,password\)\)/);
  assert.doesNotMatch(login+settings,/createUserWithEmailAndPassword\(|unlink\(/);
+ assert.match(login,/if\(passwordLogin\?\.create&&!invitationEntry\?\.invitationId\)throw/);
+ assert.match(login,/passwordLogin.create\?await createInvitedPasswordAccount/);
+ assert.doesNotMatch(settings,/createInvitedPasswordAccount/);
 });
 
 test("student readiness verifies current school membership and official activation separately",()=>{
