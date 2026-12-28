@@ -1,4 +1,5 @@
 import {createMatchingResponse,publicMatchingPreview} from "../student/matching-response.mjs?v=20261227-matching-prompt-navigation";
+import {createMultipleAnswerResponse,publicMultipleAnswerPreview} from "../student/multiple-answer-response.mjs?v=20261229-multiple-answer-response";
 import {createMatchingEditor,readMatchingDraft} from "../assessment/matching-editor.mjs?v=1";
 import {teacherDraftFields,readTeacherDraftRecovery,writeTeacherDraftRecovery,clearTeacherDraftRecovery} from "../assessment/teacher-draft-recovery.mjs?v=20261227-multiple-answer-private";
 import {readDeploymentRecovery,writeDeploymentRecovery,clearDeploymentRecovery} from "../assessment/teacher-deployment-recovery.mjs?v=20261214-matching";
@@ -972,7 +973,7 @@ function setPreviewAnswerKeyVisible(visible){
  const toggle=el("tl-preview-key-toggle"),list=el("tl-preview-rubric");
  const show=visible===true&&!toggle.hidden;
  for(const marker of list.querySelectorAll("[data-preview-key]"))marker.hidden=!show;
- list.hidden=toggle.dataset.matching==="true"&&!show;
+ list.hidden=toggle.dataset.interactive==="true"&&!show;
  toggle.setAttribute("aria-expanded",String(show));
  toggle.textContent=show?"Hide teacher answer key":"Show teacher answer key";
 }
@@ -985,8 +986,9 @@ function showPreview(item){
   el("tl-preview-instructions").textContent=item.instructions||"No instructions provided.";
   const rubric=el("tl-preview-rubric");rubric.replaceChildren();
   const objective=["multiple_choice","identification","matching","multiple_answer"].includes(item.defaultSubmissionSource);
-  const keyToggle=el("tl-preview-key-toggle");keyToggle.hidden=!objective;keyToggle.dataset.matching=String(item.defaultSubmissionSource==="matching");
-  el("tl-preview-rubric-title").textContent=item.defaultSubmissionSource==="matching"?"Teacher answer key":objective?"Questions":"Rubric";
+  const interactive=["matching","multiple_answer"].includes(item.defaultSubmissionSource);
+  const keyToggle=el("tl-preview-key-toggle");keyToggle.hidden=!objective;keyToggle.dataset.interactive=String(interactive);
+  el("tl-preview-rubric-title").textContent=interactive?"Teacher answer key":objective?"Questions":"Rubric";
   if(!item.rubric?.length){
     const li=document.createElement("li");li.textContent="No rubric criteria in this blueprint.";rubric.append(li);
   }else if(["multiple_choice","multiple_answer"].includes(item.defaultSubmissionSource)){
@@ -1016,8 +1018,11 @@ function showPreview(item){
     ?"Personalized Studio assessment · variant count calculated when deployment classes are selected. Private prompts/evaluator notes are not included in shared previews."
     :"Standard assessment · one task for the class.";
   const matchingPreview=el("tl-preview-matching"),matchingHost=el("tl-preview-matching-response");
-  matchingHost.replaceChildren();matchingPreview.hidden=item.defaultSubmissionSource!=="matching";
-  if(!matchingPreview.hidden){try{createMatchingResponse(matchingHost,publicMatchingPreview(item.matchingGroups));}catch(error){matchingHost.textContent="Preview unavailable: "+error.message;}}
+  matchingHost.replaceChildren();matchingPreview.hidden=!interactive;
+  if(interactive){try{
+    if(item.defaultSubmissionSource==="multiple_answer")createMultipleAnswerResponse(matchingHost,publicMultipleAnswerPreview(item.multipleAnswerQuestions));
+    else createMatchingResponse(matchingHost,publicMatchingPreview(item.matchingGroups));
+  }catch(error){matchingHost.textContent="Preview unavailable: "+error.message;}}
   setPreviewAnswerKeyVisible(false);
   previewDialog.showModal();
 }

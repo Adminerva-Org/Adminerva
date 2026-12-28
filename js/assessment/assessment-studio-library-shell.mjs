@@ -505,5 +505,5 @@ if(host){
 
   `;
 
-  await import("../repo-review/teacher-assessment-library.mjs?v=20261227-multiple-answer-private");
+  await import("../repo-review/teacher-assessment-library.mjs?v=20261229-multiple-answer-response");
 }

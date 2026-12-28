@@ -41,6 +41,7 @@ export function publicMultipleAnswerPreview(questions){
 }
 export function normalizeMultipleAnswerResponse(questions,answers){
  validateQuestions(questions);
+ if(!Array.isArray(answers))throw Error("Invalid multiple-answer response.");
  const canonical=draftPayload("multiple_answer",{answers}).answers,byId=new Map(questions.map(q=>[q.id,q]));
  // Validate even empty entries against the frozen question IDs before dropping them.
  for(const row of answers){

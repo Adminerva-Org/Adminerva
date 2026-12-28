@@ -260,3 +260,59 @@ test("new generation formats reuse private editor gates and rubric replacement r
  assert.match(source,/if\(!reviewed.checked\)throw Error/);
  assert.match(source,/parseRubric\(text\);rubric.value=text/);
 });
+
+ test("multiple-answer public response navigation, recovery application and locking",async()=>{
+ const {publicMultipleAnswerPreview,normalizeMultipleAnswerResponse,createMultipleAnswerResponse}=await import("../js/student/multiple-answer-response.mjs");
+
+ const privateQuestions=[{id:"q2",prompt:"Select two",points:3,selectionMode:"multiple",options:[{id:"b",text:"B"},{id:"a",text:"A"}],correctOptionIds:["a","b"],learningSupport:{hint:"Private"}},{id:"q1",prompt:"Select all applicable",points:2,selectionMode:"multiple",options:[{id:"a",text:"Alpha"},{id:"c",text:"Gamma"}],correctOptionIds:["a","c"]}];
+ const questions=publicMultipleAnswerPreview(privateQuestions);
+ assert.equal(JSON.stringify(questions).includes("correctOption"),false);
+ assert.equal(JSON.stringify(questions).includes("Private"),false);
+ assert.throws(()=>normalizeMultipleAnswerResponse(privateQuestions,[]));
+ assert.deepEqual(normalizeMultipleAnswerResponse(questions,[{questionId:"q2",optionIds:["b","a"]},{questionId:"q1",optionIds:[]}]),[{questionId:"q2",optionIds:["a","b"]}]);
+ for(const answers of [[{questionId:"unknown",optionIds:[]}],[{questionId:"q2",optionIds:["x"]}],[{questionId:"q2",optionIds:["a","a"]}],[{questionId:"q2",optionIds:[],correct:true}],null])assert.throws(()=>normalizeMultipleAnswerResponse(questions,answers));
+ class Element{
+  constructor(tag,doc){this.tag=tag;this.ownerDocument=doc;this.children=[];this.style={};this.events={};this.checked=false;this.disabled=false;this.hidden=false;this.value="";this.textContent="";}
+  append(...nodes){this.children.push(...nodes);}
+  replaceChildren(...nodes){this.children=nodes;}
+  setAttribute(k,v){this[k]=v;}
+  addEventListener(k,fn){this.events[k]=fn;}
+  focus(){this.focused=true;}
+  scrollIntoView(){this.scrolled=true;}
+ }
+ const doc={createElement:tag=>new Element(tag,doc),createTextNode:text=>text};
+ const host=new Element("div",doc),changes=[];
+ const response=createMultipleAnswerResponse(host,questions,{onChange:value=>changes.push(value)});
+ const [toolbar,,first,second]=host.children,[progress,navigator,next]=toolbar.children;
+ const firstInputs=first.children.filter(n=>n.tag==="label").map(n=>n.children[0]),secondInputs=second.children.filter(n=>n.tag==="label").map(n=>n.children[0]);
+ const clear=first.children.at(-1);
+ assert.equal(progress.textContent,"0 of 2 answered");assert.equal(clear.hidden,true);
+ firstInputs[0].checked=true;firstInputs[0].events.change();
+ firstInputs[1].checked=true;firstInputs[1].events.change();
+ assert.deepEqual(response.read(),[{questionId:"q2",optionIds:["a","b"]}]);
+ assert.equal(progress.textContent,"1 of 2 answered");assert.equal(changes.length,2);
+ next.events.click();assert.equal(secondInputs[0].focused,true);assert.equal(changes.length,2);
+ response.apply([{questionId:"q1",optionIds:["a"]},{questionId:"q2",optionIds:["b"]}]);
+ assert.equal(next.hidden,true);assert.equal(changes.length,2);
+ assert.throws(()=>response.apply([{questionId:"q2",optionIds:["x"]}]));
+ assert.deepEqual(response.read(),[{questionId:"q1",optionIds:["a"]},{questionId:"q2",optionIds:["b"]}]);
+ response.setEnabled(false);assert.equal(firstInputs[0].disabled,true);assert.equal(navigator.disabled,true);assert.equal(clear.disabled,true);
+ clear.events.click();assert.equal(changes.length,2);
+ response.setEnabled(true);clear.events.click();assert.equal(changes.length,3);assert.equal(next.hidden,false);
+ assert.deepEqual(response.read(),[{questionId:"q1",optionIds:["a"]}]);assert.equal(progress.textContent,"1 of 2 answered");
+});
+
+ test("multiple-answer device draft recovery canonicalizes selection sets within existing scope",()=>{
+
+ const scope={...context,source:"multiple_answer"},db=storage();
+ const payload={answers:[{questionId:"q2",optionIds:["b","a"]},{questionId:"q1",optionIds:[]}]};
+ assert.deepEqual(draftPayload(scope.source,payload),{answers:[{questionId:"q2",optionIds:["a","b"]}]});
+ assert.equal(sameDraftPayload(scope.source,payload,{answers:[{questionId:"q2",optionIds:["a","b"]}]}),true);
+ assert.equal(sameDraftPayload(scope.source,payload,{answers:[{questionId:"q2",optionIds:["a"]}]}),false);
+ assert.equal(writeDeviceAssessmentDraft(db,scope,{payload,pending:true,revision:2}),true);
+ assert.deepEqual(readDeviceAssessmentDraft(db,scope).payload,draftPayload(scope.source,payload));
+ assert.equal(readDeviceAssessmentDraft(db,{...scope,schoolId:"other"}),null);
+ assert.equal(readDeviceAssessmentDraft(db,{...scope,uid:"other"}),null);
+ assert.equal(readDeviceAssessmentDraft(db,{...scope,source:"multiple_choice"}),null);
+ for(const answers of [[{questionId:"q",optionIds:["a","a"]}],[{questionId:"q",optionIds:[],extra:true}],[{questionId:"q",optionId:"a"}],[{questionId:"q",optionIds:[]},{questionId:"q",optionIds:["a"]}]])assert.throws(()=>draftPayload(scope.source,{answers}));
+});
