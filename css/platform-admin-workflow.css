@@ -155,7 +155,7 @@
 /* Canonical platform-content palette. Scope to these surfaces only; leave the
    school shell, authorization boundary and unrelated workspaces unchanged. */
 @media (prefers-color-scheme: dark){
- :is(.opc,.pl-shell,.pu-shell,.pu-dialog){
+ :is(.opc,.pl-shell,.pu-shell,.pu-dialog,.own-shell[data-home-experience="platform"]){
   --av-bg:#0d1929;
   --av-surface:#17283c;
   --av-surface-muted:#233955;
@@ -209,3 +209,33 @@
  .pu-dialog :is(#pu-reset-status,#pu-action-status)[data-av-state=error]{border-inline-start-color:var(--opc-danger)}
  .pu-dialog :is(#pu-reset-status,#pu-action-status)[data-av-state=attention]{border-inline-start-color:var(--opc-warning)}
 }
+
+/* Registry uses the same palette; existing exact-school onboarding remains unchanged. */
+.own-shell :is(button,a,input,select,textarea,summary):focus-visible{outline:3px solid var(--opc-focus,var(--av-primary,#2755c8));outline-offset:2px}
+@media(max-width:520px){
+ .own-shell #owner-registry-reload,.own-shell #owner-onboarding-start{width:100%;min-height:44px}
+ .own-shell #owner-onboarding .own-onboard-actions{display:grid;grid-template-columns:minmax(0,1fr)}
+ .own-shell #owner-demo-candidate-result fieldset{max-width:100%;min-width:0;overflow-wrap:anywhere}
+}
+@media (prefers-color-scheme: dark){
+ .own-shell[data-home-experience="platform"]{--pa-ink:var(--av-ink);--pa-muted:var(--av-muted);--pa-border:var(--av-border);--pa-accent:var(--opc-link)}
+ .own-shell[data-home-experience="platform"] .av-registry-heading{background:transparent;color:var(--av-ink);border:0}
+ .own-shell[data-home-experience="platform"] .av-registry-heading h1{color:var(--av-ink)}
+ .own-shell .av-registry-heading p:first-child{color:var(--opc-link)!important}
+ .own-shell :is(.own-muted,.own-helper,.pa-directory-metrics span,.pa-directory-filters label){color:var(--av-muted)}
+ .own-shell :is(.own-card,#owner-onboarding,.pa-directory-metrics>div,.own-onboard-step,#owner-status){background:var(--av-surface);border-color:var(--av-border);color:var(--av-ink)}
+ .own-shell #owner-actions>:is(section,details,form):not([hidden]){background:var(--av-surface)!important;border-color:var(--av-border)!important}
+ .own-shell #owner-actions>section#owner-pilot-command{border-top-color:var(--opc-focus)!important}
+ .own-shell #owner-pilot-command>p:first-child,.own-shell #owner-standard-setup>div:first-child>div>p:first-child{color:var(--opc-link)}
+ .own-shell :is(.own-field,.pa-directory-filters input,.pa-directory-filters select,.own-list button){background:var(--av-surface);color:var(--av-ink);border-color:var(--av-border-strong)}
+ .own-shell .own-list button[aria-pressed=true],.own-shell #owner-onboarding .own-onboard-step[data-active=true]{background:var(--av-surface-muted);color:var(--av-ink);border-color:var(--opc-focus);box-shadow:inset 3px 0 var(--opc-focus)}
+ .own-shell #owner-onboarding .own-onboard-step[data-complete=true]{background:var(--av-surface-muted);color:var(--opc-healthy);border-color:var(--opc-healthy)}
+ .own-shell .own-section-nav{border-color:var(--av-border)}
+ .own-shell .own-section-nav a,.own-shell a:not(.own-button){color:var(--opc-link)}
+ .own-shell .own-section-nav a:hover,.own-shell .own-section-nav a:focus-visible{background:var(--av-surface-muted);color:var(--opc-link)}
+ .own-shell .own-button{background:var(--av-primary);color:#fff}
+ .own-shell .own-button.warn{background:var(--av-surface-muted);color:var(--opc-warning);border:1px solid var(--opc-warning)}
+ .own-shell :is(.own-button[data-owner-assist-target],#owner-onboarding-close,#owner-onboarding-skip-admin,#owner-onboarding-done,button[id$="-refresh"]){background:var(--av-surface)!important;color:var(--av-ink)!important;border-color:var(--av-border-strong)!important}
+ .own-shell #owner-return-directory{background:var(--av-surface);color:var(--av-ink)}
+}
+@media (forced-colors:active){.own-shell .own-list button[aria-pressed=true],.own-shell .own-onboard-step[data-active=true]{outline:2px solid Highlight;outline-offset:-2px}}
