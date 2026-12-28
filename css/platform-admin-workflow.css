@@ -150,3 +150,28 @@
   .pu-shell .pu-account-row{grid-template-columns:minmax(0,1fr)}
   .pu-shell .pu-account-row .pu-btn{justify-self:start}
 }
+
+
+/* Canonical platform-content palette. Scope to these surfaces only; leave the
+   school shell, authorization boundary and unrelated workspaces unchanged. */
+@media (prefers-color-scheme: dark){
+ :is(.opc,.pl-shell,.pu-shell,.pu-dialog){
+  --av-bg:#0d1929;
+  --av-surface:#17283c;
+  --av-surface-muted:#233955;
+  --av-ink:#f0f5ff;
+  --av-muted:#b6c7dc;
+  --av-border:#4c6077;
+  --av-border-strong:#8298b2;
+  --av-primary:#315ac1;
+  --av-primary-hover:#274b9f;
+  --opc-link:#a5d8ff;
+  --opc-focus:#72d0e0;
+  --opc-danger:#ffb4ab;
+  --opc-warning:#ffd18a;
+  --opc-healthy:#9fe6bd;
+  color-scheme:dark;
+  background:var(--av-bg);
+  color:var(--av-ink);
+ }
+}
