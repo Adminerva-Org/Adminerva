@@ -403,6 +403,9 @@ test("invitation return stays in its exact school and never accepts an external 
  assert.equal(acceptedInvitationDestination({schoolId:"school-two",status:"active",role:"teacher"},"school-one"),"");
  assert.equal(acceptedInvitationDestination({schoolId:"school-one",status:"suspended",role:"teacher"},"school-one"),"");
  assert.equal(acceptedInvitationDestination({schoolId:"school-one",status:"active",role:"school_admin"},"school-one"),"");
+ assert.equal(acceptedInvitationDestination({schoolId:"school-one",status:"active",role:"__proto__"},"school-one"),"");
+ assert.equal(invitationEntryDestination(link+"&%73choolId=school-two"),null);
+ assert.equal(invitationEntryDestination(link+"&email=other@example.test"),null);
 });
 test("invitation sign-in reaches the public acceptance page before unrelated directory writes",()=>{
  const read=path=>readFileSync(new URL("../"+path,import.meta.url),"utf8");

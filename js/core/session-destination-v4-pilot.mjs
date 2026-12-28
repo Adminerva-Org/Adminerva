@@ -42,24 +42,28 @@ export function homeResumeCandidate(uid,{storageSchoolId="",verifiedSchoolId=""}
 }
 // Public invitation entry is navigation only. Do not resolve or rewrite its
 // school using the account's previous workspace, and never grant access here.
-export function invitationEntryDestination(candidate,baseHref=location.href){
-  if(typeof candidate!=="string"||!candidate)return null;
+export function invitationEntryDestination(candidate){
+  // Only our canonical relative invitation route is accepted. Absolute URLs,
+  // path normalization, duplicate parameters and additional modes are rejected.
+  if(typeof candidate!=="string"||!candidate.startsWith("join-school.html?"))return null;
+  const values=Object.create(null);
   try{
-    const base=new URL(".",baseHref),target=new URL(candidate,base);
-    if(target.origin!==base.origin||target.pathname!==base.pathname+"join-school.html"||target.hash||target.username||target.password)return null;
-    const keys=[...target.searchParams.keys()];
-    if(keys.some(key=>!["schoolId","invitationId"].includes(key))||new Set(keys).size!==keys.length)return null;
-    const schoolId=target.searchParams.get("schoolId")||"",invitationId=target.searchParams.get("invitationId");
-    if(!/^[a-z][a-z0-9-]{1,63}$/.test(schoolId)||(invitationId!==null&&!/^[a-f0-9]{48}$/.test(invitationId)))return null;
-    const params=new URLSearchParams({schoolId});
-    if(invitationId)params.set("invitationId",invitationId);
-    return {destination:"join-school.html?"+params.toString(),schoolId,invitationId};
+    for(const part of candidate.slice("join-school.html?".length).split("&")){
+      const pieces=part.split("=");
+      if(pieces.length!==2)return null;
+      const key=decodeURIComponent(pieces[0]),value=decodeURIComponent(pieces[1]);
+      if(!["schoolId","invitationId"].includes(key)||Object.hasOwn(values,key))return null;
+      values[key]=value;
+    }
   }catch{return null;}
+  const schoolId=values.schoolId||"",invitationId=values.invitationId??null;
+  if(!/^[a-z][a-z0-9-]{1,63}$/.test(schoolId)||(invitationId!==null&&!/^[a-f0-9]{48}$/.test(invitationId)))return null;
+  return {destination:"join-school.html?schoolId="+schoolId+(invitationId?"&invitationId="+invitationId:""),schoolId,invitationId};
 }
 export function acceptedInvitationDestination(receipt,schoolId){
   if(!/^[a-z][a-z0-9-]{1,63}$/.test(schoolId||"")||receipt?.schoolId!==schoolId||receipt.status!=="active")return "";
-  const page=({teacher:"teacher-home.html",registrar:"school-enrollment.html",student:"student-home.html"})[receipt.role];
-  return page?page+"?schoolId="+encodeURIComponent(schoolId):"";
+  const pages={teacher:"teacher-home.html",registrar:"school-enrollment.html",student:"student-home.html"};
+  return Object.hasOwn(pages,receipt.role)?pages[receipt.role]+"?schoolId="+encodeURIComponent(schoolId):"";
 }
 export function sessionDestination(candidate,access,{uid=""}={}){
   if(access?.demoReserved===true)return demoHomeDestination(access);
