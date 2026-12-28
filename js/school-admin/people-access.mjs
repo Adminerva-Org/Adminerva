@@ -3,7 +3,7 @@ import {sendPasswordResetEmail} from "https://www.gstatic.com/firebasejs/10.13.0
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs";
 import {staffOnboardingReadiness} from "./staff-onboarding-readiness.mjs?v=20261218";
-import {STAFF_BATCH_LIMIT,normalizeStaffBatch,prepareStaffBatch,staffAliases,staffInvitationReview,isMissingStaffLogin,normalizeUnifiedStaffInvites,prepareUnifiedStaffInvites} from "./staff-invitation-batch.mjs?v=20261229-unified";
+import {STAFF_BATCH_LIMIT,normalizeStaffBatch,prepareStaffBatch,staffAliases,staffInvitationReview,isMissingStaffLogin,normalizeUnifiedStaffInvites,prepareUnifiedStaffInvites} from "./staff-invitation-batch.mjs?v=20261229-mail";
 import {renderDemoStaffPreparation} from "../core/demo-staff-preparation-view.mjs?v=20261229-shared";
 const api=httpsCallable(getFunctions(app,"asia-southeast1"),"peopleDirectory");
 const platformUserApi=httpsCallable(getFunctions(app,"asia-southeast1"),"platformUsers");
@@ -27,14 +27,14 @@ const requestedKind=["student","staff"].includes(directoryParams.get("kind"))?di
 let requestedPersonSchoolId=null;
 let schoolReady=false,canonicalClassMode=false,standardEnrollmentMode=false,reconciliationRun=0,overviewRun=0;
 let staffBatchPeople=[],staffBatchLease=null,staffBatchActor=null,staffBatchLoadRun=0;
-let staffBatchConfirmation=null,demoStaffRun=0,inviteSchoolState=null,onboardingRun=0,onboardingCursor=null;
+let staffBatchConfirmation=null,demoStaffRun=0,inviteSchoolState=null,invitationMailEnabled=false,onboardingRun=0,onboardingCursor=null;
 function resetOnboardingList(){
   ++onboardingRun;onboardingCursor=null;
   get("pa-onboarding-items").replaceChildren();get("pa-onboarding-status").textContent="";get("pa-onboarding-more").hidden=true;
   get("pa-onboarding-refresh").disabled=false;
 }
 function resetInlineDemoStaff(){
-  ++demoStaffRun;inviteSchoolState=null;resetOnboardingList();
+  ++demoStaffRun;inviteSchoolState=null;invitationMailEnabled=false;resetOnboardingList();updateInvitationMailControls();
   get("pa-unified-bulk-form").reset();get("pa-unified-bulk-results").replaceChildren();get("pa-unified-bulk-status").textContent="";
   get("pa-demo-staff").hidden=true;get("pa-demo-staff-result").replaceChildren();get("pa-demo-staff-load").disabled=false;
 }
@@ -238,6 +238,7 @@ async function loadInvitePeople(){
     const result=await perform("list_invitable_people",{role});
     if(!active())return;
     inviteSchoolState=result.schoolId===picker.scope.current?.schoolId?result.schoolState:null;
+    invitationMailEnabled=result.schoolId===picker.scope.current?.schoolId&&result.mailEnabled===true;updateInvitationMailControls();
     get("pa-demo-staff").hidden=!(result.schoolId===picker.scope.current?.schoolId&&result.demoStaffPreparation===true&&batchProvisionAllowed());
     select.replaceChildren();
     const blank=document.createElement("option");blank.value="";blank.disabled=true;blank.selected=true;
@@ -264,7 +265,16 @@ async function loadInvitePeople(){
     throw error;
   }
 }
+function invitationDeliveryLabel(state){
+  return ({not_sent:"Email not sent.",not_configured:"Automatic email delivery is disabled. Share the invitation link or email draft.",configuration_unavailable:"Email service unavailable. Invitation saved; check delivery configuration.",accepted:"Email accepted by the sending provider. Inbox delivery not verified.",sending:"Email request in progress or not reconciled; do not resend.",uncertain:"Email outcome unconfirmed. Do not resend until reconciled.",rejected:"Email provider rejected the request. Check delivery settings and retry after the cooldown.",daily_limit:"School email daily limit reached. Invitation saved; send later.",cancelled:"Email request cancelled because the invitation changed."})[state]||"Email delivery not confirmed.";
+}
+function updateInvitationMailControls(){
+  const form=get("pa-create-invite"),bulk=get("pa-unified-bulk-form");
+  if(form)form.querySelector('button[type="submit"]').textContent=invitationMailEnabled&&["teacher","registrar"].includes(form.elements.role.value)?"Send invitation":"Create invitation";
+  if(bulk)bulk.querySelector('button[type="submit"]').textContent=invitationMailEnabled?"Send invitations":"Create invitations";
+}
 function updateInviteProfile(){
+  updateInvitationMailControls();
   const form=get("pa-create-invite"),isNew=["teacher","registrar"].includes(form.elements.role.value)&&form.elements.personId.value==="__new_staff__";
   const name=get("pa-invite-name");get("pa-invite-name-wrap").hidden=!isNew;
   name.disabled=!isNew;name.required=isNew;
@@ -519,9 +529,10 @@ function renderUnifiedInviteResults(results,lease,actor,draft){
   for(const item of results){
     const line=document.createElement("p"),label=document.createElement("strong");
     label.textContent=item.row.displayName+" · "+item.row.email+" — ";
-    line.append(label,document.createTextNode(({invited:"Invited · email not sent",attention:"Action required",saving:"Saving…",not_started:"Not started"})[item.state]||"Action required"));
+    line.append(label,document.createTextNode(({invited:"Invited",attention:"Action required",saving:"Saving…",not_started:"Not started"})[item.state]||"Action required"));
+    if(item.state==="invited")line.append(document.createTextNode(" · "+invitationDeliveryLabel(item.delivery)));
     if(item.error)line.append(document.createTextNode(" · "+item.error));
-    if(item.state==="invited"){
+    if(item.state==="invited"&&!["accepted","sending","uncertain"].includes(item.delivery)){
       const url=new URL("join-school.html",location.href);url.searchParams.set("schoolId",lease.schoolId);url.searchParams.set("invitationId",item.invitationId);
       const share=document.createElement("a"),name=picker.scope.current?.name||lease.schoolId;
       const subject="Your Adminerva invitation — "+name;
@@ -548,11 +559,11 @@ get("pa-unified-bulk-form").addEventListener("submit",async event=>{
   pendingWrite=true;fields.disabled=true;status.textContent="Saving "+rows.length+" invitations…";
   try{
     const out=await prepareUnifiedStaffInvites(rows,{schoolId:lease.schoolId,checkScope,
-      invite:row=>perform("invite",{...row,unifiedStaff:true,createStaffProfile:true}),
+      invite:row=>perform("invite",{...row,unifiedStaff:true,createStaffProfile:true,sendEmail:invitationMailEnabled}),
       onChange:results=>{try{checkScope();renderUnifiedInviteResults(results,lease,actor,draft);}catch{}}
     });
     checkScope();const count=out.results.filter(item=>item.state==="invited").length;
-    status.textContent=count+" invitations ready. "+(out.stopped?"Stopped at an unconfirmed or rejected row; check the listed result before continuing.":"Open the individual email drafts to send. No email has been sent automatically.");
+    status.textContent=count+" invitations ready. "+(out.stopped?"Stopped at an unconfirmed or rejected row; check the listed result before continuing.":"Review each email status. Provider acceptance does not confirm inbox delivery.");
     await Promise.allSettled([loadOverview(),loadInvitePeople(),loadOnboardingInvitations(false)]);
   }catch(error){try{checkScope();status.textContent="Outcome requires review before another submission.";}catch{}}
   finally{pendingWrite=false;fields.disabled=false;}
@@ -569,9 +580,24 @@ function renderOnboardingRow(item,lease,actor,schoolState){
   row.style.cssText="border:1px solid #cbd5e1;border-radius:.5rem;padding:.7rem;display:grid;gap:.4rem;overflow-wrap:anywhere;min-width:0";
   title.textContent=item.displayName+" · "+({invited:"Invited",active:"Active",attention:"Action required",suspended:"Suspended"})[item.state];
   meta.className="pa-muted";meta.textContent=item.role+(item.email?" · "+item.email:"");
-  detail.textContent=item.detail;actions.style.cssText="display:flex;flex-wrap:wrap;gap:.4rem;align-items:center";
+  detail.textContent=item.detail+" "+invitationDeliveryLabel(item.delivery||"not_sent");actions.style.cssText="display:flex;flex-wrap:wrap;gap:.4rem;align-items:center";
   const check=()=>inviteLeaseCheck(lease,actor);
-  if(item.canShare){
+  if(item.canSendEmail){
+    const send=document.createElement("button");send.type="button";send.className="pa-action";send.textContent=item.delivery==="accepted"?"Resend invitation":item.delivery==="rejected"?"Retry email":"Send invitation";
+    send.addEventListener("click",async()=>{
+      if(pendingWrite)return;
+      try{check();}catch{return;}
+      pendingWrite=true;send.disabled=true;detail.textContent="Requesting email delivery…";
+      try{
+        const receipt=await perform("send_invitation_email",{invitationId:item.invitationId,expectedRevision:item.revision});check();
+        if(receipt?.schoolId!==lease.schoolId||receipt.invitationId!==item.invitationId||receipt.revision!==item.revision)throw Error("Email result could not be confirmed.");
+        detail.textContent=invitationDeliveryLabel(receipt.delivery);
+        if(["accepted","sending","uncertain","rejected","cancelled"].includes(receipt.delivery))await loadOnboardingInvitations(false);
+      }catch(error){try{check();detail.textContent="Email outcome not confirmed. Refresh before retrying.";}catch{}}
+      finally{pendingWrite=false;}
+    });actions.append(send);
+  }
+  if(item.canShare&&!["accepted","sending","uncertain"].includes(item.delivery)){
     const link=document.createElement("a");link.className="pa-action";link.textContent="Open email draft";
     link.href=onboardingEmailDraft(item,lease.schoolId,picker.scope.current?.name||lease.schoolId,schoolState);
     link.addEventListener("click",event=>{try{check();}catch{event.preventDefault();}});actions.append(link);
@@ -2326,8 +2352,10 @@ async function submitForm(form,action,details,{provisionName=""}={}) {
       share.className="pa-action";share.textContent="Open invitation email draft";
       const copy=document.createElement("button");copy.type="button";copy.className="pa-action";copy.textContent="Copy invitation link";
       copy.addEventListener("click",async()=>{try{picker.scope.assertLease(lease);await navigator.clipboard.writeText(url.href);picker.scope.assertLease(lease);copy.textContent="Copied";}catch{copy.textContent="Copy unavailable — use invitation link";}});
-      const shareRow=document.createElement("div");shareRow.style.cssText="display:flex;gap:.5rem;flex-wrap:wrap;margin:.65rem 0";shareRow.append(share,copy);host.append(shareRow);
-      const delivery=document.createElement("p");delivery.className="pa-muted";delivery.textContent="Adminerva has saved the invitation. Automatic invitation email delivery is not configured; open the draft and send it from your email app.";host.append(delivery);
+      const shareRow=document.createElement("div");shareRow.style.cssText="display:flex;gap:.5rem;flex-wrap:wrap;margin:.65rem 0";
+      if(!["accepted","sending","uncertain"].includes(result.delivery))shareRow.append(share);
+      shareRow.append(copy);host.append(shareRow);
+      const delivery=document.createElement("p");delivery.className="pa-muted";delivery.textContent=invitationDeliveryLabel(result.delivery||"not_sent");host.append(delivery);
       const fallback=document.createElement("details"),summary=document.createElement("summary");
       summary.textContent="Invitation link";fallback.append(summary,link,hint);host.append(fallback);
       if(provisionName){
@@ -2388,7 +2416,7 @@ get("pa-create-invite").addEventListener("submit",event=>{
   const provisionName=provision.checked&&!provision.disabled?displayName:"";
   const details={email:String(values.get("email")||"").trim().toLowerCase(),role,
     ...(createStaff?{createStaffProfile:true,displayName}:{personId}),
-    ...(staff?{unifiedStaff:true,...(!createStaff?{expectedPersonRevision:Number(option?.dataset.revision)}:{})}:{})};
+    ...(staff?{unifiedStaff:true,sendEmail:invitationMailEnabled,...(!createStaff?{expectedPersonRevision:Number(option?.dataset.revision)}:{})}:{})};
   void submitForm(form,"invite",details,{provisionName}).then(result=>{if(result)void Promise.allSettled([loadInvitePeople(),loadOnboardingInvitations(false)]);});
 });
 try{

@@ -153,7 +153,7 @@ export async function prepareUnifiedStaffInvites(rows,{schoolId,checkScope,invit
       const receipt=await invite(item.row);checkScope();
       if(receipt?.schoolId!==schoolId||receipt.email!==item.row.email||receipt.role!==item.row.role||receipt.status!=="pending"||
         !/^[a-f0-9]{48}$/.test(receipt.invitationId||"")||!/^[A-Za-z0-9_-]{1,128}$/.test(receipt.personId||""))throw Error("Invitation receipt not confirmed.");
-      item.state="invited";item.invitationId=receipt.invitationId;item.personId=receipt.personId;publish();
+      item.state="invited";item.invitationId=receipt.invitationId;item.personId=receipt.personId;item.delivery=receipt.delivery||"not_sent";publish();
     }catch(error){
       item.state="attention";item.error=staffBatchError(error);publish();return {results,stopped:true};
     }

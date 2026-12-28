@@ -250,7 +250,7 @@
           <fieldset id="pa-unified-bulk-fields">
             <label>Default role<select name="role" class="pa-field"><option value="teacher">Teacher</option><option value="registrar">Registrar</option></select></label>
             <label>Paste staff rows (up to 100)<textarea name="rows" rows="5" maxlength="50000" required class="pa-field" placeholder="Full name, email, teacher"></textarea></label>
-            <p class="pa-muted">One row per person: name, exact email and optional role. Paste from a spreadsheet or CSV without a header. Existing invited emails are reused; for an uninvited directory profile choose it below. No automatic email delivery.</p>
+            <p class="pa-muted">One row per person: name, exact email and optional role. Paste from a spreadsheet or CSV without a header. Existing invited emails are reused; for an uninvited directory profile choose it below. Email delivery depends on the configured school invitation service.</p>
             <button type="submit" class="pa-action">Create invitations</button>
           </fieldset>
         </form>
@@ -586,7 +586,7 @@
 <script defer src="js/core/adminerva-nav.js?v=d966135d3669"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=d966135d3669"></script>
 <script type="module" src="js/school-admin/legacy-directory-adoption.mjs?v=20261120-assist-context"></script>
-<script type="module" src="js/school-admin/people-access.mjs?v=d966135d3669"></script>
+<script type="module" src="js/school-admin/people-access.mjs?v=20261229-mail"></script>
 <script type="module" src="js/school-admin/workflow-shell.mjs?v=d966135d3669"></script>
 </body>
 </html>
