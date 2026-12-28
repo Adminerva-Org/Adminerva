@@ -277,7 +277,7 @@ test("student post edit checks revision, archive uses explicit confirmation, and
 
 test("student classroom lists each enrolled offering without subject-name priority or merged counts",()=>{
   const source=readFileSync(new URL("../js/student/classroom.mjs",import.meta.url),"utf8");
-  const start=source.indexOf("function groupSubjects("),end=source.indexOf("function say(",start);
+  const start=source.indexOf("function groupSubjects("),end=source.indexOf("function clearAgenda(",start);
   assert.ok(start>=0&&end>start);
   const context=vm.createContext({
     profile:{classes:[
@@ -374,4 +374,198 @@ test("subject title switcher uses compact names without losing verified offering
   assert.ok(source.includes('q.set("schoolId",picker.scope.current.schoolId)'));
   assert.ok(source.includes('if(busy||discussionBusy||!auth.currentUser)return;'));
   assert.ok(source.includes('button.setAttribute("aria-current","true")'));
+});
+
+test("teacher Classroom prioritizes the existing action queue and keeps local filters scoped",()=>{
+ const html=readFileSync(new URL("../teacher-classroom.html",import.meta.url),"utf8");
+ const source=readFileSync(new URL("../js/assessment/classroom-stream.mjs",import.meta.url),"utf8");
+ assert.ok(html.indexOf('id="teacherClassroomActionQueuePanel"')<html.indexOf('id="teacherClassroomPreparationCount"'));
+ assert.ok(html.includes('id="teacherClassroomRosterSearch"'));
+ assert.ok(html.includes('id="teacherClassroomFilterClear"'));
+ assert.ok(source.includes('const visible=students.filter(row=>!term||String(row.name||"").toLowerCase().includes(term))'));
+ assert.ok(source.includes('const students=rosterStudents.filter(row=>row.status==="active")'));
+ assert.ok(source.includes('keepDraft();resetClassroomFilters();pendingMaterialHandoff=null;requestedOfferingId=select.value'));
+ assert.ok(source.includes('finally{endStream();endRoster();}'));
+ assert.ok(source.includes('loadedOffering!==current()?.offeringId||!student?.personId'));
+});
+
+test("teacher Classroom filters loaded assessments without treating publication as exam access",()=>{
+ const source=readFileSync(new URL("../js/assessment/classroom-stream.mjs",import.meta.url),"utf8");
+ const start=source.indexOf("function classroomWorkMatches("),end=source.indexOf("function renderClasswork(",start);
+ const ctx=vm.createContext({});vm.runInContext(source.slice(start,end),ctx);
+ const match=vm.runInContext("classroomWorkMatches",ctx);
+ const item={title:"Quarterly Assessment",assessmentType:"Quiz",published:true,lifecycle:"active",canReview:true,dueAt:2000};
+ assert.equal(match(item,{},"upcoming","quarterly quiz",1000),true);
+ assert.equal(match({...item,lifecycle:"closed"},{},"upcoming","",1000),false);
+ assert.equal(match({...item,published:false},{},"draft","",1000),true);
+ assert.equal(match(item,undefined,"review","",1000),false);
+ assert.equal(match(item,{draftGrades:2},"review","",1000),true);
+ assert.equal(match({...item,canReview:false},{awaitingGrade:2},"review","",1000),false);
+ assert.ok(source.includes("Review status is incomplete."));
+});
+test("teacher composer scopes browser draft identity and checks publication receipts",()=>{
+ const source=readFileSync(new URL("../js/assessment/classroom-stream.mjs",import.meta.url),"utf8");
+ assert.ok(source.includes("composerDraftKey!==draftKey(composerOffering)"));
+ assert.ok(source.includes("Browser storage unavailable. Draft retained on this page only"));
+ assert.ok(source.includes("if(confirmReceipt&&!confirmReceipt(receipt))"));
+ assert.ok(source.indexOf("if(confirmReceipt&&!confirmReceipt(receipt))")<source.indexOf("if(after)after();"));
+ assert.ok(source.includes('receipt.postId===details.postId&&receipt.revision===details.expectedRevision+1'));
+});
+
+test("teacher Classroom does not report complete review or material coverage from incomplete data",()=>{
+ const source=readFileSync(new URL("../js/assessment/classroom-stream.mjs",import.meta.url),"utf8");
+ assert.ok(source.includes("Review counts are incomplete."));
+ assert.ok(source.includes("Linked preparation could not load."));
+ assert.ok(source.includes("No materials in the loaded posts."));
+ assert.ok(source.includes('el("teacherClassroomLink").addEventListener("invalid"'));
+});
+
+test("Classroom handoffs preserve verified school and offering and do not silently select another class",()=>{
+ const source=readFileSync(new URL("../js/assessment/classroom-stream.mjs",import.meta.url),"utf8");
+ const start=source.indexOf("function classroomDestination("),end=source.indexOf("function verifiedClassroom(",start);
+ const ctx=vm.createContext({URLSearchParams});vm.runInContext(source.slice(start,end),ctx);
+ const choose=vm.runInContext("initialClassroomChoice",ctx),href=vm.runInContext("classroomDestination",ctx);
+ const items=[{offeringId:"a"},{offeringId:"b"}];
+ assert.equal(choose(items,"","b","school-a","school-a"),"b");
+ assert.equal(choose(items,"","retired","school-a","school-a"),"");
+ assert.equal(choose(items,"","b","school-b","school-a"),"");
+ assert.equal(choose(items,"retired","","","school-a"),"");
+ assert.equal(choose(items,"","","","school-a"),"");
+ assert.equal(choose([items[0]],"","","","school-a"),"a");
+ assert.equal(href("school-gradebook.html","school-a",{view:"review",offeringId:"a",task:"t"}),"school-gradebook.html?schoolId=school-a&view=review&offeringId=a&task=t");
+ assert.equal(href("class-record.html","",{offering:"a"}),"");
+ assert.ok(source.includes('loadedOffering===item.offeringId'));
+});
+
+test("teacher materials use explicit public topic metadata and preserve publication capability",()=>{
+ const source=readFileSync(new URL("../js/assessment/classroom-stream.mjs",import.meta.url),"utf8");
+ assert.ok(source.includes("materialTopicsAvailable=stream.materialTopicsVersion===1"));
+ assert.ok(source.includes("details.topicLabel===undefined||receipt.topicLabel===details.topicLabel"));
+ assert.ok(source.includes("topic:post.topicLabel"));
+ assert.ok(source.includes("Finish or clear your current unpublished draft"));
+ const server=readFileSync(new URL("../functions/school-classroom-stream.js",import.meta.url),"utf8");
+ const start=server.indexOf("function materialTopicLabel("),end=server.indexOf("function millis(",start);
+ const label=vm.runInNewContext(server.slice(start,end)+"\nmaterialTopicLabel;",{deny:(code,message)=>{throw Error(message)}});
+ assert.equal(label("material","teacher"," Week 3   Loops "),"Week 3 Loops");
+ assert.equal(label("material","teacher",undefined,"Existing"),"Existing");
+ assert.equal(label("material","teacher","","Existing"),"");
+ assert.equal(label("material","student","Private"),"");
+ assert.equal(label("announcement","teacher","Private"),"");
+ assert.throws(()=>label("material","teacher","x".repeat(101)),/100 characters/);
+});
+
+test("material assessment references require published same-offering tasks",()=>{
+ const server=readFileSync(new URL("../functions/school-classroom-stream.js",import.meta.url),"utf8");
+ const start=server.indexOf("function isPublishedMaterialAssessment("),end=server.indexOf("function millis(",start);
+ const eligible=vm.runInNewContext(server.slice(start,end)+"\nisPublishedMaterialAssessment;");
+ const row={schoolId:"a",offeringId:"x",status:"deployed",published:true,lifecycle:"active"};
+ assert.equal(eligible(row,"a","x"),true);assert.equal(eligible(row,"b","x"),false);assert.equal(eligible(row,"a","y"),false);
+ assert.equal(eligible({...row,published:false},"a","x"),false);assert.equal(eligible({...row,lifecycle:"archived"},"a","x"),false);
+ const source=readFileSync(new URL("../js/assessment/classroom-stream.mjs",import.meta.url),"utf8");assert.ok(source.includes("receipt.relatedTaskId===details.relatedTaskId"));
+});
+
+test("planner handoff prepares only a verified empty classroom draft",()=>{
+ const source=readFileSync(new URL("../js/assessment/classroom-stream.mjs",import.meta.url),"utf8");
+ const start=source.indexOf("function materialHandoffSeed("),end=source.indexOf("function consumeMaterialHandoff(",start);
+ const seed=vm.runInNewContext(source.slice(start,end)+"\nmaterialHandoffSeed;",{draftHasContent:row=>Boolean(row.title||row.body||row.topic)});
+ const req={schoolId:"a",offeringId:"x",week:"Week 3"},ctx={schoolId:"a",offeringId:"x"};
+ assert.equal(seed(req,ctx,{},true).topic,"Week 3");assert.equal(seed(req,ctx,{title:"Keep"},true).preserve,true);
+ assert.equal(seed(req,{...ctx,schoolId:"b"},{},true),null);assert.equal(seed(req,{...ctx,offeringId:"y"},{},true),null);
+ assert.equal(seed({...req,week:"private content"},ctx,{},true).topic,"");assert.equal(seed(req,ctx,{},false).topic,"");
+ const planner=readFileSync(new URL("../js/lesson-review/planner-school-options.mjs",import.meta.url),"utf8");
+ assert.ok(planner.includes('context.platformOverride'));assert.ok(planner.includes('context?.uid===workspaceUid()'));
+});
+
+test("subject stream action filters reuse authoritative assignment states and exclude uncertainty",()=>{
+ const source=readFileSync(new URL("../js/student/classroom-subject.mjs",import.meta.url),"utf8");
+ const start=source.indexOf("function subjectTaskMatches("),end=source.indexOf("function renderUpcoming(",start);
+ const match=vm.runInNewContext(source.slice(start,end)+"\nsubjectTaskMatches;");
+ const now=1700000000000;
+ assert.equal(match("action",schoolAssignmentState({windowStatus:"open"},null,null,now)),false);
+ assert.equal(match("action",schoolAssignmentState({windowStatus:"open"},{},null,now)),true);
+ assert.equal(match("action",schoolAssignmentState({},{status:"reopened",revisionDueAt:now+10000},{awarded:0},now)),true);
+ assert.equal(match("waiting",schoolAssignmentState({windowStatus:"upcoming"},{},null,now)),true);
+ assert.equal(match("action",schoolAssignmentState({},{submitted:true},{awarded:0},now)),false);
+ const searchStart=source.indexOf("function subjectSearchMatches("),searchEnd=source.indexOf("function filterSubjectChoices(",searchStart);
+ const search=vm.runInNewContext(source.slice(searchStart,searchEnd)+"\nsubjectSearchMatches;");
+ assert.equal(search(["English","Section B"],"english b"),true);assert.equal(search(["English","Section B"],"math"),false);
+ assert.ok(source.includes("link.href=taskHref(task)"));
+ assert.ok(source.includes("availability.statusLoading"));
+ assert.ok(source.includes("picker.scope.assertLease(lease)"));
+ const html=readFileSync(new URL("../student-subject.html",import.meta.url),"utf8");assert.ok(html.includes('id="subjectNextActions"'));assert.ok(html.includes('id="subjectStreamClear"'));
+});
+
+test("subject workspace progressive status read is fenced to its original school and account",()=>{
+ const source=readFileSync(new URL("../js/student/classroom-subject.mjs",import.meta.url),"utf8");
+ assert.ok(source.includes("while(next<queue.length&&stillCurrent())"));
+ assert.ok(source.includes("turn===epoch&&auth.currentUser?.uid===lease.uid&&picker.scope.current?.schoolId===lease.schoolId"));
+ assert.ok(source.includes('availability.statusLoading?"Checking status…"'));
+ assert.ok(source.includes('if(!preserveLimit)streamLimit=20'));
+ assert.ok(source.includes('subjectUid!==user?.uid'));
+});
+
+test("student material topics filter existing published resource posts without new data sources",()=>{
+ const source=readFileSync(new URL("../js/student/classroom-subject.mjs",import.meta.url),"utf8");
+ const start=source.indexOf("function materialTopicName("),end=source.indexOf("function paintStream(",start);
+ const ctx=vm.createContext({});vm.runInContext(source.slice(start,end),ctx);
+ const choices=vm.runInContext("materialTopicChoices",ctx),match=vm.runInContext("materialTopicMatches",ctx);
+ const posts=[{kind:"material",topicLabel:"Week 2"},{kind:"material",topicLabel:"Week 2"},{kind:"material",topicLabel:"Week 1"},{kind:"material"},{kind:"post",topicLabel:"Private"}];
+ assert.deepEqual(Array.from(choices(posts)),["Week 1","Week 2"]);
+ assert.equal(match(posts[0],"topic:Week 2"),true);assert.equal(match(posts[2],"topic:Week 2"),false);
+ assert.equal(match(posts[3],"__none__"),true);assert.equal(match(posts[4],"topic:Private"),false);
+ assert.ok(source.includes("known+\" of \"+tasks.length+\" listed assignments have confirmed status."));
+});
+
+test("material assessment navigation joins only the current authorized assignment list",()=>{
+ const source=readFileSync(new URL("../js/student/classroom-subject.mjs",import.meta.url),"utf8");
+ const start=source.indexOf("function linkedMaterialTask("),end=source.indexOf("function materialTopicChoices(",start);
+ const ctx=vm.createContext({});vm.runInContext(source.slice(start,end),ctx);
+ const resolve=vm.runInContext("linkedMaterialTask",ctx),topics=vm.runInContext("linkedAssignmentTopics",ctx);
+ const task={taskId:"a",offeringId:"x",title:"Quiz"},foreign={taskId:"a",offeringId:"other",title:"Foreign"};
+ const post={kind:"material",relatedTaskId:"a",topicLabel:"Week 2"};
+ assert.equal(resolve(post,[foreign,task],"x"),task);assert.equal(resolve(post,[foreign],"x"),null);assert.equal(resolve(post,[],"x"),null);assert.equal(resolve({...post,kind:"post"},[task],"x"),null);
+ assert.deepEqual(Array.from(topics(task,[post,post,{...post,topicLabel:"Week 1"}],"x")),["Week 1","Week 2"]);
+ assert.deepEqual(Array.from(topics(foreign,[post],"x")),[]);
+ assert.ok(source.includes("link.href=taskHref(related)"));
+});
+
+test("material sequence orders explicit week labels numerically without inventing missing weeks",()=>{
+ const source=readFileSync(new URL("../js/student/classroom-subject.mjs",import.meta.url),"utf8");
+ const start=source.indexOf("function materialTopicName("),end=source.indexOf("function materialTopicMatches(",start);
+ const order=vm.runInNewContext(source.slice(start,end)+"\nmaterialSequence;");
+ const rows=[{post:{topicLabel:"Week 10",postId:"a"},time:1},{post:{topicLabel:"Week 2",postId:"b"},time:1},{post:{topicLabel:"",postId:"c"},time:5},{post:{topicLabel:"Review",postId:"d"},time:2},{post:{topicLabel:"Week 2",postId:"e"},time:3}];
+ assert.deepEqual(Array.from(order(rows),x=>x.post.postId),["e","b","a","d","c"]);
+ assert.equal(rows[0].post.postId,"a");
+});
+
+import {projectAgenda} from "../js/student/classroom-agenda.mjs";
+test("weekly student agenda uses exact offering identity and separates scheduled deadlines from pending work",()=>{
+  const now=1700000000000,classes=[{offeringId:"a",subject:"Work Immersion"},{offeringId:"b",subject:"Computer Programming 4"}];
+  const slot={day:"mon",startTime:"08:00",endTime:"09:00",room:"Room A"};
+  const schedules=[{offeringId:"b",meetings:[{...slot,day:"tue"},slot,slot,{...slot,startTime:"99:00"}]},
+    {offeringId:"a",meetings:[{...slot,startTime:"07:00"}]},{offeringId:"foreign",meetings:[slot]}];
+  const tasks=[{taskId:"x",offeringId:"a",title:"Journal",dueAt:now+5000},{taskId:"y",offeringId:"b",title:"Quiz",dueAt:now+2000},
+    {taskId:"x",offeringId:"a",dueAt:now+5000},{taskId:"past",offeringId:"a",dueAt:now-1},{taskId:"closed",offeringId:"b",dueAt:now+1,lifecycle:"closed"},
+    {taskId:"foreign",offeringId:"foreign",dueAt:now+1}];
+  const result=projectAgenda(classes,schedules,tasks,now);
+  assert.deepEqual(result.meetings.map(x=>[x.row.offeringId,x.day,x.startTime]),[["a","mon","07:00"],["b","mon","08:00"],["b","tue","08:00"]]);
+  assert.deepEqual(result.deadlines.map(x=>x.taskId),["y","x"]);
+  assert.equal(result.deadlines[0].row.subject,"Computer Programming 4");
+  const html=readFileSync(new URL("../student-classroom.html",import.meta.url),"utf8");
+  assert.ok(html.includes("Includes scheduled work, even if already submitted."));
+  assert.ok(html.includes('id="classroomAgenda"'));
+});
+
+test("student subject search matches only existing offering labels and distinguishes loading",()=>{
+ const source=readFileSync(new URL("../js/student/classroom.mjs",import.meta.url),"utf8");
+ const start=source.indexOf("function subjectMatches("),end=source.indexOf("function resetSubjectSearch(",start);
+ const match=vm.runInNewContext(source.slice(start,end)+"\nsubjectMatches;");
+ const item={subject:"Work Immersion",classes:[{section:"St. Carlo",term:"Semester 2"}]};
+ assert.equal(match(item,"immersion carlo"),true);assert.equal(match(item,"programming"),false);
+ assert.ok(source.includes('subjectsState==="ready"'));
+ assert.ok(source.includes('context.uid!==auth.currentUser?.uid'));
+ assert.ok(source.includes('scheduleLoading:true'));
+ const html=readFileSync(new URL("../student-classroom.html",import.meta.url),"utf8");
+ assert.ok(html.includes('id="classroomSubjectSearch"'));
+ assert.ok(html.indexOf("Upcoming scheduled deadlines")<html.indexOf("Weekly class schedule"));
 });
