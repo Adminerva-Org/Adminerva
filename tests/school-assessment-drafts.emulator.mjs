@@ -178,6 +178,7 @@ test("objective lifecycle freezes keys, rejects out-of-scope or stale answers, c
    const listed=(await enabledDiscovery(req(student,"list_student"))).assignments.find(row=>row.taskId===stagedTaskId);
    assert.equal(listed.multipleAnswerQuestionCount,1);
    assert.deepEqual(listed.multipleAnswerQuestions,[]);
+   assert.equal(listed.choiceDisplayOrder,undefined);
    const openAssignment=(await discover(enabledDiscovery)).assignment;
    assert.equal(openAssignment.windowStatus,"open");
    assert.equal(openAssignment.multipleAnswerQuestions[0].selectionMode,"multiple");
@@ -199,12 +200,17 @@ test("objective lifecycle freezes keys, rejects out-of-scope or stale answers, c
     await stagedRef.update({opensAt:stagedWindow.opensAt,dueAt:stagedWindow.dueAt,lifecycle:"closed"});
     assert.deepEqual((await discover(enabledDiscovery)).assignment.multipleAnswerQuestions,[]);
     await stagedRef.update({lifecycle:"active",choiceResultsReleasedAt:new Date()});
+    await stagedRef.update({"choiceSettings.shuffleQuestions":true});
     const released=(await discover(enabledDiscovery)).assignment;
     assert.equal(released.windowStatus,"closed");
     assert.deepEqual(released.multipleAnswerQuestions,[]);
+    assert.deepEqual(released.choiceDisplayOrder,[0]);
+    const releasedList=(await enabledDiscovery(req(student,"list_student"))).assignments.find(row=>row.taskId===stagedTaskId);
+    assert.deepEqual(releasedList.multipleAnswerQuestions,[]);
+    assert.deepEqual(releasedList.choiceDisplayOrder,[0]);
     await stagedRef.update({choiceResultsReleasedAt:null,opensAt:new Date(Date.now()-120000),dueAt:new Date(Date.now()-60000)});
     assert.deepEqual((await discover(enabledDiscovery)).assignment.multipleAnswerQuestions,[]);
-   }finally{await stagedRef.update({opensAt:stagedWindow.opensAt,dueAt:stagedWindow.dueAt,lifecycle:"active",choiceResultsReleasedAt:null});}
+   }finally{await stagedRef.update({opensAt:stagedWindow.opensAt,dueAt:stagedWindow.dueAt,lifecycle:"active",choiceResultsReleasedAt:null,choiceSettings:stagedWindow.choiceSettings});}
    await assert.rejects(wrongSchoolRespond(req(student,"get_draft",stagedInput)),{code:"not-found"});
    await assert.rejects(enabledRespond(req(outsider,"save_draft",stagedInput)),{code:"permission-denied"});
    await assert.rejects(enabledRespond(req(student,"save_draft",{...stagedInput,answers:[{questionId:"mq",optionIds:["x"]}]})),{code:"invalid-argument"});
