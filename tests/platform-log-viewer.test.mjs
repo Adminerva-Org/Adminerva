@@ -970,7 +970,7 @@ test("operations batches pure presentation without detaching provider observatio
  assert.doesNotMatch(visuals,/createDocumentFragment/);
  assert.match(ops,/if\(!output\.isConnected\)return/);
  assert.match(ops,/manilaDateTime\?\?=new Intl\.DateTimeFormat/);
- assert.match(page,/platform-operations\.mjs\?v=20261229-render2/);
+ assert.match(page,/platform-operations\.mjs\?v=20261229-render3/);
 });
 
 test("incident creation has in-dialog pending state and offline outcomes remain unconfirmed",()=>{
@@ -1002,4 +1002,17 @@ test("action center hides irrelevant owner filtering and announces bounded case 
  assert.equal(get("opc-followup-summary").textContent,"Showing 6–6 of 6 matching active incident(s)");assert.equal(get("opc-followup-next").disabled,true);
  assert.match(page,/id="opc-followup-summary" role="status" aria-live="polite" aria-atomic="true"/);
  assert.match(page,/id="opc-owner-filter-wrap"/);
+});
+
+test("incident decision dialog identifies exact case and gives actionable field feedback",()=>{
+ const ops=read("js/core/platform-operations.mjs"),page=read("platform-operations.html");
+ assert.match(ops,/typeof row\.title==="string"&&row\.title\.trim\(\)/);
+ assert.match(ops,/\$\("opc-evidence-save"\)\.textContent=title/);
+ assert.match(ops,/\$\("opc-evidence-cancel"\)\.disabled=busy/);
+ assert.match(ops,/opc-evidence-note-wrap","opc-resolution-fields","opc-handover-fields"\]\)\$\(id\)\.inert=busy/);
+ assert.match(ops,/Describe the reported cause \(at least 12 characters\), or choose Unknown\."\);\$\("opc-cause-note"\)\.focus\(\)/);
+ assert.match(ops,/verification limitation \(at least 12 characters\)\."\);\$\("opc-verification-note"\)\.focus\(\)/);
+ assert.match(ops,/row\.epoch!==epoch\|\|row\.uid!==owner/);
+ assert.match(page,/id="opc-evidence-form" aria-busy="false"/);
+ assert.match(page,/id="opc-evidence-form-status" role="status" aria-live="polite"/);
 });

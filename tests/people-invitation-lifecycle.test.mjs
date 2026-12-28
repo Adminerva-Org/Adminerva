@@ -304,9 +304,10 @@ test("unified invitation creates or reuses one school staff profile atomically",
  const snap=path=>({exists:rows.has(path),id:path.split("/").at(-1),data:()=>rows.get(path)});
  const ref=path=>({path,id:path.split("/").at(-1),get:async()=>snap(path)});
  let serial=0;
- const collection=(path,filters=[],cap=Infinity)=>({
-  doc:id=>ref(path+"/"+(id||"audit-"+(++serial))),where:(key,op,value)=>collection(path,[...filters,[key,value]],cap),limit:n=>collection(path,filters,n),
-  get:async()=>{const docs=[...rows.keys()].filter(key=>key.startsWith(path+"/")&&key.split("/").length===path.split("/").length+1&&filters.every(([field,value])=>rows.get(key)[field]===value)).slice(0,cap).map(snap);return {size:docs.length,docs};}
+ const collection=(path,filters=[],cap=Infinity,after="")=>({
+  doc:id=>ref(path+"/"+(id||"audit-"+(++serial))),where:(key,op,value)=>collection(path,[...filters,[key,value]],cap,after),limit:n=>collection(path,filters,n,after),
+  orderBy:()=>collection(path,filters,cap,after),startAfter:id=>collection(path,filters,cap,id),
+  get:async()=>{const docs=[...rows.keys()].filter(key=>key.startsWith(path+"/")&&key.split("/").length===path.split("/").length+1&&key.split("/").at(-1)>after&&filters.every(([field,value])=>rows.get(key)[field]===value)).sort().slice(0,cap).map(snap);return {size:docs.length,docs};}
  });
  const writes=[],db={doc:ref,collection,runTransaction:async fn=>{
   const pending=[];const result=await fn({get:r=>r.get(),create:(r,v)=>{assert(!rows.has(r.path));pending.push([r.path,v]);},update:(r,v)=>pending.push([r.path,{...rows.get(r.path),...v}])});
@@ -330,4 +331,62 @@ test("unified invitation creates or reuses one school staff profile atomically",
  await assert.rejects(service(request({...invite,createStaffProfile:false,personId:first.personId,expectedPersonRevision:2})),/profile changed/);
  const reused=await service(request({action:"invite",role,email,personId:first.personId,unifiedStaff:true,expectedPersonRevision:1}));assert.equal(reused.personId,first.personId);assert.equal(reused.personCreated,false);assert.equal(writes.length,n);
  member.roles=["teacher"];await assert.rejects(service(request(invite)));assert.equal(writes.length,n);
+ member.roles=["school_admin"];
+ const invitePath=prefix+"invitations/"+key,prior=rows.get(invitePath);
+ let listing=await service(request({action:"list_onboarding_invitations"}));
+ assert.equal(listing.items[0].state,"invited");assert.equal(listing.items[0].canShare,true);assert.equal(listing.items[0].canRenew,false);
+ rows.set(invitePath,{...prior,expiresAt:{toMillis:()=>Date.now()-1000}});
+ listing=await service(request({action:"list_onboarding_invitations"}));assert.equal(listing.items[0].canRenew,true);
+ const renew={action:"invite",role,email,personId:first.personId,unifiedStaff:true,expectedPersonRevision:1,expectedInvitationRevision:1};
+ await assert.rejects(service(request({...renew,expectedInvitationRevision:99})),/reviewed invitation changed/);assert.equal(writes.length,n);
+ await service(request(renew));assert.equal(rows.get(invitePath).revision,2);
+ rows.set(invitePath,{...rows.get(invitePath),status:"revoked",revision:3});
+ const reissue={...renew,expectedInvitationRevision:3,reviewedRevocations:[{invitationId:key,revision:3}]};
+ const beforeRecovery=writes.length;
+ await assert.rejects(service(request(reissue)));assert.equal(writes.length,beforeRecovery);
+ Object.assign(school,{state:"draft",tenantPurpose:"demo",productionAuthorized:false});
+ rows.set("platform_admins/"+uid,{role:"platform_admin",status:"active"});
+ listing=await service(request({action:"list_onboarding_invitations",platformMode:"assist"}));assert.equal(listing.items[0].canReissue,true);
+ await assert.rejects(service(request({...reissue,platformMode:"assist",expectedInvitationRevision:2})),/reviewed invitation changed/);
+ assert.equal(writes.length,beforeRecovery);
+ const recovered=await service(request({...reissue,platformMode:"assist"}));assert.equal(recovered.personId,first.personId);assert.equal(recovered.invitationId,key);
+ assert.equal(rows.get(invitePath).revision,4);assert.equal(rows.get(invitePath).status,"pending");assert.equal(rows.get(prefix+"people/"+first.personId).authUid,null);
+ assert.equal([...rows.keys()].filter(key=>key.startsWith(prefix+"people/")).length,1);
+ assert.equal([...rows.keys()].filter(key=>key.includes("/memberships/")).length,1);
+});
+
+test("bulk staff invitations validate every row, reuse canonical writer and stop on uncertain receipt",async()=>{
+ const {normalizeUnifiedStaffInvites,prepareUnifiedStaffInvites}=await import("../js/school-admin/staff-invitation-batch.mjs");
+ const rows=normalizeUnifiedStaffInvites([["First","FIRST@example.test"],["Second","second@example.test","registrar"]]);
+ assert.equal(rows[0].email,"first@example.test");assert.equal(rows[1].role,"registrar");
+ assert.throws(()=>normalizeUnifiedStaffInvites([["A","same@example.test"],["B","SAME@example.test"]]),/duplicate/);
+ assert.throws(()=>normalizeUnifiedStaffInvites([["A","invalid"]]));
+ assert.throws(()=>normalizeUnifiedStaffInvites(Array.from({length:101},(_,i)=>["A",i+"@example.test"])));
+ const key="a".repeat(48),schoolId="demo-school";
+ for(const mode of ["success","wrong-school","wrong-email","timeout"]){
+  const calls=[];
+  const outcome=await prepareUnifiedStaffInvites(rows,{schoolId,checkScope(){},invite:async row=>{calls.push(row.email);if(mode==="timeout")throw Object.assign(Error("timeout"),{code:"functions/unavailable"});return {schoolId:mode==="wrong-school"?"other":schoolId,email:mode==="wrong-email"?"other@example.test":row.email,role:row.role,personId:"p1",invitationId:key,status:"pending"};}});
+  assert.equal(outcome.stopped,mode!=="success");
+  assert.equal(calls.length,mode==="success"?2:1);
+  assert.equal(outcome.results[0].state,mode==="success"?"invited":"attention");
+  assert.equal(outcome.results[1].state,mode==="success"?"invited":"not_started");
+ }
+});
+
+test("invitation workspace states reflect exact school membership and do not infer login readiness",()=>{
+ const {invitationWorkspaceState}=require("../functions/people-directory.js");
+ const schoolId="school-one",invitationId="invite",now=1000;
+ const invitation={schoolId,personId:"p",requestedRole:"teacher",status:"pending",expiresAt:{toMillis:()=>2000}};
+ const person={schoolId,status:"active",kind:"staff",authUid:null};
+ const membership={schoolId,personId:"p",roles:["teacher"],status:"active"};
+ const state=(changes={})=>invitationWorkspaceState({schoolId,invitationId,invitation,person,now,...changes}).state;
+ assert.equal(state(),"invited");
+ assert.equal(state({now:3000}),"attention");
+ assert.equal(state({invitation:{...invitation,status:"revoked"}}),"attention");
+ assert.equal(state({person:{...person,authUid:"u"},invitation:{...invitation,status:"accepted",acceptedByUid:"u"},membership}),"active");
+ assert.equal(state({person:{...person,authUid:"u"},invitation:{...invitation,status:"accepted",acceptedByUid:"u"},membership:{...membership,schoolId:"other-school"}}),"attention");
+ assert.equal(state({person:{...person,authUid:"u"},invitation:{...invitation,status:"accepted",acceptedByUid:"u"},membership:{...membership,status:"suspended"}}),"suspended");
+ assert.equal(state({person:{...person,authUid:"u"},invitation:{...invitation,status:"demo_staged",stagedUid:"u"},membership:{...membership,status:"suspended",demoPreparation:{invitationId}}}),"suspended");
+ assert.equal(state({person:{...person,authUid:"other"},invitation:{...invitation,status:"accepted",acceptedByUid:"u"},membership}),"attention");
+ assert.equal(state({person:{...person,status:"archived"}}),"attention");
 });
