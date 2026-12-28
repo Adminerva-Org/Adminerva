@@ -164,6 +164,12 @@ main a[aria-disabled="true"]{opacity:.5;cursor:not-allowed;pointer-events:none}
           <input id="teacherClassroomTopic" maxlength="100" list="teacherClassroomTopicSuggestions" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2.5" placeholder="e.g. Week 3 · Loops">
           <datalist id="teacherClassroomTopicSuggestions"></datalist><span id="teacherClassroomTopicHint" class="block text-xs font-normal text-slate-600 mt-1"></span>
         </label>
+        <div id="teacherClassroomCurriculumWrap" hidden class="rounded-xl border border-slate-200 p-3 space-y-2">
+          <label class="block text-sm font-bold" for="teacherClassroomCurriculumUnit">Official curriculum unit <span class="font-normal text-slate-500">(optional)</span></label>
+          <select id="teacherClassroomCurriculumUnit" class="w-full min-h-11 rounded-lg border border-slate-300 px-3 py-2" aria-describedby="teacherClassroomCurriculumStatus"><option value="">No official unit linked</option></select>
+          <button id="teacherClassroomCurriculumLoad" type="button" class="av-classroom-clear">Load official units</button>
+          <p id="teacherClassroomCurriculumStatus" role="status" class="text-xs text-slate-600 break-words">Load the official units for this class when needed.</p>
+        </div>
         <label id="teacherClassroomRelatedTaskWrap" hidden class="block text-sm font-bold">Related published assessment <span class="font-normal text-slate-500">(optional)</span>
           <select id="teacherClassroomRelatedTask" class="mt-1 w-full min-h-11 rounded-lg border border-slate-300 px-3 py-2"><option value="">No linked assessment</option></select>
           <span id="teacherClassroomRelatedTaskHint" class="block text-xs font-normal text-slate-600 mt-1">Only published assessments in this classroom. This does not change assessment settings.</span>
@@ -208,6 +214,6 @@ main a[aria-disabled="true"]{opacity:.5;cursor:not-allowed;pointer-events:none}
 <script src="js/core/adminerva-loader.js?v=01f87ed6dcdf"></script>
 <script src="js/core/adminerva-nav.js?v=01f87ed6dcdf"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=01f87ed6dcdf"></script>
-<script type="module" src="js/assessment/classroom-stream.mjs?v=20261227-classroom-ux6"></script>
+<script type="module" src="js/assessment/classroom-stream.mjs?v=20261229-curriculum1"></script>
 </body>
 </html>
