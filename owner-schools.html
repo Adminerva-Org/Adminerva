@@ -12,13 +12,13 @@
   <style>
     .own-shell{max-width:1100px;margin:0 auto;padding:1rem}
     .own-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:1rem}
-    .own-card{background:#fff;padding:1rem;border:1px solid #cbd5e1;border-radius:14px;min-width:0}
+    .own-card{background:var(--av-surface,#fff);padding:1rem;border:1px solid var(--av-border,#cbd5e1);border-radius:14px;min-width:0}
     .own-field{width:100%;min-height:44px;padding:.7rem;border:1px solid #94a3b8;border-radius:9px;margin:.3rem 0 1rem;font:inherit}
     .own-button{min-height:44px;padding:.65rem 1rem;border:0;border-radius:9px;background:#1d4ed8;color:white;cursor:pointer}
     .own-button:disabled{opacity:.5;cursor:wait}
     .own-button.warn{background:#9a3412}
     .own-button:focus-visible,.own-field:focus-visible,.own-list button:focus-visible{outline:3px solid #38bdf8;outline-offset:2px}
-    .own-list button{width:100%;display:block;padding:.85rem;text-align:left;background:#fff;border:1px solid #cbd5e1;border-radius:9px;margin:.4rem 0}
+    .own-list button{width:100%;display:block;padding:.85rem;text-align:left;background:var(--av-surface,#fff);border:1px solid var(--av-border,#cbd5e1);border-radius:9px;margin:.4rem 0}
     .own-list button[aria-pressed="true"]{border-color:#1d4ed8;box-shadow:0 0 0 2px #93c5fd}
     .own-muted{color:#475569;font-size:.92rem}
     .own-confirm{display:flex;gap:.6rem;align-items:flex-start;padding:.5rem 0}
@@ -29,7 +29,7 @@
     .own-onboard-step[data-complete="true"]{background:#ecfdf5;color:#166534;border-color:#86efac}
     .own-onboard-actions{display:flex;gap:.5rem;flex-wrap:wrap}
     .own-helper{display:block;margin:-.65rem 0 .85rem;color:#64748b;font-size:.78rem}
-    .own-section-nav{display:flex;gap:.4rem;overflow-x:auto;padding:.45rem;margin:.8rem 0 1rem;border:1px solid #dbe3ef;border-radius:10px;background:#f8fafc;scroll-snap-type:x proximity}
+    .own-section-nav{display:flex;gap:.4rem;overflow-x:auto;padding:.45rem;margin:.8rem 0 1rem;border:1px solid #dbe3ef;border-radius:10px;background:var(--av-surface-muted,#f8fafc);scroll-snap-type:x proximity}
     .own-section-nav a{flex:0 0 auto;min-height:40px;display:inline-flex;align-items:center;padding:.45rem .7rem;border-radius:8px;color:#334155;text-decoration:none;font-size:.78rem;font-weight:800;white-space:nowrap;scroll-snap-align:start}
     .own-section-nav a:hover,.own-section-nav a:focus-visible{background:white;color:#1d4ed8;outline:none;box-shadow:0 0 0 2px #93c5fd}
     #owner-pilot-command,#owner-standard-setup,#owner-admin-list-section,#owner-audit-section,#owner-cutover-readiness-section{scroll-margin-top:8rem}
@@ -100,7 +100,7 @@
     <a href="#owner-cutover-readiness-section" data-legacy-provisioning>Legacy migration</a>
     <a href="#owner-audit-section">Audit &amp; governance</a>
    </nav>
-   <section id="owner-pilot-command" style="margin-top:1rem;padding:1rem;border:2px solid #0891b2;border-radius:12px;background:#ecfeff">
+   <section id="owner-pilot-command" style="margin-top:1rem;padding:1rem;border:2px solid #0891b2;border-radius:12px;background:var(--av-surface-muted,#ecfeff)">
     <p class="own-muted" style="font-weight:750;text-transform:uppercase;letter-spacing:.04em">School lifecycle</p>
     <h3 style="font-size:1.1rem;font-weight:800;margin:.2rem 0">School state &amp; action</h3>
     <p id="owner-pilot-summary" class="own-muted">Select a school to review its lifecycle state.</p>
@@ -118,7 +118,7 @@
       <label>Change reason<input class="own-field" name="reason" minlength="12" maxlength="500" required></label>
       <button type="submit" class="own-button">Save registry label</button>
     </form>
-    <section id="owner-demo-notice" hidden style="margin-top:1rem;border:1px solid #cbd5e1;padding:1rem;border-radius:.75rem">
+    <section id="owner-demo-notice" hidden style="margin-top:1rem;border:1px solid var(--av-border,#cbd5e1);padding:1rem;border-radius:.75rem">
       <h4 style="font-weight:800">Demonstration tenant · Draft</h4>
       <p class="own-muted">This tenant is designated for synthetic data only. Standard production activation and legacy pilot activation are blocked until controlled demo access and isolation safeguards are implemented and verified.</p>
       <button id="owner-demo-review" type="button" class="own-button" style="margin-top:.65rem">Review prepared accounts</button>
@@ -191,7 +191,7 @@
     <label>Recovery reason<input class="own-field" name="reason" minlength="12" maxlength="500" required></label>
     <button id="owner-resume-submit" type="submit" class="own-button">Restore school access</button>
    </form>
-   <section id="owner-standard-setup" hidden style="margin-top:1rem;padding:1rem;border:1px solid #bfdbfe;border-radius:12px;background:#f8fbff">
+   <section id="owner-standard-setup" hidden style="margin-top:1rem;padding:1rem;border:1px solid #bfdbfe;border-radius:12px;background:var(--av-surface,#f8fbff)">
     <div style="display:flex;gap:.75rem;align-items:flex-start;justify-content:space-between;flex-wrap:wrap">
       <div>
         <p class="own-muted" style="font-weight:800;text-transform:uppercase;letter-spacing:.04em">Standard school setup</p>
@@ -215,7 +215,7 @@
       <button type="submit" class="own-button">Activate school</button>
     </form>
    </section>
-   <section id="owner-cutover-readiness-section" data-legacy-provisioning hidden style="margin-top:1rem;padding:1rem;border:1px solid #cbd5e1;border-radius:12px;background:#f8fafc">
+   <section id="owner-cutover-readiness-section" data-legacy-provisioning hidden style="margin-top:1rem;padding:1rem;border:1px solid var(--av-border,#cbd5e1);border-radius:12px;background:var(--av-surface-muted,#f8fafc)">
     <div style="display:flex;gap:.75rem;align-items:center;justify-content:space-between;flex-wrap:wrap">
       <div><h3 style="font-weight:750">Legacy cutover readiness</h3><p id="owner-cutover-mode" class="own-muted"></p></div>
       <button id="owner-readiness-refresh" type="button" class="own-button" style="min-height:38px;padding:.45rem .75rem">Refresh readiness</button>
@@ -236,7 +236,7 @@
       <button type="submit" class="own-button warn">Restore legacy compatibility</button>
     </form>
    </section>
-   <section id="owner-cutover-package-section" hidden style="margin-top:1rem;padding:1rem;border:1px solid #cbd5e1;border-radius:12px;background:#fff">
+   <section id="owner-cutover-package-section" hidden style="margin-top:1rem;padding:1rem;border:1px solid var(--av-border,#cbd5e1);border-radius:12px;background:var(--av-surface,#fff)">
     <h3 style="font-weight:750">MCS cutover package</h3>
     <p class="own-muted">Generate the restricted package with <code>functions/mcs-cutover-package.js</code> after all approved migration stages complete. This console records only its verified summary and hashes; it does not upload student records or migration payloads.</p>
     <p id="owner-cutover-package-status" class="own-muted">No package status loaded.</p>
@@ -246,7 +246,7 @@
       <button type="submit" class="own-button">Record successful cutover package</button>
     </form>
    </section>
-   <section id="owner-cutover-decisions-section" data-legacy-provisioning hidden style="margin-top:1rem;padding:1rem;border:1px solid #cbd5e1;border-radius:12px;background:#fff">
+   <section id="owner-cutover-decisions-section" data-legacy-provisioning hidden style="margin-top:1rem;padding:1rem;border:1px solid var(--av-border,#cbd5e1);border-radius:12px;background:var(--av-surface,#fff)">
     <h3 style="font-weight:750">Legacy cutover owner decisions</h3>
     <p class="own-muted">These references are required before V4-only readiness can pass. They document the approved MCS operating decisions without storing student records in the owner console.</p>
     <p id="owner-cutover-decisions-status" class="own-muted">Select a school to load its decision record.</p>
@@ -280,7 +280,7 @@
       <button type="submit" class="own-button">Save cutover decisions</button>
     </form>
    </section>
-   <section id="owner-admin-list-section" style="margin-top:1.25rem;border:1px solid #cbd5e1;border-radius:12px;padding:1rem;background:#fff">
+   <section id="owner-admin-list-section" style="margin-top:1.25rem;border:1px solid var(--av-border,#cbd5e1);border-radius:12px;padding:1rem;background:var(--av-surface,#fff)">
     <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:.75rem;flex-wrap:wrap">
       <div>
         <h3 style="font-weight:800">Current School Administrators</h3>
@@ -313,7 +313,7 @@
       <button type="submit" class="own-button">Restore school administrator</button>
     </form>
    </details>
-   <details id="owner-audit-section" style="margin-top:1rem;padding:1rem;border:1px solid #cbd5e1;border-radius:12px;background:#fff">
+   <details id="owner-audit-section" style="margin-top:1rem;padding:1rem;border:1px solid var(--av-border,#cbd5e1);border-radius:12px;background:var(--av-surface,#fff)">
     <summary style="font-weight:750;cursor:pointer">Recent platform audit history</summary>
     <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:.75rem;flex-wrap:wrap;margin-top:.75rem">
       <p class="own-muted">Recent System Admin lifecycle, access, governance and compatibility actions for this institution. School-private academic content is not included.</p>
@@ -322,7 +322,7 @@
     <div id="owner-audit-list" style="display:grid;gap:.55rem;margin-top:.75rem"></div>
     <p id="owner-audit-status" class="own-muted" role="status" aria-live="polite">Select a school to load platform audit history.</p>
    </details>
-   <details style="margin-top:1rem;padding:1rem;border:1px solid #cbd5e1;border-radius:12px;background:#fff">
+   <details style="margin-top:1rem;padding:1rem;border:1px solid var(--av-border,#cbd5e1);border-radius:12px;background:var(--av-surface,#fff)">
     <summary style="font-weight:750;cursor:pointer">Platform governance roles</summary>
     <p class="own-muted">Governance roles document policy responsibility only. They do not grant teacher, School Admin, or Platform Admin permissions.</p>
     <p id="owner-governance-status" class="own-muted">Select a school to review governance roles.</p>
@@ -368,6 +368,6 @@
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=01f87ed6dcdf"></script>
 <script defer src="js/core/release-footer.js?v=01f87ed6dcdf"></script>
 <script src="js/core/adminerva-loader.js?v=01f87ed6dcdf"></script>
-<script type="module" src="js/core/owner-school-registry.mjs?v=01f87ed6dcdf"></script>
+<script type="module" src="js/core/owner-school-registry.mjs?v=20261229-admin-theme2"></script>
 </body>
 </html>
