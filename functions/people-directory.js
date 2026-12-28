@@ -6,6 +6,7 @@ const {rosterEmailHash}=require("./school-roster-identity.js");
 const {validLegacyStudentId}=require("./legacy-student-identity.js");
 const {readAccountReadiness}=require("./student-account-readiness.js");
 const {readStaffAppointment,changeStaffAppointment,refFor:staffAppointmentRef}=require("./staff-appointments.js");
+const {createInvitationMailTransport,sendStaffInvitationEmail,mailDeliveryState,mailRetryAllowed}=require("./staff-invitation-mail.js");
 function invalid(message){throw new TenantAccessError("invalid-argument",message)}
 function recoverableDemoRevocation(row){return row?.status==="revoked"&&!row.acceptedAt&&!row.acceptedByUid&&!row.demoAdmissionReview;}
 function assertBatchStaffInvitationHistory({schoolId,personId,email,invitationId,personMatches,emailMatches,recoveryRevisions=null,role}){
@@ -182,7 +183,7 @@ function reviewPlacementRelationships({people,offerings,activeEnrollments,active
   }
   return {validPlacementPeople,issues};
 }
-function createPeopleDirectoryService({db,platformSummaryOnly=false}) {
+function createPeopleDirectoryService({db,platformSummaryOnly=false,mailTransport=createInvitationMailTransport()}) {
   return async request=>{
     const input=request.data||{};
     if(platformSummaryOnly&&input.action!=="reconcile_directory")throw new TenantAccessError("permission-denied","Only directory reconciliation is available in this review.");
@@ -1282,6 +1283,11 @@ function createPeopleDirectoryService({db,platformSummaryOnly=false}) {
       });
       return {personId,legacyStudentId:selected[0],legacyStudentIds:selected,revision:newRevision,status:"linked",legacy:legacySnapshots[0]};
     }
+    if(input.action==="send_invitation_email"){
+      const invitationId=id(input.invitationId),revision=input.expectedRevision;
+      const delivery=await sendStaffInvitationEmail({db,ctx,request,requireCurrentAdmin,transport:mailTransport,invitationId,expectedRevision:revision,manual:true});
+      return {schoolId:ctx.schoolId,invitationId,revision,delivery};
+    }
     if(input.action==="list_onboarding_invitations"){
       const schoolId=ctx.schoolId,limit=Math.min(50,Math.max(1,Number.isInteger(input.limit)?input.limit:25)),now=Date.now();
       let query=db.collection("schools/"+schoolId+"/invitations").orderBy("__name__").limit(limit+1);
@@ -1304,9 +1310,10 @@ function createPeopleDirectoryService({db,platformSummaryOnly=false}) {
         return {invitationId:doc.id,personId:row.personId,displayName:String(safePerson?.displayName||"Staff/student record requires review").slice(0,140),email,role:row.requestedRole,
           status:row.status,...state,expiresAt:Number.isFinite(expires)?expires:null,revision:Number(row.revision)||1,personRevision:Number(safePerson?.revision)||1,
           canShare:Boolean(email&&state.state==="invited"),canRenew:Boolean(eligible&&row.status==="pending"&&Number.isFinite(expires)&&expires<=now&&!row.demoAdmissionReview),
-          canReissue:Boolean(recovery)};
+          canReissue:Boolean(recovery),delivery:mailDeliveryState(row),
+          canSendEmail:Boolean(eligible&&state.state==="invited"&&mailTransport.enabled()&&mailRetryAllowed(row,now))};
       }));
-      return {schoolId,schoolState:ctx.schoolState,items:items.filter(Boolean),nextCursor:snap.docs.length>limit?docs.at(-1).id:null};
+      return {schoolId,schoolState:ctx.schoolState,mailEnabled:mailTransport.enabled(),items:items.filter(Boolean),nextCursor:snap.docs.length>limit?docs.at(-1).id:null};
     }
     if(input.action==="list_invitable_people") {
       const role=input.role;
@@ -1315,7 +1322,7 @@ function createPeopleDirectoryService({db,platformSummaryOnly=false}) {
       const snap=await base.where("kind","==",kind).limit(201).get();
       if(snap.size===201)
         throw new TenantAccessError("resource-exhausted","The invitation picker requires paginated directory search.");
-      return {schoolId:ctx.schoolId,schoolState:ctx.schoolState,
+      return {schoolId:ctx.schoolId,schoolState:ctx.schoolState,mailEnabled:mailTransport.enabled(),
         demoStaffPreparation:ctx.demoDraftPreparation===true&&ctx.platformOverride===true&&input.platformMode==="assist",
         people:snap.docs.filter(person=>person.data().schoolId===ctx.schoolId&&
           person.data().status==="active"&&!person.data().authUid)
@@ -1556,7 +1563,7 @@ function createPeopleDirectoryService({db,platformSummaryOnly=false}) {
       const invitationId=createHash("sha256").update(input.role+"\0"+email).digest("hex").slice(0,48);
       const ref=db.collection("schools/"+ctx.schoolId+"/invitations").doc(invitationId);
       const audit=db.collection("schools/"+ctx.schoolId+"/directory_audit").doc();
-      let resultPersonId=null,personCreated=false;
+      let resultPersonId=null,personCreated=false,resultRevision=1;
       await db.runTransaction(async tx=>{
         await requireCurrentAdmin(tx);
         const existing=await tx.get(ref);
@@ -1569,7 +1576,7 @@ function createPeopleDirectoryService({db,platformSummaryOnly=false}) {
         const linkedPersonId=createStaff?(prior?id(prior.personId):newIdentity.personId):requestedPersonId;
         const personRef=base.doc(linkedPersonId),person=await tx.get(personRef);
         const creatingPerson=createStaff&&!prior&&!person.exists;
-        resultPersonId=linkedPersonId;personCreated=false;
+        resultPersonId=linkedPersonId;personCreated=false;resultRevision=1;
         const expectedKind=input.role==="student"?"student":"staff";
         if(!creatingPerson){
           if(!person.exists||person.data().schoolId!==ctx.schoolId||person.data().status!=="active")
@@ -1601,7 +1608,9 @@ function createPeopleDirectoryService({db,platformSummaryOnly=false}) {
           if(prior.status==="pending"&&prior.email===email&&prior.requestedRole===input.role){
             if((prior.personId||null)!==linkedPersonId)
               throw new TenantAccessError("failed-precondition","The linked person changed. Review the original invitation.");
+            resultRevision=Number(prior.revision)||1;
             if(prior.expiresAt?.toMillis?.() && prior.expiresAt.toMillis()>Date.now())return;
+            resultRevision++;
             const now=FieldValue.serverTimestamp();
             tx.update(ref,{expiresAt:Timestamp.fromMillis(Date.now()+7*24*60*60*1000),
               revision:(prior.revision||1)+1,updatedAt:now,updatedByUid:ctx.uid});
@@ -1611,6 +1620,7 @@ function createPeopleDirectoryService({db,platformSummaryOnly=false}) {
           }
           if(recoveryRevisions&&prior.schoolId===ctx.schoolId&&prior.personId===linkedPersonId&&prior.email===email&&prior.requestedRole===input.role&&recoverableDemoRevocation(prior)&&recoveryRevisions.get(invitationId)===(Number(prior.revision)||1)){
             const now=FieldValue.serverTimestamp(),revision=(Number(prior.revision)||1)+1;
+            resultRevision=revision;
             tx.update(ref,{status:"pending",expiresAt:Timestamp.fromMillis(Date.now()+7*24*60*60*1000),revision,updatedAt:now,updatedByUid:ctx.uid});
             tx.create(audit,{schoolId:ctx.schoolId,actorUid:ctx.uid,personId:linkedPersonId,action:"demo_invitation_reissued",invitationId,revision,previousRevision:revision-1,createdAt:now});
             return;
@@ -1632,7 +1642,14 @@ function createPeopleDirectoryService({db,platformSummaryOnly=false}) {
         tx.create(audit,{schoolId:ctx.schoolId,actorUid:ctx.uid,
           action:"create_invitation",invitationId,personId:linkedPersonId,...(recoveryRevisions?{reviewedRevocationIds:[...recoveryRevisions.keys()]}:{}),...(creatingPerson?{staffProfileCreated:true}:{}),createdAt:now});
       });
-      return {invitationId,status:"pending",...(unified?{schoolId:ctx.schoolId,email,role:input.role,personId:resultPersonId,personCreated}:{} )};
+      let delivery="not_sent";
+      if(unified&&input.sendEmail===true){
+        // Invitation is already committed. Never misreport a transport failure
+        // as an invitation failure or retry it by recreating the profile.
+        try{delivery=await sendStaffInvitationEmail({db,ctx,request,requireCurrentAdmin,transport:mailTransport,invitationId,expectedRevision:resultRevision});}
+        catch{delivery="uncertain";}
+      }
+      return {invitationId,status:"pending",...(unified?{schoolId:ctx.schoolId,email,role:input.role,personId:resultPersonId,personCreated,revision:resultRevision,delivery}:{} )};
     }
     invalid("Unknown People & Access operation.");
   };
