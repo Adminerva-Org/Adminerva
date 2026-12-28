@@ -247,6 +247,19 @@ test("objective lifecycle freezes keys, rejects out-of-scope or stale answers, c
    await assert.rejects(enabledGrade(req(anotherTeacher,"get_draft",review)),{code:"permission-denied"});
    assert.equal((await enabledGrade(req(teacher,"get_draft",review))).grade.awarded,3);
    assert.equal((await enabledGrade(req(teacher,"list_task_results",{taskId:stagedTaskId}))).results[0].status,"draft");
+   const teacherCatalog=await enabledDiscovery(req(teacher,"list_teacher"));
+   const teacherTask=teacherCatalog.assessments.find(row=>row.taskId===stagedTaskId);
+   assert.equal(teacherTask.multipleAnswerQuestions[0].selectionMode,"multiple");
+   assert.equal(teacherTask.multipleAnswerQuestions[0].correctOptionIds,undefined);
+   assert.equal((await assign(req(teacher,"list_teacher"))).assessments.some(row=>row.taskId===stagedTaskId),false);
+   for(const [service,uid] of [[grade,teacher],[wrongSchoolGrade,teacher],[enabledGrade,anotherTeacher],[enabledGrade,student]])
+    await assert.rejects(service(req(uid,"multiple_answer_summary",{taskId:stagedTaskId})));
+   const analysis=await enabledGrade(req(teacher,"multiple_answer_summary",{taskId:stagedTaskId}));
+   assert.equal(analysis.responses,1);
+   assert.equal(analysis.mean,3);
+   assert.equal(analysis.items[0].correct,1);
+   assert.deepEqual(analysis.items[0].options.map(o=>o.count),[1,1,0]);
+   assert.equal((await grades.docs[0].ref.get()).data().status,"draft");
    await assert.rejects(enabledGrade(req(teacher,"auto_check",review)),{code:"failed-precondition"});
    await assert.rejects(enabledGrade(req(teacher,"publish",review)),{code:"failed-precondition"});
    await assert.rejects(enabledGrade(req(teacher,"publish_task_drafts",{taskId:stagedTaskId,expectedGradeRevisions:selection})),{code:"failed-precondition"});
