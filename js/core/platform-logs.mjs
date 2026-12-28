@@ -173,12 +173,11 @@ function diagnosticActionLabel(action){
   if(action==="auth_session_observed")return "Authenticated session observed";
   return humanize(action||"unknown event");
 }
-const diagnosticDateFormat=new Intl.DateTimeFormat("en-PH",{timeZone:"Asia/Manila",dateStyle:"medium",timeStyle:"medium"});
-const diagnosticDayFormat=new Intl.DateTimeFormat("en-PH",{timeZone:"Asia/Manila",month:"short",day:"numeric"});
-const diagnosticClockFormats=[false,true].map(precise=>new Intl.DateTimeFormat("en-PH",{timeZone:"Asia/Manila",hour:"2-digit",minute:"2-digit",second:"2-digit",hour12:false,...(precise?{fractionalSecondDigits:3}:{})}));
+let diagnosticDateFormat,diagnosticDayFormat;
+const diagnosticClockFormats=[];
 function time(value){
   if(!Number.isFinite(value)||value<=0)return "Time unavailable";
-  try{return diagnosticDateFormat.format(value)+" PHT";}
+  try{return (diagnosticDateFormat??=new Intl.DateTimeFormat("en-PH",{timeZone:"Asia/Manila",dateStyle:"medium",timeStyle:"medium"})).format(value)+" PHT";}
   catch{return "Time unavailable";}
 }
 function permissionError(error){
@@ -222,9 +221,17 @@ function flag(level){
   element.append(dot,document.createTextNode(labels[severity(level)]));
   return element;
 }
+function logReadStatus(phase,message){
+  setApplicationState($("pl-log-status"),phase,message);
+}
+function logReadFailure(error,retained){
+  logReadStatus(navigator.onLine===false?"offline":"error",permissionError(error)+(retained?" Previously loaded records are still shown; this read did not refresh them.":""));
+}
 function resetRead({clearRecent=false}={}){
   stopLive();closeInspector();
   state.readEpoch++;state.readConfirmed=false;state.loading=false;state.canMore=false;state.eventNext=null;
+  $("pl-events").setAttribute("aria-busy","false");
+  logReadStatus("attention","Load records for the current view.");
   state.events=[];state.audit=[];state.auditCapped=false;
   state.globalNext=null;state.global=[];state.impact=null;state.impactBusy=false;
   state.trends=null;state.trendsBusy=false;state.trendsRendered=undefined;
@@ -298,7 +305,7 @@ function renderAudit(){
 }
 function diagnosticDay(at){
   if(!Number.isFinite(at)||at<=0)return "";
-  try{return diagnosticDayFormat.format(at);}catch{return "";}
+  try{return (diagnosticDayFormat??=new Intl.DateTimeFormat("en-PH",{timeZone:"Asia/Manila",month:"short",day:"numeric"})).format(at);}catch{return "";}
 }
 function eventRow(record,ownerUid,overview){
   const tr=make("tr");
@@ -435,6 +442,7 @@ function renderEvents(){
   renderAudit();renderInspector();
 }
 function refreshEnabled(){
+  $("pl-events").setAttribute("aria-busy",String(state.loading));
   $("pl-refresh").disabled=!state.eligible||state.loading;
   $("pl-load-recent").disabled=!state.eligible||state.loading;
   $("pl-more").disabled=state.loading||!state.canMore;
@@ -450,7 +458,7 @@ async function loadRecent({older=false}={}){
   if(older&&!state.recentNext)return;
   const token=++state.readEpoch,epoch=state.epoch,cursor=older?state.recentNext:null;
   state.loading=true;refreshEnabled();
-  $("pl-log-status").textContent=older?"Loading older recent-account summaries…":"Loading most recent account activity…";
+  logReadStatus("loading",older?"Loading older recent-account summaries…":"Loading most recent account activity…");
   try{
     const result=(await getLogs({action:"recent_accounts",reason,limit:LIMIT,...(cursor?{cursor}:{})})).data;
     if(epoch!==state.epoch||token!==state.readEpoch||state.view!=="recent")return;
@@ -463,12 +471,12 @@ async function loadRecent({older=false}={}){
     state.recent=[...byId.values()];
     state.recentNext=result.hasMore?result.cursor:null;
     state.canMore=Boolean(state.recentNext);
-    $("pl-log-status").textContent=state.recent.length
+    logReadStatus(state.recent.length?"ready":"empty",state.recent.length
       ?"Showing "+state.recent.length+" recently active accounts, with their last recorded event and flags. This is an account index, not every event; select any account for its complete available timeline."
-      :"No accounts have recorded diagnostic events yet. The directory still lists available logins.";
+      :"No accounts have recorded diagnostic events yet. The directory still lists available logins.");
     $("pl-purpose-status").textContent="Authorized log read completed. This inspection was audited.";markAudited(reason);
   }catch(error){
-    if(epoch===state.epoch&&token===state.readEpoch)$("pl-log-status").textContent=permissionError(error);
+    if(epoch===state.epoch&&token===state.readEpoch)logReadFailure(error,state.recent.length>0);
   }finally{
     if(epoch===state.epoch&&token===state.readEpoch){
       state.loading=false;refreshEnabled();renderEvents();
@@ -481,7 +489,7 @@ async function loadAccount({older=false}={}){
   if(older&&!state.eventNext)return;
   const selected=state.selectedUid,token=++state.readEpoch,epoch=state.epoch,cursor=older?state.eventNext:null;
   state.loading=true;refreshEnabled();
-  $("pl-log-status").textContent=older?"Loading older account events…":"Loading the selected account's diagnostic timeline…";
+  logReadStatus("loading",older?"Loading older account events…":"Loading the selected account's diagnostic timeline…");
   try{
     const result=(await getLogs({
       action:"list",targetUid:selected,reason,limit:LIMIT,...(cursor?{cursor}:{})
@@ -496,13 +504,13 @@ async function loadAccount({older=false}={}){
     }
     state.eventNext=result.hasMore?result.cursor:null;
     state.canMore=Boolean(state.eventNext);
-    $("pl-log-status").textContent=state.events.length
+    logReadStatus(state.events.length?"ready":"empty",state.events.length
       ?"Showing "+state.events.length+" loaded events for "+labelFor(selected)+". Older events are available using pagination where supported. Every read is audited."
-      :"No logged events were found for this account. That does not establish that no activity occurred.";
+      :"No logged events were found for this account. That does not establish that no activity occurred.");
     $("pl-purpose-status").textContent="Authorized log read completed. This inspection was audited.";markAudited(reason);
   }catch(error){
     if(epoch===state.epoch&&token===state.readEpoch&&state.selectedUid===selected)
-      $("pl-log-status").textContent=permissionError(error);
+      logReadFailure(error,state.events.length>0);
   }finally{
     if(epoch===state.epoch&&token===state.readEpoch){
       state.loading=false;refreshEnabled();renderEvents();
@@ -516,7 +524,7 @@ function chooseAccount(uid){
   resetRead();renderAccounts();renderEvents();
   try{history.replaceState(null,"","platform-logs.html?uid="+encodeURIComponent(uid));}catch{}
   $("pl-access-disclosure").open=true;
-  $("pl-log-status").textContent="Account selected. Enter a support or security purpose for this account, then load its history.";
+  logReadStatus("attention","Account selected. Enter a support or security purpose for this account, then load its history.");
   $("pl-reason").focus();
 }
 function chooseOverview(){
@@ -730,7 +738,7 @@ async function loadGlobal({older=false}={}){
   if(older&&!state.globalNext)return;
   const epoch=state.epoch,token=++state.readEpoch,cursor=older?state.globalNext:null;
   state.loading=true;refreshEnabled();
-  $("pl-log-status").textContent=older?"Loading older events across accounts…":"Loading chronological events across the platform…";
+  logReadStatus("loading",older?"Loading older events across accounts…":"Loading chronological events across the platform…");
   try{
     const filter={
       action:"global_feed",reason,windowHours:Number($("pl-window").value),
@@ -746,16 +754,16 @@ async function loadGlobal({older=false}={}){
       state.global.push({...row,severity:severity(row.severity)});
     state.globalNext=result.hasMore?result.cursor:null;
     state.canMore=Boolean(state.globalNext);
-    $("pl-log-status").textContent=state.global.length
+    logReadStatus(state.global.length?"ready":"empty",state.global.length
       ? "Showing "+state.global.length+" recorded events across users"+
         (state.fingerprint?" matching error signature "+state.fingerprint:"")+
         ". Sorted by server time; filters apply across available indexed events. Expand Developer details or open an account to investigate."
-      : "No indexed events match these filters. Earlier events remain available under individual user histories.";
+      : "No indexed events match these filters. Earlier events remain available under individual user histories.");
     $("pl-purpose-status").textContent="Global diagnostic read authorized and audited.";markAudited(reason);
     if(!older&&!state.impactBusy)void loadImpact(reason,epoch,token);
   }catch(error){
     if(epoch===state.epoch&&token===state.readEpoch)
-      $("pl-log-status").textContent=permissionError(error);
+      logReadFailure(error,state.global.length>0);
   }finally{
     if(epoch===state.epoch&&token===state.readEpoch){
       state.loading=false;refreshEnabled();renderEvents();
@@ -783,20 +791,24 @@ function stopLive(){
 function liveStatus(message,{error=false}={}){
   const live=state.live;
   live.status=message;
-  $("pl-live-status").textContent=message;
+  const phase=error?"error":!live.running||live.paused||document.hidden?"attention":navigator.onLine===false?"offline":!live.baseline?"loading":"ready";
+  setApplicationState($("pl-live-status"),phase,message);
   const lamp=$("pl-live-lamp");
   lamp.dataset.status=error?"error":!live.running?"idle":live.paused||document.hidden||navigator.onLine===false
-    ?"paused":"watching";
+    ?"paused":!live.baseline?"connecting":"watching";
   lamp.textContent=error?"Connection error":!live.running?"Stopped":live.paused
     ?"Paused":document.hidden?"Background pause":navigator.onLine===false
-    ?"Offline":"Watching";
+    ?"Offline":!live.baseline?"Connecting":"Watching";
   $("pl-live-toggle").textContent=!live.running?"Start live watch":live.paused?"Resume live":"Pause live";
   $("pl-live-toggle").disabled=!state.eligible;
   $("pl-live-stop").disabled=!live.running;
 }
 function liveTime(at){
   if(!Number.isFinite(at)||at<=0)return "No timestamp";
-  try{return diagnosticClockFormats[Number($("pl-milliseconds").checked)].format(at);}
+  try{
+    const precise=$("pl-milliseconds").checked,index=Number(precise);
+    return (diagnosticClockFormats[index]??=new Intl.DateTimeFormat("en-PH",{timeZone:"Asia/Manila",hour:"2-digit",minute:"2-digit",second:"2-digit",hour12:false,...(precise?{fractionalSecondDigits:3}:{})})).format(at);
+  }
   catch{return "Unknown time";}
 }
 function liveFilterSnapshot(){
@@ -1002,6 +1014,7 @@ async function loadDirectory(user,epoch){
   if(!admitted()||directoryLoading)return;
   directoryLoading=true;$("pl-retry-directory").disabled=true;
   $("pl-purpose-status").textContent="Loading the authorized account directory…";
+  logReadStatus("loading","Loading the authorized account directory…");
   try{
     const data=(await getUsers({action:"list_all"})).data;
     if(epoch!==state.epoch||auth.currentUser?.uid!==user.uid||!admitted())return;
@@ -1014,13 +1027,13 @@ async function loadDirectory(user,epoch){
     $("pl-load-recent").disabled=false;$("pl-refresh").disabled=false;
     $("pl-purpose-status").textContent="Platform Administrator directory ready. Routine reads are automatically audited.";
     renderAccounts();updateHead();
-    if(state.selectedUid)$("pl-log-status").textContent="Account selected from Platform Users. Enter a support or security purpose for this account and load its history.";
-    else $("pl-log-status").textContent=state.fingerprint?"Related error signature selected. Load matching events.":"Load events from across the platform.";
+    if(state.selectedUid)logReadStatus("attention","Account selected from Platform Users. Enter a support or security purpose for this account and load its history.");
+    else logReadStatus("attention",state.fingerprint?"Related error signature selected. Load matching events.":"Load events from across the platform.");
   }catch(error){
     if(epoch!==state.epoch)return;
     state.eligible=false;
     $("pl-purpose-status").textContent=permissionError(error);
-    $("pl-log-status").textContent="Access denied or identity directory unavailable. No user logs were loaded. Retry the directory after verifying access.";
+    logReadStatus("error","Access denied or identity directory unavailable. No user logs were loaded. Retry the directory after verifying access.");
   }finally{if(epoch===state.epoch){directoryLoading=false;$("pl-retry-directory").disabled=!admitted();}}
 }
 $("pl-clear-filters").addEventListener("click",clearInvestigationFilters);
@@ -1035,7 +1048,7 @@ $("pl-reason").addEventListener("input",()=>{
   if(state.view!=="user")return;
   resetRead();renderEvents();
   $("pl-access-summary").textContent="Account purpose changed · reload history";
-  $("pl-log-status").textContent="Load this account history with the updated purpose.";
+  logReadStatus("attention","Load this account history with the updated purpose.");
 });
 for(const button of document.querySelectorAll(".pl-quick-filter"))button.addEventListener("click",()=>{
   const select=$("pl-level");select.value=select.value===button.dataset.filter?"":button.dataset.filter;
@@ -1134,7 +1147,7 @@ function clearWorkspace(user){
   $("pl-search").disabled=true;$("pl-show-recent").disabled=true;$("pl-show-global").disabled=true;$("pl-show-live").disabled=true;$("pl-load-recent").disabled=true;
   $("pl-refresh").disabled=true;$("pl-reason").value="";$("pl-access-summary").textContent="Automatically audited";$("pl-access-disclosure").open=true;
   $("pl-purpose-status").textContent=user?"Checking Platform Administrator access…":"Sign in with an authorized Platform Administrator account.";
-  $("pl-log-status").textContent="No logs loaded. Verified workspace access is required.";
+  logReadStatus("attention","No logs loaded. Verified workspace access is required.");
   liveStatus(user?"Monitoring stopped while Platform Administrator access is rechecked.":"Signed out. Live monitoring is stopped.");
   renderAccounts();renderEvents();
 }
