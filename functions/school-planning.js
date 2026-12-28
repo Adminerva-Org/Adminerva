@@ -4,9 +4,15 @@
  * Private owner by default. Sharing grants read/copy only; no co-edit, student
  * data, grade rights or deployment rights are inherited.
  */
-const {FieldValue}=require("firebase-admin/firestore");
+const {FieldValue,FieldPath}=require("firebase-admin/firestore");
 const {createHash,randomUUID}=require("node:crypto");
 const {getSchoolContext,TenantAccessError}=require("./tenant-access.js");
+const {verifyLessonAlignment}=require("./school-curriculum-alignment.js");
+const {ACTIONS:ASSESSMENT_CURRICULUM_ACTIONS,handleAssessmentAlignment}=require("./school-assessment-curriculum.js");
+const {ACTIONS:DELIVERY_ACTIONS,handleDelivery}=require("./school-instruction-delivery.js");
+const {ACTIONS:CURRICULUM_ACTIONS,handleCurriculum}=require("./school-curriculum.js");
+const {ACTIONS:COORDINATOR_ACTIONS,handleCoordinator}=require("./school-planning-coordinators.js");
+const {ACTIONS:REVIEW_ACTIONS,handlePlanningReview}=require("./school-planning-review.js");
 
 function deny(code,message){throw new TenantAccessError(code,message)}
 const KINDS=new Set(["lesson","presentation"]);
@@ -70,8 +76,18 @@ function summary(doc,uid){
   sharedWithUids:data.ownerUid===uid&&Array.isArray(data.sharedWithUids)?data.sharedWithUids:[],
   source:data.source||null,updatedAt:data.updatedAt?.toMillis?.()||null};
 }
+function lessonListFields(content){
+ const plan=content?.schema==="adminerva-school-lesson-v1"?content.plan:null;
+ const fields=["school_year","grade_level","subject_title","academic_term","course_week","date_range"];
+ return Object.fromEntries(fields.map(key=>[key,typeof plan?.[key]==="string"?plan[key].slice(0,300):""]));
+}
 function createSchoolPlanningService({db}){
  return async request=>{
+  if(ASSESSMENT_CURRICULUM_ACTIONS.has(request.data?.action))return handleAssessmentAlignment({db,request,FieldValue});
+  if(DELIVERY_ACTIONS.has(request.data?.action))return handleDelivery({db,request,FieldValue});
+  if(CURRICULUM_ACTIONS.has(request.data?.action))return handleCurriculum({db,request,FieldValue});
+  if(COORDINATOR_ACTIONS.has(request.data?.action))return handleCoordinator({db,request,FieldValue});
+  if(REVIEW_ACTIONS.has(request.data?.action))return handlePlanningReview({db,request,FieldValue});
   const input=request.data||{},ctx=await getSchoolContext({
    db,request,schoolId:input.schoolId,roles:["teacher"]
   });
@@ -86,7 +102,25 @@ function createSchoolPlanningService({db}){
       !Array.isArray(member.data().roles)||!member.data().roles.includes("teacher"))
     deny("permission-denied","Your teaching access changed. Refresh before continuing.");
   }
+  // A platform preview is not an actual teacher membership, even for reads.
+  await currentTeacher({get:ref=>ref.get()});
   const action=input.action;
+
+  if(action==="list_owned_lessons"){
+   let q=resources.where("ownerUid","==",ctx.uid).orderBy(FieldPath.documentId());
+   if(input.cursor)q=q.startAfter(resourceId(input.cursor));
+   const page=await q.limit(51).get(),docs=page.docs.slice(0,50);
+   return {resources:docs.filter(d=>d.data().schoolId===ctx.schoolId&&d.data().ownerUid===ctx.uid&&d.data().kind==="lesson")
+    .map(d=>({...summary(d,ctx.uid),lesson:lessonListFields(d.data().content)})),
+    nextCursor:page.size>50?docs.at(-1).id:null};
+  }
+  if(action==="get_owned_lesson_by_key"){
+   const id=deterministicId(ctx,"lesson",input.clientKey),doc=await resources.doc(id).get(),data=doc.data();
+   if(!data)return {resource:null};
+   if(data.schoolId!==ctx.schoolId||data.ownerUid!==ctx.uid||data.kind!=="lesson")
+    deny("not-found","Owned lesson is unavailable.");
+   return {resource:{...summary(doc,ctx.uid),content:data.content}};
+  }
 
   if(action==="recipients"){
    const snap=await db.collection(prefix+"memberships")
@@ -130,6 +164,9 @@ function createSchoolPlanningService({db}){
    await db.runTransaction(async tx=>{
     await currentTeacher(tx);
     const current=await tx.get(ref),now=FieldValue.serverTimestamp();
+    if(kind==="lesson"&&content.schema==="adminerva-school-lesson-v1"&&content.plan?.curriculum_alignment!=null){
+     content.plan.curriculum_alignment=await verifyLessonAlignment({db,tx,ctx,content});validateContent(content);
+    }
     if(!current.exists){
      if(expected!==0)deny("failed-precondition","The school planning resource does not exist at that revision.");
      tx.create(ref,{schoolId:ctx.schoolId,ownerUid:ctx.uid,creatorUid:ctx.uid,kind,title,clientKey,
@@ -172,6 +209,18 @@ function createSchoolPlanningService({db}){
    const data=doc.data();
    return {...summary(doc,ctx.uid),content:data.content,
     sharedWithUids:data.ownerUid===ctx.uid?(data.sharedWithUids||[]):[]};
+  }
+
+  if(action==="get_revision"){
+   const revision=input.revision;
+   if(!Number.isSafeInteger(revision)||revision<1)deny("invalid-argument","Select a valid saved revision.");
+   const current=await ref.get(),data=current.data();
+   if(!data||data.schoolId!==ctx.schoolId||data.ownerUid!==ctx.uid)
+    deny("not-found","Owned planning resource is unavailable.");
+   const prior=await ref.collection("revisions").doc(String(revision)).get(),old=prior.data();
+   if(!old||old.schoolId!==ctx.schoolId||old.ownerUid!==ctx.uid||old.resourceId!==id||old.revision!==revision)
+    deny("not-found","This content revision is unavailable.");
+   return {...summary(current,ctx.uid),content:old.content,contentRevision:revision};
   }
 
   if(action==="history"){

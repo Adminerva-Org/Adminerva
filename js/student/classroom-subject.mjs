@@ -353,6 +353,7 @@ function postCard(post,pinned=false){
     post.kind==="material"?"Class material":post.kind==="post"?(post.authorRole==="student"?"Student post":"Teacher post"):"Announcement"));
   if(post.title)identity.append(make("h3","text-lg font-extrabold mt-1 text-slate-900",post.title));
   if(post.kind==="material"&&post.topicLabel)identity.append(make("p","text-xs font-bold text-cyan-800 mt-1 break-words",post.topicLabel));
+  if(post.kind==="material"&&post.curriculumUnit)identity.append(make("p","text-xs text-slate-600 mt-1 break-words","Official unit: "+post.curriculumUnit.unitTitle+" · v"+post.curriculumUnit.version));
   identity.append(make("p","text-xs text-slate-500 mt-1",(post.authorName||"Teacher")+" · "+date(post.createdAt)));
   top.append(identity);if(pinned)top.append(badge("Pinned","blue"));card.append(top);
   if(post.body)card.append(make("p","whitespace-pre-wrap text-sm text-slate-700 mt-3 leading-6",post.body));
