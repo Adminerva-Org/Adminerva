@@ -882,3 +882,41 @@ test("operations and governance dark surfaces follow the device palette with rea
  assert.match(dark,/data-coverage=partial/);
  for(const path of ["platform-operations.html","platform-governance.html"])assert.match(read(path),/platform-operations\.css\?v=20261229-theme1/);
 });
+
+
+test("diagnostic read presentation rejects malformed or cross-account samples",()=>{
+ const start=viewer.indexOf("function diagnosticPage("),end=viewer.indexOf("function logReadStatus(",start);
+ const pageCheck=new Function(viewer.slice(start,end)+";return diagnosticPage;")();
+ const row={id:"event-1",ownerUid:"account-a"};
+ const account={targetUid:"account-a",events:[row],accountAudit:[],hasMore:false};
+ assert.deepEqual(pageCheck(account,"user","account-a"),[row]);
+ assert.throws(()=>pageCheck(account,"user","account-b"),/Unexpected diagnostic response/);
+ assert.throws(()=>pageCheck({...account,events:undefined},"user","account-a"),/Unexpected diagnostic response/);
+ assert.throws(()=>pageCheck({...account,events:[null]},"user","account-a"),/Unexpected diagnostic response/);
+ const global={scope:"all_recorded_account_events",events:[],hasMore:false};
+ assert.deepEqual(pageCheck(global,"global"),[]);
+ assert.throws(()=>pageCheck({...global,hasMore:true},"global"),/Unexpected diagnostic response/);
+ assert.throws(()=>pageCheck(global,"live"),/Unexpected diagnostic response/);
+ assert.deepEqual(pageCheck({scope:"account_activity_index",accounts:[{ownerUid:"a"}],hasMore:false},"recent"),[{ownerUid:"a"}]);
+ assert.match(viewer,/const fresh=diagnosticPage\(result,"user",selected\);\s*if\(!older\)/);
+ assert.match(viewer,/Previously loaded records are still shown; this read did not refresh them/);
+ assert.match(viewer,/\$\("pl-events"\)\.setAttribute\("aria-busy",String\(state.loading\)\)/);
+ assert.match(viewer,/!live.baseline\?"Connecting":"Watching"/);
+});
+
+test("diagnostic live filters capture a single control snapshot and batch visible DOM updates",()=>{
+ const elements={"pl-level":{value:"failure"},"pl-module":{value:""},"pl-event-search":{value:"Trace-7"}};
+ const start=viewer.indexOf("function liveFilterSnapshot()"),end=viewer.indexOf("function liveLine(",start);
+ const snapshot=new Function("$","severity","labelFor",viewer.slice(start,end)+";return liveFilterSnapshot;")(id=>elements[id],v=>v,uid=>uid);
+ const match=snapshot(),row={ownerUid:"a",severity:"failure",traceId:"trace-7"};
+ elements["pl-level"].value="normal";
+ assert.ok(match(row));assert.equal(snapshot()(row),false);
+ assert.equal(match({...row,traceId:"different"}),false);
+ for(const name of ["renderAccounts","renderAudit","renderEvents","renderLive"]){
+   const part=viewer.slice(viewer.indexOf("function "+name+"("));
+   assert.match(part,/document.createDocumentFragment\(\)/);
+ }
+ assert.match(viewer,/host.append\(fragment\);\s*\/\/ At most LIVE_MAX_LINES/);
+ assert.match(viewer,/diagnosticClockFormats\[index\]\?\?=new Intl.DateTimeFormat/);
+ assert.match(page,/id="pl-events" aria-busy="false"/);
+});
