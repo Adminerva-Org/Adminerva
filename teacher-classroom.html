@@ -6,9 +6,9 @@
   <meta name="description" content="Shared teacher and student class workspace for communication, classwork, roster, grading and records.">
   <link rel="stylesheet" href="css/first-paint.css?v=4.0.0">
   <script src="https://cdn.tailwindcss.com"></script>
-  <link rel="stylesheet" href="css/adminerva-ui.css?v=49d6e88e179f">
+  <link rel="stylesheet" href="css/adminerva-ui.css?v=56fb45f4965f">
   <link rel="stylesheet" href="css/workspace-navigation.css?v=1.3.0">
-<link rel="stylesheet" href="css/workspace-landmarks.css?v=49d6e88e179f">
+<link rel="stylesheet" href="css/workspace-landmarks.css?v=56fb45f4965f">
 <script type="module" src="js/core/workspace-experience-preference.mjs?v=20261130-1"></script>
 <style>
 /* Scoped to this existing teacher workspace; no parallel navigation or layout. */
@@ -100,6 +100,8 @@ main a[aria-disabled="true"]{opacity:.5;cursor:not-allowed;pointer-events:none}
           <div><p class="text-xs uppercase tracking-wider font-bold text-cyan-800">Private preparation</p><p class="text-xs text-cyan-950 mt-1">Saved lesson plans linked to this class stay teacher-private until you deliberately publish student-facing material.</p></div>
           <span id="teacherClassroomPreparationCount" class="text-xs font-bold text-cyan-800"></span>
         </div>
+        <a id="teacherClassroomDeliveryLink" aria-disabled="true" tabindex="-1" class="mt-2 inline-flex items-center min-h-11 rounded-lg border border-cyan-200 bg-white px-3 py-2 text-xs font-bold text-cyan-800">Instruction &amp; delivery</a>
+        <p class="mt-1 text-xs text-cyan-900">Review or record actual teaching from the saved lesson workspace. Publishing resources does not record delivery.</p>
         <div id="teacherClassroomPreparation" class="mt-2 space-y-2"><p class="text-xs text-cyan-900">Choose a classroom to load linked preparation.</p></div>
       </section>
       <section class="mt-4 rounded-xl border border-sky-100 bg-sky-50/60 p-3">
@@ -210,10 +212,10 @@ main a[aria-disabled="true"]{opacity:.5;cursor:not-allowed;pointer-events:none}
     </section>
   </div>
 </main>
-<script defer src="js/core/release-footer.js?v=49d6e88e179f"></script>
-<script src="js/core/adminerva-loader.js?v=49d6e88e179f"></script>
-<script src="js/core/adminerva-nav.js?v=49d6e88e179f"></script>
-<script type="module" src="js/core/auth-guard-v4-pilot.js?v=49d6e88e179f"></script>
-<script type="module" src="js/assessment/classroom-stream.mjs?v=20261229-curriculum2"></script>
+<script defer src="js/core/release-footer.js?v=56fb45f4965f"></script>
+<script src="js/core/adminerva-loader.js?v=56fb45f4965f"></script>
+<script src="js/core/adminerva-nav.js?v=56fb45f4965f"></script>
+<script type="module" src="js/core/auth-guard-v4-pilot.js?v=56fb45f4965f"></script>
+<script type="module" src="js/assessment/classroom-stream.mjs?v=20261229-instruction3"></script>
 </body>
 </html>

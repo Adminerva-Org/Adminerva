@@ -12,7 +12,20 @@ import {isLegacyScheduleYear,legacyScheduleNotice} from "./legacy-schedule-compa
 
 const field=id=>document.getElementById(id);
 const academicsApi=httpsCallable(getFunctions(app,"asia-southeast1"),"schoolAcademics");
-const requestedOfferingId=String(new URL(location.href).searchParams.get("offeringId")||"");
+const plannerRoute=new URL(location.href).searchParams;
+const requestedOfferingId=String(plannerRoute.get("offeringId")||"");
+let pendingInstructionHandoff=plannerRoute.has("instructionView")?{schoolId:plannerRoute.get("schoolId")||"",offeringId:requestedOfferingId,view:plannerRoute.get("instructionView")||""}:null;
+function instructionHandoffView(request,context,offeringId){
+ if(!request?.schoolId||!request.offeringId||request.schoolId!==context?.schoolId||request.offeringId!==offeringId||
+   !context.roles?.includes("teacher")||context.platformOverride)return "";
+ return ["overview","curriculum","pacing","delivery","assessment","competency"].includes(request.view)?request.view:"";
+}
+function consumeInstructionRoute(accepted){
+ pendingInstructionHandoff=null;
+ const url=new URL(location.href);url.searchParams.delete("instructionView");
+ if(!accepted){url.searchParams.delete("offeringId");}
+ history.replaceState(history.state,"",url.pathname+url.search+url.hash);
+}
 let instructionWorkspace=null,workspaceKey="",workspaceView="overview";
 const deliveryPanel=field("plannerClassDelivery"),deliveryHost=deliveryPanel?.querySelector("[data-delivery-host]");
 function showOfficialMap({refreshAlignment=false}={}){
@@ -157,16 +170,29 @@ async function canonicalRefresh(){
   fillList("plannerSubjectChoices",[field("lpSubject").value,...(choices.subjects||[])]);
   fillList("plannerProgramChoices",[field("lpProgram").value,...(choices.programs||[])]);
   fillList("plannerSchoolYears",[field("lpSchoolYear").value,...(choices.schoolYears||[])]);
-  const select=field("lpClassOffering"),previous=select.value||window.currentPlannerOfferingId||pendingOfferingId;
+  const select=field("lpClassOffering"),handoff=pendingInstructionHandoff;
+  const requestedView=handoff&&instructionHandoffView(handoff,picker.scope.current,handoff.offeringId);
+  const previous=handoff?(requestedView?handoff.offeringId:""):(select.value||window.currentPlannerOfferingId||pendingOfferingId);
   select.replaceChildren(new Option("Reusable preparation · no single class selected",""));
   for(const item of [...offerings].sort((a,b)=>classLabel(a).localeCompare(classLabel(b))))
     select.add(new Option(classLabel(item),item.offeringId));
-  if(previous&&offerings.some(item=>item.offeringId===previous))applyOffering(previous,{announce:false});
+  let handoffNotice="";
+  if(handoff){
+    const accepted=Boolean(requestedView&&offerings.some(item=>item.offeringId===handoff.offeringId)&&applyOffering(handoff.offeringId,{announce:false})&&window.currentPlannerOfferingId===handoff.offeringId&&window.currentPlannerSchoolId===lease.schoolId);
+    pendingOfferingId="";consumeInstructionRoute(accepted);
+    if(accepted&&deliveryPanel){
+      workspaceView=requestedView;deliveryPanel.open=true;showOfficialMap();instructionWorkspace?.open(requestedView);
+      deliveryPanel.scrollIntoView({block:"nearest"});
+      handoffNotice=" Opened the selected class's instructional workspace.";
+    }else{
+      handoffNotice=" Requested instructional workspace is unavailable for this verified school or open lesson. Choose an assigned class explicitly.";
+    }
+  }else if(previous&&offerings.some(item=>item.offeringId===previous))applyOffering(previous,{announce:false});
   else if(previous){pendingOfferingId=previous;applyOffering("",{announce:false});}
   updateClassroomMaterial();label.textContent=offerings.length+
     " assigned class"+(offerings.length===1?"":"es")+" loaded from Classes & Scheduling. "+
     (offerings.length?"Choose one for class context or keep this lesson reusable.":"No active teaching assignments are available; School Admin must assign the class first.")+
-    (isLegacyScheduleYear(field("lpSchoolYear").value.trim())?" "+legacyScheduleNotice():"");
+    (isLegacyScheduleYear(field("lpSchoolYear").value.trim())?" "+legacyScheduleNotice():"")+handoffNotice;
 }
 async function legacyFallback(error){
   materialContextLease=null;updateClassroomMaterial();
@@ -191,7 +217,7 @@ window.refreshPlannerSchoolChoices=refresh;
 
 workspaceOnReady(async()=>{
   if(!field("lpSubject").value)field("lpSubject").value=window.currentPlanSubject||lessonStorage.getItem("Adminerva_defaultSubject")||"";
-  field("lpClassOffering").addEventListener("change",()=>{if(applyOffering(field("lpClassOffering").value))window.protectPlannerDraft?.();updateClassroomMaterial();});
+  field("lpClassOffering").addEventListener("change",()=>{if(pendingInstructionHandoff)consumeInstructionRoute(false);if(applyOffering(field("lpClassOffering").value))window.protectPlannerDraft?.();updateClassroomMaterial();});
   field("plannerClassroomMaterial").addEventListener("click",()=>{
     const route=currentMaterialRoute();if(!route){updateClassroomMaterial();return;}
     const link=document.createElement("a");link.href=route;link.target="_blank";link.rel="noopener noreferrer";link.click();
@@ -208,6 +234,7 @@ workspaceOnReady(async()=>{
       if(window.currentPlan?.length)throw Error("Finish this lesson and reopen the planner before switching schools.");
       clearCoordinatorReviewScope();window.invalidatePlannerLibrary?.();
       ++serial;offerings=[];sectionRecords=[];pendingOfferingId="";materialContextLease=null;
+      if(pendingInstructionHandoff)consumeInstructionRoute(false);
       window.currentPlannerOfferingId="";window.currentPlannerSchoolId="";window.currentPlannerClassContext=null;showOfficialMap();
       field("lpClassOffering").replaceChildren(new Option("Reusable preparation · no single class selected",""));updateClassroomMaterial();
     },

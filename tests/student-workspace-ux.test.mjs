@@ -598,3 +598,24 @@ test("combined curriculum planner preserves verified private classroom material 
  assert.ok(source.includes("picker.scope.assertLease(materialContextLease)"));assert.ok(source.includes("materialContextLease=null;updateClassroomMaterial()"));
  assert.ok(source.includes("mountInstructionWorkspace"));assert.ok(source.includes("coordinatorCurriculumUnsaved()"));
 });
+
+test("instructional handoffs open only the exact verified class and allowed view",()=>{
+ const planner=readFileSync(new URL("../js/lesson-review/planner-school-options.mjs",import.meta.url),"utf8");
+ const start=planner.indexOf("function instructionHandoffView("),end=planner.indexOf("function consumeInstructionRoute(",start);
+ const view=vm.runInNewContext(planner.slice(start,end)+"\ninstructionHandoffView;");
+ const scope={schoolId:"school-a",roles:["teacher"]},req={schoolId:"school-a",offeringId:"class-a",view:"delivery"};
+ assert.equal(view(req,scope,"class-a"),"delivery");
+ assert.equal(view({...req,view:"competency"},scope,"class-a"),"competency");
+ assert.equal(view(req,{...scope,schoolId:"school-b"},"class-a"),"");
+ assert.equal(view(req,scope,"class-b"),"");
+ assert.equal(view(req,{...scope,roles:["school_admin"]},"class-a"),"");
+ assert.equal(view(req,{...scope,platformOverride:true},"class-a"),"");
+ assert.equal(view({...req,view:"unknown"},scope,"class-a"),"");
+ assert.equal(view({...req,schoolId:""},scope,"class-a"),"");
+ assert.ok(planner.includes("offerings.some(item=>item.offeringId===handoff.offeringId)"));
+ assert.ok(planner.includes("deliveryPanel.open=true;showOfficialMap();instructionWorkspace?.open(requestedView)"));
+ const classroom=readFileSync(new URL("../js/assessment/classroom-stream.mjs",import.meta.url),"utf8");
+ assert.ok(classroom.includes('setHandoff("teacherClassroomDeliveryLink",target("lesson-planner.html",{offeringId,instructionView:"delivery"}))'));
+ const html=readFileSync(new URL("../teacher-classroom.html",import.meta.url),"utf8");
+ assert.ok(html.includes('id="teacherClassroomDeliveryLink"'));
+});

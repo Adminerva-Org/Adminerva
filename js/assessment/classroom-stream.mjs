@@ -342,6 +342,7 @@ function updateClassLinks(){
   setHandoff("teacherClassroomRecordLink",target("class-record.html",{offering:offeringId}));
   setHandoff("teacherClassroomAssessmentLink",target("assessment-studio.html",{offeringId}));
   setHandoff("teacherClassroomPlanLink",target("lesson-planner.html",{offeringId}));
+  setHandoff("teacherClassroomDeliveryLink",target("lesson-planner.html",{offeringId,instructionView:"delivery"}));
   setHandoff("teacherClassroomScheduleLink",target("schedule.html",{}));
   el("teacherClassroomContext").textContent=context?[picker.scope.current.name||schoolId,label(current())].filter(Boolean).join(" · "):"No verified classroom selected.";
 }
@@ -455,6 +456,7 @@ function renderMaterials(){
       make("span","block text-[11px] text-slate-500 mt-1",[material.topicLabel||"Without a topic",material.authorName||"Teacher",date(material.createdAt),material.pinned?"Pinned":""].filter(Boolean).join(" · ")));
     const edit=make("a","shrink-0 text-xs font-extrabold text-sky-800 underline","Manage in Stream");edit.href="#class-stream";
     top.append(text,edit);row.append(top);
+    if(material.curriculumUnit)row.append(make("p","text-xs text-slate-600 mt-2 break-words","Official unit: "+material.curriculumUnit.unitTitle+" · v"+material.curriculumUnit.version));
     const related=publishedMaterialTasks(classwork,loadedOffering).find(item=>item.taskId===material.relatedTaskId);
     if(related){const info=make("p","text-xs font-bold text-sky-900 mt-2","Related assessment: "+(related.title||"Assessment"));row.append(info);}
     else if(material.relatedTaskId)row.append(make("p","text-xs text-slate-600 mt-2","Linked assessment is not in the current published list."));
