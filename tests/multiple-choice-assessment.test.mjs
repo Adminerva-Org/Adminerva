@@ -653,3 +653,22 @@ test("objective release and coursework revisions fail closed on malformed persis
  assert.deepEqual(normalizePayload("multiple_choice",{answers:[{questionId:"s",optionId:"a"}]},single.questions),{answers:[{questionId:"s",optionId:"a"}]});
  assert.equal(digestSubmission("text",{response:"legacy"}),createHash("sha256").update(JSON.stringify({source:"text",payload:{response:"legacy"}})).digest("hex"));
 });
+
+ test("multiple-answer transaction capability is server-injected and defaults to unavailable",()=>{
+ const {multipleAnswerTransactionAllowed}=require("../functions/school-assessment-submissions.js");
+ const {isObjectiveSource}=require("../functions/multiple-choice-assessment.js");
+ const indexSource=readFileSync(new URL("../functions/index.js",import.meta.url),"utf8");
+
+ const task={schoolId:"school-a",submissionSource:"multiple_answer",multipleAnswerLifecycleVersion:1,
+  submissionPolicy:{version:1,mode:"single"},lifecycle:"active",opensAt:{toMillis:()=>1},dueAt:{toMillis:()=>2}};
+ const allowed=id=>id==="school-a";
+ assert.equal(multipleAnswerTransactionAllowed(task,"school-a",allowed),true);
+ assert.equal(multipleAnswerTransactionAllowed({...task,submissionPolicy:{version:1,mode:"coursework"}},"school-a",allowed),true);
+ for(const capability of [undefined,null,true,()=>1,()=>false,()=> "true"])assert.equal(multipleAnswerTransactionAllowed(task,"school-a",capability),false);
+ for(const bad of [{schoolId:"school-b"},{submissionSource:"text"},{multipleAnswerLifecycleVersion:undefined},{multipleAnswerLifecycleVersion:2},{submissionPolicy:{version:1,mode:"other"}},{submissionPolicy:{version:2,mode:"single"}},{lifecycle:"unknown"},{lifecycle:undefined},{manualOpenRequired:true},{opensAt:null},{dueAt:{toMillis:()=>0}},{dueAt:{toMillis:()=>NaN}},{allowLateSubmissions:"true"}])
+  assert.equal(multipleAnswerTransactionAllowed({...task,...bad},"school-a",allowed),false);
+ assert.equal(multipleAnswerTransactionAllowed(task,"school-b",()=>true),false);
+ assert.equal(multipleAnswerTransactionAllowed(task,"school-a",id=>id==="school-b"),false);
+ assert.match(indexSource,/createSchoolAssessmentSubmissionService\(\{db\}\)/);
+ assert.equal(isObjectiveSource("multiple_answer"),false);
+});

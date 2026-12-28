@@ -1,7 +1,7 @@
 import {platformWorkspaceAdmitted,platformScopedRequest} from "./platform-operations-attention.mjs?v=20261225-resilience1";
 import {app,auth} from "./firebase-core.js?v=1.3.0";
 import {normalizeDemoStudentBatch,prepareDemoStudentBatch,stageDemoStudentBatch} from "./demo-student-batch.mjs?v=20261227-stage";
-import {stageDemoStaffSelection,DEMO_STAFF_STAGE_LIMIT} from "./demo-staff-stage.mjs?v=20261227-r2";
+import {stageDemoStaffSelection,DEMO_STAFF_STAGE_LIMIT} from "./demo-staff-stage.mjs?v=20261229-preflight";
 import {sendPasswordResetEmail,onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 const functions=getFunctions(app,"asia-southeast1");
@@ -455,11 +455,17 @@ async function loadDemoStaffCandidates(){
     if(!current())return;
     if(result.schoolId!==schoolId||result.schoolRevision!==selected.revision||result.accessEnabled!==false||!Array.isArray(result.candidates))throw Error("Refresh the selected school before reviewing candidates.");
     host.replaceChildren();
+    if(result.stagingAuthority!=="explicit_active"){
+      const notice=document.createElement("p");notice.setAttribute("role","status");notice.textContent=result.stagingAuthority==="explicit_grant_required"?"Your registry access is recognized, but staging requires an explicit active Platform Administrator grant on your own login. No staging was attempted. Review your authority in System Users; do not grant administrator access to demo teachers.":"Staging authority could not be confirmed. The updated platformSchools backend is required before staging. No changes were made.";host.append(notice);
+      const link=document.createElement("a");link.href="system-users.html#account="+encodeURIComponent(actor);link.textContent="Review my platform account";host.append(link);
+      return;
+    }
     if(!result.candidates.length){host.textContent="No current unlinked staff invitations are available. Prepare staff in People & Access first.";return;}
     const candidates=result.candidates.slice().sort((a,b)=>a.displayName.localeCompare(b.displayName,undefined,{numeric:true}));
     const form=document.createElement("form");form.style.cssText="display:grid;gap:.65rem;min-width:0";
-    const hint=document.createElement("p");hint.textContent="Select verified synthetic staff. Each selected identity is reviewed, reserved and staged through the existing checks. Staging leaves ordinary sign-in suspended.";
-    const selectAll=document.createElement("button");selectAll.type="button";selectAll.className="own-button";selectAll.textContent="Select up to 12 candidates";
+    const hint=document.createElement("p");hint.textContent="Only enabled, email-verified logins may be selected. Identity conflicts are still checked by the server. Staging leaves ordinary sign-in suspended.";
+    const recovery=document.createElement("a");recovery.href="system-users.html";recovery.textContent="Review login or password recovery in System Users";
+    const selectAll=document.createElement("button");selectAll.type="button";selectAll.className="own-button";selectAll.textContent="Select up to 12 eligible verified candidates";
     const picks=[],count=document.createElement("p");count.setAttribute("role","status");
     const list=document.createElement("div");list.style.cssText="display:grid;gap:.5rem";
     for(const item of candidates){
@@ -468,8 +474,9 @@ async function loadDemoStaffCandidates(){
       const title=document.createElement("strong");title.textContent=item.displayName+" · "+item.role;
       label.append(pick,document.createTextNode(" "),title);
       const email=document.createElement("span");email.textContent=item.email;
-      const state=document.createElement("p"),conflict=item.reservationState==="review_required";
-      state.textContent=conflict?"Existing designation requires individual reconciliation.":item.reservationState==="reserved"?"Reserved — ready to stage":item.reviewed?"Reviewed — ready to reserve":"Needs verified-login review";
+      const state=document.createElement("p"),conflict=item.reservationState==="review_required"||item.loginState!=="verified";
+      const loginLabels={missing_login:"Login not created — prepare the existing invitation first.",email_unverified:"Email not verified — sign in and verify this exact email.",disabled:"Login disabled — review account recovery.",unavailable:"Login status unavailable — reload before staging."};
+      state.textContent=item.loginState!=="verified"?(loginLabels[item.loginState]||"Login readiness unconfirmed — reload before staging."):item.reservationState==="review_required"?"Existing designation requires individual reconciliation.":item.reservationState==="reserved"?"Verified login · reserved — ready to stage":item.reviewed?"Verified login · reviewed — ready to reserve":"Verified login — ready for identity review";
       pick.disabled=conflict;pick.addEventListener("change",()=>{confirmInput.checked=false;syncSelection();});picks.push({item,pick,state,conflict});
       card.append(label,email,state);list.append(card);
     }
@@ -484,14 +491,14 @@ async function loadDemoStaffCandidates(){
     confirmLabel.append(confirmInput,document.createTextNode(" I confirm the selected exact logins are synthetic-only. Review, reservation and staging will leave ordinary school access suspended."));
     const submit=document.createElement("button");submit.type="submit";submit.className="own-button";submit.textContent="Review, reserve & stage selected staff";
     const summary=document.createElement("p");summary.setAttribute("role","status");
-    form.append(hint,selectAll,count,list,confirmLabel,submit,summary);host.append(form);syncSelection();
+    form.append(hint,recovery,selectAll,count,list,confirmLabel,submit,summary);host.append(form);syncSelection();
     form.addEventListener("submit",async event=>{
       event.preventDefault();if(busy||!current()||submit.disabled||!confirmInput.checked||!form.reportValidity())return;
       const items=picks.filter(row=>row.pick.checked).map(row=>row.item);
       const scopeTurn=workspaceEpoch;busy=true;button.disabled=true;
       for(const field of form.elements)field.disabled=true;
       const checkScope=()=>{if(!current()||!currentWorkspace(scopeTurn)||selected.revision!==schoolRevision)throw Error("School or account changed.");};
-      const labels={not_started:"Not started",review_required:"Candidate changed — reload before action",reviewing:"Checking exact verified identity",reserving:"Reserving demo-only identity",staging:"Linking suspended membership",staged:"Staged — ordinary sign-in remains suspended",unconfirmed:"Outcome unconfirmed — reload before another operation"};
+      const labels={not_started:"Not started",review_required:"Candidate changed or login not verified — reload before action",reviewing:"Checking exact verified identity",reserving:"Reserving demo-only identity",staging:"Linking suspended membership",staged:"Staged — ordinary sign-in remains suspended",unconfirmed:"Outcome unconfirmed — reload before another operation"};
       try{
         const outcome=await stageDemoStaffSelection(items,{schoolId,schoolRevision,reason:"Review and stage selected verified synthetic staff identities for demo-only access.",checkScope,
           readCandidates:()=>execute("list_demo_staff_candidates",{schoolId}),execute,
