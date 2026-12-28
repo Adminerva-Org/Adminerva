@@ -508,7 +508,7 @@ function checkedObjectiveScores(source,questions,key,answers,rubric){
 // A teacher may check private drafts at any time, but releasing results must
 // not reveal item correctness to learners who can still submit in this class.
 function choiceReleaseAllowed(task,now=Date.now()){
- if(!isObjectiveSource(task?.submissionSource))return true;
+ if(!isObjectiveSource(task?.submissionSource)&&task?.submissionSource!=="multiple_answer")return true;
  if(task.lifecycle==="closed")return true;
  if((task.lifecycle||"active")!=="active")return false;
  const due=task.dueAt?.toMillis?.();

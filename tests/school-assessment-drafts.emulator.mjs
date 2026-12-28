@@ -122,13 +122,15 @@ test("objective lifecycle freezes keys, rejects out-of-scope or stale answers, c
   for(const submissionSource of ["multiple_answer","text","studio","github","link","multiple_choice","identification","matching"])
    await assert.rejects(assign(req(teacher,"deploy",{blueprintId:multiple.id,offeringId,requestKey:"multiple-"+submissionSource,submissionSource,opensAt:new Date(Date.now()-60000).toISOString(),dueAt:new Date(Date.now()+600000).toISOString()})));
   assert.equal((await db.collection(p+"assessments").where("blueprintId","==",multiple.id).get()).size,0);
-  // Internal capability exercises the canonical submission transaction only.
-  // The production factory and Gradebook still deny this format.
+  // Internal capabilities exercise canonical submission and Gradebook transactions.
+  // The production factories still deny this format.
   const stagedTaskId="unregistered-multiple-answer",stagedRef=db.doc(p+"assessments/"+stagedTaskId),
    stagedKeyRef=db.doc(p+"assessment_private/"+stagedTaskId),
    stagedFreeze=objectiveEngine.multipleAnswerDeploymentContent(multipleDraft.multipleAnswerQuestions,multipleDraft.choiceSettings),
    enabledRespond=submissions.createSchoolAssessmentSubmissionService({db,multipleAnswerTransactionEnabled:id=>id===schoolId}),
    wrongSchoolRespond=submissions.createSchoolAssessmentSubmissionService({db,multipleAnswerTransactionEnabled:id=>id===other}),
+   enabledGrade=gradebook.createSchoolGradebookService({db,multipleAnswerTransactionEnabled:id=>id===schoolId}),
+   wrongSchoolGrade=gradebook.createSchoolGradebookService({db,multipleAnswerTransactionEnabled:id=>id===other}),
    multiAnswers=[{questionId:"mq",optionIds:["b","a"]}],partialAnswers=[{questionId:"mq",optionIds:["a"]}],
    stagedInput={taskId:stagedTaskId,answers:multiAnswers,expectedRevision:0,submissionVersion:0,expectedDraftRevision:0,expectedSubmissionVersion:0};
   await stagedRef.set({schoolId,offeringId,ownerUid:teacher,reviewerUid:teacher,status:"deployed",published:true,title:"Synthetic multiple-answer quiz",
@@ -137,7 +139,7 @@ test("objective lifecycle freezes keys, rejects out-of-scope or stale answers, c
    opensAt:new Date(Date.now()-60000),dueAt:new Date(Date.now()+600000),allowLateSubmissions:false,
    ...stagedFreeze.publicContent});
   await stagedKeyRef.set({schoolId,taskId:stagedTaskId,blueprintId:multiple.id,blueprintRevision:2,...stagedFreeze.privateContent});
-  const multiLockRef=db.doc(p+"class_record_finalizations/"+offeringId);
+  const multiLockRef=db.doc(p+"class_record_finalizations/"+offeringId),courseId=stagedTaskId+"-coursework",courseRef=db.doc(p+"assessments/"+courseId),courseKeyRef=db.doc(p+"assessment_private/"+courseId);
   try{
    for(const action of ["get_draft","save_draft","submit"])
     await assert.rejects(respond(req(student,action,{...stagedInput,multipleAnswerTransactionEnabled:true})),{code:"not-found"});
@@ -172,21 +174,69 @@ test("objective lifecycle freezes keys, rejects out-of-scope or stale answers, c
    assert.equal(grades.size,1);const checked=grades.docs[0].data();
    assert.equal(checked.awarded,3);assert.equal(checked.total,3);assert.equal(checked.status,"draft");
    assert.equal(checked.evidenceType,"multiple_answer");assert.equal(checked.submissionDigest,version.data().submissionDigest);
-   await stagedRef.update({lifecycle:"closed",choiceResultsReleasedAt:new Date()});
+   const review={taskId:stagedTaskId,studentUid:student,submissionVersion:1,expectedGradeRevision:1};
+   const selection=[{gradeId:grades.docs[0].id,revision:1}];
+   await assert.rejects(grade(req(teacher,"get_draft",review)),{code:"permission-denied"});
+   await assert.rejects(wrongSchoolGrade(req(teacher,"get_draft",review)),{code:"permission-denied"});
+   await assert.rejects(enabledGrade(req(anotherTeacher,"get_draft",review)),{code:"permission-denied"});
+   assert.equal((await enabledGrade(req(teacher,"get_draft",review))).grade.awarded,3);
+   assert.equal((await enabledGrade(req(teacher,"list_task_results",{taskId:stagedTaskId}))).results[0].status,"draft");
+   await assert.rejects(enabledGrade(req(teacher,"auto_check",review)),{code:"failed-precondition"});
+   await assert.rejects(enabledGrade(req(teacher,"publish",review)),{code:"failed-precondition"});
+   await assert.rejects(enabledGrade(req(teacher,"publish_task_drafts",{taskId:stagedTaskId,expectedGradeRevisions:selection})),{code:"failed-precondition"});
+   assert.equal((await grade(req(student,"my_published"))).grades.some(row=>row.taskId===stagedTaskId),false);
+   await stagedRef.update({lifecycle:"closed"});
+   await assert.rejects(enabledGrade(req(teacher,"publish_task_drafts",{taskId:stagedTaskId})),{code:"invalid-argument"});
+   await assert.rejects(enabledGrade(req(teacher,"publish",{...review,expectedGradeRevision:undefined})),{code:"invalid-argument"});
+   const stale=await enabledGrade(req(teacher,"publish_task_drafts",{taskId:stagedTaskId,expectedGradeRevisions:[{gradeId:grades.docs[0].id,revision:2}]}));
+   assert.equal(stale.published,0);assert.equal(stale.failed,1);
+   await multiLockRef.set({schoolId,offeringId,revision:1,sourceDigest:"multiple-test",submissionFreeze:{schoolId,offeringId,submissionId:"c".repeat(64),finalizationRevision:1,sourceDigest:"multiple-test",subjectAssignmentRevision:1,state:"locked"}});
+   await assert.rejects(enabledGrade(req(teacher,"publish",review)),{code:"failed-precondition"});
+   const locked=await enabledGrade(req(teacher,"publish_task_drafts",{taskId:stagedTaskId,expectedGradeRevisions:selection}));
+   assert.equal(locked.published,0);
+   await multiLockRef.delete();
+   await head.collection("versions").doc("1").update({payload:{answers:partialAnswers}});
+   const tampered=await enabledGrade(req(teacher,"publish_task_drafts",{taskId:stagedTaskId,expectedGradeRevisions:selection}));
+   assert.equal(tampered.published,0);
+   await head.collection("versions").doc("1").update({payload:version.data().payload});
+   const released=await enabledGrade(req(teacher,"publish_task_drafts",{taskId:stagedTaskId,expectedGradeRevisions:selection}));
+   assert.equal(released.published,1);
+   assert.ok((await stagedRef.get()).data().choiceResultsReleasedAt);
+   assert.equal((await grade(req(student,"my_published"))).grades.find(row=>row.taskId===stagedTaskId).awarded,3);
+   assert.equal((await enabledGrade(req(teacher,"publish_task_drafts",{taskId:stagedTaskId,expectedGradeRevisions:selection}))).alreadyPublished,1);
    assert.equal((await enabledRespond(req(student,"submit",{...stagedInput,expectedDraftRevision:2}))).alreadyExisted,true);
    await assert.rejects(enabledRespond(req(student,"submit",{...stagedInput,answers:partialAnswers,expectedDraftRevision:2})),{code:"failed-precondition"});
    assert.equal((await head.collection("versions").get()).size,1);
    assert.equal((await enabledRespond(req(teacher,"inspect",{taskId:stagedTaskId,submissionId:receipt.submissionId}))).submissionDigest,checked.submissionDigest);
    await assert.rejects(enabledRespond(req(teacher,"request_revision",{taskId:stagedTaskId,submissionId:receipt.submissionId})),{code:"failed-precondition"});
    await assert.rejects(grade(req(teacher,"get",{taskId:stagedTaskId})),{code:"permission-denied"});
-   assert.equal((await grade(req(student,"my_published"))).grades.some(row=>row.taskId===stagedTaskId),false);
+   assert.equal((await grade(req(student,"my_published"))).grades.some(row=>row.taskId===stagedTaskId),true);
+   // Coursework must not acquire a grade simply by submitting.
+   await courseRef.set({...((await stagedRef.get()).data()),lifecycle:"active",assessmentType:"Activity",submissionPolicy:{version:1,mode:"coursework",integrity:"none"},choiceResultsReleasedAt:null,choiceResultsReleasedByUid:null});
+   await courseKeyRef.set({schoolId,taskId:courseId,blueprintId:multiple.id,blueprintRevision:2,...stagedFreeze.privateContent});
+   const courseInput={...stagedInput,taskId:courseId,answers:partialAnswers};
+   const courseReceipt=await enabledRespond(req(student,"submit",courseInput));
+   assert.equal(courseReceipt.version,1);
+   const courseReview={taskId:courseId,studentUid:student,submissionVersion:1,expectedGradeRevision:0};
+   assert.equal((await enabledGrade(req(teacher,"get_draft",courseReview))).grade,null);
+   await assert.rejects(enabledGrade(req(teacher,"auto_check",{...courseReview,expectedGradeRevision:undefined})),{code:"invalid-argument"});
+   await enabledGrade(req(teacher,"auto_check",courseReview));
+   const zero=(await enabledGrade(req(teacher,"get_draft",courseReview))).grade;
+   assert.equal(zero.awarded,0);assert.equal(zero.total,3);assert.equal(zero.status,"draft");
+   await assert.rejects(enabledGrade(req(teacher,"publish",{...courseReview,expectedGradeRevision:1})),{code:"failed-precondition"});
+   await courseRef.update({lifecycle:"closed"});
+   const finalZero=await enabledGrade(req(teacher,"publish",{...courseReview,expectedGradeRevision:1}));
+   assert.equal(finalZero.awarded,0);assert.equal(finalZero.status,"published");
+   assert.equal((await grade(req(student,"my_published"))).grades.find(row=>row.taskId===courseId).awarded,0);
   }finally{
    // Isolate the synthetic fixture from the remainder of the lifecycle suite.
    for(const name of ["assessment_response_drafts","assessment_submissions","student_grades","submission_audit","grade_audit"]){
-    const rows=await db.collection(p+name).where("taskId","==",stagedTaskId).get();
-    for(const row of rows.docs)await db.recursiveDelete(row.ref);
+    for(const id of [stagedTaskId,courseId]){
+     const rows=await db.collection(p+name).where("taskId","==",id).get();
+     for(const row of rows.docs)await db.recursiveDelete(row.ref);
+    }
    }
-   await multiLockRef.delete();await stagedRef.delete();await stagedKeyRef.delete();
+   await multiLockRef.delete();await stagedRef.delete();await stagedKeyRef.delete();await courseRef.delete();await courseKeyRef.delete();
   }
   const copyMatching=await create(req(teacher,"copy",{resourceId:matching.id}));
   const matchingCopy=(await db.doc(p+"assessment_blueprints/"+copyMatching.id).get()).data();

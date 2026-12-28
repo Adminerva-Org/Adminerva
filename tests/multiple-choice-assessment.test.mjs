@@ -672,3 +672,31 @@ test("objective release and coursework revisions fail closed on malformed persis
  assert.match(indexSource,/createSchoolAssessmentSubmissionService\(\{db\}\)/);
  assert.equal(isObjectiveSource("multiple_answer"),false);
 });
+
+ test("multiple-answer Gradebook capability, release window and frozen score binding",()=>{
+ const {multipleAnswerGradebookAllowed,assertMultipleAnswerGradeReady}=require("../functions/school-gradebook.js");
+ const {choiceReleaseAllowed,isObjectiveSource}=require("../functions/multiple-choice-assessment.js");
+ const {digestSubmission}=require("../functions/school-assessment-submissions.js");
+ const indexSource=readFileSync(new URL("../functions/index.js",import.meta.url),"utf8");
+
+ const task={schoolId:"school-a",submissionSource:"multiple_answer",status:"deployed",published:true,multipleAnswerLifecycleVersion:1,submissionPolicy:{version:1,mode:"single"},lifecycle:"active",opensAt:{toMillis:()=>1},dueAt:{toMillis:()=>10},rubric:[{name:"Question 1",points:3}]};
+ const enabled=id=>id==="school-a";
+ assert.equal(multipleAnswerGradebookAllowed(task,"school-a",enabled),true);
+ for(const invalid of [{published:false},{status:"draft"},{multipleAnswerLifecycleVersion:undefined},{schoolId:"school-b"},{manualOpenRequired:true}])assert.equal(multipleAnswerGradebookAllowed({...task,...invalid},"school-a",enabled),false);
+ assert.equal(multipleAnswerGradebookAllowed(task,"school-a"),false);
+ assert.equal(multipleAnswerGradebookAllowed(task,"school-a",()=>false),false);
+ assert.equal(choiceReleaseAllowed(task,10),false);
+ assert.equal(choiceReleaseAllowed(task,11),true);
+ assert.equal(choiceReleaseAllowed({...task,allowLateSubmissions:true},11),false);
+ assert.equal(choiceReleaseAllowed({...task,lifecycle:"closed",allowLateSubmissions:true},5),true);
+ assert.equal(choiceReleaseAllowed({...task,lifecycle:"archived"},11),false);
+ assert.equal(isObjectiveSource("multiple_answer"),false);
+ const payload={answers:[{questionId:"q",optionIds:["a","b"]}]};
+ const submission={personId:"person",studentUid:"student",submissionSource:"multiple_answer",currentVersion:1,payload,submissionDigest:digestSubmission("multiple_answer",payload)};
+ const grade={gradeSchema:"rubric_v1",evidenceType:"multiple_answer",personId:"person",studentUid:"student",submissionVersion:1,submissionDigest:submission.submissionDigest,awarded:3,total:3,pending:0,criteria:[{name:"Question 1",maximum:3,awardedPoints:3,pendingPoints:0,comment:"Correct"}]};
+ assert.doesNotThrow(()=>assertMultipleAnswerGradeReady(grade,task,submission));
+ for(const invalid of [{gradeSchema:"legacy_scalar_v1"},{evidenceType:"multiple_choice"},{personId:"other"},{studentUid:"other"},{submissionVersion:2},{submissionDigest:"stale"},{awarded:2},{total:4},{pending:1},{criteria:[{awardedPoints:1,pendingPoints:0}]}])assert.throws(()=>assertMultipleAnswerGradeReady({...grade,...invalid},task,submission));
+ assert.throws(()=>assertMultipleAnswerGradeReady(grade,task,{...submission,submissionSource:"multiple_choice"}));
+ assert.throws(()=>assertMultipleAnswerGradeReady(grade,task,{...submission,payload:{answers:[]}}));
+ assert.match(indexSource,/createSchoolGradebookService\(\{db\}\)/);
+});
