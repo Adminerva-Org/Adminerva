@@ -815,8 +815,11 @@ test("student staging reviews every selected registration before explicit confir
 
 test("synthetic staff staging has one explicit selection confirmation and a fixed audit purpose",async()=>{
  const {readFileSync}=await import("node:fs");
- const source=readFileSync(new URL("../js/core/owner-school-registry.mjs",import.meta.url),"utf8");
- const section=source.slice(source.indexOf("async function loadDemoStaffCandidates"),source.indexOf("async function loadDemoStudentPreparation"));
+ const section=readFileSync(new URL("../js/core/demo-staff-preparation-view.mjs",import.meta.url),"utf8");
+ const registry=readFileSync(new URL("../js/core/owner-school-registry.mjs",import.meta.url),"utf8");
+ const people=readFileSync(new URL("../js/school-admin/people-access.mjs",import.meta.url),"utf8");
+ assert.match(registry,/renderDemoStaffPreparation\(\{/);
+ assert.match(people,/renderDemoStaffPreparation\(\{/);
  assert.ok(section.includes("stageDemoStaffSelection(items"));
  assert.match(section,/!confirmInput\.checked\|\|!form\.reportValidity\(\)/);
  assert.match(section,/confirmInput\.checked=false;syncSelection\(\)/);
