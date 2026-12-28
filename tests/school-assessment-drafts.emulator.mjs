@@ -104,6 +104,23 @@ test("objective lifecycle freezes keys, rejects out-of-scope or stale answers, c
   await assert.rejects(create(req(teacher,"update",{resourceId:matching.id,expectedRevision:1,blueprint:{title:"Convert",defaultSubmissionSource:"text",rubric:[{name:"Work",points:1}]}})),{code:"failed-precondition"});
   const editMatching=await create(req(teacher,"update",{resourceId:matching.id,expectedRevision:1,blueprint:{...matchingDraft,title:"Edited matching"}}));
   assert.equal(editMatching.contentRevision,2);
+  const multipleDraft={title:"Private multiple answer",defaultSubmissionSource:"multiple_answer",multipleAnswerDraftVersion:1,choiceSettings:{version:1,shuffleQuestions:false,shuffleChoices:true},multipleAnswerQuestions:[{id:"mq",selectionMode:"multiple",prompt:"Select two",points:3,options:[{id:"a",text:"A"},{id:"b",text:"B"},{id:"c",text:"C"}],correctOptionIds:["b","a"]}]};
+  await assert.rejects(create(req(teacher,"create",{blueprint:{...multipleDraft,multipleAnswerDraftVersion:0}})),{code:"failed-precondition"});
+  const multiple=await create(req(teacher,"create",{blueprint:multipleDraft,requestKey:"multiple-private"}));
+  assert.equal(multiple.visibility,"private");
+  const multipleList=await create(req(teacher,"list"));
+  assert.equal(multipleList.multipleAnswerDraftVersion,1);
+  assert.deepEqual(multipleList.items.find(x=>x.id===multiple.id).multipleAnswerQuestions[0].correctOptionIds,["a","b"]);
+  assert.equal((await create(req(anotherTeacher,"list"))).items.some(x=>x.id===multiple.id),false);
+  await assert.rejects(create(req(anotherTeacher,"copy",{resourceId:multiple.id})),{code:"permission-denied"});
+  await assert.rejects(create(req(teacher,"update",{resourceId:multiple.id,expectedRevision:1,blueprint:{...multipleDraft,multipleAnswerDraftVersion:0}})),{code:"failed-precondition"});
+  await assert.rejects(create(req(teacher,"update",{resourceId:multiple.id,expectedRevision:1,blueprint:{title:"Convert",defaultSubmissionSource:"text",rubric:[{name:"Work",points:1}]}})),{code:"failed-precondition"});
+  assert.equal((await create(req(teacher,"update",{resourceId:multiple.id,expectedRevision:1,blueprint:{...multipleDraft,title:"Edited multiple answer"}}))).contentRevision,2);
+  const copiedMultiple=await create(req(teacher,"copy",{resourceId:multiple.id}));
+  assert.deepEqual((await db.doc(p+"assessment_blueprints/"+copiedMultiple.id).get()).data().multipleAnswerQuestions[0].correctOptionIds,["a","b"]);
+  for(const submissionSource of ["multiple_answer","text","studio","github","link","multiple_choice","identification","matching"])
+   await assert.rejects(assign(req(teacher,"deploy",{blueprintId:multiple.id,offeringId,requestKey:"multiple-"+submissionSource,submissionSource,opensAt:new Date(Date.now()-60000).toISOString(),dueAt:new Date(Date.now()+600000).toISOString()})));
+  assert.equal((await db.collection(p+"assessments").where("blueprintId","==",multiple.id).get()).size,0);
   const copyMatching=await create(req(teacher,"copy",{resourceId:matching.id}));
   const matchingCopy=(await db.doc(p+"assessment_blueprints/"+copyMatching.id).get()).data();
   assert.deepEqual(matchingCopy.matchingGroups,matchingDraft.matchingGroups);
