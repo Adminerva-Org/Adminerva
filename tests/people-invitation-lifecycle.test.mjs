@@ -293,3 +293,41 @@ test("person inspection dialogs live outside hidden tab panels and close before 
  assert.match(client,/if\(detail\?\.open&&detail\.contains\(button\)\)/);
  assert.match(client,/\+\+detailRun;detail\.close\(\);\s*}\s*setTab\(tab\)/);
 });
+
+test("unified invitation creates or reuses one school staff profile atomically",async()=>{
+ const {createPeopleDirectoryService}=require("../functions/people-directory.js");
+ const {createHash}=require("node:crypto");
+ const schoolId="demo-school",uid="school-admin",email="new.teacher@example.test",role="teacher",prefix="schools/"+schoolId+"/";
+ const school={state:"active",compatibilityMode:"v4_only",provisioningMode:"standard",productionAuthorized:true};
+ const member={schoolId,status:"active",roles:["school_admin"],revision:1};
+ const rows=new Map([["platform_schools/"+schoolId,school],[prefix+"memberships/"+uid,member]]);
+ const snap=path=>({exists:rows.has(path),id:path.split("/").at(-1),data:()=>rows.get(path)});
+ const ref=path=>({path,id:path.split("/").at(-1),get:async()=>snap(path)});
+ let serial=0;
+ const collection=(path,filters=[],cap=Infinity)=>({
+  doc:id=>ref(path+"/"+(id||"audit-"+(++serial))),where:(key,op,value)=>collection(path,[...filters,[key,value]],cap),limit:n=>collection(path,filters,n),
+  get:async()=>{const docs=[...rows.keys()].filter(key=>key.startsWith(path+"/")&&key.split("/").length===path.split("/").length+1&&filters.every(([field,value])=>rows.get(key)[field]===value)).slice(0,cap).map(snap);return {size:docs.length,docs};}
+ });
+ const writes=[],db={doc:ref,collection,runTransaction:async fn=>{
+  const pending=[];const result=await fn({get:r=>r.get(),create:(r,v)=>{assert(!rows.has(r.path));pending.push([r.path,v]);},update:(r,v)=>pending.push([r.path,{...rows.get(r.path),...v}])});
+  for(const [path,value] of pending){rows.set(path,value);writes.push(path);}return result;
+ }};
+ const service=createPeopleDirectoryService({db});
+ const request=data=>({auth:{uid,token:{email:"admin@example.test",email_verified:true}},data:{schoolId,...data}});
+ const invite={action:"invite",role,email,unifiedStaff:true,createStaffProfile:true,displayName:"New Teacher"};
+ const key=createHash("sha256").update(role+"\0"+email).digest("hex").slice(0,48);
+ const conflictPath=prefix+"invitations/conflict";
+ rows.set(conflictPath,{schoolId,email,personId:"other",requestedRole:"registrar",status:"pending"});
+ await assert.rejects(service(request(invite)),/Conflicting invitation/);assert.equal(writes.length,0);rows.delete(conflictPath);
+ await assert.rejects(service(request({...invite,role:"student"})));assert.equal(writes.length,0);
+ const first=await service(request(invite));assert.equal(first.invitationId,key);assert.equal(first.personCreated,true);assert.equal(first.status,"pending");
+ assert.equal(rows.get(prefix+"people/"+first.personId).kind,"staff");
+ assert.equal(rows.get(prefix+"invitations/"+key).personId,first.personId);
+ assert.equal(rows.get(prefix+"people/"+first.personId).authUid,null);
+ assert.equal([...rows.keys()].filter(key=>key.includes("/memberships/")).length,1);
+ const n=writes.length,again=await service(request(invite));assert.equal(again.personId,first.personId);assert.equal(again.personCreated,false);assert.equal(writes.length,n);
+ await assert.rejects(service(request({...invite,displayName:"Different Person"})),/existing profile/);assert.equal(writes.length,n);
+ await assert.rejects(service(request({...invite,createStaffProfile:false,personId:first.personId,expectedPersonRevision:2})),/profile changed/);
+ const reused=await service(request({action:"invite",role,email,personId:first.personId,unifiedStaff:true,expectedPersonRevision:1}));assert.equal(reused.personId,first.personId);assert.equal(reused.personCreated,false);assert.equal(writes.length,n);
+ member.roles=["teacher"];await assert.rejects(service(request(invite)));assert.equal(writes.length,n);
+});
