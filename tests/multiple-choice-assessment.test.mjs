@@ -742,3 +742,19 @@ test("teacher Multiple Answer review renders all selections and gates release",(
  assert.equal(api.choiceReleaseReady({submissionSource:"multiple_answer",lifecycle:"active",dueAt:Date.now()+60000}),false);
  assert.equal(api.choiceReleaseReady({submissionSource:"multiple_answer",lifecycle:"closed"}),true);
 });
+
+test("multiple-answer preparation reuses the revision-bound classroom retry journal",async()=>{
+ const {readDeploymentRecovery,writeDeploymentRecovery,clearDeploymentRecovery}=await import("../js/assessment/teacher-deployment-recovery.mjs");
+ const mem=new Map(),db={getItem:k=>mem.get(k)??null,setItem:(k,v)=>mem.set(k,v),removeItem:k=>mem.delete(k)};
+ const scope={uid:"t",schoolId:"s",blueprintId:"b"},row={version:1,...scope,settings:{blueprintId:"b",expectedBlueprintRevision:2,submissionSource:"multiple_answer",opensAt:"2026-12-29T00:00:00Z",dueAt:"2026-12-30T00:00:00Z",allowLateSubmissions:false,manualOpenRequired:false},entries:[{offeringId:"c",requestKey:"k",confirmed:false}]};
+ assert.equal(readDeploymentRecovery(db,scope),null);
+ assert.equal(writeDeploymentRecovery(db,scope,row).settings.submissionSource,"multiple_answer");
+ assert.equal(readDeploymentRecovery(db,scope).settings.expectedBlueprintRevision,2);
+ assert.equal(readDeploymentRecovery(db,{...scope,schoolId:"other"}),null);
+ assert.throws(()=>writeDeploymentRecovery(db,scope,{...row,settings:{...row.settings,manualOpenRequired:true}}));
+ assert.throws(()=>writeDeploymentRecovery(db,scope,{...row,settings:{...row.settings,expectedBlueprintRevision:3}}));
+ assert.equal(writeDeploymentRecovery(db,scope,{...row,entries:[{...row.entries[0],confirmed:true}]}).entries[0].confirmed,true);
+ assert.equal(writeDeploymentRecovery(db,scope,row).entries[0].confirmed,true);
+ clearDeploymentRecovery(db,scope,row);
+ assert.equal(readDeploymentRecovery(db,scope),null);
+});
