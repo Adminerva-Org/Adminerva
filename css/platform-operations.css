@@ -64,3 +64,11 @@
 .opc button.opc-review-metric[aria-pressed="true"]{border-color:var(--av-primary,#2755c8);background:var(--av-surface-muted,#f8fafd)}
 
 @media(min-width:681px){.opc-review-metrics{grid-template-columns:repeat(auto-fit,minmax(min(100%,10rem),1fr))}}@media(max-width:350px){.opc-review-metrics{grid-template-columns:minmax(0,1fr)}}
+
+/* Keep the current incident context and close action within reach on phones. */
+.opc #opc-history-dialog{width:min(44rem,calc(100% - 1rem));padding:0;max-height:min(90dvh,52rem)}
+.opc-history-header{position:sticky;top:0;z-index:1;padding:.75rem 1rem;background:var(--av-surface,#fff);border-bottom:1px solid var(--av-border,#dce4f0)}
+.opc-history-header h2{margin:0}.opc-history-header button{min-height:44px}
+.opc-history-receipt{margin:.75rem 1rem 0;padding:.65rem;border:1px solid var(--av-border,#dce4f0);border-inline-start:3px solid var(--av-primary,#2755c8);border-radius:.45rem;background:var(--av-surface-muted,#f8fafd);color:var(--av-ink,#14243c);font-size:.85rem;overflow-wrap:anywhere}
+#opc-history{padding:1rem;overflow-wrap:anywhere}#opc-history h3{font-weight:750;margin:.65rem 0 .35rem}#opc-history .opc-actions{margin:.5rem 0 1rem}#opc-history .opc-actions button{min-height:44px}
+@media(max-width:480px){.opc #opc-history-dialog{max-height:calc(100dvh - 1rem)}.opc-history-header,#opc-history{padding:.75rem}.opc-history-receipt{margin:.6rem .75rem 0}#opc-history .opc-actions{display:grid;grid-template-columns:minmax(0,1fr)}#opc-history .opc-actions a{min-height:44px;display:flex;align-items:center}}
