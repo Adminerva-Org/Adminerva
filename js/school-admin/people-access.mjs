@@ -508,7 +508,7 @@ async function loadInlineDemoStaff(){
     renderDemoStaffPreparation({host,button,result,schoolId:lease.schoolId,schoolRevision:result.schoolRevision,actor,current,checkScope,execute,buttonClass:"pa-action",
       isBusy:()=>pendingWrite,
       begin:()=>{if(pendingWrite||!current())return false;pendingWrite=true;return true;},
-      finish:()=>{pendingWrite=false;}});
+      finish:()=>{pendingWrite=false;if(current())void Promise.allSettled([loadOnboardingInvitations(false),loadOverview()]);}});
   }catch(error){if(current())host.textContent=error?.message||"Demo preparation unavailable.";}
   finally{if(current())button.disabled=false;}
 }

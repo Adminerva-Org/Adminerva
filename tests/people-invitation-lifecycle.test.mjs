@@ -304,9 +304,10 @@ test("unified invitation creates or reuses one school staff profile atomically",
  const snap=path=>({exists:rows.has(path),id:path.split("/").at(-1),data:()=>rows.get(path)});
  const ref=path=>({path,id:path.split("/").at(-1),get:async()=>snap(path)});
  let serial=0;
- const collection=(path,filters=[],cap=Infinity)=>({
-  doc:id=>ref(path+"/"+(id||"audit-"+(++serial))),where:(key,op,value)=>collection(path,[...filters,[key,value]],cap),limit:n=>collection(path,filters,n),
-  get:async()=>{const docs=[...rows.keys()].filter(key=>key.startsWith(path+"/")&&key.split("/").length===path.split("/").length+1&&filters.every(([field,value])=>rows.get(key)[field]===value)).slice(0,cap).map(snap);return {size:docs.length,docs};}
+ const collection=(path,filters=[],cap=Infinity,after="")=>({
+  doc:id=>ref(path+"/"+(id||"audit-"+(++serial))),where:(key,op,value)=>collection(path,[...filters,[key,value]],cap,after),limit:n=>collection(path,filters,n,after),
+  orderBy:()=>collection(path,filters,cap,after),startAfter:id=>collection(path,filters,cap,id),
+  get:async()=>{const docs=[...rows.keys()].filter(key=>key.startsWith(path+"/")&&key.split("/").length===path.split("/").length+1&&key.split("/").at(-1)>after&&filters.every(([field,value])=>rows.get(key)[field]===value)).sort().slice(0,cap).map(snap);return {size:docs.length,docs};}
  });
  const writes=[],db={doc:ref,collection,runTransaction:async fn=>{
   const pending=[];const result=await fn({get:r=>r.get(),create:(r,v)=>{assert(!rows.has(r.path));pending.push([r.path,v]);},update:(r,v)=>pending.push([r.path,{...rows.get(r.path),...v}])});
@@ -330,6 +331,28 @@ test("unified invitation creates or reuses one school staff profile atomically",
  await assert.rejects(service(request({...invite,createStaffProfile:false,personId:first.personId,expectedPersonRevision:2})),/profile changed/);
  const reused=await service(request({action:"invite",role,email,personId:first.personId,unifiedStaff:true,expectedPersonRevision:1}));assert.equal(reused.personId,first.personId);assert.equal(reused.personCreated,false);assert.equal(writes.length,n);
  member.roles=["teacher"];await assert.rejects(service(request(invite)));assert.equal(writes.length,n);
+ member.roles=["school_admin"];
+ const invitePath=prefix+"invitations/"+key,prior=rows.get(invitePath);
+ let listing=await service(request({action:"list_onboarding_invitations"}));
+ assert.equal(listing.items[0].state,"invited");assert.equal(listing.items[0].canShare,true);assert.equal(listing.items[0].canRenew,false);
+ rows.set(invitePath,{...prior,expiresAt:{toMillis:()=>Date.now()-1000}});
+ listing=await service(request({action:"list_onboarding_invitations"}));assert.equal(listing.items[0].canRenew,true);
+ const renew={action:"invite",role,email,personId:first.personId,unifiedStaff:true,expectedPersonRevision:1,expectedInvitationRevision:1};
+ await assert.rejects(service(request({...renew,expectedInvitationRevision:99})),/reviewed invitation changed/);assert.equal(writes.length,n);
+ await service(request(renew));assert.equal(rows.get(invitePath).revision,2);
+ rows.set(invitePath,{...rows.get(invitePath),status:"revoked",revision:3});
+ const reissue={...renew,expectedInvitationRevision:3,reviewedRevocations:[{invitationId:key,revision:3}]};
+ const beforeRecovery=writes.length;
+ await assert.rejects(service(request(reissue)));assert.equal(writes.length,beforeRecovery);
+ Object.assign(school,{state:"draft",tenantPurpose:"demo",productionAuthorized:false});
+ rows.set("platform_admins/"+uid,{role:"platform_admin",status:"active"});
+ listing=await service(request({action:"list_onboarding_invitations",platformMode:"assist"}));assert.equal(listing.items[0].canReissue,true);
+ await assert.rejects(service(request({...reissue,platformMode:"assist",expectedInvitationRevision:2})),/reviewed invitation changed/);
+ assert.equal(writes.length,beforeRecovery);
+ const recovered=await service(request({...reissue,platformMode:"assist"}));assert.equal(recovered.personId,first.personId);assert.equal(recovered.invitationId,key);
+ assert.equal(rows.get(invitePath).revision,4);assert.equal(rows.get(invitePath).status,"pending");assert.equal(rows.get(prefix+"people/"+first.personId).authUid,null);
+ assert.equal([...rows.keys()].filter(key=>key.startsWith(prefix+"people/")).length,1);
+ assert.equal([...rows.keys()].filter(key=>key.includes("/memberships/")).length,1);
 });
 
 test("bulk staff invitations validate every row, reuse canonical writer and stop on uncertain receipt",async()=>{
