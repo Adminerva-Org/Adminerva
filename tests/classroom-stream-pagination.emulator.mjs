@@ -8,6 +8,7 @@ import {readFileSync} from "node:fs";
 import classroom from "../functions/school-classroom-stream.js";
 import academics from "../functions/school-academics.js";
 import schedules from "../functions/school-schedules.js";
+import alignment from "../functions/school-curriculum-alignment.js";
 let app,db,env,service;
 const schoolId="classroom-page-school",prefix="schools/"+schoolId+"/",offeringId="work-immersion";
 const auth=uid=>({uid,token:{email_verified:true,email:uid+"@example.test"}});
@@ -130,4 +131,42 @@ test("student weekly schedule exposes only currently enrolled active offerings a
  try{await assert.rejects(invoke("student"),{code:"permission-denied"});}finally{await member.update({status:"active"});}
  const person=db.doc(prefix+"people/person");await person.update({authUid:"other"});
  try{await assert.rejects(invoke("student"),{code:"permission-denied"});}finally{await person.update({authUid:"student"});}
+});
+
+test("material curriculum link is school/class scoped, server canonical and version-pinned",async()=>{
+ const scope={programId:"program",gradeLevel:"Grade 12",subjectId:"immersion",yearId:"year",termId:"term"},mapId=alignment.mapKey(scope);
+ const mapRef=db.doc(prefix+"curriculum_maps/"+mapId),offering=db.doc(prefix+"course_offerings/"+offeringId);
+ const unit={unitId:"unit-one",week:2,title:"Official unit",competencies:[]};
+ await Promise.all([
+  offering.update({...scope,sectionId:"section"}),
+  db.doc(prefix+"sections/section").set({schoolId,status:"active",programId:scope.programId,gradeLevel:scope.gradeLevel}),
+  mapRef.set({schoolId,mapId,scope,publishedVersion:1}),
+  mapRef.collection("versions").doc("1").set({schoolId,mapId,scope,version:1,content:{units:[unit]}})
+ ]);
+ const request={mapId,version:1,unitId:unit.unitId},create={action:"create",kind:"material",title:"Curriculum-linked material"};
+ await assert.rejects(call("teacher",{...create,curriculumUnit:{...request,mapId:"wrong-map"}}),{code:"failed-precondition"});
+ await assert.rejects(call("teacher",{...create,curriculumUnit:{...request,unitId:"wrong-unit"}}),{code:"invalid-argument"});
+ await assert.rejects(call("outsider",{...create,curriculumUnit:request}),{code:"permission-denied"});
+ await assert.rejects(call("teacher",{...create,curriculumUnit:{...request,version:2}}),{code:"failed-precondition"});
+ const student=await call("student",{action:"create",body:"Student cannot link",curriculumUnit:request});
+ assert.equal(student.curriculumUnit,null);
+ const created=await call("teacher",{...create,curriculumUnit:{...request,unitTitle:"Forged title",week:60}});
+ const expected={...request,week:2,unitTitle:"Official unit"};
+ assert.deepEqual(created.curriculumUnit,expected);
+ const stream=await call("student",{action:"list",pageVersion:1});
+ assert.equal(stream.materialCurriculumVersion,1);
+ assert.deepEqual(stream.posts.find(p=>p.postId===created.postId)?.curriculumUnit,expected);
+ await mapRef.collection("versions").doc("2").set({schoolId,mapId,scope,version:2,content:{units:[{...unit,title:"New official title"}]}});
+ await mapRef.update({publishedVersion:2});
+ await assert.rejects(call("teacher",{...create,curriculumUnit:request}),{code:"failed-precondition"});
+ const edit={action:"update",postId:created.postId,expectedRevision:1,title:"Updated body"};
+ await assert.rejects(call("teacher",{...edit,curriculumUnit:null}),{code:"failed-precondition"});
+ await assert.rejects(call("teacher",{...edit,curriculumUnit:{...request,version:2}}),{code:"failed-precondition"});
+ const updated=await call("teacher",edit);
+ assert.deepEqual(updated.curriculumUnit,expected);
+ const explicit=await call("teacher",{...edit,expectedRevision:2,curriculumUnit:request});
+ assert.deepEqual(explicit.curriculumUnit,expected);
+ const unlinked=await call("teacher",create);
+ const linked=await call("teacher",{action:"update",postId:unlinked.postId,expectedRevision:1,title:"Add official unit",curriculumUnit:{...request,version:2}});
+ assert.equal(linked.curriculumUnit.unitTitle,"New official title");
 });
