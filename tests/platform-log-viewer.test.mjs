@@ -376,7 +376,7 @@ test("platform dashboard preferences are allowlisted, workspace-bound and never 
 test("operations overview avoids hidden detailed rendering and preserves specialized maintenance handoffs",()=>{
  const ops=read("js/core/platform-operations.mjs"),page=read("platform-operations.html");
  assert.match(ops,/if\(!detailView\)\{\s*if\(!overviewRendered\)\{renderVisuals\(data\);overviewRendered=true;\}\s*return;\s*\}\s*if\(detailsRendered\)return;\s*renderDetails\(data\);detailsRendered=true;/);
- assert.match(ops,/function clear\(\)\{ready=false;loadedOverview=null;overviewRendered=false;detailsRendered=false;/);
+ assert.match(ops,/function clear\(\)\{historyIncidentId=null;\$\("opc-history-receipt"\)\.hidden=true;\$\("opc-history-receipt"\)\.textContent="";ready=false;loadedOverview=null;overviewRendered=false;detailsRendered=false;/);
  assert.match(ops,/worklist\.snapshot\.incidentCoverage==="partial"/);
  assert.match(ops,/const impact=available\("impact"\)\?data\.impact:null,trends=available\("trends"\)/);
  assert.match(page,/href="admin-analytics.html#operations"/);
@@ -592,7 +592,7 @@ test("session readiness evidence distinguishes callable, provider data and unver
 test("operations readiness uses existing requests and clears session evidence on scope denial",()=>{
  const page=read("platform-operations.html"),ops=read("js/core/platform-operations.mjs");
  assert.match(page,/id="opc-readiness-evidence"/);
- assert.match(ops,/function clear\(\)\{ready=false;loadedOverview=null;overviewRendered=false;detailsRendered=false;readinessEvidence=\{\}/);
+ assert.match(ops,/function clear\(\)\{historyIncidentId=null;\$\("opc-history-receipt"\)\.hidden=true;\$\("opc-history-receipt"\)\.textContent="";ready=false;loadedOverview=null;overviewRendered=false;detailsRendered=false;readinessEvidence=\{\}/);
  assert.match(ops,/onDenied:\(\)=>\{\+\+epoch;busy=false;clear\(\)/);
  assert.match(ops,/action==="billing_metrics"\?"billing":action==="infrastructure_metrics"\?"infrastructure":null/);
  assert.match(ops,/recordReadiness\(kind,result\.state==="ready"\?result\.value:null\)/);
