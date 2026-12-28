@@ -876,7 +876,7 @@ function createSchoolAssessmentService({db,identificationDeploymentEnabled=false
         unique.set(doc.id,doc);
     docs=[...unique.values()];
    }
-   return {choiceContentVersion:1,choiceLearningSupportVersion:1,identificationDeploymentVersion:identificationDeployReady?1:0,matchingDeploymentVersion:matchingLifecycleReady?1:0,assessments:docs.map(doc=>({
+   return {choiceContentVersion:1,choiceLearningSupportVersion:1,identificationDeploymentVersion:identificationDeployReady?1:0,matchingDeploymentVersion:matchingLifecycleReady?1:0,assessments:docs.filter(doc=>doc.data().submissionSource!=="multiple_answer"||(!ctx.platformOverride&&multipleAnswerTransactionAllowed(doc.data(),ctx.schoolId,multipleAnswerTransactionEnabled))).map(doc=>({
       taskId:doc.id,blueprintId:doc.data().blueprintId||null,
       blueprintRevision:doc.data().blueprintRevision||null,
       title:doc.data().title,description:doc.data().description||"",
@@ -885,6 +885,7 @@ function createSchoolAssessmentService({db,identificationDeploymentEnabled=false
       rubric:doc.data().rubric||[],
       ...(doc.data().submissionSource===CHOICE_SOURCE?{multipleChoiceQuestions:doc.data().multipleChoiceQuestions||[],choiceSettings:normalizeChoiceSettings(doc.data().choiceSettings),choiceResultsReleased:!!doc.data().choiceResultsReleasedAt}:{}),
       ...(doc.data().submissionSource===IDENTIFICATION_SOURCE?{identificationQuestions:projectIdentificationQuestions(doc.data().identificationQuestions),choiceResultsReleased:!!doc.data().choiceResultsReleasedAt}:{}),
+      ...(doc.data().submissionSource==="multiple_answer"?{multipleAnswerQuestions:multipleAnswerPresentation(doc.data().multipleAnswerQuestions,{}, {schoolId:ctx.schoolId,taskId:doc.id,personId:ctx.uid}).questions,choiceResultsReleased:!!doc.data().choiceResultsReleasedAt}:{}),
       ...(doc.data().submissionSource===MATCHING_SOURCE?{matchingGroups:matchingPresentation(doc.data().matchingGroups,{}, {schoolId:ctx.schoolId,taskId:doc.id,personId:ctx.uid}),choiceResultsReleased:!!doc.data().choiceResultsReleasedAt}:{}),
       rubricMax:doc.data().rubricMax||0,offeringId:doc.data().offeringId,
       yearId:doc.data().yearId,termId:doc.data().termId,
