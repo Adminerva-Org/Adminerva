@@ -12,7 +12,7 @@ import {
   preserveRecoveryAssessmentDraft,readRecoveryAssessmentDraft,clearDeviceAssessmentDraft
 } from "./assessment-draft-recovery.mjs?v=20261229-multiple-answer-response";
 import {createMatchingResponse} from "./matching-response.mjs?v=20261227-matching-prompt-navigation";
-import {createMultipleAnswerResponse} from "./multiple-answer-response.mjs?v=20261229-learner-integration";
+import {createMultipleAnswerResponse,normalizeMultipleAnswerResponse} from "./multiple-answer-response.mjs?v=20261229-learner-integration";
 
 const isObjectiveSource=source=>["multiple_choice","identification","matching","multiple_answer"].includes(source);
 const objectiveQuestions=task=>task?.submissionSource==="matching"?(task.matchingGroups||[]).flatMap(g=>g.pairs):task?.submissionSource==="identification"?task.identificationQuestions||[]:task?.submissionSource==="multiple_answer"?task.multipleAnswerQuestions||[]:task?.multipleChoiceQuestions||[];
@@ -646,6 +646,10 @@ if(panel&&list&&status&&schoolHost){
     button.type="button";
     button.addEventListener("click",()=>{
       if(!confirm("Restore the older device draft into this editor? The current school copy will be kept in device recovery storage before any cloud save."))return;
+      if(session.context.source==="multiple_answer"){
+        try{normalizeMultipleAnswerResponse(generalTask.multipleAnswerQuestions,old.payload.answers??[]);}
+        catch{showDraftStatus(session,"The older device response no longer matches the verified questions. Both saved copies are unchanged.");return;}
+      }
       const current={schemaVersion:1,...session.context,
         payload:currentGeneralPayload(session.context.source),
         pending:false,revision:session.revision,
