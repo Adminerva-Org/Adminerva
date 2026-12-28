@@ -404,7 +404,7 @@ test("platform users and logs share admission and clear sensitive views; uncerta
  for(const source of [users,logs])assert.match(source,/platformScopedRequest/);
  assert.match(users,/\+\+workspaceEpoch;\+\+listRun;\+\+detailRun/);assert.match(users,/pu-reset-link","pu-create-link/);assert.match(users,/creationNeedsRefresh=true/);assert.match(users,/if\(!current\(turn\)\)return;\s*await sendPasswordResetEmail/);
  assert.match(logs,/\$\("pl-live-console"\)\.replaceChildren\(\)/);assert.match(logs,/state\.byUid\.has\(state\.selectedUid\)/);assert.match(logs,/system-users\.html#"\+new URLSearchParams\(\{account:state.selectedUid\}\)/);
- assert.match(read("platform-logs.html"),/id="pl-retry-directory"/);assert.match(ops,/clear\(\);\s*status\(e\?\.code==="functions\/failed-precondition"/);assert.match(ops,/Operation confirmed by backend, but refresh failed/);
+ assert.match(read("platform-logs.html"),/id="pl-retry-directory"/);assert.match(ops,/clear\(\);\s*status\(e\?\.code==="functions\/failed-precondition"/);assert.match(ops,/Overview refresh failed; reload before any further action/);
 });
 
 
@@ -848,4 +848,23 @@ test("personal due work is limited to the verified owner and known due cycles",a
  assert.match(ops,/item.title\|\|"Incident "\+item.id/);
  assert.match(ops,/status\("Loading exact incident history…","loading"\)/);
  assert.match(page,/option value="mine_due"/);
+});
+
+test("incident continuation is exact, contextual and never changes the reviewed target",async()=>{
+ const {incidentReviewContinuation}=await import("../js/core/platform-operations-attention.mjs");
+ for(const action of ["change_incident","change_incident_ownership","change_preventive_action","acknowledge_incident_reminder","queue_incident_reminder"]){
+  assert.equal(incidentReviewContinuation(action,{incidentId:"case-1"},"case-1",true),"case-1");
+  assert.equal(incidentReviewContinuation(action,{incidentId:"case-2"},"case-1",true),null);
+  assert.equal(incidentReviewContinuation(action,{incidentId:"case-1"},"case-1",false),null);
+ }
+ assert.equal(incidentReviewContinuation("update_monitoring",{incidentId:"case-1"},"case-1",true),null);
+ assert.equal(incidentReviewContinuation("change_incident",{incidentId:"../case"},"../case",true),null);
+ const ops=read("js/core/platform-operations.mjs"),page=read("platform-operations.html");
+ assert.match(ops,/if\(turn!==epoch\|\|uid!==owner\|\|!valid\(\)\|\|hours!==windowHours\(\)\)return false/);
+ assert.match(ops,/if\(!refreshed\)\{status\(receipt\+" Overview refresh failed/);
+ assert.match(ops,/if\(reviewId&&current\(\)&&!busy\)\{await history\(\{id:reviewId\},null,receipt\+" "\+overviewStatus\)/);
+ assert.match(ops,/result\?\.incidentId!==expectedId\|\|\(result.incident\?result.incident.id!==expectedId:!pattern\)/);
+ assert.match(ops,/function clear\(\)\{historyIncidentId=null/);
+ assert.match(page,/id="opc-history-dialog" aria-labelledby="opc-history-heading"/);
+ assert.match(page,/id="opc-history-receipt" role="status"/);
 });
