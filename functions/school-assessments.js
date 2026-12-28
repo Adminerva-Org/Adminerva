@@ -997,7 +997,9 @@ function createSchoolAssessmentService({db,identificationDeploymentEnabled=false
      }
      const now=Date.now(),open=task.opensAt.toMillis(),due=task.dueAt.toMillis();
      const multipleOpen=multiple&&input.action==="student_task"&&lifecycle==="active"&&!task.choiceResultsReleasedAt&&now>=open&&(now<=due||task.allowLateSubmissions===true);
-     const multipleDisplay=multipleOpen?multipleAnswerPresentation(task.multipleAnswerQuestions,task.choiceSettings,{schoolId:ctx.schoolId,taskId:doc.id,personId}):null;
+     // Retain the original displayed item numbering for published grades without exposing prompts.
+     const multipleShuffle=multiple&&normalizeChoiceSettings(task.choiceSettings).shuffleQuestions;
+     const multipleDisplay=(multipleOpen||multipleShuffle)?multipleAnswerPresentation(task.multipleAnswerQuestions,task.choiceSettings,{schoolId:ctx.schoolId,taskId:doc.id,personId},{includeQuestions:multipleOpen}):null;
      const manualExam=task.submissionSource==="studio"&&task.manualOpenRequired===true;
      const waiting=manualExam&&task.manualAccessState!=="open";
      const choiceSettings=task.submissionSource===CHOICE_SOURCE?normalizeChoiceSettings(task.choiceSettings):null;
