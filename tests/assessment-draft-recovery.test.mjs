@@ -316,3 +316,30 @@ test("new generation formats reuse private editor gates and rubric replacement r
  assert.equal(readDeviceAssessmentDraft(db,{...scope,source:"multiple_choice"}),null);
  for(const answers of [[{questionId:"q",optionIds:["a","a"]}],[{questionId:"q",optionIds:[],extra:true}],[{questionId:"q",optionId:"a"}],[{questionId:"q",optionIds:[]},{questionId:"q",optionIds:["a"]}]])assert.throws(()=>draftPayload(scope.source,{answers}));
 });
+
+test("student Multiple Answer editor uses canonical payload and draft recovery dispatch",()=>{
+ const source=readFileSync("js/student/v4-assessments.mjs","utf8");
+ const from=source.indexOf("  function currentGeneralPayload("),to=source.indexOf("  function showDraftStatus(",from);
+ assert.ok(from>=0&&to>from);
+ const restored=[],component={read:()=>[{questionId:"q",optionIds:["b","a"]}],apply:rows=>restored.push(rows)};
+ const api=new Function("draftPayload","multipleAnswerResponse",source.slice(from,to)+";return {currentGeneralPayload,applyGeneralPayload};")(draftPayload,component);
+ const payload={answers:[{questionId:"q",optionIds:["a","b"]}]};
+ assert.deepEqual(api.currentGeneralPayload("multiple_answer"),payload);
+ api.applyGeneralPayload("multiple_answer",payload);
+ assert.deepEqual(restored[0],payload.answers);
+ api.applyGeneralPayload("multiple_answer",{});
+ assert.deepEqual(restored[1],[]);
+ assert.throws(()=>api.applyGeneralPayload("multiple_answer",{answers:[{questionId:"q",optionIds:["a","a"]}]}));
+ const start=source.indexOf("const isObjectiveSource="),end=source.indexOf("const panel=",start);
+ const objective=new Function(source.slice(start,end)+";return {isObjectiveSource,objectiveQuestions,objectiveCount};")();
+ const task={submissionSource:"multiple_answer",multipleAnswerQuestions:[{id:"q"}],multipleAnswerQuestionCount:3};
+ assert.equal(objective.isObjectiveSource(task.submissionSource),true);
+ assert.equal(objective.objectiveQuestions(task).length,1);
+ assert.equal(objective.objectiveCount(task),3);
+ assert.ok(source.includes("if(matchingResponse||multipleAnswerResponse)return;"));
+ assert.ok(source.includes("multipleAnswerResponse?.setEnabled(enabled)"));
+ assert.ok(source.includes("expectedDraftRevision:session.revision"));
+ assert.ok(source.includes("detail.assignment.submissionSource!==task.submissionSource"));
+ assert.ok(source.includes("normalizeMultipleAnswerResponse(generalTask.multipleAnswerQuestions,old.payload.answers??[])"));
+ assert.ok(readFileSync("student-assessments.html","utf8").includes("v4-assessments.mjs?v=20261229-multiple-answer-learner"));
+});
