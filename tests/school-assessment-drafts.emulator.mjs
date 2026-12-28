@@ -124,6 +124,27 @@ test("objective lifecycle freezes keys, rejects out-of-scope or stale answers, c
   assert.equal((await db.collection(p+"assessments").where("blueprintId","==",multiple.id).get()).size,0);
   // Internal capabilities exercise canonical submission and Gradebook transactions.
   // The production factories still deny this format.
+  const prepareMultiple=assessments.createSchoolAssessmentService({db,multipleAnswerPreparationEnabled:id=>id===schoolId});
+  const prepareMultipleWrong=assessments.createSchoolAssessmentService({db,multipleAnswerPreparationEnabled:id=>id===other});
+  const multipleDeploy={blueprintId:multiple.id,offeringId,requestKey:"multiple-prepared",submissionSource:"multiple_answer",expectedBlueprintRevision:2,opensAt:new Date(Date.now()-60000).toISOString(),dueAt:new Date(Date.now()+600000).toISOString()};
+  await assert.rejects(prepareMultipleWrong(req(teacher,"deploy",multipleDeploy)),{code:"invalid-argument"});
+  await assert.rejects(prepareMultiple(req(teacher,"deploy",{...multipleDeploy,expectedBlueprintRevision:undefined})),{code:"invalid-argument"});
+  await assert.rejects(prepareMultiple(req(teacher,"deploy",{...multipleDeploy,expectedBlueprintRevision:1})),{code:"failed-precondition"});
+  await assert.rejects(prepareMultiple(req(anotherTeacher,"deploy",multipleDeploy)),{code:"permission-denied"});
+  const preparedMultiple=await prepareMultiple(req(teacher,"deploy",multipleDeploy));
+  const preparedRef=db.doc(p+"assessments/"+preparedMultiple.taskId),preparedKey=db.doc(p+"assessment_private/"+preparedMultiple.taskId);
+  try{
+   assert.equal(preparedMultiple.published,false);
+   assert.equal((await prepareMultiple(req(teacher,"deploy",multipleDeploy))).alreadyExisted,true);
+   const frozen=(await preparedRef.get()).data(),key=(await preparedKey.get()).data();
+   assert.equal(frozen.multipleAnswerLifecycleVersion,1);
+   assert.equal(frozen.blueprintRevision,2);
+   assert.equal(frozen.multipleAnswerQuestions[0].correctOptionIds,undefined);
+   assert.equal(frozen.multipleAnswerKey,undefined);
+   assert.deepEqual(key.multipleAnswerKey[0].correctOptionIds,["a","b"]);
+   await assert.rejects(prepareMultiple(req(teacher,"publish",{taskId:preparedMultiple.taskId,expectedRevision:1})),{code:"failed-precondition"});
+   assert.equal((await prepareMultiple(req(student,"student_task",{taskId:preparedMultiple.taskId}))).assignment,null);
+  }finally{await preparedRef.delete();await preparedKey.delete();}
   const stagedTaskId="unregistered-multiple-answer",stagedRef=db.doc(p+"assessments/"+stagedTaskId),
    stagedKeyRef=db.doc(p+"assessment_private/"+stagedTaskId),
    stagedFreeze=objectiveEngine.multipleAnswerDeploymentContent(multipleDraft.multipleAnswerQuestions,multipleDraft.choiceSettings),

@@ -858,3 +858,100 @@ test("staff staging fails closed on missing authority or unverified identity bef
   assert.equal(out.results[0].state,expected);
  }
 });
+
+test("staff staging reports exact domain blockers without treating unknown errors as confirmed",()=>{
+ const {demoStaffBlockedReceipt}=require("../functions/platform-schools.js");
+ const {TenantAccessError}=require("../functions/tenant-access.js");
+ const input={reportBlocked:true,expectedInvitationRevision:4},scope={schoolId:"demo",invitationId:"i",action:"reserve_demo_staff_identity"};
+ assert.deepEqual(demoStaffBlockedReceipt(new TenantAccessError("failed-precondition","Existing legacy request requires reconciliation."),input,scope),{...scope,revision:4,status:"blocked",blocker:"legacy_request",accessEnabled:false});
+ for(const error of [new Error("Existing legacy request requires reconciliation."),new TenantAccessError("permission-denied","Existing legacy request requires reconciliation."),new TenantAccessError("failed-precondition","Unknown condition")])
+  assert.equal(demoStaffBlockedReceipt(error,input,scope),null);
+ assert.equal(demoStaffBlockedReceipt(new TenantAccessError("failed-precondition","Existing legacy request requires reconciliation."),{...input,reportBlocked:false},scope),null);
+});
+test("confirmed candidate blocker continues other staff; malformed or uncertain receipt stops",async()=>{
+ const {stageDemoStaffSelection}=await import("../js/core/demo-staff-stage.mjs");
+ const first={personId:"p1",invitationId:"i1",displayName:"First",email:"first@example.test",role:"teacher",personRevision:1,invitationRevision:1,reviewed:true,reservationState:"none",loginState:"verified"};
+ const second={...first,personId:"p2",invitationId:"i2",displayName:"Second",email:"second@example.test",reservationState:"reserved"};
+ for(const mode of ["blocked","malformed","unknown"]){
+  const calls=[];
+  const out=await stageDemoStaffSelection([first,second],{schoolId:"demo",schoolRevision:1,reason:"Synthetic staff staging",checkScope(){},readCandidates:async()=>({schoolId:"demo",schoolRevision:1,accessEnabled:false,stagingAuthority:"explicit_active",candidates:[first,second]}),execute:async(action,payload)=>{
+   calls.push(payload.personId);
+   if(payload.personId==="p1"){
+    if(mode==="unknown")throw Object.assign(Error("timeout"),{code:"functions/unavailable"});
+    return {schoolId:"demo",invitationId:"i1",revision:1,action,status:"blocked",blocker:mode==="blocked"?"legacy_request":"unrecognized",accessEnabled:false};
+   }
+   return {schoolId:"demo",invitationId:"i2",revision:2,status:"staged",accessEnabled:false};
+  }});
+  assert.deepEqual(calls,mode==="blocked"?["p1","p2"]:["p1"]);
+  assert.equal(out.results[0].state,mode==="blocked"?"blocked":"unconfirmed");
+  assert.equal(out.results[0].phase,"reserve identity");
+  assert.equal(out.results[1].state,mode==="blocked"?"staged":"not_started");
+  assert.equal(out.stopped,mode!=="blocked");
+ }
+});
+
+test("one-step demo staff preparation commits the complete restricted binding or nothing",async()=>{
+ const {createPlatformSchoolService}=require("../functions/platform-schools.js");
+ const {createPlatformUserService}=require("../functions/platform-users.js");
+ const {getSchoolContext,listVerifiedSchools,platformAuthority}=require("../functions/tenant-access.js");
+ const {createHash}=require("node:crypto"),{rosterEmailHash}=require("../functions/school-roster-identity.js");
+ const schoolId="demo-one",personId="p1",uid="demo-login",actor="owner-login",email="demo+teacher@example.test";
+ const invitationId=createHash("sha256").update("teacher\0"+email).digest("hex").slice(0,48);
+ const prefix="schools/"+schoolId+"/",invitePath=prefix+"invitations/"+invitationId,testPath="platform_test_accounts/"+uid;
+ const account={uid,email,emailVerified:true,disabled:false,displayName:"Demo teacher"};
+ const school={state:"draft",tenantPurpose:"demo",compatibilityMode:"v4_only",provisioningMode:"standard",productionAuthorized:false,revision:2};
+ const person={schoolId,kind:"staff",status:"active",revision:3};
+ const invitation={schoolId,personId,email,requestedRole:"teacher",status:"pending",revision:4,expiresAt:{toMillis:()=>Date.now()+600000},
+  demoAdmissionReview:{status:"prepared_only",uid,personId,role:"teacher",schoolRevision:2,personRevision:3,invitationRevision:4}};
+ const rows=new Map([["platform_schools/"+schoolId,school],["platform_schools/real-school",{state:"active",productionAuthorized:true}],
+  ["platform_admins/"+actor,{role:"platform_admin",status:"active"}],[prefix+"people/"+personId,person],[invitePath,invitation]]);
+ const snap=path=>({id:path.split("/").at(-1),exists:rows.has(path),data:()=>rows.get(path)});
+ const ref=path=>({path,get:async()=>snap(path)});
+ let serial=0;
+ const collection=(path,filters=[],cap=Infinity)=>({
+  doc:id=>ref(path+"/"+(id||"audit-"+(++serial))),
+  where:(key,op,value)=>{assert.equal(op,"==");return collection(path,[...filters,[key,value]],cap);},
+  limit:n=>collection(path,filters,n),
+  get:async()=>snapshot([...rows.keys()].filter(key=>key.startsWith(path+"/")&&key.split("/").length===path.split("/").length+1&&filters.every(([field,value])=>rows.get(key)[field]===value)).slice(0,cap).map(snap))
+ });
+ const writes=[];
+ const db={doc:ref,collection,runTransaction:async fn=>{
+  const pending=[];
+  const result=await fn({get:r=>r.get(),create:(r,v)=>{assert(!rows.has(r.path));pending.push([r.path,v]);},update:(r,v)=>pending.push([r.path,{...rows.get(r.path),...v}]),set:(r,v)=>pending.push([r.path,v])});
+  for(const [path,value] of pending){rows.set(path,value);writes.push(path);}return result;
+ }};
+ const auth={getUserByEmail:async()=>account,getUser:async()=>account};
+ const service=createPlatformSchoolService({db,auth});
+ const request=(data,actorUid=actor,actorEmail="owner@example.test")=>({auth:{uid:actorUid,token:{email:actorEmail,email_verified:true}},data});
+ const input={action:"reserve_demo_staff_identity",schoolId,personId,invitationId,confirmEmail:email,confirmSyntheticOnly:true,
+  expectedSchoolRevision:2,expectedPersonRevision:3,expectedInvitationRevision:4,reason:"Reserve dedicated synthetic demo staff login."};
+
+ const complete={...input,action:"complete_demo_staff_candidate",reportBlocked:true};
+ delete invitation.demoAdmissionReview;
+ await assert.rejects(service(request({...complete,confirmSyntheticOnly:false})));
+ rows.set("schools/real-school/invitations/other",{email});
+ const blocked=await service(request(complete));assert.equal(blocked.status,"blocked");assert.equal(blocked.blocker,"invitation_conflict");assert.equal(writes.length,0);
+ rows.delete("schools/real-school/invitations/other");
+ rows.set("account_requests/"+uid,{status:"pending"});
+ assert.equal((await service(request(complete))).blocker,"legacy_request");assert.equal(writes.length,0);
+ rows.delete("account_requests/"+uid);
+ const staged=await service(request(complete));assert.equal(staged.status,"staged");assert.equal(staged.revision,5);assert.equal(staged.accessEnabled,false);
+ assert.equal(rows.get(testPath).staged,true);assert.equal(rows.get(testPath).revision,1);assert.equal(rows.get(testPath).invitationRevision,5);
+ assert.equal(rows.get(prefix+"people/"+personId).authUid,uid);
+ assert.equal(rows.get(invitePath).demoAdmissionReview.uid,uid);
+ assert.equal(rows.get(prefix+"memberships/"+uid).status,"suspended");
+ assert.equal(rows.get("platform_users/"+uid+"/memberships/"+schoolId).status,"suspended");
+ assert.deepEqual(await listVerifiedSchools({db,request:request({},uid,email)}),[]);
+ const count=writes.length;assert.equal((await service(request(complete))).status,"blocked");assert.equal(writes.length,count);
+});
+
+test("atomic staff preparation issues one mutation and refuses an older backend",async()=>{
+ const {stageDemoStaffSelection}=await import("../js/core/demo-staff-stage.mjs");
+ const item={personId:"p",invitationId:"i",email:"teacher@example.test",role:"teacher",personRevision:1,invitationRevision:1,reviewed:false,reservationState:"none",loginState:"verified"};
+ for(const completionMode of ["atomic_v1",undefined]){
+  const calls=[];
+  const outcome=await stageDemoStaffSelection([item],{schoolId:"demo",schoolRevision:2,reason:"Prepare synthetic teacher",checkScope(){},atomic:true,readCandidates:async()=>({schoolId:"demo",schoolRevision:2,accessEnabled:false,stagingAuthority:"explicit_active",completionMode,candidates:[item]}),execute:async(action)=>{calls.push(action);return {schoolId:"demo",invitationId:"i",revision:2,status:"staged",accessEnabled:false};}});
+  assert.deepEqual(calls,completionMode?["complete_demo_staff_candidate"]:[]);
+  assert.equal(outcome.results[0].state,completionMode?"staged":"unconfirmed");
+ }
+});

@@ -14,7 +14,7 @@ const {studentAccountUids,studentRecordUidAllowed}=require("./student-account-hi
 const {writeSchoolNotification}=require("./school-notifications.js");
 const {blueprintFingerprint,personalizationContent,PERSONALIZATION_MODE}=require("./teacher-blueprints.js");
 const {planPersonalizationForOfferings}=require("./assessment-personalization-planning.js");
-const {SOURCE:CHOICE_SOURCE,IDENTIFICATION_SOURCE,isObjectiveSource,projectIdentificationQuestions,freezeQuestions,freezeIdentificationQuestions,normalizeChoiceSettings,choicePresentation,hintsAllowed,projectChoiceHints}=require("./multiple-choice-assessment.js");
+const {SOURCE:CHOICE_SOURCE,IDENTIFICATION_SOURCE,isObjectiveSource,projectIdentificationQuestions,freezeQuestions,freezeIdentificationQuestions,normalizeChoiceSettings,choicePresentation,hintsAllowed,projectChoiceHints,multipleAnswerDeploymentContent}=require("./multiple-choice-assessment.js");
 const {deriveSubmissionPolicy}=require("./assessment-submission-policy.js");
 const {MATCHING_SOURCE,matchingDeploymentContent,matchingPresentation}=require("./matching-assessment.js");
 const {createExamIntegrityStatusService,createExamPolicyDraftService}=require("./school-exam-integrity.js");
@@ -78,7 +78,7 @@ function matchingRolloutConfiguration(env={}){
  return {matchingPreparationEnabled,matchingLifecycleEnabled};
 }
 
-function createSchoolAssessmentService({db,identificationDeploymentEnabled=false,matchingPreparationEnabled=null,matchingLifecycleEnabled=null}){
+function createSchoolAssessmentService({db,identificationDeploymentEnabled=false,matchingPreparationEnabled=null,matchingLifecycleEnabled=null,multipleAnswerPreparationEnabled=null}){
  const examIntegrityStatus=createExamIntegrityStatusService({db});
  const examPolicyDraft=createExamPolicyDraftService({db});
  return async request=>{
@@ -90,6 +90,7 @@ function createSchoolAssessmentService({db,identificationDeploymentEnabled=false
   // Server-owned preparation and publication gates; default to disabled.
   const matchingPrepareReady=typeof matchingPreparationEnabled==="function"&&matchingPreparationEnabled(ctx.schoolId)===true;
   const matchingLifecycleReady=matchingPrepareReady&&typeof matchingLifecycleEnabled==="function"&&matchingLifecycleEnabled(ctx.schoolId)===true;
+  const multiplePrepareReady=typeof multipleAnswerPreparationEnabled==="function"&&multipleAnswerPreparationEnabled(ctx.schoolId)===true;
   const prefix="schools/"+ctx.schoolId+"/";
   const schoolRef=db.doc("platform_schools/"+ctx.schoolId);
   const membershipRef=db.doc(prefix+"memberships/"+ctx.uid);
@@ -104,8 +105,10 @@ function createSchoolAssessmentService({db,identificationDeploymentEnabled=false
     deny("invalid-argument","The selected blueprint revision is invalid.");
    const source=input.submissionSource;
    if(!["studio","github","text","link",CHOICE_SOURCE].includes(source)&&
-      !(source===IDENTIFICATION_SOURCE&&identificationDeployReady)&&!(source===MATCHING_SOURCE&&matchingPrepareReady))
+      !(source===IDENTIFICATION_SOURCE&&identificationDeployReady)&&!(source===MATCHING_SOURCE&&matchingPrepareReady)&&!(source==="multiple_answer"&&multiplePrepareReady))
     deny("invalid-argument","Choose a supported assessment submission method.");
+   if(source==="multiple_answer"&&expectedBlueprintRevision===undefined)
+    deny("invalid-argument","The exact multiple-answer blueprint revision is required.");
    if(source===MATCHING_SOURCE&&expectedBlueprintRevision===undefined)
     deny("invalid-argument","The exact matching blueprint revision is required.");
    const manualOpenRequired=input.manualOpenRequired===true;
@@ -165,8 +168,12 @@ function createSchoolAssessmentService({db,identificationDeploymentEnabled=false
     // private answer keys or share grants in a student-visible deployment.
     // Gate is server-owned, never taken from callable input. Default false
     // until explicit school rollout configuration is supplied.
-    if(original.defaultSubmissionSource==="multiple_answer")
+    if(original.defaultSubmissionSource==="multiple_answer"&&!multiplePrepareReady)
       deny("failed-precondition","Multiple-answer questions are available for private preparation only.");
+    if((source==="multiple_answer")!==(original.defaultSubmissionSource==="multiple_answer"))
+      deny("failed-precondition","Multiple-answer deployment requires a matching blueprint and response method.");
+    if(source==="multiple_answer"&&original.multipleAnswerDraftVersion!==1)
+      deny("failed-precondition","Review the current multiple-answer blueprint format before deployment.");
     if(original.defaultSubmissionSource===MATCHING_SOURCE&&!matchingPrepareReady)
       deny("failed-precondition","Matching is available for private preparation only. No deployment method is enabled.");
     if((source===MATCHING_SOURCE)!==(original.defaultSubmissionSource===MATCHING_SOURCE))
@@ -180,7 +187,8 @@ function createSchoolAssessmentService({db,identificationDeploymentEnabled=false
     const choice=source===CHOICE_SOURCE?freezeQuestions(original.multipleChoiceQuestions):null;
     const identification=source===IDENTIFICATION_SOURCE?freezeIdentificationQuestions(original.identificationQuestions):null;
     const matching=source===MATCHING_SOURCE?matchingDeploymentContent(original.matchingGroups,original.matchingSettings):null;
-    const objective=choice||identification||matching?.publicContent;
+    const multiple=source==="multiple_answer"?multipleAnswerDeploymentContent(original.multipleAnswerQuestions,original.choiceSettings):null;
+    const objective=choice||identification||matching?.publicContent||multiple?.publicContent;
     const personalization=personalizationContent(original.personalization);
     if(personalization.enabled&&source!=="studio")
       deny("failed-precondition","Personalized assessments currently require Adminerva Studio submission.");
@@ -224,7 +232,8 @@ function createSchoolAssessmentService({db,identificationDeploymentEnabled=false
        original.rubric.reduce((sum,row)=>sum+Number(row.points||0),0):0,
      ...(choice?{multipleChoiceQuestions:choice.questions,choiceSettings:normalizeChoiceSettings(original.choiceSettings)}:{}),
      ...(identification?{identificationQuestions:identification.questions}:{}),
-     ...(matching?{matchingGroups:matching.publicContent.matchingGroups,matchingSettings:matching.publicContent.matchingSettings}:{})
+     ...(matching?{matchingGroups:matching.publicContent.matchingGroups,matchingSettings:matching.publicContent.matchingSettings}:{}),
+     ...(multiple?{...multiple.publicContent,multipleAnswerLifecycleVersion:1}:{})
     };
     if(!frozen.title||!frozen.rubric.length||frozen.rubricMax<=0||frozen.rubricMax>2000)
       deny("failed-precondition","The blueprint must have a valid title and rubric.");
@@ -245,6 +254,7 @@ function createSchoolAssessmentService({db,identificationDeploymentEnabled=false
      ...(choice?{multipleChoiceKey:choice.key}:{}),
      ...(identification?{identificationKey:identification.key}:{}),
      ...(matching?matching.privateContent:{}),
+     ...(multiple?multiple.privateContent:{}),
      blueprintRevision:original.contentRevision,createdAt:now,updatedAt:now
     });
     tx.create(auditRef,{schoolId:ctx.schoolId,taskId,actorUid:ctx.uid,
@@ -538,6 +548,8 @@ function createSchoolAssessmentService({db,identificationDeploymentEnabled=false
     }
     // Closing the rollout gate blocks new publication, not access to issued work.
     // A separate lifecycle gate controls new publication.
+    if(publish&&data.submissionSource==="multiple_answer")
+      deny("failed-precondition","Multiple-answer classroom publication is not enabled.");
     if(publish&&data.submissionSource===MATCHING_SOURCE&&!matchingLifecycleReady)
       deny("failed-precondition","Matching publication is not enabled.");
     if(publish&&data.submissionSource===IDENTIFICATION_SOURCE&&!identificationDeployReady)
@@ -626,7 +638,7 @@ function createSchoolAssessmentService({db,identificationDeploymentEnabled=false
     await assertOfferingGradeWritable({db,tx,schoolId:ctx.schoolId,offeringId:data.offeringId});
     if(["archived","cancelled"].includes(lifecycle))
       deny("failed-precondition","Restore this assessment before editing its deployment settings.");
-    if(isObjectiveSource(data.submissionSource)&&data.choiceResultsReleasedAt&&
+    if((isObjectiveSource(data.submissionSource)||data.submissionSource==="multiple_answer")&&data.choiceResultsReleasedAt&&
        (start.toMillis()!==data.opensAt.toMillis()||end.toMillis()!==data.dueAt.toMillis()||allowLateSubmissions!==(data.allowLateSubmissions===true)))
       deny("failed-precondition","Results have been released. Create a new assessment for another attempt window.");
     if(manualOpenRequired&&data.submissionSource!=="studio")
@@ -698,7 +710,7 @@ function createSchoolAssessmentService({db,identificationDeploymentEnabled=false
       if(lifecycle!=="active")deny("failed-precondition","Only an active assessment can be closed.");
       next="closed";
     }else if(input.action==="reopen"){
-      if(isObjectiveSource(data.submissionSource)&&data.choiceResultsReleasedAt)
+      if((isObjectiveSource(data.submissionSource)||data.submissionSource==="multiple_answer")&&data.choiceResultsReleasedAt)
        deny("failed-precondition","Results have been released. Create a new assessment for another attempt window.");
       if(lifecycle!=="closed")deny("failed-precondition","Only a closed assessment can be reopened.");
       if(data.dueAt.toMillis()<=Date.now()&&!newDueAt)
@@ -711,7 +723,7 @@ function createSchoolAssessmentService({db,identificationDeploymentEnabled=false
     }else if(input.action==="restore_archive"){
       if(lifecycle!=="archived")
        deny("failed-precondition","Only an archived assessment can be restored.");
-      next=isObjectiveSource(data.submissionSource)&&data.choiceResultsReleasedAt?"closed":
+      next=(isObjectiveSource(data.submissionSource)||data.submissionSource==="multiple_answer")&&data.choiceResultsReleasedAt?"closed":
        ["active","closed"].includes(data.preArchiveLifecycle)?data.preArchiveLifecycle:"closed";
       extra.preArchiveLifecycle=FieldValue.delete();
     }else if(input.action==="cancel"){
