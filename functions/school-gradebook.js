@@ -12,7 +12,7 @@ const {rowKey,checkId}=require("./school-academics.js");
 const {digestProject}=require("./school-studio-projects.js");
 const {digestEvidence}=require("./school-github-evidence.js");
 const {digestSubmission,multipleAnswerTransactionAllowed}=require("./school-assessment-submissions.js");
-const {SOURCE:CHOICE_SOURCE,IDENTIFICATION_SOURCE,MATCHING_SOURCE,isObjectiveSource,objectiveQuestions,objectiveKey,checkedObjectiveScores,checkedMultipleAnswerScores,summarizeChoiceResponses,identificationResponseSummary,previewIdentificationAcceptance,choiceReleaseAllowed,assertChoiceRelease,assertChoiceGradeCapacity}=require("./multiple-choice-assessment.js");
+const {SOURCE:CHOICE_SOURCE,IDENTIFICATION_SOURCE,MATCHING_SOURCE,isObjectiveSource,objectiveQuestions,objectiveKey,checkedObjectiveScores,checkedMultipleAnswerScores,summarizeMultipleAnswerResponses,summarizeChoiceResponses,identificationResponseSummary,previewIdentificationAcceptance,choiceReleaseAllowed,assertChoiceRelease,assertChoiceGradeCapacity}=require("./multiple-choice-assessment.js");
 const {writeSchoolNotification}=require("./school-notifications.js");
 const {studentRecordUidAllowed}=require("./student-account-history.js");
 const {planIdentificationGradeUpdates}=require("./identification-review.js");
@@ -110,8 +110,8 @@ function createSchoolGradebookService({db,multipleAnswerTransactionEnabled=null}
   const source=task.data().submissionSource,offeringId=task.data().offeringId;
   const multiple=source==="multiple_answer",objective=isObjectiveSource(source)||multiple;
   if(multiple&&["convert_legacy_scalar","convert_legacy_published"].includes(input.action))deny("invalid-argument","Multiple-answer grades do not use historical scalar conversion.");
-  if(["choice_summary","matching_summary","identification_review","identification_preview","identification_accept"].includes(input.action)){
-   if(input.action==="choice_summary"?source!==CHOICE_SOURCE:input.action==="matching_summary"?source!==MATCHING_SOURCE:source!==IDENTIFICATION_SOURCE)
+  if(["choice_summary","matching_summary","multiple_answer_summary","identification_review","identification_preview","identification_accept"].includes(input.action)){
+   if(input.action==="choice_summary"?source!==CHOICE_SOURCE:input.action==="matching_summary"?source!==MATCHING_SOURCE:input.action==="multiple_answer_summary"?!multiple:source!==IDENTIFICATION_SOURCE)
     deny("invalid-argument","Choose the corresponding objective assessment format.");
    const grantRef=db.doc(prefix+"staff_assignments/"+rowKey(ctx.uid,offeringId));
    const approvalAction=["identification_preview","identification_accept"].includes(input.action);
@@ -132,6 +132,8 @@ function createSchoolGradebookService({db,multipleAnswerTransactionEnabled=null}
         grant.data().offeringId!==offeringId||grant.data().status!=="active"||
         (task.reviewerUid||task.ownerUid)!==ctx.uid)))
      deny("permission-denied","Your assigned assessment access changed.");
+    if(multiple&&(ctx.platformOverride||!multipleAnswerGradebookAllowed(task,ctx.schoolId,multipleAnswerTransactionEnabled)))
+     deny("permission-denied","Multiple-answer analysis requires the current assigned teacher and enabled school capability.");
     if(!key||key.schoolId!==ctx.schoolId||key.taskId!==taskId||
        key.blueprintId!==task.blueprintId||key.blueprintRevision!==task.blueprintRevision)
      deny("failed-precondition","The frozen teacher answer key is unavailable.");
@@ -175,6 +177,8 @@ function createSchoolGradebookService({db,multipleAnswerTransactionEnabled=null}
         row.submissionSource!==source||row.submissionDigest!==head.submissionDigest||
         row.submissionDigest!==digestSubmission(source,row.payload))
       deny("failed-precondition","An immutable response could not be verified.");
+     if(multiple&&digestSubmission(source,head.payload)!==head.submissionDigest)
+      deny("failed-precondition","Multiple-answer response head differs from frozen evidence.");
      answers.push(row.payload.answers);
      bindings.push({submissionId:doc.id,head,identity});
     }
@@ -255,6 +259,11 @@ function createSchoolGradebookService({db,multipleAnswerTransactionEnabled=null}
      if(Buffer.byteLength(JSON.stringify(summary),"utf8")>512*1024)
       deny("resource-exhausted","Identification review exceeds the current response budget; question-scoped pagination is required.");
      return {taskId,...summary,approvalCapacityAvailable:submissions.size<=100,excluded:submissions.size-rows.length};
+    }
+    if(multiple){
+     const summary=summarizeMultipleAnswerResponses(task.multipleAnswerQuestions,key.multipleAnswerKey,task.rubric,answers);
+     if(Buffer.byteLength(JSON.stringify(summary),"utf8")>512*1024)deny("resource-exhausted","Multiple-answer analysis exceeds its response budget.");
+     return {taskId,...summary,excluded:submissions.size-rows.length};
     }
     if(source===MATCHING_SOURCE)return {taskId,...summarizeMatchingResponses(objectiveQuestions(task),objectiveKey(source,key),task.rubric,answers),excluded:submissions.size-rows.length};
     return {taskId,...summarizeChoiceResponses(task.multipleChoiceQuestions,key.multipleChoiceKey,task.rubric,answers),
