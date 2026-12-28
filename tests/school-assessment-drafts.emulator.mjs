@@ -148,6 +148,8 @@ test("objective lifecycle freezes keys, rejects out-of-scope or stale answers, c
   const stagedTaskId="unregistered-multiple-answer",stagedRef=db.doc(p+"assessments/"+stagedTaskId),
    stagedKeyRef=db.doc(p+"assessment_private/"+stagedTaskId),
    stagedFreeze=objectiveEngine.multipleAnswerDeploymentContent(multipleDraft.multipleAnswerQuestions,multipleDraft.choiceSettings),
+   enabledDiscovery=assessments.createSchoolAssessmentService({db,multipleAnswerTransactionEnabled:id=>id===schoolId}),
+   wrongSchoolDiscovery=assessments.createSchoolAssessmentService({db,multipleAnswerTransactionEnabled:id=>id===other}),
    enabledRespond=submissions.createSchoolAssessmentSubmissionService({db,multipleAnswerTransactionEnabled:id=>id===schoolId}),
    wrongSchoolRespond=submissions.createSchoolAssessmentSubmissionService({db,multipleAnswerTransactionEnabled:id=>id===other}),
    enabledGrade=gradebook.createSchoolGradebookService({db,multipleAnswerTransactionEnabled:id=>id===schoolId}),
@@ -165,7 +167,44 @@ test("objective lifecycle freezes keys, rejects out-of-scope or stale answers, c
    for(const action of ["get_draft","save_draft","submit"])
     await assert.rejects(respond(req(student,action,{...stagedInput,multipleAnswerTransactionEnabled:true})),{code:"not-found"});
    await assert.rejects(enabledRespond(req(student,"get_draft",stagedInput)),{code:"not-found"});
+   const discover=(service,uid=student)=>service(req(uid,"student_task",{taskId:stagedTaskId}));
+   assert.equal((await discover(enabledDiscovery)).assignment,null);
    await stagedRef.update({multipleAnswerLifecycleVersion:1});
+   assert.equal((await discover(assign)).assignment,null);
+   assert.equal((await assign(req(student,"student_task",{taskId:stagedTaskId,multipleAnswerTransactionEnabled:true}))).assignment,null);
+   assert.equal((await discover(prepareMultiple)).assignment,null);
+   assert.equal((await discover(wrongSchoolDiscovery)).assignment,null);
+   assert.equal((await discover(enabledDiscovery,outsider)).assignment,null);
+   const listed=(await enabledDiscovery(req(student,"list_student"))).assignments.find(row=>row.taskId===stagedTaskId);
+   assert.equal(listed.multipleAnswerQuestionCount,1);
+   assert.deepEqual(listed.multipleAnswerQuestions,[]);
+   const openAssignment=(await discover(enabledDiscovery)).assignment;
+   assert.equal(openAssignment.windowStatus,"open");
+   assert.equal(openAssignment.multipleAnswerQuestions[0].selectionMode,"multiple");
+   assert.equal(openAssignment.multipleAnswerQuestions[0].id,"mq");
+   assert.equal(JSON.stringify(openAssignment).includes("correctOptionIds"),false);
+   assert.equal(JSON.stringify(openAssignment).includes("multipleAnswerKey"),false);
+   assert.deepEqual((await discover(enabledDiscovery)).assignment.multipleAnswerQuestions,openAssignment.multipleAnswerQuestions);
+   const stagedWindow=(await stagedRef.get()).data();
+   const activeOfferingRef=db.doc(p+"course_offerings/"+offeringId);
+   try{
+    await activeOfferingRef.update({status:"archived"});
+    assert.equal((await discover(enabledDiscovery)).assignment,null);
+   }finally{await activeOfferingRef.update({status:"active"});}
+   try{
+    await stagedRef.update({opensAt:new Date(Date.now()+60000),dueAt:new Date(Date.now()+600000)});
+    const upcoming=(await discover(enabledDiscovery)).assignment;
+    assert.equal(upcoming.windowStatus,"upcoming");
+    assert.deepEqual(upcoming.multipleAnswerQuestions,[]);
+    await stagedRef.update({opensAt:stagedWindow.opensAt,dueAt:stagedWindow.dueAt,lifecycle:"closed"});
+    assert.deepEqual((await discover(enabledDiscovery)).assignment.multipleAnswerQuestions,[]);
+    await stagedRef.update({lifecycle:"active",choiceResultsReleasedAt:new Date()});
+    const released=(await discover(enabledDiscovery)).assignment;
+    assert.equal(released.windowStatus,"closed");
+    assert.deepEqual(released.multipleAnswerQuestions,[]);
+    await stagedRef.update({choiceResultsReleasedAt:null,opensAt:new Date(Date.now()-120000),dueAt:new Date(Date.now()-60000)});
+    assert.deepEqual((await discover(enabledDiscovery)).assignment.multipleAnswerQuestions,[]);
+   }finally{await stagedRef.update({opensAt:stagedWindow.opensAt,dueAt:stagedWindow.dueAt,lifecycle:"active",choiceResultsReleasedAt:null});}
    await assert.rejects(wrongSchoolRespond(req(student,"get_draft",stagedInput)),{code:"not-found"});
    await assert.rejects(enabledRespond(req(outsider,"save_draft",stagedInput)),{code:"permission-denied"});
    await assert.rejects(enabledRespond(req(student,"save_draft",{...stagedInput,answers:[{questionId:"mq",optionIds:["x"]}]})),{code:"invalid-argument"});
