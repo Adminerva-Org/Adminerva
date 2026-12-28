@@ -223,6 +223,16 @@
       </div>
     </section>
     <section id="pa-invites" role="tabpanel" aria-labelledby="pa-tab-invites" tabindex="0" hidden>
+      <section class="pa-card" style="max-width:760px;margin-bottom:1rem" aria-labelledby="pa-onboarding-title">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:.5rem;flex-wrap:wrap">
+          <h2 id="pa-onboarding-title" style="font-weight:750;font-size:1.1rem">Invitation status</h2>
+          <button id="pa-onboarding-refresh" type="button" class="pa-action">Refresh</button>
+        </div>
+        <p class="pa-muted">See invited, active, action required or suspended accounts. Membership status is not proof of login or email delivery.</p>
+        <p id="pa-onboarding-status" role="status" aria-live="polite" class="pa-muted"></p>
+        <div id="pa-onboarding-items" style="display:grid;gap:.5rem;max-height:24rem;overflow:auto"></div>
+        <button id="pa-onboarding-more" type="button" class="pa-action" hidden>Load more</button>
+      </section>
       <form id="pa-create-invite" class="pa-card" style="max-width:600px">
         <h2 id="pa-invite-title" style="font-weight:750;font-size:1.2rem;margin-bottom:.75rem">Invite staff</h2>
         <label>Email address<input name="email" type="email" autocomplete="off" maxlength="254" required class="pa-field"></label>
@@ -576,7 +586,7 @@
 <script defer src="js/core/adminerva-nav.js?v=b75bbfafa308"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=b75bbfafa308"></script>
 <script type="module" src="js/school-admin/legacy-directory-adoption.mjs?v=20261120-assist-context"></script>
-<script type="module" src="js/school-admin/people-access.mjs?v=20261229-unified"></script>
+<script type="module" src="js/school-admin/people-access.mjs?v=20261229-invite-status"></script>
 <script type="module" src="js/school-admin/workflow-shell.mjs?v=b75bbfafa308"></script>
 </body>
 </html>

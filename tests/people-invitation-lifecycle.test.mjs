@@ -349,3 +349,21 @@ test("bulk staff invitations validate every row, reuse canonical writer and stop
   assert.equal(outcome.results[1].state,mode==="success"?"invited":"not_started");
  }
 });
+
+test("invitation workspace states reflect exact school membership and do not infer login readiness",()=>{
+ const {invitationWorkspaceState}=require("../functions/people-directory.js");
+ const schoolId="school-one",invitationId="invite",now=1000;
+ const invitation={schoolId,personId:"p",requestedRole:"teacher",status:"pending",expiresAt:{toMillis:()=>2000}};
+ const person={schoolId,status:"active",kind:"staff",authUid:null};
+ const membership={schoolId,personId:"p",roles:["teacher"],status:"active"};
+ const state=(changes={})=>invitationWorkspaceState({schoolId,invitationId,invitation,person,now,...changes}).state;
+ assert.equal(state(),"invited");
+ assert.equal(state({now:3000}),"attention");
+ assert.equal(state({invitation:{...invitation,status:"revoked"}}),"attention");
+ assert.equal(state({person:{...person,authUid:"u"},invitation:{...invitation,status:"accepted",acceptedByUid:"u"},membership}),"active");
+ assert.equal(state({person:{...person,authUid:"u"},invitation:{...invitation,status:"accepted",acceptedByUid:"u"},membership:{...membership,schoolId:"other-school"}}),"attention");
+ assert.equal(state({person:{...person,authUid:"u"},invitation:{...invitation,status:"accepted",acceptedByUid:"u"},membership:{...membership,status:"suspended"}}),"suspended");
+ assert.equal(state({person:{...person,authUid:"u"},invitation:{...invitation,status:"demo_staged",stagedUid:"u"},membership:{...membership,status:"suspended",demoPreparation:{invitationId}}}),"suspended");
+ assert.equal(state({person:{...person,authUid:"other"},invitation:{...invitation,status:"accepted",acceptedByUid:"u"},membership}),"attention");
+ assert.equal(state({person:{...person,status:"archived"}}),"attention");
+});

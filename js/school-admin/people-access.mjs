@@ -27,9 +27,14 @@ const requestedKind=["student","staff"].includes(directoryParams.get("kind"))?di
 let requestedPersonSchoolId=null;
 let schoolReady=false,canonicalClassMode=false,standardEnrollmentMode=false,reconciliationRun=0,overviewRun=0;
 let staffBatchPeople=[],staffBatchLease=null,staffBatchActor=null,staffBatchLoadRun=0;
-let staffBatchConfirmation=null,demoStaffRun=0,inviteSchoolState=null;
+let staffBatchConfirmation=null,demoStaffRun=0,inviteSchoolState=null,onboardingRun=0,onboardingCursor=null;
+function resetOnboardingList(){
+  ++onboardingRun;onboardingCursor=null;
+  get("pa-onboarding-items").replaceChildren();get("pa-onboarding-status").textContent="";get("pa-onboarding-more").hidden=true;
+  get("pa-onboarding-refresh").disabled=false;
+}
 function resetInlineDemoStaff(){
-  ++demoStaffRun;inviteSchoolState=null;
+  ++demoStaffRun;inviteSchoolState=null;resetOnboardingList();
   get("pa-unified-bulk-form").reset();get("pa-unified-bulk-results").replaceChildren();get("pa-unified-bulk-status").textContent="";
   get("pa-demo-staff").hidden=true;get("pa-demo-staff-result").replaceChildren();get("pa-demo-staff-load").disabled=false;
 }
@@ -53,7 +58,7 @@ async function loadSelectedTab(name){
   const task=name==="overview"?loadOverview:
     name==="people"?()=>loadPeople(false):
     name==="import"?()=>Promise.all([loadAcademics(),loadRosterSourceStatus()]):
-    name==="invites"?loadInvitePeople:
+    name==="invites"?()=>Promise.all([loadInvitePeople(),loadOnboardingInvitations(false)]):
     name==="classes"?()=>Promise.all([loadAcademics(),loadWorkload()]):
     name==="access"?loadMemberships:null;
   if(!task)return;
@@ -477,7 +482,7 @@ async function runStaffBatch(reviewOnly){
       staffBatchRunStatus(reviewedOnly?(reviewOnly&&!failed?"Existing preparation checked. Review matching invitations and exact login evidence below. No writes performed; email delivery is not verified.":cancelled?"Preparation cancelled. No writes started; entries retained.":failed?"Review stopped before writes: "+failed.error:"No eligible staff to prepare. Review blocked rows; no writes started."):uncertain?"Stopped after "+count+" confirmed row(s). "+(failed?failed.row.displayName+": "+failed.error+" ":"")+"Inspect the uncertain operation before another batch.":"Preparation finished: "+count+" confirmed; "+(rows.length-count)+" require review. No school memberships were granted.");
       if(reviewedOnly)fields.disabled=false;
     }
-    if(!reviewOnly)await Promise.allSettled([loadOverview(),loadInvitePeople()]);
+    if(!reviewOnly)await Promise.allSettled([loadOverview(),loadInvitePeople(),loadOnboardingInvitations(false)]);
   }catch(error){if(run===staffBatchLoadRun)staffBatchRunStatus("Batch outcome requires review. Do not automatically retry.");}
   finally{pendingWrite=false;if(run===staffBatchLoadRun){load.disabled=false;settleStaffBatchConfirmation(false);}}
 }
@@ -548,10 +553,74 @@ get("pa-unified-bulk-form").addEventListener("submit",async event=>{
     });
     checkScope();const count=out.results.filter(item=>item.state==="invited").length;
     status.textContent=count+" invitations ready. "+(out.stopped?"Stopped at an unconfirmed or rejected row; check the listed result before continuing.":"Open the individual email drafts to send. No email has been sent automatically.");
-    await Promise.allSettled([loadOverview(),loadInvitePeople()]);
+    await Promise.allSettled([loadOverview(),loadInvitePeople(),loadOnboardingInvitations(false)]);
   }catch(error){try{checkScope();status.textContent="Outcome requires review before another submission.";}catch{}}
   finally{pendingWrite=false;fields.disabled=false;}
 });
+
+function onboardingEmailDraft(item,schoolId,schoolName,schoolState){
+  const url=new URL("join-school.html",location.href);url.searchParams.set("schoolId",schoolId);url.searchParams.set("invitationId",item.invitationId);
+  const subject="Your Adminerva invitation — "+schoolName;
+  const body="You have been invited to "+schoolName+" as "+item.role+".\n\n"+(["active","pilot"].includes(schoolState)?"Sign in with your invited email and accept the invitation.":"Keep this invitation until your school confirms access is ready.")+"\n\n"+url.href;
+  return "mailto:"+encodeURIComponent(item.email)+"?subject="+encodeURIComponent(subject)+"&body="+encodeURIComponent(body);
+}
+function renderOnboardingRow(item,lease,actor,schoolState){
+  const row=document.createElement("section"),title=document.createElement("strong"),meta=document.createElement("p"),detail=document.createElement("p"),actions=document.createElement("div");
+  row.style.cssText="border:1px solid #cbd5e1;border-radius:.5rem;padding:.7rem;display:grid;gap:.4rem;overflow-wrap:anywhere;min-width:0";
+  title.textContent=item.displayName+" · "+({invited:"Invited",active:"Active",attention:"Action required",suspended:"Suspended"})[item.state];
+  meta.className="pa-muted";meta.textContent=item.role+(item.email?" · "+item.email:"");
+  detail.textContent=item.detail;actions.style.cssText="display:flex;flex-wrap:wrap;gap:.4rem;align-items:center";
+  const check=()=>inviteLeaseCheck(lease,actor);
+  if(item.canShare){
+    const link=document.createElement("a");link.className="pa-action";link.textContent="Open email draft";
+    link.href=onboardingEmailDraft(item,lease.schoolId,picker.scope.current?.name||lease.schoolId,schoolState);
+    link.addEventListener("click",event=>{try{check();}catch{event.preventDefault();}});actions.append(link);
+  }
+  if(item.canRenew||item.canReissue){
+    const button=document.createElement("button");button.type="button";button.className="pa-action";button.textContent=item.canReissue?"Reissue revoked demo invitation":"Renew expired invitation";
+    button.addEventListener("click",async()=>{
+      if(pendingWrite)return;
+      try{check();}catch{return;}
+      pendingWrite=true;button.disabled=true;detail.textContent="Saving the existing invitation…";
+      try{
+        const result=await perform("invite",{email:item.email,role:item.role,personId:item.personId,unifiedStaff:true,
+          expectedPersonRevision:item.personRevision,expectedInvitationRevision:item.revision,
+          ...(item.canReissue?{reviewedRevocations:[{invitationId:item.invitationId,revision:item.revision}]}:{})});
+        check();
+        if(result?.schoolId!==lease.schoolId||result.personId!==item.personId||result.invitationId!==item.invitationId||result.status!=="pending")
+          throw Error("Invitation update not confirmed.");
+        await Promise.allSettled([loadOnboardingInvitations(false),loadInvitePeople(),loadOverview()]);
+      }catch(error){try{check();detail.textContent=(error?.message||"Update unconfirmed.")+" Refresh the list before retrying.";}catch{}}
+      finally{pendingWrite=false;}
+    });actions.append(button);
+  }
+  const inspect=document.createElement("button");inspect.type="button";inspect.className="pa-action";inspect.textContent="View person";
+  inspect.addEventListener("click",()=>{if(!pendingWrite){try{check();void openPersonDetail(item);}catch{}}});actions.append(inspect);
+  row.append(title,meta,detail,actions);return row;
+}
+async function loadOnboardingInvitations(append=false){
+  if(!schoolReady)return;
+  const run=++onboardingRun,lease=picker.scope.lease(),actor=auth.currentUser?.uid,host=get("pa-onboarding-items"),
+    status=get("pa-onboarding-status"),more=get("pa-onboarding-more"),refresh=get("pa-onboarding-refresh");
+  const current=()=>{try{picker.scope.assertLease(lease);return run===onboardingRun&&auth.currentUser?.uid===actor&&Boolean(actor)&&schoolReady;}catch{return false;}};
+  if(!append){onboardingCursor=null;host.replaceChildren();}
+  const after=append?onboardingCursor:null;
+  if(append&&!after)return;
+  status.textContent="Loading invitations…";refresh.disabled=true;more.disabled=true;
+  try{
+    const result=await perform("list_onboarding_invitations",{limit:25,after});
+    if(!current())return;
+    if(result?.schoolId!==lease.schoolId||!Array.isArray(result.items))throw Error("Invitation scope could not be verified.");
+    for(const item of result.items)host.append(renderOnboardingRow(item,lease,actor,result.schoolState));
+    onboardingCursor=result.nextCursor||null;more.hidden=!onboardingCursor;
+    status.textContent=host.children.length?host.children.length+" invitation records shown.":"No invitation records found.";
+    if(onboardingCursor)status.textContent+=" Load more for additional records.";
+  }catch(error){if(current()){status.textContent=error?.message||"Invitations unavailable.";more.hidden=!onboardingCursor;}}
+  finally{if(current()){refresh.disabled=false;more.disabled=false;}}
+}
+get("pa-onboarding-refresh").addEventListener("click",()=>{if(!pendingWrite)void loadOnboardingInvitations(false);});
+get("pa-onboarding-more").addEventListener("click",()=>{if(!pendingWrite)void loadOnboardingInvitations(true);});
+
 function parseCsv(text){
   const rows=[];let row=[],field="",quoted=false;
   for(let i=0;i<text.length;i++){
@@ -2320,7 +2389,7 @@ get("pa-create-invite").addEventListener("submit",event=>{
   const details={email:String(values.get("email")||"").trim().toLowerCase(),role,
     ...(createStaff?{createStaffProfile:true,displayName}:{personId}),
     ...(staff?{unifiedStaff:true,...(!createStaff?{expectedPersonRevision:Number(option?.dataset.revision)}:{})}:{})};
-  void submitForm(form,"invite",details,{provisionName}).then(result=>{if(result)void loadInvitePeople().catch(()=>{});});
+  void submitForm(form,"invite",details,{provisionName}).then(result=>{if(result)void Promise.allSettled([loadInvitePeople(),loadOnboardingInvitations(false)]);});
 });
 try{
   await picker.load();
