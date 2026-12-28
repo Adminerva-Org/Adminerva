@@ -197,6 +197,24 @@ function checkedMultipleAnswerScores(questions,key,answers,rubric){
  return normalizedObjectiveScores(items,rubric);
 }
 
+// Pure deployment contract only. No task write, source registration or activation.
+function multipleAnswerDeploymentContent(input,settings){
+ const frozen=freezeMultipleAnswerQuestions(input);
+ return {publicContent:{multipleAnswerQuestions:frozen.questions,choiceSettings:normalizeChoiceSettings(settings),
+  rubric:frozen.rubric,rubricMax:frozen.rubric.reduce((sum,row)=>sum+row.points,0)},
+  privateContent:{multipleAnswerKey:frozen.key}};
+}
+function multipleAnswerPresentation(questions,settings,identity,{includeQuestions=true}={}){
+ if(!identity||!["schoolId","taskId","personId"].every(k=>typeof identity[k]==="string"&&identity[k].trim()&&identity[k].length<=330))
+  fail("Verified school, assessment and student identity are required for multiple-answer presentation.");
+ if(typeof includeQuestions!=="boolean")fail("Invalid multiple-answer presentation options.");
+ // Validate public content independently of the answer key. Reuse the same
+ // stable school/task/person ordering algorithm as single-choice questions.
+ normalizeMultipleAnswerResponses(questions,[]);
+ const result=choicePresentation(questions,settings,identity,{includeQuestions});
+ return {questions:result.questions.map(q=>({...q,selectionMode:"multiple"})),order:result.order};
+}
+
 function assertChoiceAuthoringCapacity(questions){
  const rubric=questionRubric(questions);
  if(rubric.reduce((sum,row)=>sum+row.points,0)>MAX_DEPLOYMENT_POINTS)
@@ -501,4 +519,4 @@ function assertChoiceRelease(task,now=Date.now()){
  if(!choiceReleaseAllowed(task,now))
   throw new TenantAccessError("failed-precondition","Close the objective assessment or wait until its submission window ends before publishing grades.");
 }
-module.exports={freezeMultipleAnswerQuestions,normalizeMultipleAnswerResponses,checkedMultipleAnswerScores,SOURCE,IDENTIFICATION_SOURCE,MATCHING_SOURCE,isObjectiveSource,objectiveQuestions,objectiveKey,projectIdentificationQuestions,freezeObjectiveQuestions,normalizeObjectiveAnswers,checkedObjectiveScores,normalizeIdentificationMatching,identificationMatchValue,normalizeIdentificationQuestions,freezeIdentificationQuestions,normalizeIdentificationAnswers,scoreIdentificationAnswers,checkedIdentificationScores,identificationResponseSummary,previewIdentificationAcceptance,normalizeLearningSupport,hasLearningSupport,hintsAllowed,projectChoiceHints,hasChoiceContent,normalizeChoiceContent,normalizeChoiceSettings,choicePresentation,normalizeQuestions,questionRubric,freezeQuestions,normalizeAnswers,scoreAnswers,checkedChoiceScores,summarizeChoiceResponses,choiceReleaseAllowed,assertChoiceRelease,assertChoiceAuthoringCapacity,assertChoiceGradeCapacity,CHOICE_CONTENT_BUDGET_BYTES,MAX_DEPLOYMENT_POINTS};
+module.exports={multipleAnswerDeploymentContent,multipleAnswerPresentation,freezeMultipleAnswerQuestions,normalizeMultipleAnswerResponses,checkedMultipleAnswerScores,SOURCE,IDENTIFICATION_SOURCE,MATCHING_SOURCE,isObjectiveSource,objectiveQuestions,objectiveKey,projectIdentificationQuestions,freezeObjectiveQuestions,normalizeObjectiveAnswers,checkedObjectiveScores,normalizeIdentificationMatching,identificationMatchValue,normalizeIdentificationQuestions,freezeIdentificationQuestions,normalizeIdentificationAnswers,scoreIdentificationAnswers,checkedIdentificationScores,identificationResponseSummary,previewIdentificationAcceptance,normalizeLearningSupport,hasLearningSupport,hintsAllowed,projectChoiceHints,hasChoiceContent,normalizeChoiceContent,normalizeChoiceSettings,choicePresentation,normalizeQuestions,questionRubric,freezeQuestions,normalizeAnswers,scoreAnswers,checkedChoiceScores,summarizeChoiceResponses,choiceReleaseAllowed,assertChoiceRelease,assertChoiceAuthoringCapacity,assertChoiceGradeCapacity,CHOICE_CONTENT_BUDGET_BYTES,MAX_DEPLOYMENT_POINTS};

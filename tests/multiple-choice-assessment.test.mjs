@@ -590,3 +590,33 @@ test("objective release and coursework revisions fail closed on malformed persis
  assert.throws(()=>reusableContent({...draft,multipleAnswerQuestions:[{...draft.multipleAnswerQuestions[0],correctOptionIds:["a"]}]}));
  assert.equal(isObjectiveSource("multiple_answer"),false);
 });
+
+ test("multiple-answer frozen deployment projection and deterministic public presentation stay unregistered",()=>{
+ const {multipleAnswerDeploymentContent,multipleAnswerPresentation,isObjectiveSource}=require("../functions/multiple-choice-assessment.js");
+
+ const opts=[{id:"a",text:"Alpha"},{id:"b",text:"Beta"},{id:"c",text:"Gamma"}];
+ const draft=[{id:"q1",selectionMode:"multiple",prompt:"First",points:3,options:opts,correctOptionIds:["c","a"],learningSupport:{hint:"Private hint",hintEnabled:true,correctFeedback:"Private feedback"}},{id:"q2",selectionMode:"multiple",prompt:"Second",points:2,options:opts,correctOptionIds:["b","c"]}];
+ const settings={version:1,shuffleQuestions:true,shuffleChoices:true};
+ const frozen=multipleAnswerDeploymentContent(draft,settings),pub=frozen.publicContent;
+ assert.equal(pub.rubricMax,5);assert.deepEqual(pub.choiceSettings,settings);
+ assert.deepEqual(frozen.privateContent.multipleAnswerKey[0].correctOptionIds,["a","c"]);
+ assert.equal(frozen.privateContent.multipleAnswerKey[0].learningSupport.hint,"Private hint");
+ for(const secret of ["correctOption","learningSupport","Private hint","Private feedback","multipleAnswerKey"])assert.equal(JSON.stringify(pub).includes(secret),false);
+ draft[0].prompt="Changed later";draft[0].correctOptionIds[0]="b";opts[0].text="Changed";
+ assert.equal(pub.multipleAnswerQuestions[0].prompt,"First");assert.equal(pub.multipleAnswerQuestions[0].options[0].text,"Alpha");
+ assert.deepEqual(frozen.privateContent.multipleAnswerKey[0].correctOptionIds,["a","c"]);
+ const identity={schoolId:"school",taskId:"task",personId:"person"};
+ const shown=multipleAnswerPresentation(pub.multipleAnswerQuestions,settings,identity);
+ assert.deepEqual(shown,multipleAnswerPresentation(pub.multipleAnswerQuestions,settings,{...identity,uid:"replacement"}));
+ assert.deepEqual(shown.questions.map(q=>q.id),shown.order.map(i=>pub.multipleAnswerQuestions[i].id));
+ assert.ok(shown.questions.every(q=>q.selectionMode==="multiple"));
+ assert.ok(shown.questions.every(q=>q.options.map(o=>o.id).sort().join("")==="abc"));
+ assert.deepEqual(multipleAnswerPresentation(pub.multipleAnswerQuestions,settings,identity,{includeQuestions:false}),{questions:[],order:shown.order});
+ for(const secret of ["correctOption","learningSupport","Private hint","Private feedback"])assert.equal(JSON.stringify(shown).includes(secret),false);
+ assert.deepEqual(multipleAnswerPresentation(pub.multipleAnswerQuestions,undefined,identity).questions,pub.multipleAnswerQuestions);
+ for(const id of [{}, {...identity,schoolId:""},{...identity,personId:" "},null])assert.throws(()=>multipleAnswerPresentation(pub.multipleAnswerQuestions,settings,id));
+ assert.throws(()=>multipleAnswerPresentation([{...pub.multipleAnswerQuestions[0],correctOptionIds:["a","c"]}],settings,identity));
+ assert.throws(()=>multipleAnswerPresentation(pub.multipleAnswerQuestions,settings,identity,{includeQuestions:"false"}));
+ assert.throws(()=>multipleAnswerDeploymentContent(draft,{version:2}));
+ assert.equal(isObjectiveSource("multiple_answer"),false);
+});
