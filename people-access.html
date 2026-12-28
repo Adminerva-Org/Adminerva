@@ -234,6 +234,19 @@
         <p id="pa-invite-help" class="pa-muted">The invitation is tied to this school person record. Acceptance links the verified account to that person; it still does not create an enrollment or teaching assignment.</p>
         <div id="pa-invitation-result" role="status" aria-live="polite"></div>
       </form>
+      <section class="pa-card" style="max-width:760px;margin-top:1rem">
+        <h2 style="font-weight:750;font-size:1.1rem">Invite multiple staff</h2>
+        <form id="pa-unified-bulk-form">
+          <fieldset id="pa-unified-bulk-fields">
+            <label>Default role<select name="role" class="pa-field"><option value="teacher">Teacher</option><option value="registrar">Registrar</option></select></label>
+            <label>Paste staff rows (up to 100)<textarea name="rows" rows="5" maxlength="50000" required class="pa-field" placeholder="Full name, email, teacher"></textarea></label>
+            <p class="pa-muted">One row per person: name, exact email and optional role. Paste from a spreadsheet or CSV without a header. Existing invited emails are reused; for an uninvited directory profile choose it below. No automatic email delivery.</p>
+            <button type="submit" class="pa-action">Create invitations</button>
+          </fieldset>
+        </form>
+        <p id="pa-unified-bulk-status" role="status" aria-live="polite" class="pa-muted"></p>
+        <div id="pa-unified-bulk-results" style="display:grid;gap:.5rem;overflow-wrap:anywhere"></div>
+      </section>
       <section id="pa-demo-staff" class="pa-card" style="max-width:760px;margin-top:1rem" hidden>
         <h2 style="font-weight:750;font-size:1.1rem">Prepare demo staff</h2>
         <p class="pa-muted">Prepare verified staff invitations for restricted demo access here. No production access is granted.</p>
@@ -242,7 +255,7 @@
         <p class="pa-muted">The Platform School Registry manages the controlled demo access window.</p>
       </section>
       <section class="pa-card" style="max-width:760px;margin-top:1rem">
-        <h2 style="font-weight:750;font-size:1.1rem">Invite existing staff in bulk</h2>
+        <h2 style="font-weight:750;font-size:1.1rem">Invite existing directory profiles</h2>
         <p class="pa-muted">Select up to 12 existing unlinked staff profiles. Use exact, distinct email addresses. Pending invitations do not grant access; draft schools remain closed.</p>
         <button id="pa-batch-staff-load" type="button" class="pa-action">Choose staff</button>
         <p id="pa-batch-staff-status" class="pa-muted" role="status">Load existing unlinked staff profiles to begin.</p>
@@ -563,7 +576,7 @@
 <script defer src="js/core/adminerva-nav.js?v=b75bbfafa308"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=b75bbfafa308"></script>
 <script type="module" src="js/school-admin/legacy-directory-adoption.mjs?v=20261120-assist-context"></script>
-<script type="module" src="js/school-admin/people-access.mjs?v=20261229-shared"></script>
+<script type="module" src="js/school-admin/people-access.mjs?v=20261229-unified"></script>
 <script type="module" src="js/school-admin/workflow-shell.mjs?v=b75bbfafa308"></script>
 </body>
 </html>

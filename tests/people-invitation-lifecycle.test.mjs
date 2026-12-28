@@ -331,3 +331,21 @@ test("unified invitation creates or reuses one school staff profile atomically",
  const reused=await service(request({action:"invite",role,email,personId:first.personId,unifiedStaff:true,expectedPersonRevision:1}));assert.equal(reused.personId,first.personId);assert.equal(reused.personCreated,false);assert.equal(writes.length,n);
  member.roles=["teacher"];await assert.rejects(service(request(invite)));assert.equal(writes.length,n);
 });
+
+test("bulk staff invitations validate every row, reuse canonical writer and stop on uncertain receipt",async()=>{
+ const {normalizeUnifiedStaffInvites,prepareUnifiedStaffInvites}=await import("../js/school-admin/staff-invitation-batch.mjs");
+ const rows=normalizeUnifiedStaffInvites([["First","FIRST@example.test"],["Second","second@example.test","registrar"]]);
+ assert.equal(rows[0].email,"first@example.test");assert.equal(rows[1].role,"registrar");
+ assert.throws(()=>normalizeUnifiedStaffInvites([["A","same@example.test"],["B","SAME@example.test"]]),/duplicate/);
+ assert.throws(()=>normalizeUnifiedStaffInvites([["A","invalid"]]));
+ assert.throws(()=>normalizeUnifiedStaffInvites(Array.from({length:101},(_,i)=>["A",i+"@example.test"])));
+ const key="a".repeat(48),schoolId="demo-school";
+ for(const mode of ["success","wrong-school","wrong-email","timeout"]){
+  const calls=[];
+  const outcome=await prepareUnifiedStaffInvites(rows,{schoolId,checkScope(){},invite:async row=>{calls.push(row.email);if(mode==="timeout")throw Object.assign(Error("timeout"),{code:"functions/unavailable"});return {schoolId:mode==="wrong-school"?"other":schoolId,email:mode==="wrong-email"?"other@example.test":row.email,role:row.role,personId:"p1",invitationId:key,status:"pending"};}});
+  assert.equal(outcome.stopped,mode!=="success");
+  assert.equal(calls.length,mode==="success"?2:1);
+  assert.equal(outcome.results[0].state,mode==="success"?"invited":"attention");
+  assert.equal(outcome.results[1].state,mode==="success"?"invited":"not_started");
+ }
+});

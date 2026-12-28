@@ -3,7 +3,7 @@ import {sendPasswordResetEmail} from "https://www.gstatic.com/firebasejs/10.13.0
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs";
 import {staffOnboardingReadiness} from "./staff-onboarding-readiness.mjs?v=20261218";
-import {STAFF_BATCH_LIMIT,normalizeStaffBatch,prepareStaffBatch,staffAliases,staffInvitationReview,isMissingStaffLogin} from "./staff-invitation-batch.mjs?v=20261229-recovery3";
+import {STAFF_BATCH_LIMIT,normalizeStaffBatch,prepareStaffBatch,staffAliases,staffInvitationReview,isMissingStaffLogin,normalizeUnifiedStaffInvites,prepareUnifiedStaffInvites} from "./staff-invitation-batch.mjs?v=20261229-unified";
 import {renderDemoStaffPreparation} from "../core/demo-staff-preparation-view.mjs?v=20261229-shared";
 const api=httpsCallable(getFunctions(app,"asia-southeast1"),"peopleDirectory");
 const platformUserApi=httpsCallable(getFunctions(app,"asia-southeast1"),"platformUsers");
@@ -30,6 +30,7 @@ let staffBatchPeople=[],staffBatchLease=null,staffBatchActor=null,staffBatchLoad
 let staffBatchConfirmation=null,demoStaffRun=0,inviteSchoolState=null;
 function resetInlineDemoStaff(){
   ++demoStaffRun;inviteSchoolState=null;
+  get("pa-unified-bulk-form").reset();get("pa-unified-bulk-results").replaceChildren();get("pa-unified-bulk-status").textContent="";
   get("pa-demo-staff").hidden=true;get("pa-demo-staff-result").replaceChildren();get("pa-demo-staff-load").disabled=false;
 }
 function rememberedTab(){
@@ -507,6 +508,50 @@ async function loadInlineDemoStaff(){
   finally{if(current())button.disabled=false;}
 }
 get("pa-demo-staff-load").addEventListener("click",()=>void loadInlineDemoStaff());
+
+function renderUnifiedInviteResults(results,lease,actor,draft){
+  const host=get("pa-unified-bulk-results");host.replaceChildren();
+  for(const item of results){
+    const line=document.createElement("p"),label=document.createElement("strong");
+    label.textContent=item.row.displayName+" · "+item.row.email+" — ";
+    line.append(label,document.createTextNode(({invited:"Invited · email not sent",attention:"Action required",saving:"Saving…",not_started:"Not started"})[item.state]||"Action required"));
+    if(item.error)line.append(document.createTextNode(" · "+item.error));
+    if(item.state==="invited"){
+      const url=new URL("join-school.html",location.href);url.searchParams.set("schoolId",lease.schoolId);url.searchParams.set("invitationId",item.invitationId);
+      const share=document.createElement("a"),name=picker.scope.current?.name||lease.schoolId;
+      const subject="Your Adminerva invitation — "+name;
+      const body="You have been invited to "+name+" as "+item.row.role+".\n\n"+(draft?"Keep this invitation until school access is ready.":"Sign in with your invited email and accept the invitation.")+"\n\n"+url.href;
+      share.href="mailto:"+encodeURIComponent(item.row.email)+"?subject="+encodeURIComponent(subject)+"&body="+encodeURIComponent(body);
+      share.textContent="Open email draft";share.style.cssText="display:block;text-decoration:underline;overflow-wrap:anywhere";
+      share.addEventListener("click",event=>{try{inviteLeaseCheck(lease,actor);}catch{event.preventDefault();}});
+      line.append(share);
+    }
+    host.append(line);
+  }
+}
+get("pa-unified-bulk-form").addEventListener("submit",async event=>{
+  event.preventDefault();const form=event.currentTarget;if(pendingWrite||!form.reportValidity())return;
+  const status=get("pa-unified-bulk-status"),fields=get("pa-unified-bulk-fields");
+  let rows,lease,actor;
+  try{
+    lease=picker.scope.lease();actor=auth.currentUser?.uid;inviteLeaseCheck(lease,actor);
+    const text=form.elements.rows.value.trim();
+    const matrix=text.includes("\t")?text.split(/\r?\n/).filter(line=>line.trim()).map(line=>line.split("\t")):parseCsv(text);
+    rows=normalizeUnifiedStaffInvites(matrix,form.elements.role.value);
+  }catch(error){status.textContent=error?.message||"Review the staff rows.";return;}
+  const checkScope=()=>inviteLeaseCheck(lease,actor),draft=inviteSchoolState!=="active"&&inviteSchoolState!=="pilot";
+  pendingWrite=true;fields.disabled=true;status.textContent="Saving "+rows.length+" invitations…";
+  try{
+    const out=await prepareUnifiedStaffInvites(rows,{schoolId:lease.schoolId,checkScope,
+      invite:row=>perform("invite",{...row,unifiedStaff:true,createStaffProfile:true}),
+      onChange:results=>{try{checkScope();renderUnifiedInviteResults(results,lease,actor,draft);}catch{}}
+    });
+    checkScope();const count=out.results.filter(item=>item.state==="invited").length;
+    status.textContent=count+" invitations ready. "+(out.stopped?"Stopped at an unconfirmed or rejected row; check the listed result before continuing.":"Open the individual email drafts to send. No email has been sent automatically.");
+    await Promise.allSettled([loadOverview(),loadInvitePeople()]);
+  }catch(error){try{checkScope();status.textContent="Outcome requires review before another submission.";}catch{}}
+  finally{pendingWrite=false;fields.disabled=false;}
+});
 function parseCsv(text){
   const rows=[];let row=[],field="",quoted=false;
   for(let i=0;i<text.length;i++){
