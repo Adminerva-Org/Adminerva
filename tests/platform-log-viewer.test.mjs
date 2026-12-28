@@ -862,9 +862,23 @@ test("incident continuation is exact, contextual and never changes the reviewed 
  const ops=read("js/core/platform-operations.mjs"),page=read("platform-operations.html");
  assert.match(ops,/if\(turn!==epoch\|\|uid!==owner\|\|!valid\(\)\|\|hours!==windowHours\(\)\)return false/);
  assert.match(ops,/if\(!refreshed\)\{status\(receipt\+" Overview refresh failed/);
- assert.match(ops,/if\(reviewId&&current\(\)&&!busy\)\{await history\(\{id:reviewId\},null,receipt\+" "\+overviewStatus\)/);
+ assert.match(ops,/if\(reviewId&&current\(\)&&!busy\)\{const opened=await history\(\{id:reviewId\},null,receipt\+" "\+overviewStatus\)/);
  assert.match(ops,/result\?\.incidentId!==expectedId\|\|\(result.incident\?result.incident.id!==expectedId:!pattern\)/);
  assert.match(ops,/function clear\(\)\{historyIncidentId=null/);
  assert.match(page,/id="opc-history-dialog" aria-labelledby="opc-history-heading"/);
  assert.match(page,/id="opc-history-receipt" role="status"/);
+});
+
+test("operations and governance dark surfaces follow the device palette with readable status text",()=>{
+ const css=read("css/platform-operations.css"),dark=css.slice(css.indexOf("@media (prefers-color-scheme: dark)"));
+ const token=name=>{const found=dark.match(new RegExp("--"+name+":(#[0-9a-f]{6})"));assert.ok(found,name);return found[1]};
+ const luminance=hex=>hex.slice(1).match(/../g).map(s=>parseInt(s,16)/255).map(v=>v<=0.04045?v/12.92:((v+.055)/1.055)**2.4).reduce((a,v,i)=>a+v*[.2126,.7152,.0722][i],0);
+ const contrast=(a,b)=>{const x=luminance(a),y=luminance(b);return (Math.max(x,y)+.05)/(Math.min(x,y)+.05)};
+ for(const bg of ["av-bg","av-surface","av-surface-muted"])for(const fg of ["av-ink","av-muted","opc-link","opc-danger","opc-warning","opc-healthy"])assert.ok(contrast(token(fg),token(bg))>=4.5,fg+" / "+bg);
+ assert.ok(contrast("#ffffff",token("av-primary"))>=4.5);
+ assert.ok(contrast(token("opc-focus"),token("av-surface"))>=3);
+ assert.match(dark,/\.opc\{[\s\S]*color-scheme:dark/);
+ assert.match(dark,/forced-colors:active/);
+ assert.match(dark,/data-coverage=partial/);
+ for(const path of ["platform-operations.html","platform-governance.html"])assert.match(read(path),/platform-operations\.css\?v=20261229-theme1/);
 });
