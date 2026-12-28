@@ -472,6 +472,15 @@ test("planner handoff prepares only a verified empty classroom draft",()=>{
  assert.equal(seed(req,ctx,{},true).topic,"Week 3");assert.equal(seed(req,ctx,{title:"Keep"},true).preserve,true);
  assert.equal(seed(req,{...ctx,schoolId:"b"},{},true),null);assert.equal(seed(req,{...ctx,offeringId:"y"},{},true),null);
  assert.equal(seed({...req,week:"private content"},ctx,{},true).topic,"");assert.equal(seed(req,ctx,{},false).topic,"");
+ const mapId="a".repeat(64),unit={mapId,version:2,unitId:"unit-1"};
+ assert.equal(seed({...req,...unit},ctx,{},true).curriculumunit,JSON.stringify([mapId,2,"unit-1"]));
+ assert.equal(seed({...req,...unit,version:0},ctx,{},true).curriculumunit,"");
+ assert.equal(seed({...req,...unit,unitId:"private text"},ctx,{},true).curriculumunit,"");
+ assert.equal(seed({...req,...unit},ctx,{title:"Existing draft"},true).preserve,true);
+ assert.equal(seed({...req,...unit}, {...ctx,schoolId:"other"},{},true),null);
+ assert.ok(source.includes("await loadCurriculumOptions({duringHandoff:true})"));
+ assert.ok(source.includes("!curriculumOptionValues.has(data.curriculumunit)"));
+ assert.ok(source.includes('["draftMaterial","materialWeek","materialMap","materialVersion","materialUnit"]'));
  const planner=readFileSync(new URL("../js/lesson-review/planner-school-options.mjs",import.meta.url),"utf8");
  assert.ok(planner.includes('context.platformOverride'));assert.ok(planner.includes('context?.uid!==workspaceUid()'));
 });
@@ -579,6 +588,13 @@ test("combined curriculum planner preserves verified private classroom material 
  assert.equal(route(teacher,offering,"Week 2"),"teacher-classroom.html?schoolId=school-a&offeringId=class-a&draftMaterial=1&materialWeek=Week+2#class-stream");
  assert.equal(route(teacher,offering,"private plan text"),"teacher-classroom.html?schoolId=school-a&offeringId=class-a&draftMaterial=1#class-stream");
  assert.equal(route({...teacher,roles:["school_admin"]},offering,"Week 2"),"");assert.equal(route({...teacher,platformOverride:true},offering,"Week 2"),"");
+ const alignment={schoolId:teacher.schoolId,offeringId:offering.offeringId,mapId:"a".repeat(64),version:3,selections:[{unitId:"unit-1",code:"private-competency",description:"private lesson"},{unitId:"unit-1",code:"second"}]};
+ const url=new URL(route(teacher,offering,"Week 2",alignment),"https://example.test/");
+ assert.equal(url.searchParams.get("materialMap"),alignment.mapId);assert.equal(url.searchParams.get("materialVersion"),"3");assert.equal(url.searchParams.get("materialUnit"),"unit-1");
+ assert.ok(!url.href.includes("private")&&!url.href.includes("competency"));
+ for(const invalid of [{...alignment,schoolId:"other"},{...alignment,offeringId:"other"},{...alignment,version:0},{...alignment,selections:[...alignment.selections,{unitId:"unit-2"}]}]){
+  assert.equal(new URL(route(teacher,offering,"Week 2",invalid),"https://example.test/").searchParams.has("materialUnit"),false);
+ }
  assert.ok(source.includes("picker.scope.assertLease(materialContextLease)"));assert.ok(source.includes("materialContextLease=null;updateClassroomMaterial()"));
  assert.ok(source.includes("mountInstructionWorkspace"));assert.ok(source.includes("coordinatorCurriculumUnsaved()"));
 });

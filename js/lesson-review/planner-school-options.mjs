@@ -33,11 +33,20 @@ field("plannerAlignmentClear")?.addEventListener("click",()=>{if(window.currentC
 document.addEventListener("adminerva:lesson-storage-changed",()=>showOfficialMap({refreshAlignment:true}));
 let serial=0,picker=null,offerings=[],sectionRecords=[],pendingOfferingId=requestedOfferingId||String(window.pendingPlannerOfferingId||"");
 
-function plannerMaterialRoute(context,offering,selectedWeek){
+function plannerMaterialRoute(context,offering,selectedWeek,alignment=null){
   if(!context?.schoolId||!context.roles?.includes("teacher")||context.platformOverride||!offering?.offeringId)return "";
   const week=String(selectedWeek||"").trim();
   const q=new URLSearchParams({schoolId:context.schoolId,offeringId:offering.offeringId,draftMaterial:"1"});
   if(/^Week [1-9][0-9]?$/.test(week))q.set("materialWeek",week);
+  // Only an unambiguous official unit identifier crosses the private planner boundary.
+  if(alignment?.schoolId===context.schoolId&&alignment.offeringId===offering.offeringId&&
+     typeof alignment.mapId==="string"&&/^[a-f0-9]{64}$/.test(alignment.mapId)&&
+     Number.isSafeInteger(alignment.version)&&alignment.version>0&&Array.isArray(alignment.selections)&&alignment.selections.length){
+    const ids=[...new Set(alignment.selections.map(row=>row?.unitId))];
+    if(ids.length===1&&typeof ids[0]==="string"&&/^[-A-Za-z0-9_]{1,330}$/.test(ids[0])){
+      q.set("materialMap",alignment.mapId);q.set("materialVersion",String(alignment.version));q.set("materialUnit",ids[0]);
+    }
+  }
   return "teacher-classroom.html?"+q.toString()+"#class-stream";
 }
 let materialContextLease=null;
@@ -46,13 +55,13 @@ function currentMaterialRoute(){
   try{
     if(!materialContextLease||!context||context?.uid!==workspaceUid()||context.schoolId!==window.currentPlannerSchoolId||selected!==window.currentPlannerOfferingId)return "";
     picker.scope.assertLease(materialContextLease);
-    return plannerMaterialRoute(context,offerings.find(row=>row.offeringId===selected),field("lpCourseWeek").value);
+    return plannerMaterialRoute(context,offerings.find(row=>row.offeringId===selected),field("lpCourseWeek").value,window.currentCurriculumAlignment);
   }catch{return "";}
 }
 function updateClassroomMaterial(){
   const button=field("plannerClassroomMaterial");if(!button)return;
   const ready=Boolean(currentMaterialRoute());button.disabled=!ready;
-  field("plannerClassroomMaterialStatus").textContent=ready?"Prepare student-facing material in the selected class. Only the selected week label is carried over; private plan content is not copied.":"Choose an assigned classroom first. Private lesson content is not copied.";
+  field("plannerClassroomMaterialStatus").textContent=ready?"Prepare student-facing material in the selected class. A single aligned official unit and the selected week can carry over for verification; private lesson content is not copied.":"Choose an assigned classroom first. Private lesson content is not copied.";
 }
 
 function classLabel(item){

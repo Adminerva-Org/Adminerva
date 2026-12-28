@@ -12,7 +12,8 @@ const academicsApi=httpsCallable(functions,"schoolAcademics");
 const planningApi=httpsCallable(functions,"schoolPlanning");
 const initialRoute=new URLSearchParams(location.search);
 let requestedOfferingId=String(initialRoute.get("offeringId")||""),requestedSchoolId=String(initialRoute.get("schoolId")||"");
-let pendingMaterialHandoff=initialRoute.get("draftMaterial")==="1"?{schoolId:requestedSchoolId,offeringId:requestedOfferingId,week:initialRoute.get("materialWeek")||""}:null;
+let pendingMaterialHandoff=initialRoute.get("draftMaterial")==="1"?{schoolId:requestedSchoolId,offeringId:requestedOfferingId,week:initialRoute.get("materialWeek")||"",mapId:initialRoute.get("materialMap")||"",version:Number(initialRoute.get("materialVersion")),unitId:initialRoute.get("materialUnit")||""}:null;
+function clearMaterialRoute(url){for(const key of ["draftMaterial","materialWeek","materialMap","materialVersion","materialUnit"])url.searchParams.delete(key);}
 const el=id=>document.getElementById(id);
 const form=el("teacherClassroomForm"),select=el("teacherClassroomOffering");
 let picker=null,offerings=[],posts=[],classwork=[],rosterStudents=[],busy=false,epoch=0,loadedOffering="",editing=null,composerOffering="";
@@ -22,7 +23,7 @@ let canPost=false,canComment=false,classworkError="",classworkHealthError="",ros
 let classworkHealth=new Map(),classworkSummary=null,preparationPlans=[],officialMeetings=[],teachingTeam=[],
   primaryTeacherUid="",primaryNeedsReview=false;
 const fields=["Kind","Title","Body","Link","Pinned","Topic","RelatedTask","CurriculumUnit"];
-let materialCurriculumAvailable=false,curriculumLoading=false,curriculumOptionsKey="";
+let materialCurriculumAvailable=false,curriculumLoading=false,curriculumOptionsKey="",curriculumOptionValues=new Set();
 let materialAssessmentLinksAvailable=false;
 let materialTopicsAvailable=false;
 let composerDraftKey="",draftState="ready",draftMessage="",composerSaving=false;
@@ -35,7 +36,7 @@ function syncOfferingUrl(offeringId){
   const url=new URL(location.href),schoolId=picker?.scope.current?.schoolId;
   if(schoolId)url.searchParams.set("schoolId",schoolId);else url.searchParams.delete("schoolId");
   if(offeringId)url.searchParams.set("offeringId",offeringId);else url.searchParams.delete("offeringId");
-  if(!pendingMaterialHandoff){url.searchParams.delete("draftMaterial");url.searchParams.delete("materialWeek");}
+  if(!pendingMaterialHandoff)clearMaterialRoute(url);
   if(url.href!==location.href){
     history.replaceState(history.state,"",url.pathname+url.search+url.hash);
     document.dispatchEvent(new Event("adminerva:navigation-context-changed"));
@@ -63,18 +64,25 @@ function refreshMaterialTaskOptions(){
 function materialHandoffSeed(request,context,existing,topicAvailable){
   if(!request?.schoolId||!request.offeringId||request.schoolId!==context?.schoolId||request.offeringId!==context.offeringId)return null;
   if(draftHasContent(existing))return {preserve:true};
-  return {preserve:false,kind:"material",topic:topicAvailable&&/^Week [1-9][0-9]?$/.test(request.week)?request.week:""};
+  const selection=typeof request.mapId==="string"&&/^[a-f0-9]{64}$/.test(request.mapId)&&Number.isSafeInteger(request.version)&&request.version>0&&typeof request.unitId==="string"&&/^[-A-Za-z0-9_]{1,330}$/.test(request.unitId)
+    ?JSON.stringify([request.mapId,request.version,request.unitId]):"";
+  return {preserve:false,kind:"material",topic:topicAvailable&&/^Week [1-9][0-9]?$/.test(request.week)?request.week:"",curriculumunit:selection};
 }
-function consumeMaterialHandoff(){
+async function consumeMaterialHandoff(){
   if(!pendingMaterialHandoff)return;
   const context=verifiedClassroom(),request=pendingMaterialHandoff;
   if(!context||!canPost)return;
   pendingMaterialHandoff=null;
-  const url=new URL(location.href);url.searchParams.delete("draftMaterial");url.searchParams.delete("materialWeek");history.replaceState(history.state,"",url.pathname+url.search+url.hash);
+  const url=new URL(location.href);clearMaterialRoute(url);history.replaceState(history.state,"",url.pathname+url.search+url.hash);
   const seed=materialHandoffSeed(request,context,readComposer(),materialTopicsAvailable);
   if(!seed)return;
   if(seed.preserve){draftFeedback("attention","Existing unpublished draft kept. Finish or clear it before preparing this lesson material.");return;}
-  fillComposer(seed);keepDraft();draftFeedback("attention","Material draft prepared. Add student-facing content and review before publishing.");
+  fillComposer(seed);keepDraft();
+  draftFeedback("attention",seed.curriculumunit?"Material draft prepared with a planner unit awaiting verification. Review before publishing.":"Material draft prepared. Add student-facing content and review before publishing.");
+  if(seed.curriculumunit){
+    if(materialCurriculumAvailable)await loadCurriculumOptions({duringHandoff:true});
+    else el("teacherClassroomCurriculumStatus").textContent="Official linking is unavailable on this server. Retain the draft or explicitly clear its unit.";
+  }
 }
 function curriculumKey(unit){
   return unit&&typeof unit.mapId==="string"&&Number.isSafeInteger(unit.version)&&typeof unit.unitId==="string"?JSON.stringify([unit.mapId,unit.version,unit.unitId]):"";
@@ -84,27 +92,28 @@ function parseCurriculumKey(value){
   try{const [mapId,version,unitId]=JSON.parse(value);return typeof mapId==="string"&&Number.isSafeInteger(version)&&version>0&&typeof unitId==="string"?{mapId,version,unitId}:null;}catch{return null;}
 }
 function resetCurriculumOptions(){
-  curriculumOptionsKey="";curriculumLoading=false;
+  curriculumOptionsKey="";curriculumOptionValues.clear();curriculumLoading=false;
   el("teacherClassroomCurriculumUnit").replaceChildren(new Option("No official unit linked",""));
   el("teacherClassroomCurriculumStatus").textContent="Load the official units for this class when needed.";
 }
-async function loadCurriculumOptions(){
-  const context=verifiedClassroom(),turn=epoch,key=composerDraftKey;
-  if(busy||curriculumLoading||!context||!materialCurriculumAvailable||editing?.curriculumUnit)return;
+async function loadCurriculumOptions({duringHandoff=false}={}){
+  const context=verifiedClassroom(),turn=epoch,key=composerDraftKey,edit=editing;
+  if((busy&&!duringHandoff)||curriculumLoading||!context||!materialCurriculumAvailable||editing?.curriculumUnit)return;
+  curriculumOptionsKey="";curriculumOptionValues.clear();
   curriculumLoading=true;syncControls();
   el("teacherClassroomCurriculumStatus").textContent="Loading official curriculum…";
   try{
     const map=await scoped(planningApi,"get_curriculum_map",{offeringId:context.offeringId});
-    if(turn!==epoch||key!==composerDraftKey||!verifiedClassroom()||context.offeringId!==loadedOffering)return;
+    if(turn!==epoch||key!==composerDraftKey||edit!==editing||!verifiedClassroom()||context.offeringId!==loadedOffering)return;
     if(map.schoolId!==context.schoolId)throw Error("Curriculum scope changed.");
     const field=el("teacherClassroomCurriculumUnit"),previous=field.value,units=map.published?.content?.units||[],version=map.published?.version;
     const choices=units.map(unit=>new Option("Week "+unit.week+" · "+unit.title+" · v"+version,curriculumKey({mapId:map.mapId,version,unitId:unit.unitId})));
     field.replaceChildren(new Option("No official unit linked",""),...choices);
     if(previous&&!choices.some(o=>o.value===previous))field.add(new Option("Previous selection · no longer current",previous));
-    field.value=previous;curriculumOptionsKey=key;
-    el("teacherClassroomCurriculumStatus").textContent=choices.length?"Choose an official unit. Publication pins this version; it does not record delivery or mastery.":"No official curriculum units have been published for this class.";
+    field.value=previous;curriculumOptionsKey=key;curriculumOptionValues=new Set(choices.map(o=>o.value));
+    el("teacherClassroomCurriculumStatus").textContent=previous&&!curriculumOptionValues.has(previous)?"The draft references a unit/version that is no longer current. Choose a current unit or explicitly clear the link.":previous&&duringHandoff?"Planner unit verified. Review the material and publish when ready.":choices.length?"Choose an official unit. Publication pins this version; it does not record delivery or mastery.":"No official curriculum units have been published for this class.";
   }catch(error){
-    if(turn===epoch&&key===composerDraftKey){curriculumOptionsKey="";el("teacherClassroomCurriculumStatus").textContent=error?.message||"Official curriculum could not load. Retry when available.";}
+    if(turn===epoch&&key===composerDraftKey&&edit===editing){curriculumOptionsKey="";curriculumOptionValues.clear();el("teacherClassroomCurriculumStatus").textContent=error?.message||"Official curriculum could not load. Retry when available.";}
   }finally{if(turn===epoch&&key===composerDraftKey){curriculumLoading=false;syncControls();}}
 }
 function composerDetails(){
@@ -612,7 +621,7 @@ async function loadHistory(postId=""){
   }
 }
 async function loadPosts(){
-  const item=current(),turn=++epoch;if(loadedOffering!==item?.offeringId)commentDrafts.clear();loadedOffering="";materialTopicsAvailable=false;materialAssessmentLinksAvailable=false;materialCurriculumAvailable=false;curriculumOptionsKey="";curriculumLoading=false;canPost=false;canComment=false;posts=[];nextPostCursor=null;classwork=[];rosterStudents=[];mutedPersonIds=new Set();
+  const item=current(),turn=++epoch;if(loadedOffering!==item?.offeringId)commentDrafts.clear();loadedOffering="";materialTopicsAvailable=false;materialAssessmentLinksAvailable=false;materialCurriculumAvailable=false;curriculumOptionsKey="";curriculumOptionValues.clear();curriculumLoading=false;canPost=false;canComment=false;posts=[];nextPostCursor=null;classwork=[];rosterStudents=[];mutedPersonIds=new Set();
   classworkError="";classworkHealthError="";rosterError="";classworkHealth=new Map();classworkSummary=null;preparationPlans=[];officialMeetings=[];
   teachingTeam=[];primaryTeacherUid="";primaryNeedsReview=false;classroomSettings={participationMode:"teacher_only",revision:0};
   renderPosts();renderPreparation();renderMaterials();renderClasswork();renderRoster();renderParticipation();renderTeachingTeam();renderOfficialSchedule();updateClassLinks();syncControls();
@@ -669,7 +678,7 @@ async function refresh(){
     }
     if(previous!==select.value)resetClassroomFilters();
     requestedOfferingId=choice;requestedSchoolId=schoolId;
-    syncOfferingUrl(choice);restoreDraft(choice);if(await loadPosts()){say("Classroom ready for "+label(current())+".");consumeMaterialHandoff();}
+    syncOfferingUrl(choice);restoreDraft(choice);if(await loadPosts()){say("Classroom ready for "+label(current())+".");await consumeMaterialHandoff();}
   }catch(error){
     // Do not retain prior roster, teacher or schedule details after scope failure.
     offerings=[];select.replaceChildren(new Option("Choose a classroom",""));restoreDraft("");await loadPosts();
@@ -747,7 +756,7 @@ form.addEventListener("submit",event=>{
   const curriculumUnit=data.kind==="material"?parseCurriculumKey(data.curriculumunit):null;
   if(data.kind==="material"&&data.curriculumunit&&!curriculumUnit){draftFeedback("attention","Choose a valid official unit or clear the selection.");return;}
   if(curriculumUnit&&!materialCurriculumAvailable){draftFeedback("attention","Official curriculum linking is unavailable. Your draft is retained.");return;}
-  if(curriculumUnit&&!editing?.curriculumUnit&&(curriculumOptionsKey!==composerDraftKey||el("teacherClassroomCurriculumUnit").selectedOptions[0]?.textContent.includes("Previous"))){draftFeedback("attention","Load and verify the current official unit before publishing.");return;}
+  if(curriculumUnit&&!editing?.curriculumUnit&&(curriculumOptionsKey!==composerDraftKey||!curriculumOptionValues.has(data.curriculumunit))){draftFeedback("attention","Load and verify the current official unit before publishing.");return;}
   const action=editing?"update":"create",details={kind:data.kind,title,body,linkUrl:data.link.trim(),pinned:data.pinned,...(data.kind==="material"&&materialAssessmentLinksAvailable?{relatedTaskId}:{}),...(data.kind==="material"&&materialTopicsAvailable?{topicLabel}:{}),...(data.kind==="material"&&materialCurriculumAvailable?{curriculumUnit}:{}),...(editing?{postId:editing.postId,expectedRevision:editing.revision}:{})};
   void writeStream(action,details,editing?"Classroom post updated.":"Published to "+label(current())+". Students can now see it in their classroom.",{
     composer:true,confirmReceipt:receipt=>Boolean(receipt?.postId&&receipt.status==="active"&&(details.topicLabel===undefined||receipt.topicLabel===details.topicLabel)&&(details.relatedTaskId===undefined||receipt.relatedTaskId===details.relatedTaskId)&&(details.curriculumUnit===undefined||curriculumKey(receipt.curriculumUnit)===curriculumKey(details.curriculumUnit))&&(action==="create"||receipt.postId===details.postId&&receipt.revision===details.expectedRevision+1)),
@@ -798,7 +807,7 @@ picker=createTenantSchoolPicker({host:el("teacherClassroomSchoolSwitcher"),statu
   keepDraft();resetClassroomFilters();++epoch;offerings=[];posts=[];nextPostCursor=null;commentDrafts.clear();classwork=[];rosterStudents=[];loadedOffering="";canPost=false;canComment=false;composerOffering="";composerDraftKey="";draftFeedback("ready","Choose a classroom first.");
   classworkError="";classworkHealthError="";rosterError="";classworkHealth=new Map();classworkSummary=null;preparationPlans=[];officialMeetings=[];teachingTeam=[];primaryTeacherUid="";primaryNeedsReview=false;mutedPersonIds=new Set();classroomSettings={participationMode:"teacher_only",revision:0};
   requestedOfferingId="";requestedSchoolId="";pendingMaterialHandoff=null;
-  const url=new URL(location.href);url.searchParams.delete("schoolId");url.searchParams.delete("offeringId");url.searchParams.delete("draftMaterial");url.searchParams.delete("materialWeek");history.replaceState(history.state,"",url.pathname+url.search+url.hash);
+  const url=new URL(location.href);url.searchParams.delete("schoolId");url.searchParams.delete("offeringId");clearMaterialRoute(url);history.replaceState(history.state,"",url.pathname+url.search+url.hash);
   select.replaceChildren();fillComposer();renderPosts();renderPreparation();renderMaterials();renderClasswork();renderRoster();renderParticipation();renderOfficialSchedule();updateClassLinks();syncControls();
 },onReady:scope=>{if(scope.current?.roles.includes("teacher"))void refresh();else say("Teacher access is required.",true);}});
 renderClasswork();renderRoster();renderParticipation();updateClassLinks();syncControls();
