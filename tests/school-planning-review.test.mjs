@@ -253,11 +253,11 @@ test("shared instruction workspace retains context and lazily mounts detailed vi
  try{
   const {mountInstructionWorkspace}=await import("../js/lesson-review/instruction-workspace.mjs");
   const host=new Node("div"),calls=[];
-  const call=async(action,fields)=>{calls.push([action,fields]);if(action==="get_curriculum_planning_coverage")return {planned:{approvedOccurrences:2,totalOccurrences:4,pendingOccurrences:1},scope:"map"};if(action==="get_curriculum_pacing")return {pacing:null};if(action==="list_class_assessment_alignment")return {assessments:[]};if(action==="list_interventions")return {summary:{planned:0,delivered:0,closed:0,olderVersion:0}};if(action==="list_delivery")return {records:[],nextCursor:null};throw Error("Unexpected action "+action);};
+  const call=async(action,fields)=>{calls.push([action,fields]);if(action==="get_curriculum_planning_coverage")return {planned:{approvedOccurrences:2,totalOccurrences:4,pendingOccurrences:1},scope:"map"};if(action==="get_curriculum_material_coverage")return {schoolId:"school-a",offeringId:"class-a",materials:{totalUnits:4,coveredUnits:1,activeMaterials:2,currentVersionMaterials:1,olderVersionMaterials:1,unlinkedMaterials:0,inconsistentMaterials:0}};if(action==="get_curriculum_pacing")return {pacing:null};if(action==="list_class_assessment_alignment")return {assessments:[]};if(action==="list_interventions")return {summary:{planned:0,delivered:0,closed:0,olderVersion:0}};if(action==="list_delivery")return {records:[],nextCursor:null};throw Error("Unexpected action "+action);};
   const workspace=mountInstructionWorkspace({host,call,isCurrent:()=>true,offeringId:"class-a",scope:"coordinator"});
   await new Promise(resolve=>setImmediate(resolve));
   assert.equal(workspace.activeView(),"overview");
-  assert.equal(calls.length,4);assert.ok(host.textContent.includes("50% · Approved planned alignment"));
+  assert.equal(calls.length,5);assert.ok(host.textContent.includes("50% · Approved planned alignment"));assert.ok(host.textContent.includes("25% · Units with published materials"));assert.ok(host.textContent.includes("Publication is not evidence of delivery."));
   assert.ok(calls.every(([,fields])=>fields.offeringId==="class-a"&&fields.scope==="coordinator"));
   assert.equal(calls.find(([action])=>action==="list_interventions")[1].summaryOnly,true);
   workspace.open("delivery");await new Promise(resolve=>setImmediate(resolve));
@@ -394,4 +394,11 @@ test("curriculum readiness counts only verified map states and retains pathway c
  assert.equal(totals.unpublished_changes,1);
  assert.equal(totals.unchecked,1);
  assert.equal(totals.published,0);
+});
+
+test("published material coverage counts exact class and current unit once, not instruction",()=>{
+ const {materialCoverage}=require("../functions/school-curriculum.js");
+ const publication={mapId:"map",version:2,content:{units:[{unitId:"a"},{unitId:"b"}]}};
+ const scope={schoolId:"school",offeringId:"class"},row={...scope,kind:"material",authorRole:"teacher",status:"active",curriculumUnit:{mapId:"map",version:2,unitId:"a"}};
+ assert.deepEqual(materialCoverage(publication,[row,row,{...row,curriculumUnit:null},{...row,curriculumUnit:{mapId:"map",version:1,unitId:"old"}},{...row,curriculumUnit:{mapId:"map",version:2,unitId:"wrong"}},{...row,curriculumUnit:{mapId:"foreign",version:2,unitId:"a"}},{...row,curriculumUnit:{mapId:"map",version:3,unitId:"a"}},{...row,status:"archived"},{...row,schoolId:"foreign"},{...row,offeringId:"other"},{...row,authorRole:"student"},{...row,kind:"announcement"}],scope),{totalUnits:2,coveredUnits:1,activeMaterials:7,currentVersionMaterials:2,olderVersionMaterials:1,unlinkedMaterials:1,inconsistentMaterials:3});
 });

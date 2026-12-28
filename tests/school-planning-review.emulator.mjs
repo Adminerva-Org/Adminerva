@@ -113,6 +113,18 @@ test("school lesson saves, frozen reviews and history enforce ownership and real
  const reviewAlignment=await call("admin-a",{action:"get_review",reviewId:alignedReview.reviewId,scope:"school"});
  assert.equal(reviewAlignment.content.plan.curriculum_alignment.version,1);
  assert.equal(reviewAlignment.content.plan.curriculum_alignment.selections[0].description,"Solve equations");
+ const materialAction={action:"get_curriculum_material_coverage",...map};
+ const material={schoolId,offeringId:"class-a",kind:"material",authorRole:"teacher",status:"active",curriculumUnit:{mapId:savedMap.mapId,version:2,unitId:"unit-a"},body:"not part of aggregate"};
+ await Promise.all(Object.entries({current:material,duplicate:material,old:{...material,curriculumUnit:{...material.curriculumUnit,version:1}},unlinked:{...material,curriculumUnit:null},archived:{...material,status:"archived"},foreign:{...material,schoolId:other},otherClass:{...material,offeringId:"class-b"},student:{...material,authorRole:"student"}}).map(([name,data])=>db.doc(prefix+"classroom_posts/material-test-"+name).set(data)));
+ const expectedMaterials={totalUnits:1,coveredUnits:1,activeMaterials:4,currentVersionMaterials:2,olderVersionMaterials:1,unlinkedMaterials:1,inconsistentMaterials:0};
+ for(const [uid,scope] of [["teacher-a","teacher"],["teacher-b","coordinator"],["admin-a","school"]]){
+  const result=await call(uid,{...materialAction,scope});
+  assert.deepEqual(result.materials,expectedMaterials);assert.equal(result.schoolId,schoolId);assert.equal(result.offeringId,"class-a");assert.equal(JSON.stringify(result).includes("not part of aggregate"),false);
+ }
+ await assert.rejects(call("teacher-b",materialAction),{code:"permission-denied"});
+ await assert.rejects(call("student-a",materialAction),{code:"permission-denied"});
+ await assert.rejects(call("platform-a",{...materialAction,scope:"school"}),{code:"permission-denied"});
+ await assert.rejects(call("teacher-a",materialAction,other),{code:"not-found"});
  const coverage=await call("teacher-a",{action:"get_curriculum_planning_coverage",...map});
  assert.equal(coverage.planned.olderVersionSubmissions,1);
  assert.equal(coverage.planned.approvedOccurrences,0);

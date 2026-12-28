@@ -7,7 +7,7 @@ const {today}=require("./school-instruction-delivery.js");
 const {getSchoolContext,TenantAccessError}=require("./tenant-access.js");
 const {authorizeCoordinator,scopeKey}=require("./school-planning-coordinators.js");
 const {requireReviewRole}=require("./school-planning-review.js");
-const ACTIONS=new Set(["get_curriculum_readiness","get_curriculum_map","save_curriculum_map","publish_curriculum_map","get_curriculum_version","curriculum_coordinator_options","get_curriculum_planning_coverage","get_curriculum_delivery_coverage","get_curriculum_pacing","compare_curriculum_pacing"]);
+const ACTIONS=new Set(["get_curriculum_readiness","get_curriculum_map","save_curriculum_map","publish_curriculum_map","get_curriculum_version","curriculum_coordinator_options","get_curriculum_planning_coverage","get_curriculum_delivery_coverage","get_curriculum_material_coverage","get_curriculum_pacing","compare_curriculum_pacing"]);
 const deny=(code,message)=>{throw new TenantAccessError(code,message);};
 function id(value){if(typeof value!=="string"||!/^[-A-Za-z0-9_]{1,330}$/.test(value))deny("invalid-argument","Select a verified academic record.");return value;}
 function text(value,max,label,required=false){
@@ -159,6 +159,15 @@ async function handleCurriculum({db,request,FieldValue}){
    if(records.size>1000)return {mapId,publishedVersion,reported:null,limited:true};
    return {mapId,publishedVersion,reported:deliveryCoverage(publication,records.docs.map(d=>d.data()),{schoolId:ctx.schoolId,offeringId})};
   }
+  if(action==="get_curriculum_material_coverage"){
+   if(!publishedVersion)return {schoolId:ctx.schoolId,offeringId,mapId,publishedVersion:0,materials:null};
+   const snapshot=await tx.get(ref.collection("versions").doc(String(publishedVersion))),publication=snapshot.data();
+   if(!publication||publication.schoolId!==ctx.schoolId||publication.mapId!==mapId||publication.version!==publishedVersion)deny("failed-precondition","Published curriculum version is missing.");
+   // Only aggregate public material metadata, not post bodies, links, authors or student activity.
+   const records=await tx.get(db.collection(prefix+"classroom_posts").where("offeringId","==",offeringId).select("schoolId","offeringId","kind","authorRole","status","curriculumUnit").limit(1001));
+   if(records.size>1000)return {schoolId:ctx.schoolId,offeringId,mapId,publishedVersion,materials:null,limited:true};
+   return {schoolId:ctx.schoolId,offeringId,mapId,publishedVersion,materials:materialCoverage(publication,records.docs.map(d=>d.data()),{schoolId:ctx.schoolId,offeringId})};
+  }
   if(action==="get_curriculum_planning_coverage"){
    if(!publishedVersion)return {mapId,publishedVersion:0,planned:null};
    const snapshot=await tx.get(ref.collection("versions").doc(String(publishedVersion))),publication=snapshot.data();
@@ -234,4 +243,20 @@ function deliveryCoverage(publication,records,{schoolId,offeringId}){
  }
  return {totalOccurrences:allowed.size,reportedOccurrences:covered.size,conductedMeetings,olderVersionMeetings,unmappedMeetings};
 }
-module.exports={mapReadiness,ACTIONS,handleCurriculum,mapKey,validateMap,planningCoverage,deliveryCoverage};
+/** Count current-version official units with active teacher-published materials, never infer instruction. */
+function materialCoverage(publication,records,{schoolId,offeringId}){
+ const units=new Set((publication.content.units||[]).map(u=>u.unitId)),covered=new Set();
+ const totals={totalUnits:units.size,coveredUnits:0,activeMaterials:0,currentVersionMaterials:0,olderVersionMaterials:0,unlinkedMaterials:0,inconsistentMaterials:0};
+ for(const row of records){
+  if(row.schoolId!==schoolId||row.offeringId!==offeringId||row.kind!=="material"||row.authorRole!=="teacher"||row.status!=="active")continue;
+  totals.activeMaterials++;
+  const link=row.curriculumUnit;
+  if(link==null){totals.unlinkedMaterials++;continue;}
+  if(link.mapId!==publication.mapId||!Number.isSafeInteger(link.version)||link.version<1||link.version>publication.version||typeof link.unitId!=="string"||!link.unitId){totals.inconsistentMaterials++;continue;}
+  if(link.version<publication.version){totals.olderVersionMaterials++;continue;}
+  if(!units.has(link.unitId)){totals.inconsistentMaterials++;continue;}
+  totals.currentVersionMaterials++;covered.add(link.unitId);
+ }
+ totals.coveredUnits=covered.size;return totals;
+}
+module.exports={mapReadiness,ACTIONS,handleCurriculum,mapKey,validateMap,planningCoverage,deliveryCoverage,materialCoverage};
