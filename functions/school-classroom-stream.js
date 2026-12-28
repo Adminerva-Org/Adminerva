@@ -9,6 +9,7 @@ const {FieldValue,FieldPath,Timestamp}=require("firebase-admin/firestore");
 const {getSchoolContext,TenantAccessError}=require("./tenant-access.js");
 const {rowKey,checkId}=require("./school-academics.js");
 const {writeSchoolNotification}=require("./school-notifications.js");
+const {mapKey}=require("./school-curriculum-alignment.js");
 
 const PARTICIPATION=new Set(["teacher_only","comments_only","posts_comments"]);
 function deny(code,message){throw new TenantAccessError(code,message)}
@@ -112,6 +113,33 @@ function createSchoolClassroomStreamService({db}){
     if(!id)return;
     const doc=await read(db.doc(prefix+"assessments/"+id));
     if(!doc.exists||!isPublishedMaterialAssessment(doc.data(),ctx.schoolId,offeringId))deny("failed-precondition","Choose a published assessment in this classroom.");
+  }
+
+  // A new material link is verified in the same transaction as publication.
+  // Existing links remain pinned to the original official version.
+  async function validateMaterialCurriculum(input,tx){
+    if(!input||typeof input!=="object"||Array.isArray(input)||!Number.isSafeInteger(input.version)||input.version<1)
+      deny("invalid-argument","Choose an official curriculum unit.");
+    const unitId=checkId(input.unitId,"Curriculum unit ID",330);
+    const [member,offering,grant]=await Promise.all([tx.get(memberRef),tx.get(offeringRef),tx.get(db.doc(prefix+"staff_assignments/"+rowKey(ctx.uid,offeringId)))]);
+    const m=member.data(),o=offering.data(),g=grant.data();
+    if(!m||m.schoolId!==ctx.schoolId||m.status!=="active"||!o||o.schoolId!==ctx.schoolId||o.status!=="active"||
+      !(m.roles?.includes("school_admin")||m.roles?.includes("teacher")&&g?.schoolId===ctx.schoolId&&g.status==="active"&&g.teacherUid===ctx.uid&&g.offeringId===offeringId&&["subjectId","yearId","termId","sectionId"].every(k=>!g[k]||g[k]===o[k])))
+      deny("permission-denied","Your classroom teaching authority changed.");
+    const section=(await tx.get(db.doc(prefix+"sections/"+checkId(o.sectionId,"Section ID",330)))).data();
+    if(!section||section.schoolId!==ctx.schoolId||section.status!=="active"||section.programId!==o.programId)
+      deny("failed-precondition","The class curriculum context is unavailable.");
+    const mapId=mapKey({...o,gradeLevel:section.gradeLevel});
+    if(input.mapId!==mapId)deny("failed-precondition","Choose the official curriculum for this classroom.");
+    const mapRef=db.doc(prefix+"curriculum_maps/"+mapId);
+    const [head,publication]=await Promise.all([tx.get(mapRef),tx.get(mapRef.collection("versions").doc(String(input.version)))]);
+    const h=head.data(),p=publication.data();
+    if(!h||h.schoolId!==ctx.schoolId||h.mapId!==mapId||mapKey(h.scope)!==mapId||h.publishedVersion!==input.version||
+      !p||p.schoolId!==ctx.schoolId||p.mapId!==mapId||p.version!==input.version||mapKey(p.scope)!==mapId)
+      deny("failed-precondition","The official curriculum changed or is unavailable. Reload the unit choices.");
+    const unit=p.content?.units?.find(u=>u.unitId===unitId);
+    if(!unit)deny("invalid-argument","The selected unit is not in the official publication.");
+    return {mapId,version:p.version,unitId,week:unit.week,unitTitle:unit.title};
   }
 
   async function access(){
@@ -287,6 +315,7 @@ function createSchoolClassroomStreamService({db}){
         body:item.body||"",linkUrl:item.linkUrl||"",pinned:item.pinned===true,
         topicLabel:item.kind==="material"&&item.authorRole==="teacher"?clean(item.topicLabel,100):"",
         relatedTaskId:item.kind==="material"&&item.authorRole==="teacher"&&typeof item.relatedTaskId==="string"?item.relatedTaskId:"",
+        curriculumUnit:item.kind==="material"&&item.authorRole==="teacher"&&item.curriculumUnit?{mapId:item.curriculumUnit.mapId,version:item.curriculumUnit.version,unitId:item.curriculumUnit.unitId,week:item.curriculumUnit.week,unitTitle:item.curriculumUnit.unitTitle}:null,
         authorName:item.authorName||"Teacher",authorRole:item.authorRole||"teacher",
         authorUid:item.authorUid||"",createdAt:millis(item.createdAt),updatedAt:millis(item.updatedAt),
         revision:Number(item.revision||1),comments:commentPages?.get(item.id)?.comments||commentsByPost.get(item.id)||[],
@@ -309,7 +338,7 @@ function createSchoolClassroomStreamService({db}){
       const row=doc.data();return row.schoolId===ctx.schoolId&&row.offeringId===offeringId&&row.status==="active";
     }).map(doc=>doc.data().personId).filter(Boolean):[];
     return {
-      offeringId,materialTopicsVersion:1,materialAssessmentLinksVersion:1,teachers,primaryTeacherUid:team.primaryTeacherUid,
+      offeringId,materialTopicsVersion:1,materialAssessmentLinksVersion:1,materialCurriculumVersion:1,teachers,primaryTeacherUid:team.primaryTeacherUid,
       primarySource:team.primarySource,primaryNeedsReview:team.primaryNeedsReview,posts:items,...perm,
       ...(paged?{pageVersion:1,nextPostCursor:postSnap.nextPostCursor}:{}),
       viewer:{role:authority.role,personId:authority.personId||null,muted:config.muted},
@@ -393,8 +422,15 @@ function createSchoolClassroomStreamService({db}){
     await validateMaterialAssessment(relatedTaskId);
     if(!body&&!title)deny("invalid-argument","Write a classroom post before publishing.");
     const postRef=posts.doc(),now=FieldValue.serverTimestamp(),name=authorName(authority);
-    await postRef.create(classroomPostRecord({schoolId:ctx.schoolId,offeringId,uid:ctx.uid,personId:authority.personId,
-      authorName:name,role:student?"student":"teacher",kind,title,body,linkUrl,pinned:student?false:input.pinned===true,now,topicLabel,relatedTaskId}));
+    const record=classroomPostRecord({schoolId:ctx.schoolId,offeringId,uid:ctx.uid,personId:authority.personId,
+      authorName:name,role:student?"student":"teacher",kind,title,body,linkUrl,pinned:student?false:input.pinned===true,now,topicLabel,relatedTaskId});
+    let curriculumUnit=null;
+    if(!student&&kind==="material"&&input.curriculumUnit!=null){
+      await db.runTransaction(async tx=>{
+        curriculumUnit=await validateMaterialCurriculum(input.curriculumUnit,tx);
+        tx.create(postRef,{...record,curriculumUnit});
+      });
+    }else await postRef.create(record);
     if(student){
       await notifyUids(await teacherRecipients(),{
         id:"classroom_student_post_"+postRef.id,title:"New student classroom post",
@@ -408,7 +444,7 @@ function createSchoolClassroomStreamService({db}){
         target:"student-subject.html?offeringId="+encodeURIComponent(offeringId)
       });
     }
-    return {postId:postRef.id,status:"active",topicLabel,relatedTaskId};
+    return {postId:postRef.id,status:"active",topicLabel,relatedTaskId,curriculumUnit};
   }
 
   if(action==="create_comment"){
@@ -491,10 +527,17 @@ function createSchoolClassroomStreamService({db}){
       // Preserve an existing reference during unrelated edits (including pinning).
       // Only a newly selected assessment needs to be validated again.
       if(relatedTaskId!==previousTaskId)await validateMaterialAssessment(relatedTaskId,ref=>tx.get(ref));
+      let curriculumUnit=data.curriculumUnit||null;
+      if(data.kind==="material"&&!studentPost&&input.curriculumUnit!==undefined){
+        if(curriculumUnit){
+          const requested=input.curriculumUnit;
+          if(!requested||["mapId","version","unitId"].some(k=>requested[k]!==curriculumUnit[k]))deny("failed-precondition","A published curriculum link is pinned. Archive and replace the material to correct it.");
+        }else if(input.curriculumUnit!=null)curriculumUnit=await validateMaterialCurriculum(input.curriculumUnit,tx);
+      }
       tx.update(ref,{title,body,linkUrl,pinned:studentPost?false:input.pinned===true,
-        ...(data.kind==="material"&&!studentPost?{topicLabel,relatedTaskId}:{}),
+        ...(data.kind==="material"&&!studentPost?{topicLabel,relatedTaskId,...(curriculumUnit?{curriculumUnit}:{})}:{}),
         revision:next,updatedAt:FieldValue.serverTimestamp()});
-      return {revision:next,topicLabel,relatedTaskId};
+      return {revision:next,topicLabel,relatedTaskId,curriculumUnit};
     });
     return {postId,...revision,status:"active"};
   }
