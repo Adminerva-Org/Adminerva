@@ -275,7 +275,7 @@ function mountAdminervaReportAndHelp(){
     skip.href = "#" + content.id; skip.textContent = "Skip to main content";
     document.body.prepend(skip);
   }
-  import("../help/page-help.mjs?v=b75bbfafa308").then(module => module.mountHelp()).catch(() => {});
+  import("../help/page-help.mjs?v=d966135d3669").then(module => module.mountHelp()).catch(() => {});
   bindBugReporterLogic();
 }
 // Dynamic Home entry can execute after DOMContentLoaded. Initialize once in
