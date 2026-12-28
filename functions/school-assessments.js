@@ -108,6 +108,7 @@ function createSchoolAssessmentService({db,identificationDeploymentEnabled=false
    if(!["studio","github","text","link",CHOICE_SOURCE].includes(source)&&
       !(source===IDENTIFICATION_SOURCE&&identificationDeployReady)&&!(source===MATCHING_SOURCE&&matchingPrepareReady)&&!(source==="multiple_answer"&&multiplePrepareReady))
     deny("invalid-argument","Choose a supported assessment submission method.");
+   if(source==="multiple_answer"&&ctx.platformOverride)deny("permission-denied","Multiple-answer preparation requires assigned school teaching authority.");
    if(source==="multiple_answer"&&expectedBlueprintRevision===undefined)
     deny("invalid-argument","The exact multiple-answer blueprint revision is required.");
    if(source===MATCHING_SOURCE&&expectedBlueprintRevision===undefined)
@@ -876,7 +877,7 @@ function createSchoolAssessmentService({db,identificationDeploymentEnabled=false
         unique.set(doc.id,doc);
     docs=[...unique.values()];
    }
-   return {choiceContentVersion:1,choiceLearningSupportVersion:1,identificationDeploymentVersion:identificationDeployReady?1:0,matchingDeploymentVersion:matchingLifecycleReady?1:0,assessments:docs.filter(doc=>doc.data().submissionSource!=="multiple_answer"||(!ctx.platformOverride&&multipleAnswerTransactionAllowed(doc.data(),ctx.schoolId,multipleAnswerTransactionEnabled))).map(doc=>({
+   return {choiceContentVersion:1,choiceLearningSupportVersion:1,identificationDeploymentVersion:identificationDeployReady?1:0,matchingDeploymentVersion:matchingLifecycleReady?1:0,multipleAnswerPreparationVersion:multiplePrepareReady&&!ctx.platformOverride?1:0,multipleAnswerPublicationVersion:0,assessments:docs.filter(doc=>doc.data().submissionSource!=="multiple_answer"||(!ctx.platformOverride&&(!doc.data().published?multipleAnswerTransactionAllowed(doc.data(),ctx.schoolId,multipleAnswerPreparationEnabled):multipleAnswerTransactionAllowed(doc.data(),ctx.schoolId,multipleAnswerTransactionEnabled)))).map(doc=>({
       taskId:doc.id,blueprintId:doc.data().blueprintId||null,
       blueprintRevision:doc.data().blueprintRevision||null,
       title:doc.data().title,description:doc.data().description||"",
