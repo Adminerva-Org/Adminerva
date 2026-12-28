@@ -192,3 +192,13 @@ test("Registrar overview opens canonical queue scopes and exact transfer handoff
   assert.match(source,/scan.where\("status","in",\["submitted","needs_information","accepted"\]\)/);
   assert.match(source,/doc.data\(\).personId!==personId\)deny\("not-found","The linked registration/);
 });
+
+test("roster activation is school-neutral for production-authorized standard schools and excludes demos",()=>{
+ const {enabledRosterActivation}=require("../functions/school-roster-activation.js");
+ const school={state:"active",productionAuthorized:true,compatibilityMode:"v4_only",provisioningMode:"standard"};
+ assert.equal(enabledRosterActivation("new-school",school),true);
+ for(const change of [{state:"draft"},{state:"pilot"},{state:"suspended"},{state:"archived"},{productionAuthorized:false},{productionAuthorized:undefined},{tenantPurpose:"demo"},{compatibilityMode:"legacy_allowed"},{provisioningMode:"legacy"}])
+  assert.equal(enabledRosterActivation("new-school",{...school,...change}),false);
+ assert.equal(enabledRosterActivation("manila-cathedral-school",{...school,state:"pilot",productionAuthorized:false}),true);
+ assert.equal(enabledRosterActivation("manila-cathedral-school",{...school,tenantPurpose:"demo"}),false);
+});
