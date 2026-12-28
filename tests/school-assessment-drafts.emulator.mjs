@@ -135,6 +135,17 @@ test("objective lifecycle freezes keys, rejects out-of-scope or stale answers, c
   const preparedRef=db.doc(p+"assessments/"+preparedMultiple.taskId),preparedKey=db.doc(p+"assessment_private/"+preparedMultiple.taskId);
   try{
    assert.equal(preparedMultiple.published,false);
+   const preparedCatalog=await prepareMultiple(req(teacher,"list_teacher"));
+   assert.equal(preparedCatalog.multipleAnswerPreparationVersion,1);
+   assert.equal(preparedCatalog.multipleAnswerPublicationVersion,0);
+   const preparedTask=preparedCatalog.assessments.find(row=>row.taskId===preparedMultiple.taskId);
+   assert.equal(preparedTask.published,false);
+   assert.equal(preparedTask.multipleAnswerQuestions[0].correctOptionIds,undefined);
+   const defaultCatalog=await assign(req(teacher,"list_teacher"));
+   assert.equal(defaultCatalog.multipleAnswerPreparationVersion,0);
+   assert.equal(defaultCatalog.multipleAnswerPublicationVersion,0);
+   assert.equal(defaultCatalog.assessments.some(row=>row.taskId===preparedMultiple.taskId),false);
+   assert.equal((await prepareMultipleWrong(req(teacher,"list_teacher"))).multipleAnswerPreparationVersion,0);
    assert.equal((await prepareMultiple(req(teacher,"deploy",multipleDeploy))).alreadyExisted,true);
    const frozen=(await preparedRef.get()).data(),key=(await preparedKey.get()).data();
    assert.equal(frozen.multipleAnswerLifecycleVersion,1);
