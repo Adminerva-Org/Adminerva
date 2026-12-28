@@ -858,3 +858,34 @@ test("staff staging fails closed on missing authority or unverified identity bef
   assert.equal(out.results[0].state,expected);
  }
 });
+
+test("staff staging reports exact domain blockers without treating unknown errors as confirmed",()=>{
+ const {demoStaffBlockedReceipt}=require("../functions/platform-schools.js");
+ const {TenantAccessError}=require("../functions/tenant-access.js");
+ const input={reportBlocked:true,expectedInvitationRevision:4},scope={schoolId:"demo",invitationId:"i",action:"reserve_demo_staff_identity"};
+ assert.deepEqual(demoStaffBlockedReceipt(new TenantAccessError("failed-precondition","Existing legacy request requires reconciliation."),input,scope),{...scope,revision:4,status:"blocked",blocker:"legacy_request",accessEnabled:false});
+ for(const error of [new Error("Existing legacy request requires reconciliation."),new TenantAccessError("permission-denied","Existing legacy request requires reconciliation."),new TenantAccessError("failed-precondition","Unknown condition")])
+  assert.equal(demoStaffBlockedReceipt(error,input,scope),null);
+ assert.equal(demoStaffBlockedReceipt(new TenantAccessError("failed-precondition","Existing legacy request requires reconciliation."),{...input,reportBlocked:false},scope),null);
+});
+test("confirmed candidate blocker continues other staff; malformed or uncertain receipt stops",async()=>{
+ const {stageDemoStaffSelection}=await import("../js/core/demo-staff-stage.mjs");
+ const first={personId:"p1",invitationId:"i1",displayName:"First",email:"first@example.test",role:"teacher",personRevision:1,invitationRevision:1,reviewed:true,reservationState:"none",loginState:"verified"};
+ const second={...first,personId:"p2",invitationId:"i2",displayName:"Second",email:"second@example.test",reservationState:"reserved"};
+ for(const mode of ["blocked","malformed","unknown"]){
+  const calls=[];
+  const out=await stageDemoStaffSelection([first,second],{schoolId:"demo",schoolRevision:1,reason:"Synthetic staff staging",checkScope(){},readCandidates:async()=>({schoolId:"demo",schoolRevision:1,accessEnabled:false,stagingAuthority:"explicit_active",candidates:[first,second]}),execute:async(action,payload)=>{
+   calls.push(payload.personId);
+   if(payload.personId==="p1"){
+    if(mode==="unknown")throw Object.assign(Error("timeout"),{code:"functions/unavailable"});
+    return {schoolId:"demo",invitationId:"i1",revision:1,action,status:"blocked",blocker:mode==="blocked"?"legacy_request":"unrecognized",accessEnabled:false};
+   }
+   return {schoolId:"demo",invitationId:"i2",revision:2,status:"staged",accessEnabled:false};
+  }});
+  assert.deepEqual(calls,mode==="blocked"?["p1","p2"]:["p1"]);
+  assert.equal(out.results[0].state,mode==="blocked"?"blocked":"unconfirmed");
+  assert.equal(out.results[0].phase,"reserve identity");
+  assert.equal(out.results[1].state,mode==="blocked"?"staged":"not_started");
+  assert.equal(out.stopped,mode!=="blocked");
+ }
+});
