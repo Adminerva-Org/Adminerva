@@ -718,3 +718,27 @@ test("multiple-answer analysis counts exact sets and independent option frequenc
  assert.throws(()=>summary(Array(201).fill([])));
  assert.throws(()=>summarizeMultipleAnswerResponses(frozen.questions,[],frozen.rubric,[]));
 });
+
+test("teacher Multiple Answer review renders all selections and gates release",()=>{
+ const source=readFileSync(new URL("../js/repo-review/v4-gradebook.mjs",import.meta.url),"utf8");
+ const start=source.indexOf("  function renderGeneralEvidence("),end=source.indexOf("  async function verifyGithubEvidence(",start);
+ assert.ok(start>=0&&end>start);
+ const nodes=new Map();
+ function make(tag,cls,text){return {tag,cls,textContent:text||"",children:[],append(...rows){this.children.push(...rows)},replaceChildren(...rows){this.children=rows;this.textContent=""},classList:{toggle(){}}};}
+ const document={getElementById(id){if(!nodes.has(id))nodes.set(id,make("div",""));return nodes.get(id);}};
+ const task={submissionSource:"multiple_answer",multipleAnswerQuestions:[{id:"q",prompt:"Prompt",points:3,options:[{id:"a",text:"Alpha"},{id:"b",text:"Beta"},{id:"c",text:"Gamma"}]},{id:"q2",prompt:"Another",points:1,options:[{id:"a",text:"A"},{id:"b",text:"B"}]}]};
+ const render=new Function("document","make","currentTask","objectiveSource","renderAssessmentContent",source.slice(start,end)+";return renderGeneralEvidence;")(document,make,task,x=>x==="multiple_answer",(el,txt)=>{el.textContent=txt});
+ render({payload:{answers:[{questionId:"q",optionIds:["b","a"]}]},version:1});
+ const body=nodes.get("gbV4GeneralBody");
+ assert.equal(body.children.length,2);
+ assert.equal(body.children[0].children[2].textContent,"2 selected");
+ assert.equal(body.children[0].children[3].textContent,"Alpha");
+ assert.equal(body.children[0].children[4].textContent,"Beta");
+ assert.equal(body.children[1].children[2].textContent,"Unanswered");
+ for(const answers of [[{questionId:"q",optionIds:["x"]}],[{questionId:"q",optionIds:["a","a"]}],[{questionId:"x",optionIds:[]}]])assert.throws(()=>render({payload:{answers}}));
+ const a=source.indexOf("const objectiveSource="),b=source.indexOf("function sourceApi(",a);
+ const api=new Function(source.slice(a,b)+";return {objectiveSource,choiceReleaseReady};")();
+ assert.equal(api.objectiveSource("multiple_answer"),true);
+ assert.equal(api.choiceReleaseReady({submissionSource:"multiple_answer",lifecycle:"active",dueAt:Date.now()+60000}),false);
+ assert.equal(api.choiceReleaseReady({submissionSource:"multiple_answer",lifecycle:"closed"}),true);
+});
