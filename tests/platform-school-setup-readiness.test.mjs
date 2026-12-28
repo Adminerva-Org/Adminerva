@@ -462,6 +462,8 @@ test("reviewed synthetic staff reservation is an atomic UID designation, never a
  await assert.rejects(service(request(input)),/reconciliation/);assert.equal(writes.length,2);
  const listed=await service(request({action:"list_demo_staff_candidates",schoolId}));
  assert.equal(listed.candidates[0].reservationState,"reserved");
+ assert.equal(listed.candidates[0].loginState,"verified");
+ assert.equal(listed.stagingAuthority,"explicit_active");
  const userRequest=request({},uid,email);
  rows.set("schools/real-school/memberships/"+uid,{schoolId:"real-school",status:"active",roles:["teacher"]});
  rows.set("platform_admins/"+uid,{role:"platform_admin",status:"active"});
@@ -542,6 +544,8 @@ test("staff staging consumes only an exact current reservation and keeps members
  await assert.rejects(service(request(input)),/reconciliation/);assert.equal(writes.length,2);
  const listed=await service(request({action:"list_demo_staff_candidates",schoolId}));
  assert.equal(listed.candidates[0].reservationState,"reserved");
+ assert.equal(listed.candidates[0].loginState,"verified");
+ assert.equal(listed.stagingAuthority,"explicit_active");
 
  const staging={...input,action:"stage_demo_staff_candidate"};
  const original=rows.get(testPath);
@@ -769,12 +773,12 @@ test("persistent demo policy requires an explicit consistent sentinel",()=>{
 
 test("guided staff staging reuses canonical revision receipts and stops on uncertainty",async()=>{
  const {stageDemoStaffSelection}=await import("../js/core/demo-staff-stage.mjs");
- const first={personId:"p1",invitationId:"i1",email:"demo+t1@example.test",role:"teacher",personRevision:1,invitationRevision:1,reviewed:false,reservationState:"none"};
+ const first={personId:"p1",invitationId:"i1",email:"demo+t1@example.test",role:"teacher",personRevision:1,invitationRevision:1,reviewed:false,reservationState:"none",loginState:"verified"};
  const second={...first,personId:"p2",invitationId:"i2",email:"demo+t2@example.test"};
  const run=async fail=>{
   let candidates=[{...first},{...second}],actions=[];
   const outcome=await stageDemoStaffSelection([first,second],{schoolId:"demo",schoolRevision:1,reason:"Synthetic demo setup",checkScope(){},
-   readCandidates:async()=>({schoolId:"demo",schoolRevision:1,accessEnabled:false,candidates:candidates.map(row=>({...row}))}),
+   readCandidates:async()=>({schoolId:"demo",schoolRevision:1,accessEnabled:false,stagingAuthority:"explicit_active",candidates:candidates.map(row=>({...row}))}),
    execute:async(action,payload)=>{
     actions.push(action+":"+payload.personId);
     const row=candidates.find(row=>row.personId===payload.personId);
@@ -789,7 +793,7 @@ test("guided staff staging reuses canonical revision receipts and stops on uncer
  };
  const ok=await run(false);assert.deepEqual(ok.outcome.results.map(row=>row.state),["staged","staged"]);assert.equal(ok.actions.length,6);
  const failed=await run(true);assert.deepEqual(failed.outcome.results.map(row=>row.state),["unconfirmed","not_started"]);assert.equal(failed.actions.length,2);
- const stale=await stageDemoStaffSelection([first],{schoolId:"demo",schoolRevision:1,reason:"Synthetic demo setup",checkScope(){},readCandidates:async()=>({schoolId:"demo",schoolRevision:1,accessEnabled:false,candidates:[{...first,invitationRevision:2}]}),execute:()=>assert.fail("Stale candidate must not write")});
+ const stale=await stageDemoStaffSelection([first],{schoolId:"demo",schoolRevision:1,reason:"Synthetic demo setup",checkScope(){},readCandidates:async()=>({schoolId:"demo",schoolRevision:1,accessEnabled:false,stagingAuthority:"explicit_active",candidates:[{...first,invitationRevision:2}]}),execute:()=>assert.fail("Stale candidate must not write")});
  assert.equal(stale.results[0].state,"review_required");
 });
 
@@ -831,4 +835,26 @@ test("compact school registry directly returns between selected institution and 
  assert.match(client,/registryReady&&selected&&!actions.hidden\)byId\("owner-current"\)\.focus\(\)/);
  assert.match(client,/registryReady\)byId\("owner-school-search"\)\.focus\(\)/);
  assert.match(client,/byId\("owner-open-selected"\)\.hidden=!selected/);
+});
+
+test("demo staff login readiness distinguishes verified, unverified, disabled, absent and unavailable",async()=>{
+ const {demoStaffLoginReadiness,explicitDemoStaffGrant}=require("../functions/platform-schools.js");
+ const email="teacher@example.test",account={uid:"u",email,disabled:false,emailVerified:true};
+ for(const [value,state] of [[account,"verified"],[{...account,emailVerified:false},"email_unverified"],[{...account,disabled:true},"disabled"],[{...account,email:"wrong@example.test"},"unavailable"]]){
+   assert.equal(await demoStaffLoginReadiness({getUserByEmail:async()=>value},email),state);
+ }
+ for(const [code,state] of [["auth/user-not-found","missing_login"],["auth/internal-error","unavailable"]]){
+   assert.equal(await demoStaffLoginReadiness({getUserByEmail:async()=>{throw Object.assign(Error(),{code});}},email),state);
+ }
+ assert.equal(explicitDemoStaffGrant({exists:false}),false);
+ assert.equal(explicitDemoStaffGrant({exists:true,data:()=>({role:"platform_admin",status:"archived"})}),false);
+ assert.equal(explicitDemoStaffGrant({exists:true,data:()=>({role:"platform_admin",status:"active"})}),true);
+});
+test("staff staging fails closed on missing authority or unverified identity before any mutation",async()=>{
+ const {stageDemoStaffSelection}=await import("../js/core/demo-staff-stage.mjs");
+ const item={personId:"p",invitationId:"i",email:"teacher@example.test",role:"teacher",personRevision:1,invitationRevision:1,reviewed:false,reservationState:"none",loginState:"verified"};
+ for(const [stagingAuthority,loginState,expected] of [["explicit_grant_required","verified","unconfirmed"],[undefined,"verified","unconfirmed"],["explicit_active","email_unverified","review_required"],["explicit_active","unavailable","review_required"]]){
+  const out=await stageDemoStaffSelection([item],{schoolId:"demo",schoolRevision:2,reason:"Synthetic teacher setup",checkScope(){},readCandidates:async()=>({schoolId:"demo",schoolRevision:2,accessEnabled:false,stagingAuthority,candidates:[{...item,loginState}]}),execute:()=>assert.fail("Ineligible candidate must not write")});
+  assert.equal(out.results[0].state,expected);
+ }
 });

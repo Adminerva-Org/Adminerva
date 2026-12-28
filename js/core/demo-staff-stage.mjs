@@ -8,14 +8,14 @@ export async function stageDemoStaffSelection(items,{schoolId,schoolRevision,rea
   const read=async()=>{
     checkScope();
     const result=await readCandidates();checkScope();
-    if(result?.schoolId!==schoolId||result.schoolRevision!==schoolRevision||result.accessEnabled!==false||!Array.isArray(result.candidates))throw Error("Candidate review scope changed.");
+    if(result?.schoolId!==schoolId||result.schoolRevision!==schoolRevision||result.accessEnabled!==false||result.stagingAuthority!=="explicit_active"||!Array.isArray(result.candidates))throw Error("Candidate review scope changed.");
     return result.candidates;
   };
   const match=(rows,item)=>rows.find(row=>row.personId===item.personId&&row.invitationId===item.invitationId&&row.email===item.email&&row.role===item.role&&row.personRevision===item.personRevision);
   for(const entry of results){
     try{
       let row=match(await read(),entry.item);
-      if(!row||row.invitationRevision!==entry.item.invitationRevision||row.reviewed!==entry.item.reviewed||row.reservationState!==entry.item.reservationState||row.reservationState==="review_required"){
+      if(!row||row.invitationRevision!==entry.item.invitationRevision||row.reviewed!==entry.item.reviewed||row.reservationState!==entry.item.reservationState||row.reservationState==="review_required"||row.loginState!=="verified"){
         update(entry,"review_required");continue;
       }
       for(let step=0;step<3;step++){
@@ -30,7 +30,7 @@ export async function stageDemoStaffSelection(items,{schoolId,schoolRevision,rea
         if(receipt?.schoolId!==schoolId||receipt.invitationId!==row.invitationId||receipt.revision!==nextRevision||receipt.status!==(staging?"staged":reserving?"reserved_only":"prepared_only")||receipt.accessEnabled!==false)throw Error("Candidate action receipt not confirmed.");
         if(staging){update(entry,"staged");break;}
         const next=match(await read(),row);
-        if(!next||next.invitationRevision!==nextRevision||next.reviewed!==true||next.reservationState!==(reserving?"reserved":"none"))throw Error("Candidate state changed before next action.");
+        if(!next||next.invitationRevision!==nextRevision||next.reviewed!==true||next.loginState!=="verified"||next.reservationState!==(reserving?"reserved":"none"))throw Error("Candidate state changed before next action.");
         row=next;
       }
       if(entry.state!=="staged")throw Error("Staging not confirmed.");
