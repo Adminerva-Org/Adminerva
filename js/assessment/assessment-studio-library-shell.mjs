@@ -83,6 +83,7 @@ if(host){
     #schoolAssessmentStudioHost .tl-choice-option input[type=radio]{appearance:none!important;box-sizing:border-box!important;width:20px!important;height:20px!important;min-width:20px!important;min-height:20px!important;max-width:20px!important;max-height:20px!important;padding:0!important;margin:0!important;aspect-ratio:1;display:grid;place-content:center;border:1.5px solid #94a3b8;border-radius:5px;background:#fff;cursor:pointer;flex-shrink:0}
     #schoolAssessmentStudioHost .tl-choice-option input[type=radio]:checked{background:#15803d;border-color:#15803d}
     #schoolAssessmentStudioHost .tl-choice-option input[type=radio]:checked::before{content:"";display:block;width:.35rem;height:.65rem;border:solid white;border-width:0 2px 2px 0;transform:rotate(45deg)}
+    #schoolAssessmentStudioHost .tl-choice-option input[type=checkbox]{width:20px!important;height:20px!important;min-width:20px!important;min-height:20px!important;max-width:20px!important;max-height:20px!important;margin:0!important;padding:0!important;accent-color:#15803d;cursor:pointer;flex-shrink:0}
     #schoolAssessmentStudioHost .tl-choice-option .tl-choice-key-target{display:flex;align-items:center;justify-content:center;width:100%;height:44px;min-height:44px;margin:.15rem 0 0;padding:0;cursor:pointer;border-radius:8px}
     #schoolAssessmentStudioHost .tl-choice-key-target:hover{background:#e2e8f0}
     #schoolAssessmentStudioHost .tl-choice-key-target:has(input:focus-visible){outline:2px solid #2563eb;outline-offset:1px}
@@ -230,6 +231,7 @@ if(host){
                 <select name="defaultSubmissionSource" class="tl-input">
                   <option value="text">Written response</option>
                   <option value="multiple_choice">Multiple choice</option>
+                  <option value="multiple_answer" disabled>Multiple answer · private draft</option>
                   <option value="identification" disabled>Identification · private draft</option>
                    <option value="matching" disabled>Matching Type · private draft</option>
                   <option value="link">Submission link</option>
@@ -265,7 +267,7 @@ if(host){
             <div class="flex flex-wrap items-center justify-between gap-2"><h3 class="font-extrabold text-slate-900">2. Questions &amp; answer key</h3><div class="flex flex-wrap gap-2"><button type="button" class="tl-action alt" id="tl-ai-question-set">Generate question set with AI</button><button type="button" class="tl-action alt" id="tl-ai-quality">Quality inspection</button></div></div>
             <section id="tl-ai-question-set-panel" class="rounded-lg border border-indigo-200 bg-indigo-50 p-3 space-y-3 mt-2" hidden aria-label="Review AI generated question set"></section>
             <section id="tl-ai-quality-panel" class="rounded-lg border border-indigo-200 bg-indigo-50 p-3 space-y-3 mt-2" hidden aria-label="Question quality findings"></section>
-            <p class="mt-1 mb-3 text-xs text-slate-600">Select one correct answer for each question using the check control. Points are calculated automatically. The answer key stays private.</p>
+            <p id="tl-choice-instructions" class="mt-1 mb-3 text-xs text-slate-600">Select one correct answer for each question using the check control. Points are calculated automatically. The answer key stays private.</p>
             <fieldset class="mb-3"><legend class="text-sm font-extrabold text-slate-800">General settings</legend>
               <div class="tl-choice-settings">
                 <label class="tl-choice-setting"><input type="checkbox" name="shuffleQuestions"><span><strong>Shuffle questions</strong><span class="block text-xs text-slate-600 mt-1">Vary question order for each student.</span></span></label>
@@ -503,5 +505,5 @@ if(host){
 
   `;
 
-  await import("../repo-review/teacher-assessment-library.mjs?v=20261229-curriculum-reconcile1");
+  await import("../repo-review/teacher-assessment-library.mjs?v=20261229-curriculum-reconcile2");
 }

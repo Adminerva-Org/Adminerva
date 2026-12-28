@@ -30,8 +30,12 @@ function validate(s,row){
   if(!Array.isArray(q.options)||q.options.length<2||q.options.length>6)fail();
   for(const o of q.options){if(!o||!id(o.id)||!text(o.text,500))fail();metadata(o);}
   const ids=new Set(q.options.map(o=>o.id));
-  if(ids.size!==q.options.length||!(q.correctOptionId===null||ids.has(q.correctOptionId)))fail();
+  if(ids.size!==q.options.length)fail();
+  if(q.selectionMode==="multiple"){
+   if(Object.prototype.hasOwnProperty.call(q,"correctOptionId")||!Array.isArray(q.correctOptionIds)||new Set(q.correctOptionIds).size!==q.correctOptionIds.length||q.correctOptionIds.some(v=>!ids.has(v)))fail();
+  }else if(q.selectionMode!==undefined||Object.prototype.hasOwnProperty.call(q,"correctOptionIds")||!(q.correctOptionId===null||ids.has(q.correctOptionId)))fail();
  }
+ if(["multiple_choice","multiple_answer"].includes(row.fields.defaultSubmissionSource)&&row.multipleChoiceQuestions.some(q=>(q.selectionMode==="multiple")!==(row.fields.defaultSubmissionSource==="multiple_answer")))fail();
  for(const q of row.identificationQuestions){
   question(q);
   if(!Array.isArray(q.acceptedAnswers)||q.acceptedAnswers.length<1||q.acceptedAnswers.length>100||

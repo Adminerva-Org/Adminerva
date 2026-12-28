@@ -1,7 +1,7 @@
 import {mountAssessmentAlignment} from "../lesson-review/assessment-curriculum.mjs?v=20261207-1";
 import {createMatchingResponse,publicMatchingPreview} from "../student/matching-response.mjs?v=20261227-matching-prompt-navigation";
 import {createMatchingEditor,readMatchingDraft} from "../assessment/matching-editor.mjs?v=1";
-import {teacherDraftFields,readTeacherDraftRecovery,writeTeacherDraftRecovery,clearTeacherDraftRecovery} from "../assessment/teacher-draft-recovery.mjs?v=2";
+import {teacherDraftFields,readTeacherDraftRecovery,writeTeacherDraftRecovery,clearTeacherDraftRecovery} from "../assessment/teacher-draft-recovery.mjs?v=20261227-multiple-answer-private";
 import {readDeploymentRecovery,writeDeploymentRecovery,clearDeploymentRecovery} from "../assessment/teacher-deployment-recovery.mjs?v=20261214-matching";
 import {questionEnhancementPayload,parseQuestionEnhancement,validateQuestionEnhancement,constrainQuestionProposal,DETAILS_FIELDS,detailsEnhancementPayload,parseDetailsProposal,validateDetailsProposal,inspectQuestionDrafts,qualityInspectionPayload,parseQualityInspection,SUPPORT_FIELDS,learningSupportPayload,parseLearningSupportProposal,identificationEnhancementPayload,parseIdentificationProposal,validateIdentificationProposal,validateIdentificationAcceptedAnswers,identificationMatchValue,shouldPreselectLearningSupport,resolveReviewedLearningSupport,QUESTION_SET_LEVELS,normalizeQuestionSetRequest,questionSetPayload,parseQuestionSet,summarizeQuestionSet,normalizeRubricGenerationRequest,rubricGenerationPayload,parseRubricGeneration} from "../assessment/question-ai-enhancement.mjs?v=7";
 import {createAssessmentContentEditor,renderAssessmentContent} from "../assessment/question-content.mjs?v=20261213-draft-snapshot";
@@ -23,6 +23,7 @@ const requestedFilter=new URL(location.href).searchParams.get("view");
 let requestedDeployment=new URL(location.href).searchParams.get("task")||"";
 let items=[],archivedItems=[],archivedNextCursor=null,archivedLoading=false,archivedEpoch=0,deployments=[],legacyDeploymentHistory=[],legacyDeploymentWarning="",filter=["mine","shared","school","deployed","archived"].includes(requestedFilter)?requestedFilter:"mine",editing=null,sharing=null,deploying=null,
   lifecycleTask=null,lifecycleAction=null,blueprintLifecycle=null,deploymentSettingsTask=null,pendingWrite=false,personalizing=null,personalizationState=null,shareEpoch=0,deployEpoch=0,deployReady=false,recipientsReady=false,finalSaveRefreshTimer=null;
+let multipleAnswerDraftReady=false;
 let choiceContentReady=false,choiceLearningSupportReady=false,identificationDraftReady=false,identificationDeploymentReady=false,matchingDraftReady=false,matchingDeploymentReady=false,aiEditorEpoch=0,editorCreateKey=null;
 const say=message=>status.textContent=message;
 function editorStatus(message=""){const target=el("tl-editor-status");target.textContent=message;target.hidden=!message;}
@@ -33,7 +34,7 @@ const picker=createTenantSchoolPicker({
     if(pendingWrite||editorDialog?.open)throw new Error("Save or close the assessment editor before switching schools.");
     if(alignmentEditor?.hasUnsaved())throw new Error("Save or discard curriculum alignment before switching schools.");
     alignmentDialog?.close();alignmentEditor?.dispose();alignmentEditor=null;
-    clearAuthoringAI();choiceContentReady=false;choiceLearningSupportReady=false;identificationDraftReady=false;identificationDeploymentReady=false;matchingDraftReady=false;matchingDeploymentReady=false;form.elements.defaultSubmissionSource.querySelector('option[value="matching"]').disabled=true;form.elements.defaultSubmissionSource.querySelector('option[value="identification"]').disabled=true;++shareEpoch;++deployEpoch;deployReady=false;recipientsReady=false;items=[];archivedItems=[];archivedNextCursor=null;archivedEpoch++;archivedLoading=false;deployments=[];legacyDeploymentHistory=[];legacyDeploymentWarning="";editing=null;sharing=null;deploying=null;
+    clearAuthoringAI();multipleAnswerDraftReady=false;form.elements.defaultSubmissionSource.querySelector('option[value="multiple_answer"]').disabled=true;choiceContentReady=false;choiceLearningSupportReady=false;identificationDraftReady=false;identificationDeploymentReady=false;matchingDraftReady=false;matchingDeploymentReady=false;form.elements.defaultSubmissionSource.querySelector('option[value="matching"]').disabled=true;form.elements.defaultSubmissionSource.querySelector('option[value="identification"]').disabled=true;++shareEpoch;++deployEpoch;deployReady=false;recipientsReady=false;items=[];archivedItems=[];archivedNextCursor=null;archivedEpoch++;archivedLoading=false;deployments=[];legacyDeploymentHistory=[];legacyDeploymentWarning="";editing=null;sharing=null;deploying=null;
     if(finalSaveRefreshTimer){clearTimeout(finalSaveRefreshTimer);finalSaveRefreshTimer=null;}
     deployOfferings=[];deploymentOfferingNames.clear();deploySelectedOfferings.clear();deploySucceededOfferings.clear();deployRequestKeys.clear();
     bulkSettingsDialog?.close();bulkSettingsTasks=[];bulkSettingsSucceeded.clear();
@@ -107,7 +108,7 @@ async function write(action,details,success) {
   }
 }
 function sourceLabel(source){
-  return ({multiple_choice:"Multiple choice",identification:"Identification",matching:"Matching Type",text:"Written response",link:"Submission link",studio:"Adminerva Studio",github:"GitHub / repository evidence"})[source]||source||"Assessment response";
+  return ({multiple_choice:"Multiple choice",multiple_answer:"Multiple answer",identification:"Identification",matching:"Matching Type",text:"Written response",link:"Submission link",studio:"Adminerva Studio",github:"GitHub / repository evidence"})[source]||source||"Assessment response";
 }
 function studioProfileLabel(profile){
   return ({
@@ -170,17 +171,26 @@ function updateChoiceTotal(){
 }
 // Copy the current editor values, not the last saved blueprint. Regenerate
 // all IDs and map the selected answer to its new option; never mutate the source.
+function convertChoiceDraftMode(drafts,multiple){
+ if(!multiple&&drafts.some(q=>(q.correctOptionIds||[]).length>1))
+  throw Error("To switch to single-answer questions, reduce each answer key to at most one selected option first.");
+ return drafts.map(({correctOptionId,correctOptionIds,selectionMode,...q})=>multiple?
+  {...q,selectionMode:"multiple",correctOptionIds:correctOptionIds||(correctOptionId?[correctOptionId]:[])}:
+  {...q,correctOptionId:correctOptionIds?.[0]||correctOptionId||null});
+}
 function copyChoiceDraft(row){
  const prompt=row.querySelector("[data-choice-prompt]").value;
  const points=row.querySelector("[data-choice-points]").value;
+ const multiple=row.dataset?.selectionMode==="multiple";
  const selected=row.querySelector('input[type="radio"]:checked')?.closest("[data-option-id]")?.dataset.optionId;
- const options=[];let correctOptionId;
+ const options=[],correctOptionIds=[];let correctOptionId;
  for(const line of row.querySelectorAll("[data-option-id]")){
   const option={id:choiceId(),text:line.querySelector('input[type="text"]').value,...line.readOptionContent()};
   if(selected===line.dataset.optionId)correctOptionId=option.id;
+  if(multiple&&line.querySelector('input[type="checkbox"]').checked)correctOptionIds.push(option.id);
   options.push(option);
  }
- return {id:choiceId(),prompt,points,options,correctOptionId,...row.readPromptContent(),...(row.readLearningSupport?.()||{})};
+ return {id:choiceId(),prompt,points,options,...(multiple?{selectionMode:"multiple",correctOptionIds}:{correctOptionId}),...row.readPromptContent(),...(row.readLearningSupport?.()||{})};
 }
 function moveChoiceQuestion(row,direction){
  if(pendingWrite)return;
@@ -199,6 +209,8 @@ function moveChoiceQuestion(row,direction){
 function appendChoiceQuestion(question={},deferTotal=false,afterRow=null){
  const host=el("tl-choice-questions");
  const row=choiceControl("fieldset",{className:"tl-choice-row"});
+ const multiple=question.selectionMode==="multiple"||form.elements.defaultSubmissionSource.value==="multiple_answer";
+ row.dataset.selectionMode=multiple?"multiple":"single";
  row.dataset.questionId=question.id||choiceId();
  const title=choiceControl("legend",{className:"font-bold text-sm"});
  title.dataset.choiceHeading="";
@@ -216,8 +228,8 @@ function appendChoiceQuestion(question={},deferTotal=false,afterRow=null){
   if(options.children.length>=6)return;
   const line=choiceControl("div",{className:"tl-choice-option min-w-0"});
   line.dataset.optionId=option.id||choiceId();
-  const correct=choiceControl("input",{type:"radio",name:"key_"+row.dataset.questionId,checked:question.correctOptionId===line.dataset.optionId});
-  correct.setAttribute("aria-label","Mark this option as the single correct answer");
+  const correct=choiceControl("input",multiple?{type:"checkbox",checked:(question.correctOptionIds||[]).includes(line.dataset.optionId)}:{type:"radio",name:"key_"+row.dataset.questionId,checked:question.correctOptionId===line.dataset.optionId});
+  correct.setAttribute("aria-label",multiple?"Mark this option as a correct answer":"Mark this option as the single correct answer");
   const correctLabel=choiceControl("label",{className:"tl-choice-key-target",title:"Mark as correct answer"});correctLabel.append(correct);
   const text=choiceControl("input",{type:"text",className:"tl-input min-w-0 flex-1",maxLength:500,placeholder:"Answer option",value:option.text||""});
   text.setAttribute("aria-label","Answer option text");
@@ -234,7 +246,7 @@ function appendChoiceQuestion(question={},deferTotal=false,afterRow=null){
    const letter=String.fromCharCode(65+index);
    line.querySelector("[data-remove-option]").disabled=options.children.length<=2;
    line.querySelector("[data-remove-option]").setAttribute("aria-label","Remove option "+letter);
-   line.querySelector('input[type="radio"]').setAttribute("aria-label","Mark option "+letter+" as the single correct answer");
+   line.querySelector(multiple?'input[type="checkbox"]':'input[type="radio"]').setAttribute("aria-label","Mark option "+letter+(multiple?" as a correct answer":" as the single correct answer"));
    const text=line.querySelector('input[type="text"]');text.placeholder="Option "+letter;text.setAttribute("aria-label","Option "+letter+" text");
   });
  }
@@ -261,6 +273,7 @@ function appendChoiceQuestion(question={},deferTotal=false,afterRow=null){
  for(const [value,label] of [["all","Enhance question"],["wording","Improve wording"],["distractors","Improve distractors"],["key","Verify answer key"]])aiMode.add(new Option(label,value));
  aiButton.title="Send only plain question and option text to the configured school AI for teacher-reviewed suggestions";
  function aiSnapshot(){
+  if(multiple)throw Error("Single-answer AI tools are not available for multiple-answer questions.");
   const lines=[...options.children];
   if(Object.keys(row.readPromptContent()).length||lines.some(line=>Object.keys(line.readOptionContent()).length))
    throw Error("AI enhancement currently supports plain-text questions only. Image and equation questions remain unchanged.");
@@ -355,7 +368,7 @@ function appendChoiceQuestion(question={},deferTotal=false,afterRow=null){
  }
  row.syncHintPolicy=syncHintPolicy;syncHintPolicy();
  const snapshotSupport=()=>({...Object.fromEntries(Object.keys(SUPPORT_FIELDS).map(k=>[k,supportInputs[k].value])),hintEnabled:enabled.checked});
- row.snapshotRecovery=()=>({id:row.dataset.questionId,prompt:prompt.value,points:points.value,...promptEditor.snapshot(),learningSupport:snapshotSupport(),options:[...options.querySelectorAll("[data-option-id]")].map(line=>({id:line.dataset.optionId,text:line.querySelector('input[type="text"]').value,...line.snapshotOptionContent()})),correctOptionId:options.querySelector('input[type="radio"]:checked')?.closest("[data-option-id]")?.dataset.optionId||null});
+ row.snapshotRecovery=()=>({id:row.dataset.questionId,prompt:prompt.value,points:points.value,...promptEditor.snapshot(),learningSupport:snapshotSupport(),options:[...options.querySelectorAll("[data-option-id]")].map(line=>({id:line.dataset.optionId,text:line.querySelector('input[type="text"]').value,...line.snapshotOptionContent()})),...(multiple?{selectionMode:"multiple",correctOptionIds:[...options.querySelectorAll('input[type="checkbox"]:checked')].map(control=>control.closest("[data-option-id]").dataset.optionId)}:{correctOptionId:options.querySelector('input[type="radio"]:checked')?.closest("[data-option-id]")?.dataset.optionId||null})});
  row.readLearningSupport=()=>{
   const draft=snapshotSupport(),support=Object.fromEntries(Object.keys(SUPPORT_FIELDS).filter(k=>draft[k].trim()).map(k=>[k,draft[k].trim()]));
   if(support.hint&&draft.hintEnabled)support.hintEnabled=true;
@@ -394,14 +407,15 @@ function appendChoiceQuestion(question={},deferTotal=false,afterRow=null){
   }catch(error){if(epoch===aiEditorEpoch&&row.isConnected&&editorDialog.open)aiPanelStatus(proposals,error?.message||"AI unavailable. Original support retained.");}
   finally{generate.disabled=false;}
  })(),true);
+ generate.hidden=multiple;aiMode.hidden=multiple;aiButton.hidden=multiple;
  supportBody.append(enableLabel,hintNote,generate,proposals);supportPanel.append(supportSummary,supportBody);
  tools.append(up,down,duplicate,aiMode,aiButton,remove);questionActions.append(pointsLabel,tools);
  questionPane.append(choiceControl("p",{className:"tl-choice-label",textContent:"Question"}),prompt,promptEditor.element,questionActions);
  const answerPane=choiceControl("div",{className:"tl-choice-answer-pane"});
- answerPane.append(choiceControl("p",{className:"tl-choice-label",textContent:"Answer options · select the correct answer"}),options,add);
+ answerPane.append(choiceControl("p",{className:"tl-choice-label",textContent:multiple?"Answer options · select at least two correct answers":"Answer options · select the correct answer"}),options,add);
  const error=choiceControl("p",{className:"tl-choice-error",hidden:true});error.setAttribute("role","alert");error.id="choice-error-"+row.dataset.questionId;
  layout.append(questionPane,answerPane);row.append(title,layout,supportPanel,aiPanel,error);
- row.addEventListener("input",event=>{event.target.removeAttribute?.("aria-invalid");if(event.target.type==="radio")row.querySelector(".tl-choice-answer-pane").removeAttribute("aria-invalid");});
+ row.addEventListener("input",event=>{event.target.removeAttribute?.("aria-invalid");if(event.target.type==="radio"||event.target.type==="checkbox")row.querySelector(".tl-choice-answer-pane").removeAttribute("aria-invalid");});
  if(afterRow?.parentElement===host)host.insertBefore(row,afterRow.nextElementSibling);else host.append(row);
  for(const option of (question.options?.length?question.options:[{},{},{},{}]))appendOption(option);
  if(!deferTotal)updateChoiceTotal();
@@ -412,8 +426,9 @@ function loadChoiceQuestions(questions=[]){
  if(!host)return;
  host.replaceChildren();questions.forEach(question=>appendChoiceQuestion(question,true));updateChoiceTotal();
 }
-function readChoiceQuestions(){
+function readChoiceQuestions(multiple=false){
  const rows=[...el("tl-choice-questions").children];
+ if(rows.some(row=>(row.dataset.selectionMode==="multiple")!==multiple))throw Error("Question response mode does not match this draft. Review the answer keys before saving.");
  if(!rows.length)throw Error("Add at least one multiple-choice question.");
  let first=null,invalidCount=0;
  const questions=[];
@@ -421,6 +436,7 @@ function readChoiceQuestions(){
   const errors=[],promptInput=row.querySelector("[data-choice-prompt]"),pointsInput=row.querySelector("[data-choice-points]");
   const prompt=promptInput.value.trim(),points=Number(pointsInput.value);
   const lines=[...row.querySelectorAll("[data-option-id]")],correct=row.querySelector('input[type="radio"]:checked');
+  const correctOptionIds=multiple?lines.filter(line=>line.querySelector('input[type="checkbox"]')?.checked).map(line=>line.dataset.optionId):[];
   const error=row.querySelector(".tl-choice-error");
   row.querySelectorAll("[aria-invalid=true]").forEach(n=>n.removeAttribute("aria-invalid"));
   function invalid(control,message){control?.setAttribute("aria-invalid","true");errors.push(message);if(!first)first={row,control};}
@@ -435,12 +451,12 @@ function readChoiceQuestions(){
    let metadata={};try{metadata=line.readOptionContent();}catch(e){invalid(control,"Option "+letter+": "+e.message);}
    options.push({id:line.dataset.optionId,text,...metadata});
   }
-  if(!correct){const pane=row.querySelector(".tl-choice-answer-pane");invalid(pane,"Select a correct answer.");if(first?.control===pane)first.control=row.querySelector('input[type="radio"]');}
+  if(multiple?correctOptionIds.length<2:!correct){const pane=row.querySelector(".tl-choice-answer-pane");invalid(pane,multiple?"Select at least two correct answers.":"Select a correct answer.");if(first?.control===pane)first.control=row.querySelector(multiple?'input[type="checkbox"]':'input[type="radio"]');}
   let metadata={};try{metadata=row.readPromptContent();}catch(e){invalid(promptInput,e.message);}
   row.classList.toggle("tl-invalid",errors.length>0);
   error.hidden=!errors.length;error.textContent=errors.length?"Question "+(index+1)+": "+errors.join(" "):"";
   if(errors.length){invalidCount++;continue;}
-  questions.push({id:row.dataset.questionId,prompt,points,options,correctOptionId:correct.closest("[data-option-id]").dataset.optionId,...metadata,...row.readLearningSupport()});
+  questions.push({id:row.dataset.questionId,prompt,points,options,...(multiple?{selectionMode:"multiple",correctOptionIds}:{correctOptionId:correct.closest("[data-option-id]").dataset.optionId}),...metadata,...row.readLearningSupport()});
  }
  if(first){first.row.scrollIntoView({block:"center"});first.control?.focus({preventScroll:true});throw Error(invalidCount+" question"+(invalidCount===1?" needs":"s need")+" attention. Correct the highlighted fields before saving.");}
  const rubric=questions.map((q,index)=>({name:"Question "+(index+1),points:q.points}));
@@ -615,10 +631,12 @@ const matchingEditor=createMatchingEditor({host:el("tl-matching-groups"),total:e
 function matchingSettings(){return {version:1,shuffleQuestions:form.elements.matchingShuffleQuestions.checked,shuffleChoices:form.elements.matchingShuffleChoices.checked};}
 function loadMatchingDraft(groups=[],settings={}){matchingEditor.load(groups);form.elements.matchingShuffleQuestions.checked=settings?.shuffleQuestions===true;form.elements.matchingShuffleChoices.checked=settings?.shuffleChoices===true;}
 function toggleChoiceEditor(){
- const choice=form.elements.defaultSubmissionSource.value==="multiple_choice",identification=form.elements.defaultSubmissionSource.value==="identification";
+ const multiple=form.elements.defaultSubmissionSource.value==="multiple_answer",choice=form.elements.defaultSubmissionSource.value==="multiple_choice"||multiple,identification=form.elements.defaultSubmissionSource.value==="identification";
  const host=el("tl-choice-editor"),identificationHost=el("tl-identification-editor");if(!host)return;
  const matching=form.elements.defaultSubmissionSource.value==="matching",matchingHost=el("tl-matching-editor");
  host.hidden=!choice;identificationHost.hidden=!identification;matchingHost.hidden=!matching;
+ el("tl-choice-instructions").textContent=multiple?"Select at least two correct answers per question. Full points require the exact answer set. Private draft only; deployment is not available.":"Select one correct answer for each question using the check control. Points are calculated automatically. The answer key stays private.";
+ for(const id of ["tl-ai-question-set","tl-ai-quality","tl-true-false-add"])el(id).hidden=multiple;
  if(matching&&!el("tl-matching-groups").children.length)matchingEditor.add();
  matchingHost.querySelectorAll("input,textarea,select,button").forEach(control=>{control.disabled=!matching;});
  if(matching){form.elements.personalizationMode.value="standard";togglePersonalizationFields();}
@@ -632,6 +650,7 @@ function toggleChoiceEditor(){
   form.elements.personalizationMode.value="standard";
   togglePersonalizationFields();
   if(!el("tl-choice-questions").children.length)appendChoiceQuestion();
+  updateChoiceTotal();
  }
 }
 function toggleStudioProjectProfile(){
@@ -970,18 +989,18 @@ function showPreview(item){
   el("tl-preview-description").textContent=item.description||"No description provided.";
   el("tl-preview-instructions").textContent=item.instructions||"No instructions provided.";
   const rubric=el("tl-preview-rubric");rubric.replaceChildren();
-  const objective=["multiple_choice","identification","matching"].includes(item.defaultSubmissionSource);
+  const objective=["multiple_choice","identification","matching","multiple_answer"].includes(item.defaultSubmissionSource);
   const keyToggle=el("tl-preview-key-toggle");keyToggle.hidden=!objective;keyToggle.dataset.matching=String(item.defaultSubmissionSource==="matching");
   el("tl-preview-rubric-title").textContent=item.defaultSubmissionSource==="matching"?"Teacher answer key":objective?"Questions":"Rubric";
   if(!item.rubric?.length){
     const li=document.createElement("li");li.textContent="No rubric criteria in this blueprint.";rubric.append(li);
-  }else if(item.defaultSubmissionSource==="multiple_choice"){
-    for(const question of item.multipleChoiceQuestions||[]){
+  }else if(["multiple_choice","multiple_answer"].includes(item.defaultSubmissionSource)){
+    for(const question of (item.multipleAnswerQuestions||item.multipleChoiceQuestions||[])){
       const li=document.createElement("li");li.className="mb-3 break-words";
       const prompt=document.createElement("p");prompt.className="font-bold";renderAssessmentContent(prompt,question.prompt,question);prompt.append(document.createTextNode(" · "+question.points+" pt(s)"));li.append(prompt);
       for(const [index,option] of question.options.entries()){
         const line=document.createElement("p");line.textContent=String.fromCharCode(65+index)+". ";renderAssessmentContent(line,option.text,option);
-        if(option.id===question.correctOptionId){const marker=choiceControl("span",{className:"ml-2 font-bold text-emerald-800",textContent:" · Correct",hidden:true});marker.dataset.previewKey="";line.append(marker);}
+        if(option.id===question.correctOptionId||question.correctOptionIds?.includes(option.id)){const marker=choiceControl("span",{className:"ml-2 font-bold text-emerald-800",textContent:" · Correct",hidden:true});marker.dataset.previewKey="";line.append(marker);}
         li.append(line);
       }
       rubric.append(li);
@@ -998,7 +1017,7 @@ function showPreview(item){
     const li=document.createElement("li");li.textContent=criterion.name+" · "+criterion.points+" points";
     rubric.append(li);
   }
-  el("tl-preview-personalization").textContent=item.defaultSubmissionSource==="multiple_choice"?choiceSettingsLabel(item.choiceSettings):personalized(item)
+  el("tl-preview-personalization").textContent=["multiple_choice","multiple_answer"].includes(item.defaultSubmissionSource)?choiceSettingsLabel(item.choiceSettings):personalized(item)
     ?"Personalized Studio assessment · variant count calculated when deployment classes are selected. Private prompts/evaluator notes are not included in shared previews."
     :"Standard assessment · one task for the class.";
   const matchingPreview=el("tl-preview-matching"),matchingHost=el("tl-preview-matching-response");
@@ -1377,10 +1396,10 @@ function render(){
       controls.append(actionButton("Restore private draft",()=>openBlueprintLifecycle(item,"restore")));
     }else if(item.canShare){
       controls.append(actionButton("Edit",()=>edit(item),true));
-      if(item.defaultSubmissionSource==="matching")controls.append(actionButton("Make a copy",()=>void write("copy",{resourceId:item.id},"Independent private copy created. The source remains unchanged.").catch(()=>{}),true));
+      if(["matching","multiple_answer"].includes(item.defaultSubmissionSource))controls.append(actionButton("Make a copy",()=>void write("copy",{resourceId:item.id},"Independent private copy created. The source remains unchanged.").catch(()=>{}),true));
       controls.append(actionButton("Share",()=>void share(item)));
       if(personalized(item))controls.append(actionButton(item.legacyImport?.assessmentId?"New school pool":"Personalization",()=>void loadPersonalization(item)));
-      if((item.defaultSubmissionSource==="matching"&&!matchingDeploymentReady)||(item.defaultSubmissionSource==="identification"&&!identificationDeploymentReady)){controls.append(choiceControl("span",{className:"tl-muted",textContent:"Private preparation · deployment pending"}));}
+      if(item.defaultSubmissionSource==="multiple_answer"||(item.defaultSubmissionSource==="matching"&&!matchingDeploymentReady)||(item.defaultSubmissionSource==="identification"&&!identificationDeploymentReady)){controls.append(choiceControl("span",{className:"tl-muted",textContent:"Private preparation · deployment pending"}));}
       else controls.append(actionButton(item.legacyImport?.assessmentId?"Deploy new":"Deploy",()=>void prepareDeployment(item),true));
       controls.append(actionButton("Archive",()=>openBlueprintLifecycle(item,"archive"),true));
     }else{
@@ -1477,6 +1496,7 @@ function renderQualityFinding(host,finding,source){
 }
 
 function openQuestionSetGenerator(source="multiple_choice"){
+ if(form.elements.defaultSubmissionSource.value==="multiple_answer")return;
  if(pendingWrite||!editorDialog.open||form.elements.defaultSubmissionSource.value!==source)return;
  const identification=source==="identification";
  if(identification&&!identificationDraftReady)return;
@@ -1589,6 +1609,7 @@ function openRubricGenerator(){
 }
 
 function inspectQuality(){
+ if(form.elements.defaultSubmissionSource.value==="multiple_answer")return;
  if(pendingWrite||!editorDialog.open||form.elements.defaultSubmissionSource.value!=="multiple_choice")return;
  const panel=el("tl-ai-quality-panel"),rows=qualityRows(),fingerprint=JSON.stringify(rows),epoch=aiEditorEpoch,lease=picker.scope.lease();
  const targets=[...el("tl-choice-questions").children],plain=[];
@@ -1677,6 +1698,7 @@ function restoreEditorRecovery(){
  const c=editorRecovery,saved=c?.saved;if(!saved||pendingWrite||!editorDialog.open)return;
  try{
   assertEditorRecovery(c);if(saved.revision!==c.revision)throw Error("Assessment revision changed.");
+  if(saved.fields.defaultSubmissionSource==="multiple_answer"&&!multipleAnswerDraftReady)throw Error("Multiple-answer draft support is unavailable.");
   if(saved.fields.defaultSubmissionSource==="matching"&&!matchingDraftReady)throw Error("Matching draft support is unavailable.");
   if(saved.fields.defaultSubmissionSource==="identification"&&!identificationDraftReady)throw Error("Identification draft support is unavailable.");
   for(const name of Object.keys(teacherDraftFields)){
@@ -1714,6 +1736,7 @@ window.addEventListener("pagehide",captureEditorRecovery);
 document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="hidden")captureEditorRecovery();});
 
 function edit(item){
+  if(item.defaultSubmissionSource==="multiple_answer"&&!multipleAnswerDraftReady){say("Multiple-answer preparation is not available yet. Refresh and retry.");return;}
   clearAuthoringAI();editorCreateKey=null;editing=item;editorStatus();
   form.elements.title.value=item.title;
   form.elements.description.value=item.description||"";
@@ -1721,7 +1744,7 @@ function edit(item){
   form.elements.subject.value=item.subject||"General";
   form.elements.assessmentType.value=item.assessmentType||"Assessment";
   form.elements.defaultSubmissionSource.value=item.defaultSubmissionSource||"text";
-  loadChoiceQuestions(item.multipleChoiceQuestions||[]);loadIdentificationQuestions(item.identificationQuestions||[]);loadMatchingDraft(item.matchingGroups||[],item.matchingSettings);
+  loadChoiceQuestions(item.multipleAnswerQuestions||item.multipleChoiceQuestions||[]);loadIdentificationQuestions(item.identificationQuestions||[]);loadMatchingDraft(item.matchingGroups||[],item.matchingSettings);
   form.elements.shuffleQuestions.checked=item.choiceSettings?.shuffleQuestions===true;
   form.elements.shuffleChoices.checked=item.choiceSettings?.shuffleChoices===true;
   form.elements.studioProjectProfile.value=item.studioProjectProfile||"auto";
@@ -1797,6 +1820,8 @@ async function refresh(){
   ]);
   choiceContentReady=result.choiceContentVersion===1&&deployed.choiceContentVersion===1;
   choiceLearningSupportReady=result.choiceLearningSupportVersion===1&&deployed.choiceLearningSupportVersion===1;
+  multipleAnswerDraftReady=result.multipleAnswerDraftVersion===1;
+  form.elements.defaultSubmissionSource.querySelector('option[value="multiple_answer"]').disabled=!multipleAnswerDraftReady;
   matchingDraftReady=result.matchingDraftVersion===1;
   matchingDeploymentReady=matchingDraftReady&&deployed.matchingDeploymentVersion===1;
   form.elements.defaultSubmissionSource.querySelector('option[value="matching"]').textContent=matchingDeploymentReady?"Matching Type":"Matching Type · private draft";
@@ -1867,10 +1892,11 @@ form.addEventListener("submit",event=>{
   if(!String(data.get("title")||"").trim()){editorStatus("Enter an assessment title.");form.elements.title.setAttribute("aria-invalid","true");form.elements.title.focus();return;}
   if(!String(data.get("subject")||"").trim()){editorStatus("Enter a subject.");form.elements.subject.setAttribute("aria-invalid","true");form.elements.subject.focus();return;}
   let criteria,choiceQuestions,identificationQuestions,matchingGroups;
-  const isChoice=data.get("defaultSubmissionSource")==="multiple_choice",isIdentification=data.get("defaultSubmissionSource")==="identification",isMatching=data.get("defaultSubmissionSource")==="matching";
-  try{if(isMatching&&!matchingDraftReady)throw Error("Matching preparation is not available yet. Refresh and retry.");
+  const isMultiple=data.get("defaultSubmissionSource")==="multiple_answer",isChoice=data.get("defaultSubmissionSource")==="multiple_choice"||isMultiple,isIdentification=data.get("defaultSubmissionSource")==="identification",isMatching=data.get("defaultSubmissionSource")==="matching";
+  try{if(isMultiple&&!multipleAnswerDraftReady)throw Error("Multiple-answer preparation is not available yet. Refresh and retry.");
+    if(isMatching&&!matchingDraftReady)throw Error("Matching preparation is not available yet. Refresh and retry.");
     if(isIdentification&&!identificationDraftReady)throw Error("Identification preparation is not available yet. Refresh and retry.");
-    choiceQuestions=isChoice?readChoiceQuestions():null;identificationQuestions=isIdentification?readIdentificationQuestions():null;matchingGroups=isMatching?readMatchingDraft(matchingEditor.snapshot()):null;criteria=isChoice||isIdentification||isMatching?[]:parseRubric(data.get("rubric"));
+    choiceQuestions=isChoice?readChoiceQuestions(isMultiple):null;identificationQuestions=isIdentification?readIdentificationQuestions():null;matchingGroups=isMatching?readMatchingDraft(matchingEditor.snapshot()):null;criteria=isChoice||isIdentification||isMatching?[]:parseRubric(data.get("rubric"));
     if(isChoice&&!choiceContentReady&&choiceQuestions.some(q=>q.contentFormat||q.image||q.options.some(o=>o.contentFormat||o.image)))throw Error("Formatting service is not available yet. Refresh and retry without losing your draft.");
     if(isChoice&&!choiceLearningSupportReady&&choiceQuestions.some(q=>q.learningSupport))throw Error("Hint and feedback service is not available yet. Refresh and retry without losing your draft.");}
   catch(error){say(error.message);editorStatus(error.message);if(!isChoice&&!isIdentification&&!isMatching)form.elements.rubric.focus();return;}
@@ -1882,7 +1908,7 @@ form.addEventListener("submit",event=>{
     defaultSubmissionSource:String(data.get("defaultSubmissionSource")||"text"),
     studioProjectProfile:String(data.get("studioProjectProfile")||"auto"),
     checkingInstructions:String(data.get("checkingInstructions")||""),rubric:criteria,
-    ...(isChoice?{multipleChoiceQuestions:choiceQuestions,choiceContentVersion:1,...(choiceLearningSupportReady?{choiceLearningSupportVersion:1}:{}),choiceSettings:{version:1,shuffleQuestions:data.has("shuffleQuestions"),shuffleChoices:data.has("shuffleChoices")}}:{}),
+    ...(isChoice?{...(isMultiple?{multipleAnswerQuestions:choiceQuestions,multipleAnswerDraftVersion:1}:{multipleChoiceQuestions:choiceQuestions}),choiceContentVersion:1,...(choiceLearningSupportReady?{choiceLearningSupportVersion:1}:{}),choiceSettings:{version:1,shuffleQuestions:data.has("shuffleQuestions"),shuffleChoices:data.has("shuffleChoices")}}:{}),
     ...(isIdentification?{identificationQuestions,identificationDraftVersion:1}:{}),
     ...(isMatching?{matchingGroups,matchingSettings:matchingSettings(),matchingDraftVersion:1}:{}),
     personalization:isPersonalized?{
@@ -2456,6 +2482,7 @@ function freezeBulkDeploymentSettings(){
 }
 async function prepareDeployment(item){
   if(pendingWrite)return;
+  if(item.defaultSubmissionSource==="multiple_answer"){say("Multiple-answer questions are available for private preparation only.");return;}
   if(item.defaultSubmissionSource==="matching"&&!matchingDeploymentReady){say("Matching deployment is not enabled for this school. Refresh before retrying.");return;}
   if(item.defaultSubmissionSource==="identification"&&!identificationDeploymentReady){say("Identification deployment is not enabled for this school. Refresh and retry after activation.");return;}
   if(!choiceContentReady&&item.defaultSubmissionSource==="multiple_choice"&&item.multipleChoiceQuestions?.some(q=>q.contentFormat||q.image||q.options?.some(o=>o.contentFormat||o.image))){say("Formatted assessment deployment is not available yet. Refresh and retry.");return;}
@@ -2792,10 +2819,27 @@ el("tl-deploy-form").addEventListener("submit",event=>{
   })();
 });
 form.elements.personalizationMode.addEventListener("change",togglePersonalizationFields);
-form.elements.defaultSubmissionSource.addEventListener("change",toggleStudioProjectProfile);
+form.elements.defaultSubmissionSource.addEventListener("change",()=>{
+ const control=form.elements.defaultSubmissionSource,next=control.value;
+ if(editing&&editing.defaultSubmissionSource!==next&&(next==="multiple_answer"||editing.defaultSubmissionSource==="multiple_answer")){
+  control.value=editing.defaultSubmissionSource;editorStatus("Create a separate blueprint to change the objective response format.");return;
+ }
+ if(next==="multiple_answer")clearAuthoringAI();
+ if(["multiple_choice","multiple_answer"].includes(next)){
+  const rows=[...el("tl-choice-questions").children],multiple=next==="multiple_answer";
+  if(rows.some(row=>(row.dataset.selectionMode==="multiple")!==multiple)){
+   const drafts=rows.map(row=>row.snapshotRecovery());
+   let converted;
+   try{converted=convertChoiceDraftMode(drafts,multiple);}
+   catch(error){control.value="multiple_answer";editorStatus(error.message);toggleStudioProjectProfile();return;}
+   clearAuthoringAI();loadChoiceQuestions(converted);
+  }
+ }
+ toggleStudioProjectProfile();
+});
 el("tl-identification-add").addEventListener("click",()=>{if(!pendingWrite)appendIdentificationQuestion().querySelector("textarea")?.focus();});
 el("tl-choice-add").addEventListener("click",()=>{if(!pendingWrite){appendChoiceQuestion();el("tl-choice-questions").lastElementChild?.querySelector("textarea")?.focus();}});
-el("tl-true-false-add")?.addEventListener("click",()=>{if(pendingWrite)return;const row=appendChoiceQuestion({options:[{id:choiceId(),text:"True"},{id:choiceId(),text:"False"}]});row.querySelector("[data-choice-prompt]")?.focus();});
+el("tl-true-false-add")?.addEventListener("click",()=>{if(pendingWrite||form.elements.defaultSubmissionSource.value==="multiple_answer")return;const row=appendChoiceQuestion({options:[{id:choiceId(),text:"True"},{id:choiceId(),text:"False"}]});row.querySelector("[data-choice-prompt]")?.focus();});
 el("tl-choice-jump").addEventListener("change",event=>jumpToDraftQuestion(el("tl-choice-questions"),event.target));
 el("tl-identification-jump").addEventListener("change",event=>jumpToDraftQuestion(el("tl-identification-questions"),event.target));
 el("tl-personalization-close").addEventListener("click",()=>{if(!pendingWrite)personalizationDialog.close();});

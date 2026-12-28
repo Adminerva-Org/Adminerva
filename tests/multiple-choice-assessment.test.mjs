@@ -576,3 +576,17 @@ test("objective release and coursework revisions fail closed on malformed persis
  assert.equal(isObjectiveSource("multiple_answer"),false);
  assert.throws(()=>freezeQuestions(draft));
 });
+
+ test("multiple-answer private blueprints use canonical frozen content without registering submission",()=>{
+ const {isObjectiveSource}=require("../functions/multiple-choice-assessment.js");
+ const draft={title:"Multiple answers",defaultSubmissionSource:"multiple_answer",multipleAnswerQuestions:[{id:"q",prompt:"Select two",selectionMode:"multiple",points:4,options:[{id:"a",text:"A"},{id:"b",text:"B"},{id:"c",text:"C"}],correctOptionIds:["b","a"]}],choiceSettings:{version:1,shuffleQuestions:true,shuffleChoices:false}};
+ const content=reusableContent(draft);
+ assert.equal(content.defaultSubmissionSource,"multiple_answer");
+ assert.deepEqual(content.multipleAnswerQuestions[0].correctOptionIds,["a","b"]);
+ assert.deepEqual(content.rubric,[{name:"Question 1",points:4}]);
+ assert.equal(content.choiceSettings.shuffleQuestions,true);
+ assert.deepEqual(reusableContent(content),content);
+ assert.throws(()=>reusableContent({...draft,personalization:{enabled:true}}));
+ assert.throws(()=>reusableContent({...draft,multipleAnswerQuestions:[{...draft.multipleAnswerQuestions[0],correctOptionIds:["a"]}]}));
+ assert.equal(isObjectiveSource("multiple_answer"),false);
+});
