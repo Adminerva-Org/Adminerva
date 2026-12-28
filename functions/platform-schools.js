@@ -228,7 +228,15 @@ function matchingDemoReservation(row,{uid,schoolId,personId,invitationId,role,sc
     row.personId===personId&&row.invitationId===invitationId&&row.role===role&&row.emailHash===emailHash&&
     row.schoolRevision===schoolRevision&&row.personRevision===personRevision&&row.invitationRevision===invitationRevision);
 }
-async function listDemoStaffCandidates({db,schoolId,schoolData,now=Date.now()}){
+async function demoStaffLoginReadiness(auth,email){
+  try{
+    const account=await auth.getUserByEmail(email);
+    if(!account?.uid||account.email?.toLowerCase()!==email||typeof account.disabled!=="boolean"||typeof account.emailVerified!=="boolean")return "unavailable";
+    return account.disabled?"disabled":account.emailVerified?"verified":"email_unverified";
+  }catch(error){return error?.code==="auth/user-not-found"?"missing_login":"unavailable";}
+}
+function explicitDemoStaffGrant(snapshot){return snapshot.exists&&snapshot.data()?.role==="platform_admin"&&snapshot.data()?.status==="active";}
+async function listDemoStaffCandidates({db,auth,schoolId,schoolData,now=Date.now()}){
   assertDemoDesignation(schoolData);
   if(!isDemoTenant(schoolData))fail("failed-precondition","Select an explicitly designated demo draft.");
   const prefix="schools/"+schoolId+"/",snapshot=await db.collection(prefix+"invitations").where("status","==","pending").limit(51).get();
@@ -250,8 +258,9 @@ async function listDemoStaffCandidates({db,schoolId,schoolData,now=Date.now()}){
         invitationId:doc.id,role:invitation.requestedRole,schoolRevision:schoolData.revision,personRevision:candidate.expectedPersonRevision,
         invitationRevision:candidate.expectedInvitationRevision,emailHash:rosterEmailHash(invitation.email)})?"reserved":"review_required";
     }
+    const loginState=await demoStaffLoginReadiness(auth,invitation.email);
     return {personId:candidate.personId,invitationId:doc.id,personRevision:candidate.expectedPersonRevision,invitationRevision:candidate.expectedInvitationRevision,
-      displayName:String(person.displayName||"Staff").slice(0,140),email:invitation.email,role:invitation.requestedRole,reviewed,reservationState};
+      displayName:String(person.displayName||"Staff").slice(0,140),email:invitation.email,role:invitation.requestedRole,reviewed,reservationState,loginState};
   }));
   return {schoolId,schoolRevision:schoolData.revision,accessEnabled:false,candidates:rows.filter(Boolean)};
 }
@@ -702,7 +711,9 @@ function createPlatformSchoolService({db,auth=getAuth()}) {
     if(action==="list_demo_staff_candidates"){
       const school=await schoolRef.get();
       if(!school.exists)fail("not-found","The school does not exist.");
-      return listDemoStaffCandidates({db,schoolId,schoolData:school.data()});
+      const grant=await db.doc("platform_admins/"+uid).get();
+      const result=await listDemoStaffCandidates({db,auth,schoolId,schoolData:school.data()});
+      return {...result,stagingAuthority:explicitDemoStaffGrant(grant)?"explicit_active":"explicit_grant_required"};
     }
     if(["record_demo_staff_candidate","reserve_demo_staff_identity","stage_demo_staff_candidate"].includes(action)){
       const staging=action==="stage_demo_staff_candidate",reserving=action==="reserve_demo_staff_identity";
@@ -735,7 +746,7 @@ function createPlatformSchoolService({db,auth=getAuth()}) {
           tx.get(db.collection(prefix+"invitations").where("personId","==",personId).limit(51))
         ]);
         // New candidate review requires an explicit active platform grant, not a school administrator or an email-only owner fallback.
-        if(!actorGrant.exists||actorGrant.data()?.role!=="platform_admin"||actorGrant.data()?.status!=="active")
+        if(!explicitDemoStaffGrant(actorGrant))
           fail("permission-denied","An explicit active System Administrator grant is required for demo candidate review.");
         validate(s,p,i);
         if(staging||reserving)assertDemoStaffReservationReview(candidate(s,p,i),account);
@@ -1472,4 +1483,4 @@ function createPlatformSchoolService({db,auth=getAuth()}) {
     fail("invalid-argument","Unknown platform school operation.");
   };
 }
-module.exports={assertCurrentDemoStaffReview,stagedDemoStaffMembership,addSchoolAdminRole,createPlatformSchoolService,ownerContext,standardSetupStatus,isDemoTenant,assertDemoDesignation,assertNonDemoActivation,demoOnboardingReview,assertDemoStaffCandidate,assertDemoCandidateIdentity,listDemoStaffCandidates,assertDemoStudentPreparation,listDemoStudentPreparation,demoIdentityHasConflicts,currentDemoStaffReview,assertDemoStaffReservationReview,matchingDemoReservation};
+module.exports={demoStaffLoginReadiness,explicitDemoStaffGrant,assertCurrentDemoStaffReview,stagedDemoStaffMembership,addSchoolAdminRole,createPlatformSchoolService,ownerContext,standardSetupStatus,isDemoTenant,assertDemoDesignation,assertNonDemoActivation,demoOnboardingReview,assertDemoStaffCandidate,assertDemoCandidateIdentity,listDemoStaffCandidates,assertDemoStudentPreparation,listDemoStudentPreparation,demoIdentityHasConflicts,currentDemoStaffReview,assertDemoStaffReservationReview,matchingDemoReservation};
