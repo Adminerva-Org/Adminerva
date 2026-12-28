@@ -175,3 +175,37 @@
   color:var(--av-ink);
  }
 }
+
+
+/* Account directory and recovery: stay within the existing platform scope. */
+.pu-dialog .pu-btn{min-height:44px;max-width:100%;overflow-wrap:anywhere}
+.pu-dialog .pu-input{min-width:0;box-sizing:border-box}
+.pu-dialog :is(button,a,input,select,textarea,summary):focus-visible,.pu-shell :is(button,a,input,select,textarea,summary):focus-visible{outline:3px solid var(--opc-focus,var(--av-primary,#2755c8));outline-offset:2px}
+@media(max-width:520px){
+ .pu-shell .pu-account-row .pu-btn{width:100%}
+ .pu-dialog{width:calc(100vw - 1rem);max-height:calc(100dvh - 1rem)}
+ .pu-dialog .pu-btn{white-space:normal}
+ .pu-dialog #pu-detail-title{overflow-wrap:anywhere}
+ .pu-dialog #pu-detail-title~p{overflow-wrap:anywhere}
+ .pu-dialog #pu-open-logs,.pu-dialog #pu-detail-close{flex:1 1 auto;text-align:center}
+ .pu-dialog :has(>div>#pu-detail-title){flex-wrap:wrap}
+ .pu-dialog :has(>#pu-open-logs){width:100%}
+}
+@media (prefers-color-scheme: dark){
+ .pu-shell{--pa-ink:var(--av-ink);--pa-muted:var(--av-muted);--pa-border:var(--av-border);--pa-accent:var(--opc-link)}
+ .pu-shell .pu-hero,.pu-shell .pu-hero h1{color:var(--av-ink)}
+ .pu-shell .pu-hero p:first-child{color:var(--opc-link)!important}
+ .pu-shell .pu-hero p:last-child{color:var(--av-muted)}
+ :is(.pu-shell,.pu-dialog) :is(.pu-panel,.pu-chip,.pa-directory-metrics>div,.bg-white,.bg-slate-50,.bg-indigo-50,.pa-directory-extra[open]){background:var(--av-surface);color:var(--av-ink);border-color:var(--av-border)}
+ :is(.pu-shell,.pu-dialog) :is(.text-slate-500,.text-slate-600,.text-slate-200,.pa-directory-metrics span){color:var(--av-muted)}
+ :is(.pu-shell,.pu-dialog) :is(.text-blue-700,.text-indigo-800,.text-indigo-900,.text-indigo-950){color:var(--opc-link)}
+ :is(.pu-shell,.pu-dialog) :is(.border-slate-200,.border-indigo-200,.pa-directory-pager){border-color:var(--av-border)}
+ :is(.pu-shell,.pu-dialog) .divide-slate-100>*+*{border-color:var(--av-border)}
+ :is(.pu-shell,.pu-dialog) :is(.pu-input,.pu-btn){background:var(--av-surface);border-color:var(--av-border-strong);color:var(--av-ink)}
+ :is(.pu-shell,.pu-dialog) .pu-btn.primary{background:var(--av-primary);border-color:var(--av-primary);color:#fff}
+ :is(.pu-shell,.pu-dialog) .pu-btn.warn{background:var(--av-surface-muted);border-color:var(--opc-warning);color:var(--opc-warning)}
+ :is(.pu-shell,.pu-dialog) .pu-btn.success{background:var(--av-surface-muted);border-color:var(--opc-healthy);color:var(--opc-healthy)}
+ :is(.pu-shell,.pu-dialog) .text-red-700{color:var(--opc-danger)}
+ .pu-dialog :is(#pu-reset-status,#pu-action-status)[data-av-state=error]{border-inline-start-color:var(--opc-danger)}
+ .pu-dialog :is(#pu-reset-status,#pu-action-status)[data-av-state=attention]{border-inline-start-color:var(--opc-warning)}
+}
