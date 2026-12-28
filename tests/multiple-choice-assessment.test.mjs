@@ -700,3 +700,21 @@ test("objective release and coursework revisions fail closed on malformed persis
  assert.throws(()=>assertMultipleAnswerGradeReady(grade,task,{...submission,payload:{answers:[]}}));
  assert.match(indexSource,/createSchoolGradebookService\(\{db\}\)/);
 });
+
+test("multiple-answer analysis counts exact sets and independent option frequencies",()=>{
+ const {freezeMultipleAnswerQuestions,summarizeMultipleAnswerResponses}=require("../functions/multiple-choice-assessment.js");
+ const frozen=freezeMultipleAnswerQuestions([{id:"q",prompt:"Select all",selectionMode:"multiple",points:3,options:[{id:"a",text:"A"},{id:"b",text:"B"},{id:"c",text:"C"}],correctOptionIds:["a","b"]}]);
+ const summary=answers=>summarizeMultipleAnswerResponses(frozen.questions,frozen.key,frozen.rubric,answers);
+ const row=optionIds=>[{questionId:"q",optionIds}];
+ const data=summary([row(["b","a"]),row(["a"]),row(["a","b","c"]),[]]);
+ assert.equal(data.responses,4);assert.equal(data.mean,0.75);assert.equal(data.min,0);assert.equal(data.max,3);
+ assert.deepEqual(data.distribution,[{score:0,count:3},{score:3,count:1}]);
+ assert.equal(data.items[0].correct,1);assert.equal(data.items[0].unanswered,1);
+ assert.deepEqual(data.items[0].options.map(o=>o.count),[3,2,1]);
+ assert.deepEqual(data.items[0].options.map(o=>o.correct),[true,true,false]);
+ assert.equal(summary([]).mean,null);
+ assert.throws(()=>summary([row(["a","a"])]));
+ assert.throws(()=>summary([row(["unknown"])]));
+ assert.throws(()=>summary(Array(201).fill([])));
+ assert.throws(()=>summarizeMultipleAnswerResponses(frozen.questions,[],frozen.rubric,[]));
+});
