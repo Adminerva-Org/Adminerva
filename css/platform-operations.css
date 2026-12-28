@@ -72,3 +72,54 @@
 .opc-history-receipt{margin:.75rem 1rem 0;padding:.65rem;border:1px solid var(--av-border,#dce4f0);border-inline-start:3px solid var(--av-primary,#2755c8);border-radius:.45rem;background:var(--av-surface-muted,#f8fafd);color:var(--av-ink,#14243c);font-size:.85rem;overflow-wrap:anywhere}
 #opc-history{padding:1rem;overflow-wrap:anywhere}#opc-history h3{font-weight:750;margin:.65rem 0 .35rem}#opc-history .opc-actions{margin:.5rem 0 1rem}#opc-history .opc-actions button{min-height:44px}
 @media(max-width:480px){.opc #opc-history-dialog{max-height:calc(100dvh - 1rem)}.opc-history-header,#opc-history{padding:.75rem}.opc-history-receipt{margin:.6rem .75rem 0}#opc-history .opc-actions{display:grid;grid-template-columns:minmax(0,1fr)}#opc-history .opc-actions a{min-height:44px;display:flex;align-items:center}}
+
+
+/* Local operational surfaces follow the device preference using the existing
+   native/mobile palette. The shared school shell retains its own theme. */
+@media (prefers-color-scheme: dark){
+ .opc{
+  --av-bg:#0d1929;
+  --av-surface:#17283c;
+  --av-surface-muted:#233955;
+  --av-ink:#f0f5ff;
+  --av-muted:#b6c7dc;
+  --av-border:#4c6077;
+  --av-border-strong:#8298b2;
+  --av-primary:#315ac1;
+  --av-primary-hover:#274b9f;
+  --opc-link:#a5d8ff;
+  --opc-focus:#72d0e0;
+  --opc-danger:#ffb4ab;
+  --opc-warning:#ffd18a;
+  --opc-healthy:#9fe6bd;
+  color-scheme:dark;
+  background:var(--av-bg);
+  color:var(--av-ink);
+ }
+ .opc a,.opc .opc-integration a{color:var(--opc-link)}
+ .opc :is(.opc-muted,.opc-pattern-details,.opc-visual-caption,.opc-visual-axis,.opc-review-metric small,.opc-stat span){color:var(--av-muted)}
+ .opc :is(.opc-item,.opc-attention-row,.opc-job-timeline-card,.opc-cloud-metric,.opc-disclosure[open]>summary){border-color:var(--av-border)}
+ .opc :is(.opc-panel,.opc-visual-card,.opc-integration,.opc-stat,.opc-bar,.opc-readiness-row,.opc-donut>span,dialog){background:var(--av-surface);color:var(--av-ink)}
+ .opc .opc-detail-nav a[aria-current=page]{background:var(--av-surface-muted);border-color:var(--av-border-strong);color:var(--av-ink)}
+ .opc button.opc-review-metric[aria-pressed="true"]{background:var(--av-surface-muted);border-color:var(--opc-focus);box-shadow:inset 0 3px var(--opc-focus)}
+ .opc :is(button,a,input,select,textarea,summary,[tabindex="-1"]):focus-visible{outline-color:var(--opc-focus)}
+ .opc :is([data-severity=failure],[data-severity=unavailable]){color:var(--opc-danger)}
+ .opc :is([data-severity=warning],[data-severity=degraded]){color:var(--opc-warning)}
+ .opc [data-severity=healthy]{color:var(--opc-healthy)}
+ .opc .opc-attention-row[data-kind=failure]{border-inline-start-color:var(--opc-danger)}
+ .opc .opc-attention-row[data-kind=attention]{border-inline-start-color:var(--opc-warning)}
+ .opc .opc-attention{border-inline-start-color:var(--opc-focus)}
+ .opc :is(#opc-status,#pg-status)[data-av-state=error]{border-inline-start-color:var(--opc-danger)}
+ .opc :is(#opc-status,#pg-status)[data-av-state=attention]{border-inline-start-color:var(--opc-warning)}
+ .opc :is(#opc-status,#pg-status)[data-av-state=loading],.opc #opc-status[data-av-state=saving],.opc #opc-history-receipt[data-av-state=saving]{border-inline-start-color:var(--opc-focus)}
+ .opc :is(.opc-visual-track,.pg-weekly-track){background:var(--av-surface-muted)}
+ .opc :is(.opc-visual-fill,.pg-weekly-track span){background:#72d0e0}
+ .opc .opc-visual-plot{border-color:var(--av-border-strong)}
+ .opc .opc-billing-track{background:linear-gradient(to right,var(--av-surface-muted) 49%,var(--av-border-strong) 49% 51%,var(--av-surface-muted) 51%)}
+ .opc :is(.opc-billing-track[data-missing=true],.opc-visual-track[data-missing=true],.opc-visual-column[data-coverage=uncovered],.opc-visual-column[data-coverage=partial]){background:repeating-linear-gradient(135deg,var(--av-border) 0 3px,var(--av-surface-muted) 3px 7px)}
+ .opc .pg-tool-picker nav a[aria-current=page]{box-shadow:inset 3px 0 var(--opc-focus)}
+ .opc #pg-decision-feedback[data-av-state=error]{color:var(--opc-danger)}
+}
+@media (forced-colors:active){
+ .opc button.opc-review-metric[aria-pressed="true"],.opc .pg-tool-picker nav a[aria-current=page]{outline:2px solid Highlight;outline-offset:-2px}
+}
