@@ -983,3 +983,23 @@ test("incident creation has in-dialog pending state and offline outcomes remain 
  assert.match(ops,/Connection lost; operation not confirmed\. Reconnect and check the current record before retrying/);
  assert.match(ops,/Overview refresh failed; reload before any further action/);
 });
+
+test("action center hides irrelevant owner filtering and announces bounded case pagination",()=>{
+ const ops=read("js/core/platform-operations.mjs"),page=read("platform-operations.html");
+ const source=ops.slice(ops.indexOf("function renderWorklist()"),ops.indexOf("function renderReviewMetrics"));
+ const make=()=>({dataset:{},children:[],append(...values){this.children.push(...values)},get childElementCount(){return this.children.length},replaceChildren(...values){this.children=values},querySelectorAll(){return []}});
+ const elements=new Map(),get=id=>{if(!elements.has(id))elements.set(id,make());return elements.get(id)};
+ get("opc-action-filter").value="alerts";get("opc-owner-filter").value="mine";get("opc-followup-page").value="0";
+ const followups=Array.from({length:6},(_,i)=>({id:String(i),reviewAge:{state:"unknown"}}));
+ let calls=0;
+ const render=new Function("$","document","worklist","filterIncidentFollowups","owner","node","button","ownershipLabel","when",source+";return renderWorklist;")(get,{createDocumentFragment:make},{followups,alerts:[],gaps:[]},(rows,filter)=>{calls++;assert.equal(filter,"mine");return rows;},"account-a",make,make,()=>"",()=>"");
+ render();
+ assert.equal(calls,0);assert.equal(get("opc-owner-filter-wrap").hidden,true);assert.equal(get("opc-owner-filter").disabled,true);assert.equal(get("opc-followup-summary").hidden,true);
+ get("opc-action-filter").value="followups";render();
+ assert.equal(calls,1);assert.equal(get("opc-owner-filter-wrap").hidden,false);assert.equal(get("opc-owner-filter").disabled,false);assert.equal(get("opc-owner-filter").value,"mine");
+ assert.equal(get("opc-followup-summary").textContent,"Showing 1–5 of 6 matching active incident(s)");
+ get("opc-followup-page").value="1";render();
+ assert.equal(get("opc-followup-summary").textContent,"Showing 6–6 of 6 matching active incident(s)");assert.equal(get("opc-followup-next").disabled,true);
+ assert.match(page,/id="opc-followup-summary" role="status" aria-live="polite" aria-atomic="true"/);
+ assert.match(page,/id="opc-owner-filter-wrap"/);
+});

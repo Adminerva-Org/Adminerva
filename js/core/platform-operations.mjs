@@ -194,7 +194,8 @@ function renderWorklist(){
  if(!worklist){host.replaceChildren();return;}
  for(const card of $("opc-review-metrics").querySelectorAll("[data-filter]"))card.setAttribute("aria-pressed",String($("opc-action-filter").value==="followups"&&$("opc-owner-filter").value===card.dataset.filter));
  const filter=$("opc-action-filter").value,all=filter==="all",showFollowups=all||filter==="followups",showAlerts=all||filter==="alerts",showCoverage=all||filter==="coverage";
- const followups=filterIncidentFollowups(worklist.followups,$("opc-owner-filter").value,owner),total=followups.length,pageSize=5,page=Math.min(Math.max(0,Number($("opc-followup-page").value)||0),Math.max(0,Math.ceil(total/pageSize)-1));
+ $("opc-owner-filter-wrap").hidden=!showFollowups;$("opc-owner-filter").disabled=!showFollowups;
+ const followups=showFollowups?filterIncidentFollowups(worklist.followups,$("opc-owner-filter").value,owner):[],total=followups.length,pageSize=5,page=Math.min(Math.max(0,Number($("opc-followup-page").value)||0),Math.max(0,Math.ceil(total/pageSize)-1));
  $("opc-followup-page").value=String(page);
  const controls=$("opc-followup-controls");controls.hidden=!showFollowups||total<=pageSize;$("opc-followup-summary").hidden=!showFollowups;
  $("opc-followup-prev").disabled=page===0;$("opc-followup-next").disabled=(page+1)*pageSize>=total;
