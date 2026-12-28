@@ -346,3 +346,11 @@ export function createOperationsObservationStore({request,isCurrent,onSettled=()
  function clear(){generation++;entries.clear();listeners.clear();}
  return {subscribe,load,clear};
 }
+
+
+// Continuation is limited to the exact, currently displayed incident. Never
+// infer a new target from a refreshed list or from a policy/probe response.
+export function incidentReviewContinuation(action,fields,reviewedId,dialogOpen){
+ const incidentActions=["change_incident","change_incident_ownership","change_preventive_action","acknowledge_incident_reminder","queue_incident_reminder"];
+ return dialogOpen===true&&incidentActions.includes(action)&&typeof reviewedId==="string"&&/^[A-Za-z0-9_-]{1,120}$/.test(reviewedId)&&fields?.incidentId===reviewedId?reviewedId:null;
+}
