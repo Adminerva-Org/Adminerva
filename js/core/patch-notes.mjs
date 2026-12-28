@@ -6,6 +6,9 @@ import {staffRole} from "./staff-role.mjs?v=1.3.0";
 const field=id=>document.getElementById(id);
 const node=(tag,text,className="")=>{const element=document.createElement(tag);element.textContent=text;element.className=className;return element;};
 let releases=[],viewerRole=null;
+const requestedVersion=new URLSearchParams(location.search).get("version");
+const expandedVersions=new Set();
+function formatDate(day){return new Intl.DateTimeFormat(undefined,{dateStyle:"medium",timeZone:"Asia/Manila"}).format(new Date(day+"T12:00:00+08:00"));}
 const roleLabel=role=>role==="admin"?"Administrator":role==="teacher"?"Teacher":role==="student"?"Student":"Public";
 const normalizeVersion=value=>String(value||"").replace(/^v/i,"");
 
@@ -174,6 +177,9 @@ function render(){
   const scoped=scopedReleases();
   const visible=scoped.filter(release=>releaseMatches(release,{text:field("patchSearch").value,type:field("patchType").value}));
   field("patchList").replaceChildren();
+  const overview=field("patchOverview");overview.replaceChildren();overview.hidden=false;
+  const latest=visible[0];
+  for(const [label,value] of [["Published releases",releases.length],["Matching filters",visible.length],["Latest matching version",latest?releasePresentation(latest).label:"—"],["Release date",latest?formatDate(latest.releasedAt):"—"]]){const tile=node("div","","av-release-overview-item");tile.append(node("span",label),node("strong",value));overview.append(tile);}
   for(const release of visible){
     const presentation=releasePresentation(release),card=node("article","","av-release-card");
     card.id="release-"+release.version;
@@ -186,9 +192,19 @@ function render(){
     card.append(header,node("h2",release.title),node("p",release.summary,"av-release-summary"));
     const topics=releaseTopics(release);if(topics)card.append(topics);
     if(normalizeVersion(presentation.label)!==normalizeVersion(release.version))card.append(node("p","Original release ID: "+release.version,"av-release-origin"));
-    const highlights=releaseHighlights(release);if(highlights)card.append(highlights);
-    const changelog=releaseChangelog(release);if(changelog)card.append(changelog);
-    const development=developerFocus(release);if(development)card.append(development);
+    const disclosure=node("details","","av-release-full");
+    const summary=node("summary","View release details");disclosure.append(summary);
+    let built=false;
+    function buildDetails(){
+      if(built)return;built=true;
+      const highlights=releaseHighlights(release);if(highlights)disclosure.append(highlights);
+      const changelog=releaseChangelog(release);if(changelog)disclosure.append(changelog);
+      const development=developerFocus(release);if(development)disclosure.append(development);
+    }
+    disclosure.open=expandedVersions.has(release.version);
+    if(disclosure.open){buildDetails();summary.textContent="Hide release details";}
+    disclosure.addEventListener("toggle",()=>{if(disclosure.open){expandedVersions.add(release.version);buildDetails();summary.textContent="Hide release details";}else{expandedVersions.delete(release.version);summary.textContent="View release details";}});
+    card.append(disclosure);
     field("patchList").append(card);
   }
   const relevant=viewerRole&&field("patchAudience")?.value==="relevant";
@@ -219,8 +235,11 @@ try{
       if(hint)hint.textContent="Signed in as "+roleLabel(viewerRole)+". Relevant changes are shown by default.";
     }
   }catch(error){console.debug("Role-aware release filtering unavailable; showing public history.",error);}
+  const linked=releases.find(item=>requestedVersion&&(item.version===requestedVersion||item.displayVersion===requestedVersion));
+  if(linked)expandedVersions.add(linked.version);
   render();
-  const selected=new URLSearchParams(location.search).get("version");
-  const scoped=scopedReleases(),release=scoped.find(item=>item.version===selected||item.displayVersion===selected);
-  if(release){const card=document.getElementById("release-"+release.version);card.tabIndex=-1;card.focus({preventScroll:true});card.scrollIntoView({block:"start"});}
+  const selected=requestedVersion;
+  let scoped=scopedReleases(),release=scoped.find(item=>item.version===selected||item.displayVersion===selected);
+  if(!release&&selected&&field("patchAudience")){const match=releases.find(item=>item.version===selected||item.displayVersion===selected);if(match){field("patchAudience").value="all";render();release=match;}}
+  if(release){const card=document.getElementById("release-"+release.version);if(card){card.tabIndex=-1;card.focus({preventScroll:true});card.scrollIntoView({block:"start"});}}
 }catch{field("patchStatus").textContent="Release history could not load. Refresh to retry; no account sign-in is required.";}

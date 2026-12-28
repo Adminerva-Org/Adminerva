@@ -9,7 +9,11 @@ const field = id => document.getElementById(id);
 let teacherEmail=TEACHER_EMAIL;
 let records = [], preferences = [], students = [], selectedSections = [], epoch = 0, activeOperation=null;
 let reviewedPolicyRevision = null, reviewedRosterRevision = 0, reviewedRosterStatus = "missing";
-let directoryUnavailable=true;
+let directoryUnavailable=true,legacyLoaded=false;
+function syncLegacyControls(){
+ const missing=field("operations").dataset.unavailable||"";
+ for(const id of ["save-roster","retire-roster","publish-engagement","purge-events","roster-teacher","roster-sections"]){const needsRoster=id!=="purge-events";field(id).disabled=!legacyLoaded||Boolean(activeOperation)||(needsRoster&&/instructor assignment|instructor directory|student directory/.test(missing));}
+}
 async function refreshDirectory(){
   const generation=epoch,user=auth.currentUser;
   const accounts=await getDocs(collection(db,"staff_access")).catch(()=>null);
@@ -40,7 +44,7 @@ async function operation(message, work) {
   controls.forEach(control=>control.disabled=true);
   const active=()=>current===epoch&&auth.currentUser?.uid===uid&&activeOperation===token;
   try { await work(); } catch(error) { if(active())field("admin-analytics-status").textContent = (error?.message||"Monitoring operation unavailable.")+" Check permissions and connection, then refresh."; }
-  finally { end(); if(active()){activeOperation=null;controls.forEach(control=>control.disabled=false);syncPolicyControls();} }
+  finally { end(); if(active()){activeOperation=null;controls.forEach(control=>control.disabled=false);syncPolicyControls();syncLegacyControls();} }
 }
 async function refresh({requireComplete=false}={}) {
   const current = epoch,uid=auth.currentUser?.uid;
@@ -124,7 +128,7 @@ async function refresh({requireComplete=false}={}) {
     const option = new Option(section, section); option.selected = selectedSections.includes(section); field("roster-sections").add(option);
   }
   field("admin-analytics-status").textContent = (missing.length?"Partially refreshed. Unavailable: "+missing.join(", ")+". Use Refresh monitoring to retry. ":"Refreshed. ")+"Usage: last 7 days from "+(results[0].status==="fulfilled"?records.length+" newest events"+(records.length===500?" (sample limit reached)":""):"unavailable events")+"; bug counts: at most 200 newest reports"+(results[1].status==="fulfilled"&&snapshots[1].docs.length===200?" (sample limit reached)":"")+". Latest recorded activity: "+(records[0]?.createdAt?.toDate?.().toLocaleString()||"not observed")+". Verified server reads as of "+new Date().toLocaleString()+". These are partial, voluntary legacy observations, not population totals or proof of learning.";
-  field("operations").dataset.unavailable=missing.join(",");
+  field("operations").dataset.unavailable=missing.join(",");legacyLoaded=true;
 }
 field("refresh-analytics").addEventListener("click", () => operation("Loading monitoring…", async()=>{
   const generation=epoch;await refreshDirectory();if(generation===epoch)await refresh();
@@ -240,7 +244,9 @@ field("purge-events").addEventListener("click", () => operation("Removing expire
   field("admin-analytics-status").textContent = count + " expired records removed. Repeat if the batch limit was reached. Automatic TTL cleanup requires separate server configuration.";
 }));
 onAuthStateChanged(auth, user => {
-  epoch++; activeOperation=null; records = []; preferences = []; students = []; directoryUnavailable=true;
+  epoch++; activeOperation=null; records = []; preferences = []; students = []; directoryUnavailable=true;legacyLoaded=false;
+  for(const id of ["usage-count","return-count","active-time","bug-count"])field(id).textContent="—";
+  field("roster-status").textContent="No monitoring assignment loaded.";field("maintenance-status").textContent="No backend status loaded.";field("roster-teacher").replaceChildren();field("roster-sections").replaceChildren();
   field("operations").dataset.unavailable="instructor directory,instructor assignment,student directory";
   reviewedPolicyRevision = null; reviewedRosterRevision=0; reviewedRosterStatus="missing";
   field("maintenance-reason").value = ""; field("roster-reason").value = "";
@@ -248,13 +254,12 @@ onAuthStateChanged(auth, user => {
   syncPolicyControls();
   field("raw-events").replaceChildren(); field("module-usage").replaceChildren();
   field("operations").hidden = staffRole(user) !== "admin";
-  if (staffRole(user) === "admin") void operation("Loading monitoring…", async()=>{
-    const generation=epoch;
-    await refreshDirectory();
-    if(generation!==epoch||auth.currentUser?.uid!==user.uid)return;
-    await refresh();
-  });
-  else field("admin-analytics-status").textContent = "Administrator access requires a verified authorized account. No monitoring records were requested.";
+  if (staffRole(user) === "admin"){
+    field("admin-analytics-status").textContent="Legacy administrator access verified. Open the maintenance panel and load its data.";
+    syncLegacyControls();
+  }else field("admin-analytics-status").textContent = "Legacy maintenance requires its existing verified administrator authority. No legacy records were requested; authorized research remains separate.";
 });
 
+function openMaintenance(){if(location.hash==="#operations")field("legacy-monitoring").open=true;}
+window.addEventListener("hashchange",openMaintenance);openMaintenance();
 field("roster-teacher").addEventListener("change",()=>{if(activeOperation){field("roster-teacher").value=teacherEmail;return;}teacherEmail=field("roster-teacher").value;epoch++;void operation("Loading selected instructor assignment…",refresh);});

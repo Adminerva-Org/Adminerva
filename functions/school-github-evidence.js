@@ -1,4 +1,5 @@
 "use strict";
+const {singleSubmission}=require("./assessment-submission-policy.js");
 /**
  * V4 GitHub evidence state machine.
  * Stores repository identifiers and immutable commit selections only.
@@ -9,6 +10,7 @@
 const {FieldValue,Timestamp}=require("firebase-admin/firestore");
 const {createHash}=require("node:crypto");
 const {getSchoolContext,TenantAccessError}=require("./tenant-access.js");
+const {assertOfferingGradeWritable}=require("./school-grade-write-fence.js");
 const {rowKey,checkId}=require("./school-academics.js");
 const {writeSchoolNotification}=require("./school-notifications.js");
 const {studentAccountUids,studentRecordUidAllowed}=require("./student-account-history.js");
@@ -190,10 +192,12 @@ function createSchoolGithubEvidenceService({db}){
       if(prior.status==="submitted"&&prior.evidenceDigest===digest){
         receipt={evidenceId,version:prior.currentVersion,status:"submitted",alreadyExisted:true};return;
       }
+      if(singleSubmission(assessment))deny("failed-precondition","Quizzes and exams accept only one final submission.");
       if(prior.status!=="reopened")
         deny("failed-precondition","Evidence is already submitted. Your teacher must request a revision before changes.");
       version=prior.currentVersion+1;
     }
+    await assertOfferingGradeWritable({db,tx,schoolId:ctx.schoolId,offeringId});
     const versionRef=evidenceRef.collection("versions").doc(String(version));
     const when=FieldValue.serverTimestamp();
     const linkedIds=request.auth?.token?.firebase?.identities?.["github.com"];
@@ -251,7 +255,7 @@ function createSchoolGithubEvidenceService({db}){
       grant.data().offeringId!==offeringId||grant.data().status!=="active"||
       !currentTask.exists||currentTask.data().schoolId!==ctx.schoolId||
       (currentTask.data().reviewerUid||currentTask.data().ownerUid)!==ctx.uid||
-      currentTask.data().submissionSource!=="github")
+      currentTask.data().submissionSource!=="github"||currentTask.data().offeringId!==offeringId)
     deny("permission-denied","Teacher review scope changed.");
    return currentTask.data();
   }
@@ -303,6 +307,7 @@ function createSchoolGithubEvidenceService({db}){
    let approvedStudentUid=null,approvedNotificationUid=null;
    await db.runTransaction(async tx=>{
     const currentTask=await teacherWriteAuthority(tx),lifecycle=currentTask.lifecycle||"active";
+    await assertOfferingGradeWritable({db,tx,schoolId:ctx.schoolId,offeringId});
     if(["archived","cancelled"].includes(lifecycle))
       deny("failed-precondition","Archived or cancelled assessments cannot request new evidence revisions.");
     const record=await tx.get(targetRef);
@@ -351,6 +356,7 @@ function createSchoolGithubEvidenceService({db}){
   }
 
   if(input.action==="request_revision"){
+   if(singleSubmission(taskData))deny("failed-precondition","Quizzes and exams do not allow ordinary submission reopening.");
    const reason=String(input.reason||"").trim();
    if(reason.length>2000)deny("invalid-argument","Revision feedback is too long.");
    const extension=extensionTimestamp(input.extensionDueAt);
@@ -359,7 +365,9 @@ function createSchoolGithubEvidenceService({db}){
    const auditRef=db.collection(prefix+"submission_audit").doc();
    let revisionStudentUid=null,revisionNotificationUid=null;
    await db.runTransaction(async tx=>{
-    await teacherWriteAuthority(tx);
+    const currentTask=await teacherWriteAuthority(tx);
+    await assertOfferingGradeWritable({db,tx,schoolId:ctx.schoolId,offeringId});
+    if(singleSubmission(currentTask))deny("failed-precondition","Quizzes and exams do not allow ordinary submission reopening.");
     const record=await tx.get(targetRef);
     if(!record.exists||record.data().schoolId!==ctx.schoolId||
        record.data().taskId!==taskId||record.data().offeringId!==offeringId||

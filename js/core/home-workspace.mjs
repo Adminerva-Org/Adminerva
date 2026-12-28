@@ -1,12 +1,19 @@
 import {auth} from "./firebase-core.js?v=1.3.0";
 import {onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
-import {sessionDestination} from "./session-destination-v4-pilot.mjs?v=20261121-registrar1";
+import {sessionDestination,homeResumeCandidate} from "./session-destination-v4-pilot.mjs?v=20261212-home-resume";
 const main=document.querySelector("main"),navigation=document.getElementById("adminerva-nav");
 let mounted=false;
 function mount(){
   const role=navigation?.dataset.verifiedRole,user=auth.currentUser;
   if(!main||!role||!user||mounted)return;mounted=true;
   if(role==="superadmin"){const title=document.getElementById("staffTitle");if(title)title.textContent="Your school workspace, organized.";}
+  // Verified school students enter canonical Project Hub and Settings directly.
+  // Legacy-only accounts retain the existing compatibility destinations.
+  if(role==="student"&&navigation.dataset.schoolStudent==="true"){
+    for(const link of main.querySelectorAll('a[href="student-dashboard.html"],a[href="student-settings.html"]')){
+      link.setAttribute("href",link.getAttribute("href")==="student-dashboard.html"?"school-student-projects.html":"school-student-settings.html");
+    }
+  }
   const hero=main.querySelector(".av-home-hero"); // Auth first paint already transitions to the verified workspace.
   // Students have a filterable tool gallery; teachers use the shared Ctrl/Cmd+K
   // finder rather than a search form that has no matching cards.
@@ -35,7 +42,7 @@ function mount(){
       status.textContent=terms.length?shown+" matching tools. Clear search to see all tools.":"";
     });
   }
-  let candidate;try{candidate=sessionStorage.getItem("Adminerva_last_workspace_"+user.uid);}catch{}
+  const candidate=navigation.dataset.platformViewSchool?"":homeResumeCandidate(user.uid,{storageSchoolId:navigation.dataset.workspaceStorageSchoolId||"",verifiedSchoolId:navigation.dataset.verifiedSchoolId||""});
   if(candidate){
     const destination=sessionDestination(candidate,{
       role:role==="superadmin"?"admin":role==="teacher"?"teacher":null,
@@ -48,12 +55,12 @@ function mount(){
       v4OnlyTeacher:navigation?.dataset.v4OnlyTeacher==="true",
       v4OnlyStudent:navigation?.dataset.v4OnlyStudent==="true"
     });
-    if(!destination.endsWith("-home.html")){
+    if(!/(?:^|\/)(?:student-home|teacher-home|guest-home)\.html$/.test(destination.split(/[?#]/)[0])){
       const resume=document.createElement("section");resume.className="av-home-resume";
       const text=document.createElement("div"),title=document.createElement("strong"),detail=document.createElement("p"),link=document.createElement("a");
       const page=destination.split(/[?#]/)[0];
       const names={
-        "student-playground.html":"Adminerva Studio","student-assessments.html":"Assignments","student-dashboard.html":"Project Hub",
+        "student-playground.html":"Adminerva Studio","student-assessments.html":"Assignments","student-dashboard.html":"Project Hub","school-student-projects.html":"Project Hub","school-student-settings.html":"Settings",
         "student-practice.html":"Practice Lab","student-xml-lab.html":"XML Layout Lab",
         "school-student-grades.html":"My Grades",
         "lesson-planner.html":"Lesson Planner","repofetch.html":"Review & Grade",

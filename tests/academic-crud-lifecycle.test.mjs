@@ -490,3 +490,43 @@ test("draft validity is bound to the exact current roster and allowed explicit m
  assert.equal(usableOfficerDraft({revision:1,marks:{a:"present",c:"absent"}},students),false);
  assert.equal(usableOfficerDraft({revision:0,marks:{a:"present",b:"late"}},students),false);
 });
+
+test("faculty workload exposes reviewed staged demo teachers only to administrators, with assignments and advisories",async()=>{
+ const {createSchoolAcademicsService}=require("../functions/school-academics.js");
+ const schoolId="demo-one",prefix="schools/"+schoolId+"/",actor="school-admin",uid="staged-teacher",personId="staff-one",invitationId="a".repeat(48);
+ const school={tenantPurpose:"demo",state:"draft",productionAuthorized:false,compatibilityMode:"v4_only",provisioningMode:"standard"};
+ const staged={schoolId,status:"suspended",roles:["teacher"],personId,displayName:"Demo Teacher",demoPreparation:{status:"staged",personId,invitationId}};
+ const reservation={kind:"demo",status:"reserved",staged:true,uid,schoolId,personId,role:"teacher",invitationId};
+ const rows=new Map([["platform_schools/"+schoolId,school],[prefix+"memberships/"+actor,{schoolId,status:"active",roles:["school_admin"]}],
+ [prefix+"memberships/"+uid,staged],[prefix+"memberships/ordinary",{schoolId,status:"active",roles:["teacher"],displayName:"Ordinary teacher"}],
+ [prefix+"people/"+personId,{schoolId,kind:"staff",status:"active",authUid:uid}],
+ [prefix+"invitations/"+invitationId,{schoolId,personId,requestedRole:"teacher",status:"demo_staged",stagedUid:uid,demoAdmissionReview:{status:"staged",uid,personId,role:"teacher"}}],
+ ["platform_test_accounts/"+uid,reservation],
+ [prefix+"course_offerings/course",{schoolId,status:"active",sectionId:"section-one",yearId:"year-one",primaryTeacherUid:uid}],
+ [prefix+"staff_assignments/grant",{schoolId,status:"active",offeringId:"course",teacherUid:uid}],
+ [prefix+"section_advisers/adviser",{schoolId,status:"active",teacherUid:uid,sectionId:"section-one",yearId:"year-one"}]]);
+ const snap=path=>({id:path.split("/").at(-1),exists:rows.has(path),data:()=>rows.get(path)});
+ const query=(path,filters=[],cap=Infinity)=>({where:(field,op,value)=>query(path,[...filters,[field,op,value]],cap),limit:n=>query(path,filters,n),
+ get:async()=>{const docs=[...rows.keys()].filter(key=>key.startsWith(path+"/")&&key.split("/").length===path.split("/").length+1&&filters.every(([field,op,value])=>op==="=="?rows.get(key)[field]===value:op==="array-contains"&&rows.get(key)[field]?.includes(value))).slice(0,cap).map(snap);return {docs,size:docs.length};}});
+ const db={doc:path=>({path,get:async()=>snap(path)}),collection:path=>query(path),getAll:async(...refs)=>refs.map(ref=>snap(ref.path))};
+ const api=createSchoolAcademicsService({db});
+ const request=who=>({auth:{uid:who,token:{email:who+"@example.test",email_verified:true}},data:{action:"faculty_workload",schoolId}});
+ const model=await api(request(actor));
+ assert.equal(model.preparationOnly,true);
+ assert.deepEqual(model.teachers,[{uid,name:"Demo Teacher (demo setup only)",preparationOnly:true}]);
+ assert.deepEqual(model.offerings[0].teacherUids,[uid]);assert.equal(model.offerings[0].primaryTeacherUid,uid);
+ assert.equal(model.advisories.length,1);
+ await assert.rejects(api(request(uid)),/reserved/);
+ for(const invalid of [{...reservation,status:"retired"},{...reservation,schoolId:"other-school"},{...reservation,staged:false}]){
+  rows.set("platform_test_accounts/"+uid,invalid);
+  const blocked=await api(request(actor));
+  assert.equal(blocked.teachers.length,0);assert.equal(blocked.advisories.length,0);
+  assert.equal(blocked.offerings[0].invalidGrantCount,1);
+ }
+ rows.set("platform_test_accounts/"+uid,reservation);
+ rows.set("platform_schools/"+schoolId,{state:"active",compatibilityMode:"v4_only",provisioningMode:"standard"});
+ const ordinary=await api(request(actor));
+ assert.equal(ordinary.preparationOnly,undefined);
+ assert.deepEqual(ordinary.teachers,[{uid:"ordinary",name:"Ordinary teacher"}]);
+ assert.equal(ordinary.advisories.length,0);assert.equal(ordinary.offerings[0].invalidGrantCount,1);
+});

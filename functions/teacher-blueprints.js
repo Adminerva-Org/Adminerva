@@ -4,6 +4,9 @@ const {getSchoolContext,TenantAccessError}=require("./tenant-access.js");
 const {FieldValue,FieldPath}=require("firebase-admin/firestore");
 const {planPersonalizationForOfferings}=require("./assessment-personalization-planning.js");
 const deny=(code,message)=>{throw new TenantAccessError(code,message)};
+const {SOURCE:CHOICE_SOURCE,IDENTIFICATION_SOURCE,isObjectiveSource,normalizeIdentificationQuestions,normalizeQuestions,normalizeChoiceSettings,hasChoiceContent,hasLearningSupport,assertChoiceAuthoringCapacity,questionRubric}=require("./multiple-choice-assessment.js");
+const {MATCHING_SOURCE,normalizeMatchingDraft}=require("./matching-assessment.js");
+const isPrivateObjectiveSource=source=>isObjectiveSource(source)||source===MATCHING_SOURCE;
 function documentId(value) {
   if(typeof value!=="string"||!/^[a-zA-Z0-9_-]{1,128}$/.test(value))deny("invalid-argument","Invalid assessment identifier.");
   return value;
@@ -44,8 +47,32 @@ function reusableContent(input) {
   const subject=cleanText(input.subject||"General",120,"Subject",{required:true});
   const assessmentType=cleanText(input.assessmentType||"Assessment",80,"Assessment type",{required:true});
   const defaultSubmissionSource=String(input.defaultSubmissionSource||"text");
-  if(!["text","link","studio","github"].includes(defaultSubmissionSource))
+  if(!["text","link","studio","github",CHOICE_SOURCE,IDENTIFICATION_SOURCE,MATCHING_SOURCE].includes(defaultSubmissionSource))
     deny("invalid-argument","Choose a supported default submission method.");
+  if(defaultSubmissionSource===MATCHING_SOURCE){
+    if(personalizationContent(input.personalization).enabled)deny("invalid-argument","Matching does not support personalized Studio variants.");
+    const matching=normalizeMatchingDraft(input.matchingGroups);
+    return {title,description,instructions,subject,assessmentType,defaultSubmissionSource,
+      studioProjectProfile:"auto",rubric:matching.rubric,personalization:personalizationContent(),
+      matchingGroups:matching.groups,matchingSettings:normalizeChoiceSettings(input.matchingSettings)};
+  }
+  if(defaultSubmissionSource===IDENTIFICATION_SOURCE){
+    if(personalizationContent(input.personalization).enabled)
+      deny("invalid-argument","Identification does not support personalized Studio variants.");
+    const identificationQuestions=normalizeIdentificationQuestions(input.identificationQuestions);
+    assertChoiceAuthoringCapacity(identificationQuestions);
+    return {title,description,instructions,subject,assessmentType,defaultSubmissionSource,
+      studioProjectProfile:"auto",rubric:questionRubric(identificationQuestions),
+      personalization:personalizationContent(),identificationQuestions};
+  }
+  if(defaultSubmissionSource===CHOICE_SOURCE){
+    if(personalizationContent(input.personalization).enabled)
+      deny("invalid-argument","Multiple-choice assessments do not support personalized Studio variants.");
+    const multipleChoiceQuestions=normalizeQuestions(input.multipleChoiceQuestions);
+    return {title,description,instructions,subject,assessmentType,defaultSubmissionSource,
+      studioProjectProfile:"auto",rubric:questionRubric(multipleChoiceQuestions),
+      personalization:personalizationContent(),multipleChoiceQuestions,choiceSettings:normalizeChoiceSettings(input.choiceSettings)};
+  }
   const rubric=Array.isArray(input.rubric)?input.rubric:[];
   if(rubric.length>20)deny("invalid-argument","Limit the assessment rubric to 20 criteria.");
   const criteria=rubric.map(item=>{
@@ -107,6 +134,9 @@ function serialize(doc,access) {
     title:data.title,description:data.description,instructions:data.instructions,
     subject:data.subject||"General",assessmentType:data.assessmentType||"Assessment",
     defaultSubmissionSource:data.defaultSubmissionSource||"text",
+    ...(data.defaultSubmissionSource===CHOICE_SOURCE?{multipleChoiceQuestions:normalizeQuestions(data.multipleChoiceQuestions),choiceSettings:normalizeChoiceSettings(data.choiceSettings)}:{}),
+    ...(data.defaultSubmissionSource===IDENTIFICATION_SOURCE?{identificationQuestions:normalizeIdentificationQuestions(data.identificationQuestions)}:{}),
+    ...(data.defaultSubmissionSource===MATCHING_SOURCE?{matchingGroups:normalizeMatchingDraft(data.matchingGroups).groups,matchingSettings:normalizeChoiceSettings(data.matchingSettings)}:{}),
     studioProjectProfile:studioProjectProfile(data.studioProjectProfile||"auto"),
     rubric:data.rubric,personalization:personalizationContent(data.personalization),
     checkingInstructions:(access.uid===data.ownerUid||access.platformOverride===true)?String(data.checkingInstructions||""):"",
@@ -249,18 +279,38 @@ function createTeacherBlueprintService({db}) {
     }
     if(action==="create") {
       const fields=reusableContent(input.blueprint),checkingInstructions=privateCheckingContent(input.blueprint);
-      const ref=collection.doc();
+      if(fields.defaultSubmissionSource===MATCHING_SOURCE&&input.blueprint.matchingDraftVersion!==1)
+        deny("failed-precondition","Reload Assessment Studio before creating matching drafts.");
+      if(fields.defaultSubmissionSource===IDENTIFICATION_SOURCE&&input.blueprint.identificationDraftVersion!==1)
+        deny("failed-precondition","Reload Assessment Studio before creating identification drafts.");
+      if(fields.defaultSubmissionSource===CHOICE_SOURCE)assertChoiceAuthoringCapacity(fields.multipleChoiceQuestions);
+      const requestKey=input.requestKey;
+      if(requestKey!==undefined&&(typeof requestKey!=="string"||!/^[a-zA-Z0-9_-]{1,100}$/.test(requestKey)))
+        deny("invalid-argument","Invalid private assessment save request.");
+      const creationDigest=createHash("sha256").update(JSON.stringify([fields,checkingInstructions])).digest("hex");
+      const ref=requestKey?collection.doc(createHash("sha256").update(JSON.stringify(["blueprint_create_v1",ctx.schoolId,ctx.uid,requestKey])).digest("hex")):collection.doc();
       const now=FieldValue.serverTimestamp();
-      await db.runTransaction(async tx=>{
+      return db.runTransaction(async tx=>{
         assertCurrentTeacher(await tx.get(selfMemberRef));
         assertCurrentSchool(await tx.get(schoolRef));
+        if(requestKey){
+          const existing=await tx.get(ref);
+          if(existing.exists){
+            const prior=existing.data();
+            if(prior.schoolId!==ctx.schoolId||prior.creatorUid!==ctx.uid||prior.ownerUid!==ctx.uid||
+               prior.creationDigest!==creationDigest)
+              deny("failed-precondition","This save request already belongs to another draft or content version. Refresh your library before saving again.");
+            return {id:ref.id,visibility:prior.visibility,contentRevision:prior.contentRevision,alreadyExisted:true};
+          }
+        }
         tx.create(ref,{
           ...fields,checkingInstructions,schoolId:ctx.schoolId,creatorUid:ctx.uid,ownerUid:ctx.uid,
+          ...(requestKey?{creationDigest}:{}),
           visibility:"private",sharedWithUids:[],status:"draft",
           contentRevision:1,aclRevision:1,createdAt:now,updatedAt:now
         });
+        return {id:ref.id,visibility:"private",contentRevision:1,alreadyExisted:false};
       });
-      return {id:ref.id,visibility:"private",contentRevision:1};
     }
     if(action==="list_archived") {
       // Archived resources are owner-private regardless of prior sharing.
@@ -285,7 +335,7 @@ function createTeacherBlueprintService({db}) {
     if(action==="list") {
       if(ctx.platformOverride){
         const all=await collection.limit(151).get();
-        return {items:all.docs.filter(doc=>doc.data().schoolId===ctx.schoolId&&doc.data().status!=="archived")
+        return {choiceContentVersion:1,choiceLearningSupportVersion:1,identificationDraftVersion:1,matchingDraftVersion:1,items:all.docs.filter(doc=>doc.data().schoolId===ctx.schoolId&&doc.data().status!=="archived")
           .slice(0,150).map(doc=>serialize(doc,ctx)),truncated:all.size===151};
       }
       const [owned,schoolShared,individual]=await Promise.all([
@@ -299,7 +349,7 @@ function createTeacherBlueprintService({db}) {
         if(value.schoolId===ctx.schoolId && canReadBlueprint(value,ctx.uid) && value.status!=="archived")
           records.set(doc.id,serialize(doc,ctx));
       }
-      return {items:[...records.values()].slice(0,150),truncated:owned.size===50||schoolShared.size===50||individual.size===50};
+      return {choiceContentVersion:1,choiceLearningSupportVersion:1,identificationDraftVersion:1,matchingDraftVersion:1,items:[...records.values()].slice(0,150),truncated:owned.size===50||schoolShared.size===50||individual.size===50};
     }
     if(action==="update" || action==="archive") {
       const id=documentId(input.resourceId),ref=collection.doc(id);
@@ -307,6 +357,7 @@ function createTeacherBlueprintService({db}) {
       if(!Number.isInteger(expectedRevision)||expectedRevision<1)
         deny("invalid-argument","The current assessment revision is required.");
       const fields=action==="update"?reusableContent(input.blueprint):null;
+      if(fields?.defaultSubmissionSource===CHOICE_SOURCE)assertChoiceAuthoringCapacity(fields.multipleChoiceQuestions);
       const checkingInstructions=action==="update"?privateCheckingContent(input.blueprint):null;
       // Private draft lifecycle preserves all academic evidence. Record the
       // action automatically; an optional teacher note adds context, not permission.
@@ -324,6 +375,20 @@ function createTeacherBlueprintService({db}) {
           deny("failed-precondition","Only an undeployed draft blueprint may be changed.");
         if(original.data().contentRevision!==expectedRevision)
           deny("failed-precondition","This assessment has changed. Reload it before saving.");
+        if(fields&&original.data().defaultSubmissionSource!==fields.defaultSubmissionSource&&
+           (isPrivateObjectiveSource(original.data().defaultSubmissionSource)||isPrivateObjectiveSource(fields.defaultSubmissionSource)))
+          deny("failed-precondition","Create a separate blueprint to change an objective response format.");
+        if(fields?.defaultSubmissionSource===MATCHING_SOURCE&&(input.blueprint.matchingDraftVersion!==1||input.blueprint.matchingSettings===undefined))
+          deny("failed-precondition","Reload Assessment Studio before editing matching drafts and their settings.");
+        if(fields?.defaultSubmissionSource===IDENTIFICATION_SOURCE&&input.blueprint.identificationDraftVersion!==1)
+          deny("failed-precondition","Reload Assessment Studio before editing identification drafts.");
+        if(fields?.defaultSubmissionSource===CHOICE_SOURCE&&hasChoiceContent(original.data().multipleChoiceQuestions)&&input.blueprint.choiceContentVersion!==1)
+          deny("failed-precondition","This assessment contains formatting or images. Reload Assessment Studio before editing it.");
+        if(fields?.defaultSubmissionSource===CHOICE_SOURCE&&hasLearningSupport(original.data().multipleChoiceQuestions)&&input.blueprint.choiceLearningSupportVersion!==1)
+          deny("failed-precondition","This assessment contains hints or answer feedback. Reload Assessment Studio before editing it.");
+        // Older cached clients omit shuffle settings; retain the existing policy.
+        if(fields?.defaultSubmissionSource===CHOICE_SOURCE&&input.blueprint.choiceSettings===undefined)
+          fields.choiceSettings=normalizeChoiceSettings(original.data().choiceSettings);
         const now=FieldValue.serverTimestamp();
         tx.update(ref,fields?{...fields,checkingInstructions,contentRevision:expectedRevision+1,updatedAt:now}
           :{status:"archived",contentRevision:expectedRevision+1,

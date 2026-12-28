@@ -1,0 +1,47 @@
+{
+  "appId": "io.adminerva.desktop.schoolpilot",
+  "productName": "Adminerva Desktop School Pilot",
+  "artifactName": "Adminerva-School-Pilot-${version}-${os}-${arch}.${ext}",
+  "asar": true,
+  "directories": {
+    "output": "dist-pilot"
+  },
+  "files": [
+    "main.cjs",
+    "navigation-policy.cjs",
+    "preload.cjs",
+    "package.json",
+    "update-check.cjs",
+    "preload-auth-dev.cjs",
+    "native-auth-protocol.cjs",
+    "native-handoff-client.cjs",
+    "session-partition.cjs",
+    "desktop-badge.cjs"
+  ],
+  "win": {
+    "target": "nsis",
+    "signAndEditExecutable": true,
+    "icon": "build/icon.ico"
+  },
+  "nsis": {
+    "oneClick": false,
+    "perMachine": false,
+    "allowElevation": false,
+    "createDesktopShortcut": true,
+    "installerIcon": "build/icon.ico",
+    "uninstallerIcon": "build/icon.ico"
+  },
+  "mac": {
+    "target": "dmg",
+    "hardenedRuntime": true,
+    "notarize": true,
+    "icon": "build/icon.icns"
+  },
+  "publish": null,
+  "forceCodeSigning": true,
+  "extraMetadata": {
+    "adminervaBuildChannel": "restricted-pilot",
+    "productName": "Adminerva Desktop School Pilot",
+    "version": "0.2.0"
+  }
+}

@@ -1,5 +1,6 @@
 import {app,auth} from "../core/firebase-core.js?v=1.3.0";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
+import {appendClassroomPosts,prependClassroomComments,classroomPageCursor,classroomReadRevoked} from "../core/classroom-pagination.mjs?v=1.0.0";
 import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs?v=4.0.0";
 
 const functions=getFunctions(app,"asia-southeast1");
@@ -11,6 +12,8 @@ const initialOfferingId=String(new URLSearchParams(location.search).get("offerin
 const el=id=>document.getElementById(id);
 const form=el("teacherClassroomForm"),select=el("teacherClassroomOffering");
 let picker=null,offerings=[],posts=[],classwork=[],rosterStudents=[],busy=false,epoch=0,loadedOffering="",editing=null,composerOffering="";
+let nextPostCursor=null;
+const commentDrafts=new Map();
 let canPost=false,canComment=false,classworkError="",classworkHealthError="",rosterError="",classroomSettings={participationMode:"teacher_only",revision:0},mutedPersonIds=new Set();
 let classworkHealth=new Map(),classworkSummary=null,preparationPlans=[],officialMeetings=[],teachingTeam=[],
   primaryTeacherUid="",primaryNeedsReview=false;
@@ -40,6 +43,7 @@ function participationLabel(mode){
 function syncControls(){
   select.disabled=busy||!offerings.length;
   el("teacherClassroomRefresh").disabled=busy;
+  el("teacherClassroomOlder").disabled=busy;
   const ready=!busy&&canPost&&Boolean(current())&&loadedOffering===current()?.offeringId;
   for(const control of form.querySelectorAll("input,textarea,select,button"))control.disabled=!ready;
   el("teacherClassroomKind").disabled=!ready||Boolean(editing);
@@ -71,8 +75,12 @@ function renderComments(post,card){
   const comments=Array.isArray(post.comments)?post.comments:[];
   const section=make("section","mt-4 border-t border-slate-100 pt-3");
   const heading=make("div","flex items-center justify-between gap-3");
-  heading.append(make("p","text-xs font-extrabold uppercase tracking-wide text-slate-500",comments.length+" comment"+(comments.length===1?"":"s")));
+  heading.append(make("p","text-xs font-extrabold uppercase tracking-wide text-slate-500",comments.length+" comment"+(comments.length===1?"":"s")+(post.nextCommentCursor?" loaded · older available":"")));
   section.append(heading);
+  if(post.nextCommentCursor){
+    const older=make("button","mt-2 min-h-[44px] rounded-lg border border-slate-300 px-3 text-sm font-bold","Load older comments");older.type="button";older.disabled=busy;
+    older.addEventListener("click",()=>void loadHistory(post.postId));section.append(older);
+  }
   if(comments.length){
     const list=make("div","mt-2 space-y-2");
     for(const comment of comments){
@@ -90,7 +98,8 @@ function renderComments(post,card){
   }
   if(canComment){
     const commentForm=make("form","mt-3 flex gap-2"),input=make("input","min-w-0 flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm");
-    input.type="text";input.maxLength=2000;input.placeholder="Comment as teacher…";input.required=true;
+    input.type="text";input.maxLength=2000;input.placeholder="Comment as teacher…";input.required=true;input.value=commentDrafts.get(post.postId)||"";
+    input.addEventListener("input",()=>commentDrafts.set(post.postId,input.value));
     const submit=make("button","rounded-lg bg-slate-800 text-white px-3 py-2 text-xs font-bold","Comment");submit.type="submit";
     commentForm.append(input,submit);
     commentForm.addEventListener("submit",event=>{event.preventDefault();const body=input.value.trim();if(body)void addComment(post,body);});
@@ -99,13 +108,14 @@ function renderComments(post,card){
   card.append(section);
 }
 function renderPosts(){
-  const host=el("teacherClassroomPosts");host.replaceChildren();
+  const host=el("teacherClassroomPosts"),older=el("teacherClassroomOlder");host.replaceChildren();
+  older.hidden=!loadedOffering||!nextPostCursor;older.disabled=busy;
   const kind=el("teacherClassroomFilter").value,term=el("teacherClassroomSearch").value.trim().toLowerCase();
   const visible=posts.filter(post=>(kind==="all"||post.kind===kind)&&(!term||[post.title,post.body,post.authorName,...(post.comments||[]).map(c=>c.body)].some(v=>String(v||"").toLowerCase().includes(term))))
     .sort((a,b)=>Number(b.pinned)-Number(a.pinned)||Number(b.createdAt||0)-Number(a.createdAt||0));
-  el("teacherClassroomPostCount").textContent=loadedOffering?visible.length+" of "+posts.length+" posts":"";
+  el("teacherClassroomPostCount").textContent=loadedOffering?visible.length+" of "+posts.length+" loaded posts"+(nextPostCursor?" · Older posts available; search covers loaded posts and comments.":""):"";
   if(!loadedOffering){host.append(make("p","text-sm text-slate-600 p-4","Select a classroom and load its posts."));return;}
-  if(!visible.length){host.append(make("div","rounded-2xl border border-dashed border-slate-300 bg-white p-6 text-center text-sm text-slate-600",posts.length?"No posts match your filters.":"No classroom posts yet."));return;}
+  if(!visible.length){host.append(make("div","rounded-2xl border border-dashed border-slate-300 bg-white p-6 text-center text-sm text-slate-600",nextPostCursor?"No loaded posts match. Load older posts to continue searching.":posts.length?"No posts match your filters.":"No classroom posts yet."));return;}
   for(const post of visible){
     const student=post.authorRole==="student";
     const card=make("article","rounded-2xl border bg-white shadow-sm p-4 sm:p-5 "+(post.pinned?"border-cyan-300":student?"border-violet-200":"border-slate-200"));
@@ -264,7 +274,7 @@ function renderPreparation(){
 function renderMaterials(){
   const host=el("teacherClassroomMaterials"),count=el("teacherClassroomMaterialCount");host.replaceChildren();
   const materials=posts.filter(post=>post.kind==="material").sort((a,b)=>Number(b.pinned)-Number(a.pinned)||Number(b.createdAt||0)-Number(a.createdAt||0));
-  count.textContent=loadedOffering?materials.length+" material"+(materials.length===1?"":"s"):"";
+  count.textContent=loadedOffering?materials.length+" loaded material"+(materials.length===1?"":"s")+(nextPostCursor?" · Older posts available":""):"";
   if(!loadedOffering){host.append(make("p","text-xs text-sky-900","Choose a classroom to load materials."));return;}
   if(!materials.length){
     const row=make("div","rounded-lg border border-dashed border-sky-200 bg-white/70 p-3");
@@ -388,15 +398,42 @@ function beginEdit(post){
   fillComposer({kind:post.kind,title:post.title,body:post.body,link:post.linkUrl,pinned:post.pinned});
   syncControls();el("teacherClassroomTitle").focus();form.scrollIntoView({block:"nearest",behavior:"smooth"});
 }
+async function loadHistory(postId=""){
+  if(busy||!loadedOffering||current()?.offeringId!==loadedOffering)return;
+  const post=postId?posts.find(row=>row.postId===postId):null;
+  const cursor=postId?post?.nextCommentCursor:nextPostCursor;
+  if(!cursor)return;
+  const turn=epoch,offeringId=loadedOffering,lease=picker.scope.lease();
+  if(auth.currentUser?.uid!==lease.uid)return;
+  setBusy(true);say(postId?"Loading older comments…":"Loading older classroom posts…");
+  let revoked=false;
+  try{
+    const result=await scoped(streamApi,postId?"list_comments":"list",postId?{offeringId,postId,commentCursor:cursor}:{offeringId,pageVersion:1,postCursor:cursor});
+    picker.scope.assertLease(lease);
+    if(turn!==epoch||loadedOffering!==offeringId||auth.currentUser?.uid!==lease.uid)return;
+    const next=classroomPageCursor(result,offeringId,cursor,postId);
+    if(postId){post.comments=prependClassroomComments(post.comments||[],result.comments||[]);post.nextCommentCursor=next;}
+    else{posts=appendClassroomPosts(posts,result.posts||[]);nextPostCursor=next;}
+    say(postId?"Older comments loaded.":"Older classroom posts loaded.");
+  }catch(error){
+    if(turn!==epoch||auth.currentUser?.uid!==lease.uid)return;
+    revoked=classroomReadRevoked(error);say(revoked?"Classroom access changed. Refresh to verify access.":(error?.message||"Older activity could not load. Try again."),true);
+  }finally{
+    if(turn===epoch&&auth.currentUser?.uid===lease.uid){
+      if(revoked){loadedOffering="";canPost=false;canComment=false;posts=[];nextPostCursor=null;commentDrafts.clear();classwork=[];rosterStudents=[];preparationPlans=[];officialMeetings=[];teachingTeam=[];classworkHealth=new Map();classworkSummary=null;mutedPersonIds=new Set();classroomSettings={participationMode:"teacher_only",revision:0};editing=null;fillComposer();renderPreparation();renderClasswork();renderRoster();renderParticipation();renderTeachingTeam();renderOfficialSchedule();updateClassLinks();}
+      renderPosts();renderMaterials();setBusy(false);
+    }
+  }
+}
 async function loadPosts(){
-  const item=current(),turn=++epoch;loadedOffering="";canPost=false;canComment=false;posts=[];classwork=[];rosterStudents=[];mutedPersonIds=new Set();
+  const item=current(),turn=++epoch;if(loadedOffering!==item?.offeringId)commentDrafts.clear();loadedOffering="";canPost=false;canComment=false;posts=[];nextPostCursor=null;classwork=[];rosterStudents=[];mutedPersonIds=new Set();
   classworkError="";classworkHealthError="";rosterError="";classworkHealth=new Map();classworkSummary=null;preparationPlans=[];officialMeetings=[];
   teachingTeam=[];primaryTeacherUid="";primaryNeedsReview=false;classroomSettings={participationMode:"teacher_only",revision:0};
   renderPosts();renderPreparation();renderMaterials();renderClasswork();renderRoster();renderParticipation();renderTeachingTeam();renderOfficialSchedule();updateClassLinks();syncControls();
   if(!item)return false;
   try{
     const results=await Promise.allSettled([
-      scoped(streamApi,"list",{offeringId:item.offeringId}),
+      scoped(streamApi,"list",{offeringId:item.offeringId,pageVersion:1}),
       scoped(assessmentApi,"list_class_teacher",{offeringId:item.offeringId}),
       scoped(academicsApi,"class_roster",{offeringId:item.offeringId}),
       scoped(analyticsApi,"class",{offeringId:item.offeringId,includeDrafts:true})
@@ -404,6 +441,7 @@ async function loadPosts(){
     if(turn!==epoch||current()?.offeringId!==item.offeringId)return false;
     if(results[0].status!=="fulfilled")throw results[0].reason;
     const stream=results[0].value;
+    nextPostCursor=classroomPageCursor(stream,item.offeringId);
     posts=stream.posts||[];canPost=stream.canPost===true;canComment=stream.canComment===true;
     classroomSettings=stream.settings||classroomSettings;officialMeetings=stream.schedule?.meetings||[];
     teachingTeam=stream.teachers||[];primaryTeacherUid=stream.primaryTeacherUid||"";primaryNeedsReview=stream.primaryNeedsReview===true;
@@ -457,7 +495,7 @@ async function changePin(post){
 }
 async function addComment(post,body){
   if(!canComment)return;
-  await writeStream("create_comment",{postId:post.postId,body},"Comment posted.");
+  await writeStream("create_comment",{postId:post.postId,body},"Comment posted.",{after:()=>commentDrafts.delete(post.postId)});
 }
 async function removeComment(comment){
   if(!comment.canDelete||!confirm("Remove this classroom comment?"))return;
@@ -494,11 +532,12 @@ select.addEventListener("change",async()=>{
   try{if(await loadPosts())say("Classroom ready for "+label(current())+".");}finally{setBusy(false);}
 });
 el("teacherClassroomRefresh").addEventListener("click",()=>void refresh());
+el("teacherClassroomOlder").addEventListener("click",()=>void loadHistory());
 el("teacherClassroomFilter").addEventListener("change",renderPosts);
 el("teacherClassroomSearch").addEventListener("input",renderPosts);
 picker=createTenantSchoolPicker({host:el("teacherClassroomSchoolSwitcher"),status:null,onBeforeChange:async()=>{
   if(busy||editing)throw Error("Finish or cancel the current classroom action before switching schools.");
-  keepDraft();++epoch;offerings=[];posts=[];classwork=[];rosterStudents=[];loadedOffering="";canPost=false;canComment=false;composerOffering="";
+  keepDraft();++epoch;offerings=[];posts=[];nextPostCursor=null;commentDrafts.clear();classwork=[];rosterStudents=[];loadedOffering="";canPost=false;canComment=false;composerOffering="";
   classworkError="";classworkHealthError="";rosterError="";classworkHealth=new Map();classworkSummary=null;preparationPlans=[];officialMeetings=[];teachingTeam=[];primaryTeacherUid="";primaryNeedsReview=false;mutedPersonIds=new Set();classroomSettings={participationMode:"teacher_only",revision:0};
   syncOfferingUrl("");select.replaceChildren();fillComposer();renderPosts();renderPreparation();renderMaterials();renderClasswork();renderRoster();renderParticipation();renderOfficialSchedule();updateClassLinks();syncControls();
 },onReady:scope=>{if(scope.current?.roles.includes("teacher"))void refresh();else say("Teacher access is required.",true);}});

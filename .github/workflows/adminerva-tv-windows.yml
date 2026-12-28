@@ -1,0 +1,102 @@
+name: Adminerva TV Windows installer
+on:
+  pull_request:
+    paths:
+      - 'apps/adminerva-tv/windows/**'
+      - 'apps/adminerva-tv/tv-icon-192.png'
+      - '.github/workflows/adminerva-tv-windows.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'apps/adminerva-tv/windows/**'
+      - 'apps/adminerva-tv/tv-icon-192.png'
+      - '.github/workflows/adminerva-tv-windows.yml'
+  workflow_dispatch:
+    inputs:
+      tv_origin:
+        description: "Approved live dedicated HTTPS TV origin"
+        required: true
+        type: string
+      version:
+        description: "Reviewed three-part installer version"
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  installer-test:
+    if: github.event_name != 'workflow_dispatch'
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pinned NSIS toolchain
+        shell: powershell
+        run: |
+          choco install nsis --version=3.12.0 --yes --no-progress
+          if ($LASTEXITCODE -ne 0) { throw 'NSIS installation failed.' }
+      - name: Compile isolated installer fixture
+        shell: powershell
+        run: ./apps/adminerva-tv/windows/Build-Adminerva-TV-Installer.ps1 -Origin 'https://display.example.invalid' -Version '0.0.0' -Fixture
+      - name: Verify per-user installation, shortcuts and non-destructive uninstall
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = Join-Path $PWD 'apps/adminerva-tv/windows/Adminerva-TV-Setup.exe'
+          $p = Start-Process -FilePath $exe -ArgumentList '/S' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw 'Installer failed.' }
+          $root = Join-Path $env:LOCALAPPDATA 'AdminervaTV'
+          $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\AdminervaTV'
+          if ((Get-ItemProperty -LiteralPath $key).DisplayName -ne 'Adminerva TV') { throw 'Missing TV uninstall entry.' }
+          $shell = New-Object -ComObject WScript.Shell
+          foreach ($folder in @('DesktopDirectory','Programs','Startup')) {
+            $link = Join-Path ([Environment]::GetFolderPath($folder)) 'Adminerva TV.lnk'
+            if (-not (Test-Path -LiteralPath $link)) { throw "Missing $folder shortcut." }
+            $shortcut = $shell.CreateShortcut($link)
+            if ($shortcut.Arguments -notlike '*--app="https://display.example.invalid/"*' -or
+                $shortcut.Arguments -notlike '*AdminervaTV\DisplayProfile*' -or
+                $shortcut.Arguments -notlike '*--start-fullscreen*') { throw 'Unexpected TV launch configuration.' }
+          }
+          $sentinel = Join-Path $root 'DisplayProfile\fixture-preserve.txt'
+          Set-Content -LiteralPath $sentinel -Value 'non-sensitive fixture'
+          $p = Start-Process -FilePath (Join-Path $root 'Installer\Uninstall.exe') -ArgumentList '/S' -Wait -PassThru
+          if ($p.ExitCode -ne 0 -or (Test-Path -LiteralPath $key) -or -not (Test-Path -LiteralPath $sentinel)) {
+            throw 'Uninstall failed or deleted pairing profile.'
+          }
+          foreach ($folder in @('DesktopDirectory','Programs','Startup')) {
+            if (Test-Path -LiteralPath (Join-Path ([Environment]::GetFolderPath($folder)) 'Adminerva TV.lnk')) { throw 'Shortcut remained.' }
+          }
+  verify-live:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify approved live gateway
+        env:
+          TV_ORIGIN: ${{ inputs.tv_origin }}
+        run: bash apps/adminerva-tv/ops/check-live-gateway.sh "$TV_ORIGIN"
+  build-signing-input:
+    needs: verify-live
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pinned NSIS toolchain
+        shell: powershell
+        run: |
+          choco install nsis --version=3.12.0 --yes --no-progress
+          if ($LASTEXITCODE -ne 0) { throw 'NSIS installation failed.' }
+      - name: Build installer for reviewed signing and release
+        env:
+          TV_ORIGIN: ${{ inputs.tv_origin }}
+          TV_VERSION: ${{ inputs.version }}
+        shell: powershell
+        run: ./apps/adminerva-tv/windows/Build-Adminerva-TV-Installer.ps1 -Origin $env:TV_ORIGIN -Version $env:TV_VERSION
+      - uses: actions/upload-artifact@v4
+        with:
+          name: adminerva-tv-installer-unsigned-signing-input
+          path: apps/adminerva-tv/windows/Adminerva-TV-Setup.exe
+          if-no-files-found: error
+          retention-days: 7

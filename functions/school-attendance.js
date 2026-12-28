@@ -636,4 +636,4 @@ function createSchoolAttendanceService({db}){
   deny("invalid-argument","Unknown attendance operation.");
  };
 }
-module.exports={createSchoolAttendanceService,assertRosterForSave,savedAttendanceRows,savedRosterChanged,attendanceMonth,schoolToday,assertDayTypeChange,calendarRecord,assertCalendarDeclaration,reportDates,reportPeriod,summarizeAttendanceReport,prepareHistoricalCorrection,checkedWeekdays,weeklySchedule,updateWeeklySchedule,dayExpectation,expectedCoverage,officerMarks,usableOfficerDraft};
+module.exports={dayId,createSchoolAttendanceService,assertRosterForSave,savedAttendanceRows,savedRosterChanged,attendanceMonth,schoolToday,assertDayTypeChange,calendarRecord,assertCalendarDeclaration,reportDates,reportPeriod,summarizeAttendanceReport,prepareHistoricalCorrection,checkedWeekdays,weeklySchedule,updateWeeklySchedule,dayExpectation,expectedCoverage,officerMarks,usableOfficerDraft};

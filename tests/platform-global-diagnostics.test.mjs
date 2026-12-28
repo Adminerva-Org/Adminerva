@@ -25,7 +25,7 @@ const offline=n=>({eventId:id(n),sessionId:id(1000),kind:"system",
 
 function mockDb(){
   const values=new Map([["platform_admins/"+ADMIN,{role:"platform_admin",status:"active"}]]);
-  const audit=[];
+  const audit=[],globalReads=[];
   function collection(path){
     const parts=path.split("/");
     return {
@@ -55,6 +55,7 @@ function mockDb(){
       limit(value){size=value;return q;},
       startAfter(last){afterPath=last.ref.path;return q;},
       async get(){
+        if(group)globalReads.push({limit:size,filters:[...filters]});
         let keys=[...values.keys()].filter(key=>group?
           key.split("/").length>=4&&key.split("/").at(-2)===path:
           key.startsWith(path+"/")&&key.slice(path.length+1).split("/").length===1);
@@ -77,7 +78,7 @@ function mockDb(){
     return q;
   }
   return {
-    values,audit,collection,doc,
+    values,audit,globalReads,collection,doc,
     collectionGroup:key=>query(key,true),
     runTransaction:async callback=>callback({
       get:async ref=>snapshot(ref.path),
@@ -320,6 +321,18 @@ test("audited diagnostic trends separate backend evidence from client observatio
   assert.equal(result.summary.failure,3);
   assert.equal(result.summary.serverConfirmed,2);
   assert.equal(result.summary.clientObserved,3);
+  assert.equal(result.activity.modules.reduce((sum,row)=>sum+row.events,0),3);
+  assert.equal(result.activity.controlClicks,0);
+  assert.equal(result.activity.recentBrowserAccounts15m,2);
+  assert.deepEqual(result.activity.observedAccountWindows.map(w=>[w.hours,w.accounts]),[[.25,2],[1,2],[24,2]]);
+  assert.equal(result.activity.distributions.devices.reduce((sum,row)=>sum+row.events,0),3);
+  assert.equal(result.activity.distributions.devices.find(row=>row.label==="desktop").events>=1,true);
+  assert.equal(result.activity.distributions.browsers.find(row=>row.label==="safari").events,1);
+  assert.equal(result.activity.distributions.os.find(row=>row.label==="ios").events,1);
+  assert.equal(result.activity.authentication.signedIn,0);
+  assert.equal(result.series.at(-1).observedBrowserAccounts,2);
+  assert.equal(JSON.stringify(result.activity).includes(ACCOUNT_A),false);
+  assert.equal(result.activity.modules.find(row=>row.module==="studio").events,3);
   assert.equal(result.series.length,24);
   assert.equal(result.series.reduce((sum,bin)=>sum+bin.failure,0),3);
   assert.equal(result.backendDurationSample,2);
@@ -362,4 +375,118 @@ test("trends disclose truncation rather than pretending the sampled period is co
   assert.equal(result.sampleCap,800);
   assert.equal(result.summary.failure,800);
   assert.ok(result.oldestSampleAt>NOW-801000);
+});
+
+
+test("overview projections share one bounded query while retaining independent audit and limits",async()=>{
+ const {db,api}=create(),purpose="Review bounded operational diagnostic evidence";
+ await api.service(request(ACCOUNT_A,{action:"record",event:normal(999)}));
+ const entry=[...db.values.entries()].find(([path])=>path.includes("/entries/"))[1];
+ for(let n=1;n<=805;n++)db.values.set("platform_account_diagnostics/"+ACCOUNT_A+"/entries/"+id(n),{...entry,eventId:id(n),createdAt:stamp(NOW-n)});
+ db.values.set("other_tenant/school/entries/"+id(900),{...entry,createdAt:stamp(NOW)});
+ await assert.rejects(api.overviewSample(request(ACCOUNT_B,{}),{reason:purpose,windowHours:24}),/Platform Administrator/);
+ assert.equal(db.globalReads.length,0);
+ const [impact,trends]=await api.overviewSample(request(ADMIN,{}),{reason:purpose,windowHours:24});
+ assert.equal(db.globalReads.length,1);assert.equal(db.globalReads[0].limit,801);
+ assert.equal(impact.status,"fulfilled");assert.equal(trends.status,"fulfilled");
+ assert.equal(impact.value.sampleCap,400);assert.equal(trends.value.sampleCap,800);
+ assert.equal(impact.value.truncated,true);assert.equal(trends.value.truncated,true);
+ assert.equal(impact.value.eventsSampled,399);assert.equal(trends.value.eventsSampled,799);
+ assert.deepEqual(new Set(db.audit.slice(-2).map(x=>x.action)),new Set(["platform_user_diagnostics_impact_viewed","platform_user_diagnostics_trends_viewed"]));
+ const standalone=await api.service(request(ADMIN,{action:"global_impact",reason:purpose,windowHours:24}));assert.deepEqual(impact.value,standalone);
+});
+
+
+// Exercise the actual scheduler cleanup entrypoint with snapshot-version
+// preconditions, ordered account pages and a private cursor.
+function retentionFixture({beforeCommit}={}){
+ const values=new Map(),versions=new Map(),deleted=[],queries=[];
+ let clock=NOW,seq=0,commitCount=0;
+ const set=(path,value)=>{values.set(path,value);versions.set(path,++seq);};
+ const cursorPath="platform_operations/diagnostic_retention_cursor";
+ const snapshot=path=>{const data=values.get(path),version=versions.get(path);return {id:path.split("/").at(-1),ref:ref(path),exists:values.has(path),data:()=>data,updateTime:version===undefined?undefined:stamp(version)};};
+ const ref=path=>({path,get:async()=>snapshot(path),collection:name=>collection(path+"/"+name)});
+ function collection(path){
+  let count=50,after=null,expiry=null;
+  return {doc:id=>ref(path+"/"+id),orderBy:key=>{assert.equal(key,"__name__");return collection(path);},
+   limit(n){count=n;return this;},startAfter(id){assert.equal(typeof id,"string");after=id;return this;},
+   where(key,op,value){assert.equal(key,"expiresAt");assert.equal(op,"<=");expiry=value.toMillis();return this;},
+   async get(){
+    queries.push({path,after,expiry,count});
+    const docs=[...values.keys()].filter(key=>key.startsWith(path+"/")&&key.slice(path.length+1).indexOf("/")===-1)
+     .sort().filter(key=>after===null||key.slice(path.length+1)>after)
+     .filter(key=>expiry===null||(typeof values.get(key)?.expiresAt?.toMillis==="function"?values.get(key).expiresAt.toMillis():values.get(key)?.expiresAt)<=expiry)
+     .slice(0,count).map(snapshot);
+    return {docs,size:docs.length};
+   }
+  };
+ }
+ const db={doc:ref,collection,runTransaction:async fn=>fn({get:r=>r.get(),set:(r,v)=>set(r.path,v)}),
+  batch(){const pending=[];return {delete(r,precondition){assert.ok(precondition?.lastUpdateTime);pending.push([r.path,precondition.lastUpdateTime.toMillis()]);},
+   async commit(){
+    commitCount++;await beforeCommit?.({pending,commitCount,set,values,versions,advance:ms=>clock+=ms});
+    if(pending.some(([path,version])=>!values.has(path)||versions.get(path)!==version))throw Object.assign(Error("snapshot changed"),{code:9});
+    for(const [path] of pending){values.delete(path);versions.delete(path);deleted.push(path);}
+   }};}
+ };
+ const api=createPlatformAccountDiagnostics({db,FieldValue,Timestamp,now:()=>clock});
+ const account=id=>{const path="platform_account_diagnostics/"+id;set(path,{ownerUid:id,browserCollectionEnabled:false});return path;};
+ return {api,values,set,account,deleted,queries,cursorPath,advance:ms=>clock+=ms};
+}
+test("retention deletes only expired unchanged snapshots and preserves renewed quota and preferences",async()=>{
+ let quota;
+ const f=retentionFixture({beforeCommit:({pending,set})=>{
+  if(quota&&pending.some(([path])=>path===quota))set(quota,{expiresAt:stamp(NOW+86400000),count:12});
+ }});
+ const root=f.account(ACCOUNT_A),expired=root+"/entries/"+id(1),fresh=root+"/entries/"+id(2),malformed=root+"/entries/"+id(3);
+ quota=root+"/daily_quotas/2026-09-01";
+ const other=root+"/other/record",foreign="schools/school-a/entries/"+id(4);
+ f.set(expired,{expiresAt:stamp(NOW)});f.set(fresh,{expiresAt:stamp(NOW+1)});f.set(malformed,{expiresAt:NOW-1});
+ f.set(quota,{expiresAt:stamp(NOW-1000),count:1});f.set(other,{expiresAt:stamp(NOW-1)});f.set(foreign,{expiresAt:stamp(NOW-1)});
+ const result=await f.api.cleanup({maxPerAccount:10});
+ assert.equal(result.deleted,1);assert.equal(result.changedOrMissing,1);assert.equal(result.unverified,1);assert.equal(result.truncated,true);
+ assert.deepEqual(f.deleted,[expired]);
+ for(const path of [root,fresh,malformed,quota,other,foreign])assert.ok(f.values.has(path));
+ assert.equal(f.values.get(quota).count,12);assert.equal(f.values.get(root).browserCollectionEnabled,false);
+ assert.ok(f.queries.filter(q=>q.expiry!==null).every(q=>q.expiry===NOW));
+ assert.doesNotMatch(JSON.stringify(result),new RegExp(ACCOUNT_A));
+});
+test("bounded retention resumes after the last fully processed account and wraps safely",async()=>{
+ const f=retentionFixture(),accounts=["account-a","account-b","account-c"];
+ for(const account of accounts){const path=f.account(account);f.set(path+"/entries/"+id(1),{expiresAt:stamp(NOW-1)});}
+ const limits={maxAccounts:1,maxPerAccount:2,maxAccountsPerRun:1,maxCandidates:4};
+ let result=await f.api.cleanup(limits);
+ assert.equal(result.accountsScanned,1);assert.equal(result.deleted,1);assert.equal(result.reachedEnd,false);
+ assert.equal(f.values.get(f.cursorPath).afterAccountId,"account-a");
+ result=await f.api.cleanup(limits);assert.equal(result.deleted,1);assert.equal(f.values.get(f.cursorPath).afterAccountId,"account-b");
+ result=await f.api.cleanup(limits);assert.equal(result.deleted,1);assert.equal(f.values.get(f.cursorPath).afterAccountId,"account-c");
+ result=await f.api.cleanup(limits);assert.equal(result.reachedEnd,true);assert.equal(f.values.get(f.cursorPath).afterAccountId,null);
+ // Missing account cursor anchors must still permit progress by document ID.
+ f.values.delete("platform_account_diagnostics/account-b");
+ f.set(f.cursorPath,{schema:"diagnostic_retention_cursor_v1",revision:5,afterAccountId:"account-b"});
+ f.set("platform_account_diagnostics/account-c/entries/"+id(2),{expiresAt:stamp(NOW-1)});
+ assert.equal((await f.api.cleanup(limits)).deleted,1);
+});
+test("retention never checkpoints a partial account or overwrites a newer cursor",async()=>{
+ let f=retentionFixture({beforeCommit:({advance})=>advance(100)});
+ let root=f.account("account-a");
+ f.set(root+"/entries/"+id(1),{expiresAt:stamp(NOW-1)});
+ f.set(root+"/daily_quotas/2026-09-01",{expiresAt:stamp(NOW-1)});
+ let result=await f.api.cleanup({maxPerAccount:2,maxRuntimeMs:100});
+ assert.equal(result.deleted,1);assert.equal(result.reachedEnd,false);assert.equal(f.values.has(f.cursorPath),false);
+ assert.ok(f.values.has(root+"/daily_quotas/2026-09-01"));
+ f=retentionFixture({beforeCommit:({set})=>set("platform_operations/diagnostic_retention_cursor",{schema:"diagnostic_retention_cursor_v1",revision:2,afterAccountId:"account-z"})});
+ root=f.account("account-a");f.set(root+"/entries/"+id(1),{expiresAt:stamp(NOW-1)});
+ result=await f.api.cleanup({maxAccountsPerRun:1,maxPerAccount:2});
+ assert.equal(result.checkpointConflict,true);assert.equal(f.values.get(f.cursorPath).afterAccountId,"account-z");
+});
+test("malformed retention checkpoint and noncontention failures fail closed",async()=>{
+ let f=retentionFixture(),root=f.account("account-a");
+ const expired=root+"/entries/"+id(1);f.set(expired,{expiresAt:stamp(NOW-1)});
+ f.set(f.cursorPath,{schema:"wrong",revision:1,afterAccountId:null});
+ await assert.rejects(f.api.cleanup(),/checkpoint requires review/);
+ assert.ok(f.values.has(expired));assert.equal(f.queries.length,0);
+ f=retentionFixture({beforeCommit:()=>{throw Object.assign(Error("provider unavailable"),{code:14});}});
+ root=f.account("account-a");f.set(root+"/entries/"+id(1),{expiresAt:stamp(NOW-1)});
+ await assert.rejects(f.api.cleanup(),/provider unavailable/);assert.equal(f.deleted.length,0);assert.equal(f.values.has(f.cursorPath),false);
 });

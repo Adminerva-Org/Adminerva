@@ -17,7 +17,7 @@
  */
 const {FieldValue,FieldPath}=require("firebase-admin/firestore");
 const {createHash}=require("node:crypto");
-const {getSchoolContext,TenantAccessError}=require("./tenant-access.js");
+const {getSchoolContext,TenantAccessError,assertOrdinarySchoolIdentity}=require("./tenant-access.js");
 
 const SCHOOL_ID="mcs-manila";
 function deny(code,message){throw new TenantAccessError(code,message)}
@@ -434,6 +434,7 @@ async function applyIdentity({db,ctx,candidate,reason}){
     const [person,member,index]=await Promise.all([
       tx.get(personRef),memberRef?tx.get(memberRef):Promise.resolve(null),indexRef?tx.get(indexRef):Promise.resolve(null)
     ]);
+    if(candidate.uid)await assertOrdinarySchoolIdentity({db,uid:candidate.uid,read:ref=>tx.get(ref)});
     let changed=false,created=false;
     if(person.exists){
       const data=person.data();
@@ -604,6 +605,7 @@ function createSchoolLegacyDirectoryAdoptionService({db,resolveUserByEmail}){
         const before=current.data(),now=FieldValue.serverTimestamp(),
           revision=(Number.isInteger(before.revision)?before.revision:0)+1;
         if(decision==="approved"){
+          await assertOrdinarySchoolIdentity({db,uid:targetUid,read:ref=>tx.get(ref)});
           const [person,member]=await Promise.all([tx.get(personRef),tx.get(memberRef)]);
           const expectedKind=role==="student"?"student":"staff";
           if(person.exists&&(person.data().schoolId!==ctx.schoolId||person.data().kind!==expectedKind||

@@ -1,32 +1,40 @@
 /**
  * Read-only Platform Administrator log viewing. The account identity directory
  * is canonical platformUsers; event/audit history stays in platformAccountDiagnostics.
- * Every server-side log read requires a reason and creates a platform audit entry.
+ * Routine diagnostic views use a fixed audited purpose. Exact account histories require a target-specific support/security purpose.
  */
+import {platformWorkspaceAdmitted,platformScopedRequest} from "./platform-operations-attention.mjs?v=20261225-resilience1";
 import {app,auth} from "./firebase-core.js?v=1.3.0";
 import {onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 
 const $=id=>document.getElementById(id);
 const functions=getFunctions(app,"asia-southeast1");
-const getUsers=httpsCallable(functions,"platformUsers");
-const getLogs=httpsCallable(functions,"platformAccountDiagnostics");
+const usersApi=httpsCallable(functions,"platformUsers");
+const logsApi=httpsCallable(functions,"platformAccountDiagnostics");
+const admitted=()=>Boolean(auth.currentUser?.emailVerified&&platformWorkspaceAdmitted($("adminerva-nav").dataset,auth.currentUser.uid));
+let workspaceOwner="",directoryLoading=false;
+const scopedCall=(call,fields)=>platformScopedRequest(call,fields,{capture:()=>({epoch:state.epoch,uid:auth.currentUser?.uid}),isCurrent:scope=>scope.epoch===state.epoch&&scope.uid===auth.currentUser?.uid&&scope.uid===workspaceOwner&&admitted(),onDenied:()=>{workspaceOwner="";clearWorkspace(auth.currentUser);$("pl-purpose-status").textContent="Backend access denied. Account and log data cleared."; $("pl-retry-directory").disabled=!admitted();}});
+const getUsers=fields=>scopedCall(usersApi,fields),getLogs=fields=>scopedCall(logsApi,fields);
 const LIMIT=35,LIVE_LIMIT=60,LIVE_INTERVAL_MS=3000,LIVE_MAX_LINES=240;
+const ROUTINE_DIAGNOSTIC_PURPOSE="Routine platform diagnostic review";
 const flags=["normal","warning","failure","unknown"];
 const deepLink=new URLSearchParams(location.search).get("uid")||"";
 const initialUid=/^[A-Za-z0-9_-]{1,128}$/.test(deepLink)?deepLink:"";
 const requestedPattern=new URLSearchParams(location.search).get("fingerprint")||"";
 const initialPattern=!initialUid&&/^[a-f0-9]{20}$/.test(requestedPattern)?requestedPattern:"";
 const requestedWindow=new URLSearchParams(location.search).get("windowHours")||"";
-if(initialPattern&&["24","168","720","1440"].includes(requestedWindow))$("pl-window").value=requestedWindow;
+const initialAnalytics=!initialUid&&new URLSearchParams(location.search).get("view")==="analytics";
+if(!initialUid&&["24","168","720","1440"].includes(requestedWindow))$("pl-window").value=requestedWindow;
+if(initialAnalytics)$("pl-analysis-drawer").open=true;
 const state={
   inspected:null,inspectorTrigger:null,inspectorSignature:"",accounts:[],byUid:new Map(),directoryReady:false,eligible:false,selectedUid:initialUid,
-  view:initialUid?"user":"global",global:[],globalNext:null,fingerprint:initialPattern,
+  view:initialUid?"user":"global",readConfirmed:false,global:[],globalNext:null,fingerprint:initialPattern,
   recent:[],events:[],audit:[],auditCapped:false,impact:null,impactBusy:false,trends:null,trendsBusy:false,loading:false,
   recentNext:null,eventNext:null,canMore:false,epoch:0,readEpoch:0,
   live:{running:false,paused:false,busy:false,reason:"",cursor:"",baseline:false,
     generation:0,timer:null,rows:[],seen:new Set(),highlighted:new Map(),
-    added:0,lastBatch:0,lastChecked:0,errors:0,status:"Enter a reason to start."}
+    added:0,lastBatch:0,lastChecked:0,errors:0,status:"Start live monitoring when needed."}
 };
 const make=(tag,className="",value)=>{
   const element=document.createElement(tag);
@@ -181,10 +189,11 @@ function permissionError(error){
   return "Could not load diagnostic records. Check the connection and backend availability; earlier records have not been changed.";
 }
 function requiredReason(){
-  if(!state.eligible){$("pl-purpose-status").textContent="Verified Platform Administrator access is required.";return null;}
+  if(!state.eligible||!admitted()){$("pl-purpose-status").textContent="Verified Platform Administrator access is required.";return null;}
+  if(state.view!=="user")return ROUTINE_DIAGNOSTIC_PURPOSE;
   const value=$("pl-reason").value.trim();
   if(value.length<12||value.length>300){
-    $("pl-access-disclosure").open=true;$("pl-purpose-status").textContent="Enter a support or security reason of 12–300 characters to view logs.";
+    $("pl-access-disclosure").open=true;$("pl-purpose-status").textContent="Enter a support or security reason of 12–300 characters for this account history.";
     $("pl-reason").focus();
     return null;
   }
@@ -211,7 +220,7 @@ function flag(level){
 }
 function resetRead({clearRecent=false}={}){
   stopLive();closeInspector();
-  state.readEpoch++;state.loading=false;state.canMore=false;state.eventNext=null;
+  state.readEpoch++;state.readConfirmed=false;state.loading=false;state.canMore=false;state.eventNext=null;
   state.events=[];state.audit=[];state.auditCapped=false;
   state.globalNext=null;state.global=[];state.impact=null;state.impactBusy=false;
   state.trends=null;state.trendsBusy=false;state.trendsRendered=undefined;
@@ -233,6 +242,14 @@ function updateHead(){
     :live?"Three-second near-live checks across accounts, presented in chronological console lines. Recorded diagnostic events only."
     :latest?"One newest recorded event per account. Open a user for more history."
     :"Server-received browser, notification, and selected backend process events across accounts. Newest first; this stream covers events indexed since the global feed was enabled.";
+  const target=individual?"Account: "+labelFor(state.selectedUid):live?"All accounts · live watch":latest?"Recent accounts":state.fingerprint?"Related error pattern · "+$("pl-window").selectedOptions?.[0]?.textContent:"All accounts · event history";
+  $("pl-investigation-target").textContent=target;
+  $("pl-reason-label").hidden=!individual;$("pl-reason").hidden=!individual;$("pl-reason").disabled=!individual||!state.eligible;
+  $("pl-purpose-form").classList.toggle("pl-routine-purpose",!individual);
+  if(!state.readConfirmed)$("pl-access-summary").textContent=individual?"Account purpose required":"Automatically audited";
+  const manage=$("pl-manage-account"),canManage=individual&&state.directoryReady&&state.eligible&&admitted()&&state.byUid.has(state.selectedUid);
+  manage.hidden=!canManage;manage.href=canManage?"system-users.html#"+new URLSearchParams({account:state.selectedUid}):"system-users.html";
+  $("pl-load-recent").textContent=individual?"Load account timeline":live?"Start / resume live watch":latest?"Load recent accounts":state.fingerprint?"Load related events":"Load event history";
   $("pl-show-recent").setAttribute("aria-pressed",String(latest));
   $("pl-show-global").setAttribute("aria-pressed",String(state.view==="global"));
   $("pl-show-live").setAttribute("aria-pressed",String(live));
@@ -252,7 +269,7 @@ function renderAccounts(){
     const button=make("button","pl-account");
     button.type="button";button.setAttribute("aria-pressed",String(item.uid===state.selectedUid));
     button.append(make("strong","",item.displayName||item.email||"Unnamed account"),
-      make("small","",item.email||"No email address"),make("small","",item.uid));
+      make("small","",item.email||"No email address"));
     button.addEventListener("click",()=>chooseAccount(item.uid));
     host.append(button);
   }
@@ -337,8 +354,9 @@ function eventRow(record,ownerUid,overview){
 }
 
 function markAudited(reason){
-  if($("pl-reason").value.trim()!==reason)return;
-  $("pl-access-summary").textContent="Audited · "+reason;
+  if(state.view==="user"?$("pl-reason").value.trim()!==reason:reason!==ROUTINE_DIAGNOSTIC_PURPOSE)return;
+  state.readConfirmed=true;
+  $("pl-access-summary").textContent=state.view==="user"?"Account history audited":"Routine read audited";
   $("pl-access-disclosure").open=false;
 }
 function renderFilterSummary(visibleCount,totalCount){
@@ -360,10 +378,11 @@ function renderFilterSummary(visibleCount,totalCount){
 function syncGlobalLocation(){
   if(state.view!=="global")return;
   const params=new URLSearchParams();
+  if(initialAnalytics)params.set("view","analytics");
   if(state.fingerprint){
     params.set("fingerprint",state.fingerprint);
-    params.set("windowHours",$("pl-window").value);
   }
+  if(state.fingerprint||initialAnalytics)params.set("windowHours",$("pl-window").value);
   try{history.replaceState(null,"","platform-logs.html"+(params.size?"?"+params.toString():""));}catch{}
 }
 function clearInvestigationFilters(){
@@ -371,8 +390,9 @@ function clearInvestigationFilters(){
   $("pl-event-search").value="";state.fingerprint="";
   if(state.view==="global"){
     syncGlobalLocation();
+    const refresh=state.readConfirmed||state.loading;
     resetRead();renderEvents();
-    if($("pl-reason").value.trim().length>=12)void loadGlobal();
+    if(refresh)void loadGlobal();
   }else if(state.view==="live")renderLive();
   else renderEvents();
 }
@@ -382,7 +402,7 @@ function renderEvents(){
   const rows=state.view==="user"?state.events:state.view==="recent"?state.recent:state.view==="live"?state.live.rows:state.global;
   const summary={normal:0,warning:0,failure:0,unknown:0};
   for(const row of rows)summary[severity(row.severity)]++;
-  for(const key of flags)$(["pl",key,"count"].join("-")).textContent=summary[key];
+  for(const key of flags)$(["pl",key,"count"].join("-")).textContent=state.readConfirmed||rows.length?summary[key]:"—";
   const level=$("pl-level").value,module=$("pl-module").value;
   const search=$("pl-event-search").value.trim().toLocaleLowerCase();
   const filtered=rows.filter(row=>(state.view==="global"?(level!=="unknown"||severity(row.severity)==="unknown"):(!level||severity(row.severity)===level)&&(!module||row.module===module))&&
@@ -480,18 +500,19 @@ async function loadAccount({older=false}={}){
 }
 function chooseAccount(uid){
   if(!/^[A-Za-z0-9_-]{1,128}$/.test(uid))return;
+  if(state.view!=="user"||state.selectedUid!==uid)$("pl-reason").value="";
   state.selectedUid=uid;state.view="user";state.fingerprint="";
   resetRead();renderAccounts();renderEvents();
   try{history.replaceState(null,"","platform-logs.html?uid="+encodeURIComponent(uid));}catch{}
-  if($("pl-reason").value.trim().length>=12)void loadAccount();
-  else $("pl-log-status").textContent="Account selected. Enter an investigation reason above, then select Refresh to view its timeline.";
+  $("pl-access-disclosure").open=true;
+  $("pl-log-status").textContent="Account selected. Enter a support or security purpose for this account, then load its history.";
+  $("pl-reason").focus();
 }
 function chooseOverview(){
-  state.selectedUid="";state.view="recent";state.fingerprint="";
+  $("pl-reason").value="";state.selectedUid="";state.view="recent";state.fingerprint="";
   resetRead({clearRecent:false});renderAccounts();renderEvents();
   try{history.replaceState(null,"","platform-logs.html");}catch{}
-  if($("pl-reason").value.trim().length>=12)void loadRecent();
-  else $("pl-log-status").textContent="Enter an investigation reason, then load recent account activity.";
+  void loadRecent();
 }
 
 
@@ -526,6 +547,13 @@ function renderTrends(){
     ["Backend P95",data.backendDurationP95Ms===null?"Not recorded":data.backendDurationP95Ms+" ms"],
     ["Timed backend events",data.backendDurationSample||0]
   ];
+  if(data.activity){for(const [label,key] of [["Observed user actions","userActions"],["Observed control clicks","controlClicks"],["Navigation events","navigation"],["Session events (not signed-in users)","sessionEvents"],["Offline reports","networkOffline"],["Online reports","networkOnline"]])metricRows.push([label,data.activity[key]??"Not available"]);for(const row of data.activity.modules||[])metricRows.push(["Browser events · "+row.module,row.events]);}
+  if(data.activity){
+   const a=data.activity;
+   for(const [label,key] of [["Session observations","sessionObserved"],["Session started reports","sessionStarted"],["Sign-in reports","signedIn"],["Sign-out reports","signedOut"],["Session ended reports","sessionEnded"],["Authentication module warnings","authWarnings"],["Authentication module failures","authFailures"]])metricRows.push([label,a.authentication?.[key]??"Not available"]);
+   for(const row of a.observedAccountWindows||[])metricRows.push(["Distinct observed browser accounts · "+(row.hours===.25?"15 min":row.hours+" h"),row.accounts+(row.capped?"+":"")]);
+   for(const [group,rows] of Object.entries(a.distributions||{}))for(const row of rows)metricRows.push([group+" · "+row.label+" (events)",row.events]);
+  }
   for(const [name,value] of metricRows){
     const card=make("div","pl-trend-metric");
     card.append(make("span","",name),make("strong","",value));
@@ -726,11 +754,10 @@ async function loadGlobal({older=false}={}){
 function chooseGlobal(){
   // Authorizing a global deep link or reselecting Event history must retain its exact signature.
   if(state.view!=="global")state.fingerprint="";
-  state.view="global";state.selectedUid="";
+  $("pl-reason").value="";state.view="global";state.selectedUid="";
   syncGlobalLocation();
   resetRead();renderAccounts();renderEvents();renderImpact();
-  if($("pl-reason").value.trim().length>=12)void loadGlobal();
-  else $("pl-log-status").textContent="Enter an investigation reason, then load events across all accounts.";
+  void loadGlobal();
 }
 
 
@@ -846,7 +873,7 @@ function renderLive({append=[]}={}){
   }
   if(!host.children.length)host.append(make("p","pl-live-empty",live.running?
     "Waiting for matching recorded events. The watch remains active for all accounts.":
-    "No watch running. Enter a reason and start live monitoring."));
+    "No watch running. Start live monitoring when needed."));
   renderFilterSummary(live.rows.filter(liveMatches).length,live.rows.length);
   liveStats();renderInspector();
   if(shouldFollow&&!state.inspected)host.scrollTop=host.scrollHeight;
@@ -855,7 +882,7 @@ function scheduleLive(delay=LIVE_INTERVAL_MS){
   const live=state.live;
   if(live.timer!==null)clearTimeout(live.timer);
   live.timer=null;
-  if(!live.running||live.paused||state.view!=="live")return;
+  if(!admitted()||!live.running||live.paused||state.view!=="live")return;
   if(document.hidden){liveStatus("Live polling paused while this tab is in the background.");return;}
   if(navigator.onLine===false){liveStatus("Browser offline. Polling resumes after reconnection.");return;}
   const generation=live.generation;
@@ -866,7 +893,7 @@ function scheduleLive(delay=LIVE_INTERVAL_MS){
 }
 async function pollLive(generation){
   const live=state.live;
-  if(generation!==live.generation||!live.running||live.paused||live.busy||
+  if(!admitted()||generation!==live.generation||!live.running||live.paused||live.busy||
     state.view!=="live"||document.hidden||navigator.onLine===false)return;
   live.busy=true;
   let nextDelay=LIVE_INTERVAL_MS;
@@ -943,8 +970,8 @@ function toggleLive(){
   const live=state.live;
   if(!live.running){startLive();return;}
   if(live.paused){
-    if(!requiredReason())return;
-    live.reason=$("pl-reason").value.trim();
+    const reason=requiredReason();if(!reason)return;
+    live.reason=reason;
     live.paused=false;live.generation++;
     liveStatus("Resuming from the last recorded event…");scheduleLive(0);
   }else{
@@ -954,34 +981,37 @@ function toggleLive(){
   }
 }
 function chooseLive(){
-  state.selectedUid="";state.view="live";state.fingerprint="";
+  $("pl-reason").value="";state.selectedUid="";state.view="live";state.fingerprint="";
   resetRead();renderAccounts();renderEvents();
   try{history.replaceState(null,"","platform-logs.html");}catch{}
-  liveStatus("Enter a reason, then begin a three-second near-live watch.");
-  if($("pl-reason").value.trim().length>=12)startLive();
+  liveStatus("Start a three-second near-live watch when needed.");
+  $("pl-access-disclosure").open=true;
 }
 
 async function loadDirectory(user,epoch){
+  if(!admitted()||directoryLoading)return;
+  directoryLoading=true;$("pl-retry-directory").disabled=true;
   $("pl-purpose-status").textContent="Loading the authorized account directory…";
   try{
     const data=(await getUsers({action:"list_all"})).data;
-    if(epoch!==state.epoch||auth.currentUser?.uid!==user.uid)return;
-    state.accounts=Array.isArray(data.items)?data.items:[];
+    if(epoch!==state.epoch||auth.currentUser?.uid!==user.uid||!admitted())return;
+    if(!Array.isArray(data?.items))throw Error("Account directory response unavailable.");
+    state.accounts=data.items;
     state.accounts.sort((a,b)=>(a.displayName||a.email||a.uid||"").localeCompare(b.displayName||b.email||b.uid||""));
     state.byUid=new Map(state.accounts.filter(a=>a.uid).map(a=>[a.uid,a]));
     state.directoryReady=true;state.eligible=true;
     $("pl-search").disabled=false;$("pl-show-recent").disabled=false;$("pl-show-global").disabled=false;$("pl-show-live").disabled=false;
     $("pl-load-recent").disabled=false;$("pl-refresh").disabled=false;
-    $("pl-purpose-status").textContent="Platform Administrator directory ready. Enter a reason before requesting diagnostic records.";
+    $("pl-purpose-status").textContent="Platform Administrator directory ready. Routine reads are automatically audited.";
     renderAccounts();updateHead();
-    if(state.selectedUid)$("pl-log-status").textContent="Account selected from Platform Users. Enter an investigation reason and select Refresh to load the timeline.";
-    else $("pl-log-status").textContent=state.fingerprint?"Related error signature selected. Enter an investigation reason and load matching events.":"Enter an investigation reason, then load events from across the platform.";
+    if(state.selectedUid)$("pl-log-status").textContent="Account selected from Platform Users. Enter a support or security purpose for this account and load its history.";
+    else $("pl-log-status").textContent=state.fingerprint?"Related error signature selected. Load matching events.":"Load events from across the platform.";
   }catch(error){
     if(epoch!==state.epoch)return;
     state.eligible=false;
     $("pl-purpose-status").textContent=permissionError(error);
-    $("pl-log-status").textContent="Access denied or identity directory unavailable. No user logs were loaded.";
-  }
+    $("pl-log-status").textContent="Access denied or identity directory unavailable. No user logs were loaded. Retry the directory after verifying access.";
+  }finally{if(epoch===state.epoch){directoryLoading=false;$("pl-retry-directory").disabled=!admitted();}}
 }
 $("pl-clear-filters").addEventListener("click",clearInvestigationFilters);
 $("pl-inspector-close").addEventListener("click",()=>closeInspector({restoreFocus:true}));
@@ -992,8 +1022,10 @@ for(const [id,property] of [["pl-directory-width","--pl-directory-width"],["pl-i
   });
 }
 $("pl-reason").addEventListener("input",()=>{
-  $("pl-access-summary").textContent="Reason changed · next read audited";
-  if(state.live.running&&!state.live.paused)toggleLive();
+  if(state.view!=="user")return;
+  resetRead();renderEvents();
+  $("pl-access-summary").textContent="Account purpose changed · reload history";
+  $("pl-log-status").textContent="Load this account history with the updated purpose.";
 });
 for(const button of document.querySelectorAll(".pl-quick-filter"))button.addEventListener("click",()=>{
   const select=$("pl-level");select.value=select.value===button.dataset.filter?"":button.dataset.filter;
@@ -1027,14 +1059,14 @@ compactViewport.addEventListener("change",syncCompactDisclosures);
 $("pl-search").addEventListener("input",renderAccounts);
 $("pl-level").addEventListener("change",()=>{
   state.fingerprint="";syncGlobalLocation();
-  if(state.view==="global"&&$("pl-reason").value.trim().length>=12){
+  if(state.view==="global"&&(state.readConfirmed||state.loading)){
     resetRead();void loadGlobal();
   }else if(state.view==="live")renderLive();
   else renderEvents();
 });
 $("pl-module").addEventListener("change",()=>{
   state.fingerprint="";syncGlobalLocation();
-  if(state.view==="global"&&$("pl-reason").value.trim().length>=12){
+  if(state.view==="global"&&(state.readConfirmed||state.loading)){
     resetRead();void loadGlobal();
   }else if(state.view==="live")renderLive();
   else renderEvents();
@@ -1048,13 +1080,21 @@ $("pl-live-stop").addEventListener("click",()=>{
 });
 $("pl-event-search").addEventListener("input",()=>state.view==="live"?renderLive():renderEvents());
 $("pl-window").addEventListener("change",()=>{if(state.view==="global"){
-  syncGlobalLocation();resetRead();renderImpact();if($("pl-reason").value.trim().length>=12)void loadGlobal();
+  const refresh=state.readConfirmed||state.loading;
+  syncGlobalLocation();resetRead();renderImpact();if(refresh)void loadGlobal();
 }});
 $("pl-trends-refresh").addEventListener("click",()=>void loadTrends());
 $("pl-impact-refresh").addEventListener("click",()=>{if(state.view==="global"){
   const reason=requiredReason();if(reason)void loadImpact(reason,state.epoch,state.readEpoch);
 }});
-$("pl-load-recent").addEventListener("click",chooseGlobal);
+function loadSelectedView(){
+  if(!requiredReason())return;
+  if(state.view==="user")void loadAccount();
+  else if(state.view==="recent")void loadRecent();
+  else if(state.view==="live"){if(state.live.running&&!state.live.paused)scheduleLive(0);else toggleLive();}
+  else void loadGlobal();
+}
+$("pl-load-recent").addEventListener("click",loadSelectedView);
 $("pl-refresh").addEventListener("click",()=>state.view==="user"?loadAccount():state.view==="recent"?loadRecent():state.view==="live"?(state.live.running&&!state.live.paused?scheduleLive(0):toggleLive()):loadGlobal());
 $("pl-more").addEventListener("click",()=>state.view==="user"?loadAccount({older:true}):state.view==="recent"?loadRecent({older:true}):loadGlobal({older:true}));
 document.addEventListener("visibilitychange",()=>{
@@ -1074,15 +1114,29 @@ window.addEventListener("online",()=>{
   if(state.view==="live"&&state.live.running&&!state.live.paused)
     scheduleLive(0);
 });
-onAuthStateChanged(auth,user=>{
-  state.epoch++;resetRead({clearRecent:true});
+function clearWorkspace(user){
+  state.epoch++;directoryLoading=false;resetRead({clearRecent:true});
   state.live.rows=[];state.live.seen.clear();state.live.highlighted.clear();
-  state.live.cursor="";state.live.reason="";state.live.baseline=false;
+  state.live.cursor="";state.live.reason="";state.live.baseline=false;state.live.added=0;state.live.lastBatch=0;state.live.lastChecked=0;state.live.errors=0;
+  $("pl-live-console").replaceChildren();liveStats();
   state.accounts=[];state.byUid.clear();state.directoryReady=false;state.eligible=false;
+  state.selectedUid="";state.fingerprint="";state.view="global";$("pl-search").value="";$("pl-event-search").value="";$("pl-retry-directory").disabled=true;
   $("pl-search").disabled=true;$("pl-show-recent").disabled=true;$("pl-show-global").disabled=true;$("pl-show-live").disabled=true;$("pl-load-recent").disabled=true;
-  $("pl-refresh").disabled=true;$("pl-reason").value="";$("pl-access-summary").textContent="Reason required";$("pl-access-disclosure").open=true;
+  $("pl-refresh").disabled=true;$("pl-reason").value="";$("pl-access-summary").textContent="Automatically audited";$("pl-access-disclosure").open=true;
   $("pl-purpose-status").textContent=user?"Checking Platform Administrator access…":"Sign in with an authorized Platform Administrator account.";
+  $("pl-log-status").textContent="No logs loaded. Verified workspace access is required.";
   liveStatus(user?"Monitoring stopped while Platform Administrator access is rechecked.":"Signed out. Live monitoring is stopped.");
   renderAccounts();renderEvents();
-  if(user)void loadDirectory(user,state.epoch);
-});
+}
+let initialRoutePending=true;
+function reconcileWorkspace(){
+ const user=auth.currentUser,uid=admitted()?user.uid:"";
+ if(uid===workspaceOwner&&uid)return;
+ workspaceOwner=uid;clearWorkspace(user);
+ if(!uid)return;
+ if(initialRoutePending){state.selectedUid=initialUid;state.fingerprint=initialPattern;state.view=initialUid?"user":"global";initialRoutePending=false;}
+ void loadDirectory(user,state.epoch);
+}
+$("pl-retry-directory").addEventListener("click",()=>{if(admitted()&&!directoryLoading){const same=workspaceOwner===auth.currentUser.uid,selected=same?state.selectedUid:"",fingerprint=same?state.fingerprint:"";workspaceOwner=auth.currentUser.uid;clearWorkspace(auth.currentUser);state.selectedUid=selected;state.fingerprint=fingerprint;state.view=selected?"user":"global";void loadDirectory(auth.currentUser,state.epoch);}});
+document.addEventListener("adminerva:role-ready",reconcileWorkspace);
+onAuthStateChanged(auth,user=>{workspaceOwner="";clearWorkspace(user);reconcileWorkspace();});

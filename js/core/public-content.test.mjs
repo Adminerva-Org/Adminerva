@@ -92,3 +92,31 @@ test('all configured public content is safe for publication as static JSON',asyn
     }
   }
 });
+
+test('content loading placeholders are decorative, bounded and cleaned without removing real content',async()=>{
+  const {beginContentLoading}=await import('./application-state.mjs');
+  const attrs=new Map();
+  const children=[];
+  const doc={createElement(){
+    const node={attributes:new Map(),children:[],append(...items){this.children.push(...items)},setAttribute(k,v){this.attributes.set(k,v)},remove(){const i=children.indexOf(this);if(i>=0)children.splice(i,1)}};
+    return node;
+  }};
+  const region={ownerDocument:doc,getAttribute:k=>attrs.get(k)??null,setAttribute:(k,v)=>attrs.set(k,v),removeAttribute:k=>attrs.delete(k),append:(...nodes)=>children.push(...nodes)};
+  const real={id:'real-content'};children.push(real);
+  const end=beginContentLoading(region,{count:99});
+  assert.equal(attrs.get('aria-busy'),'true');
+  assert.equal(children.length,7);
+  for(const card of children.slice(1)){
+    assert.equal(card.className,'av-content-skeleton');
+    assert.equal(card.attributes.get('aria-hidden'),'true');
+    assert.equal(card.children.length,3);
+  }
+  end();end();
+  assert.deepEqual(children,[real]);
+  assert.equal(attrs.has('aria-busy'),false);
+  attrs.set('aria-busy','false');
+  const endSecond=beginContentLoading(region,{count:0});
+  assert.equal(children.length,2);
+  endSecond();
+  assert.equal(attrs.get('aria-busy'),'false');
+});

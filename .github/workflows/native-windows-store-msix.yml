@@ -1,0 +1,92 @@
+name: Windows Store MSIX candidate
+on:
+  workflow_dispatch:
+    inputs:
+      previous_store_version:
+        description: 'Highest version used in Partner Center (0.0.0.0 only for first upload)'
+        required: true
+        type: string
+  pull_request:
+    branches: [main]
+    paths:
+      - "apps/desktop/**"
+      - "scripts/prepare-windows-store-msix.py"
+      - "scripts/test-windows-store-msix.py"
+      - "scripts/generate-native-icons.py"
+      - "scripts/check-store-version.mjs"
+      - "tests/native-store-version.test.mjs"
+      - "assets/adminerva-brand-badge-192.png"
+      - ".github/workflows/native-windows-store-msix.yml"
+permissions:
+  contents: read
+jobs:
+  package:
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 35
+    environment: ${{ github.event_name == 'workflow_dispatch' && 'windows-store-submission' || 'windows-store-fixture' }}
+    env:
+      PACKAGE_MODE: ${{ github.event_name == 'workflow_dispatch' && 'submission' || 'fixture' }}
+      ADMINERVA_STORE_IDENTITY_APPROVED: ${{ vars.ADMINERVA_STORE_IDENTITY_APPROVED }}
+      ADMINERVA_STORE_PACKAGE_NAME: ${{ vars.ADMINERVA_STORE_PACKAGE_NAME }}
+      ADMINERVA_STORE_PUBLISHER: ${{ vars.ADMINERVA_STORE_PUBLISHER }}
+      ADMINERVA_STORE_PUBLISHER_DISPLAY_NAME: ${{ vars.ADMINERVA_STORE_PUBLISHER_DISPLAY_NAME }}
+      CSC_IDENTITY_AUTO_DISCOVERY: "false"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Require reviewed Store identity before submission build
+        shell: pwsh
+        run: |
+          if ($env:PACKAGE_MODE -eq 'submission') {
+            if ($env:ADMINERVA_STORE_IDENTITY_APPROVED -ne 'true' -or -not $env:ADMINERVA_STORE_PACKAGE_NAME -or -not $env:ADMINERVA_STORE_PUBLISHER -or -not $env:ADMINERVA_STORE_PUBLISHER_DISPLAY_NAME) { throw 'Corrected Microsoft identity approval required' }
+          }
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install Pillow==11.3.0
+      - run: python scripts/test-windows-store-msix.py
+      - run: node --test tests/native-pilot-packaging.test.mjs tests/native-desktop-ipc.test.mjs tests/native-store-version.test.mjs
+      - name: Install desktop dependencies in the application directory
+        working-directory: apps/desktop
+        run: npm install --no-audit --no-fund
+      - run: python scripts/generate-native-icons.py desktop apps/desktop
+      - name: Stage canonical desktop school application
+        working-directory: apps/desktop
+        shell: pwsh
+        env:
+          PREVIOUS_STORE_VERSION: ${{ inputs.previous_store_version }}
+        run: |
+          node configure-store-staging.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'Store staging configuration failed' }
+          if ($env:PACKAGE_MODE -eq 'submission') {
+            node ../../scripts/check-store-version.mjs windows "$env:PREVIOUS_STORE_VERSION" package.json
+            if ($LASTEXITCODE -ne 0) { throw 'Store version preflight failed' }
+          }
+          npx --no-install electron-builder --config store-staging-builder.json --win dir --x64 --publish never
+          if ($LASTEXITCODE -ne 0) { throw 'Desktop staging failed' }
+      - name: Create and verify Store-only MSIX
+        shell: pwsh
+        run: |
+          python scripts/prepare-windows-store-msix.py $env:PACKAGE_MODE apps/desktop
+          if ($LASTEXITCODE -ne 0) { throw 'Manifest preparation failed' }
+          $sdk = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Filter makeappx.exe -Recurse | Where-Object { $_.Directory.Name -eq 'x64' } | Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $sdk) { throw 'Windows SDK MakeAppx unavailable' }
+          $out = Join-Path $env:RUNNER_TEMP 'Adminerva-Store-Candidate.msix'
+          & $sdk.FullName pack /d apps/desktop/dist-store-staging/win-unpacked /p $out /o
+          if ($LASTEXITCODE -ne 0) { throw 'MSIX packaging failed' }
+          python scripts/prepare-windows-store-msix.py $env:PACKAGE_MODE apps/desktop --verify $out
+          if ($LASTEXITCODE -ne 0) { throw 'MSIX verification failed' }
+          if ($env:PACKAGE_MODE -eq 'submission') { (Get-FileHash $out -Algorithm SHA256).Hash.ToLowerInvariant() | Out-File -Encoding ascii "$out.sha256" }
+          else { Remove-Item $out }
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+        with:
+          name: Adminerva-MSIX-STORE-UPLOAD-ONLY
+          path: |
+            ${{ runner.temp }}/Adminerva-Store-Candidate.msix
+            ${{ runner.temp }}/Adminerva-Store-Candidate.msix.sha256
+          retention-days: 7
+          if-no-files-found: error

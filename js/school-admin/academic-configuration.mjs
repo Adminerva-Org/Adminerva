@@ -2,11 +2,14 @@ import {app} from "../core/firebase-core.js?v=1.3.0";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs?v=4.0.0";
 
+import {suggestedSectionId,filterSections,mountPathwaySuggestions,appendSectionDetails} from "./section-presentation.mjs?v=20261215-1";
+
 const el=id=>document.getElementById(id);
 const api=httpsCallable(getFunctions(app,"asia-southeast1"),"schoolAcademics");
 const status=el("ac-status");
 let picker=null,busy=false,loading=false,catalogReady=false,currentStep=1,wizardInitialized=false,toastTimer=null;
 let years=[],programs=[],terms=[],subjects=[],sections=[],offerings=[];
+let offeringSelectionContext="";
 let allCatalog={academic_years:[],academic_programs:[],terms:[],subjects:[],sections:[]},
   editingCatalog=null,lifecycleChange=null;
 const WIZARD=[
@@ -57,8 +60,11 @@ function setBusy(value,message=""){
   document.querySelectorAll("form button,#ac-refresh,#ac-wizard-back,#ac-wizard-next,[data-wizard-go]")
     .forEach(button=>button.disabled=value);
   document.querySelectorAll("form button[type=submit]").forEach(button=>button.disabled=value||!catalogReady);
+  const offeringForm=el("ac-offering-form");
+  for(const control of offeringForm.querySelectorAll("select,input[type=search]"))control.disabled=value||!catalogReady;
+  for(const control of offeringForm.querySelectorAll("input[type=checkbox]"))control.disabled=value||!catalogReady||control.dataset.unavailable==="true";
   if(message)say(message);
-  if(!value)syncWizard();
+  if(!value){syncWizard();updateOfferingPreview();}
 }
 function slug(value){
   return String(value||"").trim().toLowerCase().normalize("NFKD")
@@ -147,6 +153,7 @@ function renderList(host,items,meta,kind){
     const name=document.createElement("strong");name.textContent=item.name||item.id;
     const detail=document.createElement("p");detail.className="ac-muted";detail.textContent=meta(item);
     left.append(name,detail);
+    if(kind==="sections")appendSectionDetails(left,item.id);
     const actions=document.createElement("div");actions.className="ac-row-actions";
     const state=document.createElement("span");state.className="ac-state";
     state.dataset.state=item.status||"active";state.textContent=item.status||"active";actions.append(state);
@@ -441,12 +448,10 @@ function updateSectionPathwayVisibility(){
   if(!shs&&form.elements.pathway)form.elements.pathway.value="";
 }
 function updateSectionCode(force=false){
-  const form=el("ac-section-form"),program=programShortCode(form.elements.programId.value),
-    level=levelMeta(form.elements.programId.value,form.elements.gradeLevel.value),
-    levelCode=level?.code||String(form.elements.gradeLevel.value||"").trim(),
-    pathway=isSeniorHighProgram(form.elements.programId.value)?compactSectionToken(form.elements.pathway?.value||""):"",
-    name=compactSectionToken(form.elements.name.value);
-  const generated=[program,levelCode,pathway,name].filter(Boolean).join("_").slice(0,80);
+  const form=el("ac-section-form"),field=form.elements.recordId;
+  if(editingCatalog?.kind==="sections"){field.value=editingCatalog.item.id;field.readOnly=true;return;}
+  const programId=form.elements.programId.value,level=levelMeta(programId,form.elements.gradeLevel.value);
+  const generated=suggestedSectionId({programId,programCode:programShortCode(programId),levelCode:level?.code||form.elements.gradeLevel.value,name:form.elements.name.value},allCatalog.sections);
   setAuto(form,"recordId",generated,force);
 }
 function yearRange(item){
@@ -508,23 +513,66 @@ function defaultPeriodType(){
   if(/basic|junior high|\bjhs\b/.test(text))return "term";
   return form.elements.periodType.value||"semester";
 }
-function updateOfferingPreview(){
-  const form=el("ac-offering-form");
-  const get=(items,id)=>items.find(item=>item.id===id)?.name||"";
-  const selected={
-    program:get(programs,form.elements.programId.value),
-    year:get(years,form.elements.yearId.value),
-    term:get(terms,form.elements.termId.value),
-    section:get(sections,form.elements.sectionId.value),
-    subject:get(subjects,form.elements.subjectId.value)
-  };
-  const rosterLabel=form.elements.rosterMode.value==="selective"?"Selective / manual roster":"Official section placement";
-  const ready=Object.values(selected).every(Boolean),host=el("ac-offering-preview");
-  if(!ready){host.textContent="Choose the required fields to preview this course offering.";return;}
+function offeringCoordinates(form){
+  const {programId,yearId,termId,sectionId,rosterMode}=form.elements;
+  return {programId:programId.value,yearId:yearId.value,termId:termId.value,sectionId:sectionId.value,rosterMode:rosterMode.value};
+}
+function existingOffering(data,subjectId){
+  return offerings.find(item=>item.programId===data.programId&&item.yearId===data.yearId&&
+    item.termId===data.termId&&item.sectionId===data.sectionId&&item.subjectId===subjectId);
+}
+function checkedOfferingSubjects(){
+  return [...el("ac-offering-subject-list").querySelectorAll("input:checked")].map(input=>input.value);
+}
+function filterOfferingSubjects(){
+  const query=el("ac-offering-subject-search").value.trim().toLocaleLowerCase();
+  for(const row of el("ac-offering-subject-list").children)row.hidden=!row.textContent.toLocaleLowerCase().includes(query);
+}
+function renderOfferingSubjects(){
+  const form=el("ac-offering-form"),data=offeringCoordinates(form),host=el("ac-offering-subject-list");
+  const context=JSON.stringify([data.programId,data.yearId,data.termId,data.sectionId]);
+  const previous=context===offeringSelectionContext?new Set(checkedOfferingSubjects()):new Set();
+  if(context!==offeringSelectionContext)el("ac-offering-subject-search").value="";
+  offeringSelectionContext=context;
+  const ready=Boolean(data.programId&&data.yearId&&data.termId&&data.sectionId);
   host.replaceChildren();
-  const title=document.createElement("strong");title.textContent=selected.subject+" · "+selected.section;
-  const meta=document.createElement("span");meta.className="ac-muted";meta.textContent=[selected.program,selected.year,selected.term,rosterLabel].join(" · ");
-  host.append(title,meta);
+  for(const item of subjects){
+    const prior=existingOffering(data,item.id);
+    const row=document.createElement("label"),input=document.createElement("input"),caption=document.createElement("span");
+    input.type="checkbox";input.name="offeringSubject";input.value=item.id;
+    input.dataset.unavailable=String(!ready||Boolean(prior));
+    input.disabled=busy||!catalogReady||input.dataset.unavailable==="true";
+    input.checked=!prior&&ready&&previous.has(item.id);
+    caption.textContent=(item.name||item.id)+(prior?(prior.status==="archived"?" · Archived — restore existing":" · Already offered"):"");
+    row.append(input,caption);host.append(row);
+  }
+  filterOfferingSubjects();updateOfferingPreview();
+}
+function updateOfferingPreview(){
+  const form=el("ac-offering-form"),data=offeringCoordinates(form),ids=checkedOfferingSubjects();
+  const get=(items,id)=>items.find(item=>item.id===id)?.name||"";
+  const labels=[get(programs,data.programId),get(years,data.yearId),get(terms,data.termId),get(sections,data.sectionId)];
+  const ready=labels.every(Boolean),host=el("ac-offering-preview"),submit=form.querySelector('button[type="submit"]');
+  const count=ids.length;
+  el("ac-offering-subject-count").textContent=ready?count+" selected · existing offerings cannot be selected.":"Choose a section and period first.";
+  submit.disabled=busy||!catalogReady||!ready||count===0;
+  if(!busy)submit.textContent=count?"Create "+count+" class offering"+(count===1?"":"s"):"Create class offerings";
+  if(!ready||!count){host.textContent="Choose a section, period and one or more subjects.";return;}
+  host.replaceChildren();
+  const title=document.createElement("strong");title.textContent=count+" separate class offering"+(count===1?"":"s")+" · "+labels[3];
+  const meta=document.createElement("span");meta.className="ac-muted";meta.textContent=[...labels.slice(0,3),data.rosterMode==="selective"?"Selective / manual roster":"Official section placement"].join(" · ");
+  const list=document.createElement("p");list.textContent=ids.map(id=>get(subjects,id)).join(", ");
+  host.append(title,meta,list);
+}
+function renderSectionDirectory(){
+  const select=el("ac-section-filter-division"),prior=select.value;
+  select.replaceChildren(new Option("All divisions",""));
+  for(const program of allCatalog.academic_programs)select.add(new Option(program.name||program.id,program.id));
+  select.value=allCatalog.academic_programs.some(item=>item.id===prior)?prior:"";
+  const programName=id=>findCatalog("academic_programs",id)?.name||id||"Unassigned program";
+  const rows=filterSections(allCatalog.sections,{division:select.value,query:el("ac-section-filter-query").value,programName,levelName:levelLabel});
+  el("ac-section-filter-count").textContent=rows.length+" of "+allCatalog.sections.length+" sections";
+  renderList(el("ac-sections"),rows,item=>[programName(item.programId),item.gradeLevel?levelLabel(item.programId,item.gradeLevel):null,item.pathway||null].filter(Boolean).join(" · "),"sections");
 }
 function renderCatalog(){
   renderList(el("ac-years"),allCatalog.academic_years,item=>{
@@ -540,11 +588,7 @@ function renderCatalog(){
     return [program,year,item.periodType,item.sequence?"#"+item.sequence:null,dates].filter(Boolean).join(" · ");
   },"terms");
   renderList(el("ac-subjects"),allCatalog.subjects,item=>"ID: "+item.id,"subjects");
-  renderList(el("ac-sections"),allCatalog.sections,item=>{
-    const program=findCatalog("academic_programs",item.programId)?.name||item.programId||"Unassigned program";
-    const level=item.gradeLevel?levelLabel(item.programId,item.gradeLevel):null;
-    return [program,level,item.pathway||null,"ID: "+item.id].filter(Boolean).join(" · ");
-  },"sections");
+  renderSectionDirectory();
 
   const termForm=el("ac-term-form"),sectionForm=el("ac-section-form"),offeringForm=el("ac-offering-form");
   const preferredYear=currentYearId();
@@ -556,7 +600,6 @@ function renderCatalog(){
 
   fillSelect(offeringForm.elements.programId,programs,{placeholder:"Choose program / division"});
   fillSelect(offeringForm.elements.yearId,years,{placeholder:"Choose academic year",preferred:preferredYear});
-  fillSelect(offeringForm.elements.subjectId,subjects,{placeholder:"Choose subject"});
 
   const offeringProgram=offeringForm.elements.programId.value,offeringYear=offeringForm.elements.yearId.value;
   fillSelect(offeringForm.elements.sectionId,sections,{
@@ -573,7 +616,7 @@ function renderCatalog(){
     filter:item=>(!offeringProgram||item.programId===offeringProgram)&&(!offeringYear||item.yearId===offeringYear),
     preferred:preferredTerm});
 
-  updateSteps();updateYearSuggestion();updateTermSuggestion();updateSectionCode();updateOfferingPreview();
+  updateSteps();updateYearSuggestion();updateTermSuggestion();updateSectionCode();renderOfferingSubjects();
   renderOfferings();
 }
 function renderOfferings(){
@@ -730,46 +773,58 @@ el("ac-subject-form").addEventListener("submit",event=>{
 el("ac-section-form").addEventListener("submit",event=>{
   event.preventDefault();void createCatalog(event.currentTarget,"sections");
 });
-el("ac-offering-form").addEventListener("submit",event=>{
+el("ac-offering-form").addEventListener("submit",async event=>{
   event.preventDefault();
   const form=event.currentTarget;
   if(busy||!catalogReady)return;
   if(!form.reportValidity()){notify("Complete all course-offering fields before saving.","error");return;}
-  const data=payload(form);
-  const existing=offerings.find(item=>item.programId===data.programId&&item.yearId===data.yearId&&
-    item.termId===data.termId&&item.sectionId===data.sectionId&&item.subjectId===data.subjectId);
-  if(existing){
-    const message=existing.status==="archived"
-      ?"This class offering already exists as an archived record. Restore it instead of creating a duplicate."
-      :"This class offering already exists. Open the existing class instead of creating a duplicate.";
-    say(message);notify(message,"error");return;
-  }
+  const data=offeringCoordinates(form),ids=checkedOfferingSubjects().filter(id=>subjects.some(item=>item.id===id)&&!existingOffering(data,id));
+  if(!ids.length){notify("Select at least one available subject.","error");return;}
   if(inSystemAdminPreview()&&document.getElementById("adminerva-nav")?.dataset.platformAssistMode!=="true"){
-    offerings.push({offeringId:"preview_"+Date.now(),...data,status:"active",preview:true});
-    form.reset();clearManual(form);renderCatalog();
-    const message="Course offering created for this temporary System Admin preview. It will disappear when you reload or exit role test.";
+    ids.forEach((subjectId,index)=>offerings.push({offeringId:"preview_"+Date.now()+"_"+index,...data,subjectId,status:"active",preview:true}));
+    renderCatalog();
+    const message=ids.length+" class offerings created for this temporary System Admin preview. They will disappear when you reload or exit role test.";
     say(message);notify(message,"success");syncWizard();return;
   }
-  const submit=form.querySelector('button[type="submit"]'),original=submit?.textContent||"Create course offering";
-  if(submit)submit.textContent="Saving…";
-  setBusy(true,"Creating course offering…");
-  void scoped("create_offering",data).then(async result=>{
-    form.reset();clearManual(form);const refreshed=await load({afterWrite:true});
-    const roster=Number(result?.officialRegistrationCount)||0,added=Number(result?.autoEnrolled)||0;
-    const rosterMessage=result?.rosterMode==="selective"?
-      " This class uses a selective/manual roster, so section-wide enrollment was not performed.":
-      roster?
-        " "+added+" officially placed student"+(added===1?" was":"s were")+" automatically added to the new class roster.":
-        " No active official section placements needed roster synchronization.";
-    const message="Class offering saved successfully."+rosterMessage+(refreshed?"":" Refresh failed; reload before creating another class.");
-    say(message);notify(message,refreshed?"success":"info");
-  }).catch(error=>{
-    const message=friendlyError(error,"Course offering was not created.");
-    say(message);notify(message,"error");
-  }).finally(()=>{
-    if(submit)submit.textContent=original;
-    setBusy(false);
-  });
+  const lease=picker.scope.lease(),submit=form.querySelector('button[type="submit"]');
+  let completed=0,added=0,failure=null;
+  setBusy(true,"Creating class offerings…");
+  try{
+    // Keep existing transaction and authority checks for each subject. Never replay
+    // an uncertain write, or parallelize increments to shared registrations.
+    for(const subjectId of ids){
+      picker.scope.assertLease(lease);
+      submit.textContent="Saving "+(completed+1)+" of "+ids.length+"…";
+      say("Creating "+(subjects.find(item=>item.id===subjectId)?.name||subjectId)+" ("+(completed+1)+" of "+ids.length+")…");
+      try{
+        const result=await scoped("create_offering",{...data,subjectId});
+        completed++;added+=Number(result?.autoEnrolled)||0;
+      }catch(error){failure=error;break;}
+    }
+  }catch(error){failure=error;}
+  try{
+    const refreshed=await load({afterWrite:true});
+    let message=completed+" of "+ids.length+" class offerings confirmed saved.";
+    if(data.rosterMode==="section")message+=" "+added+" class enrollment links added.";
+    else message+=" Selective rosters require manual enrollment.";
+    if(failure)message+=" Stopped: "+friendlyError(failure,"Save was not confirmed.")+(refreshed?" Review the refreshed list before retrying the remaining subjects.":" Reload to verify which classes exist before retrying.");
+    else if(!refreshed)message+=" Refresh failed; reload before creating another class.";
+    say(message);notify(message,failure?"error":refreshed?"success":"info");
+  }finally{setBusy(false);}
+});
+el("ac-offering-subject-list").addEventListener("change",updateOfferingPreview);
+el("ac-offering-subject-search").addEventListener("input",filterOfferingSubjects);
+el("ac-offering-select-visible").addEventListener("click",()=>{
+  if(busy||!catalogReady)return;
+  for(const row of el("ac-offering-subject-list").children){
+    const input=row.querySelector("input");if(!row.hidden&&!input.disabled)input.checked=true;
+  }
+  updateOfferingPreview();
+});
+el("ac-offering-clear-subjects").addEventListener("click",()=>{
+  if(busy)return;
+  for(const input of el("ac-offering-subject-list").querySelectorAll("input"))input.checked=false;
+  updateOfferingPreview();
 });
 
 for(const form of [el("ac-year-form"),el("ac-program-form"),el("ac-term-form"),el("ac-subject-form"),el("ac-section-form")]){
@@ -784,7 +839,9 @@ el("ac-year-form").elements.endDate.addEventListener("change",()=>updateYearSugg
 el("ac-program-form").elements.name.addEventListener("input",()=>updateSimpleCode(el("ac-program-form")));
 el("ac-subject-form").elements.name.addEventListener("input",()=>updateSimpleCode(el("ac-subject-form")));
 el("ac-section-form").elements.name.addEventListener("input",()=>updateSectionCode());
-el("ac-section-form").elements.pathway.addEventListener("input",()=>updateSectionCode());
+mountPathwaySuggestions(el("ac-pathway-suggestions"),el("ac-section-form").elements.pathway);
+el("ac-section-filter-query").addEventListener("input",renderSectionDirectory);
+el("ac-section-filter-division").addEventListener("change",renderSectionDirectory);
 el("ac-section-form").elements.gradeLevel.addEventListener("change",()=>updateSectionCode());
 el("ac-section-form").elements.programId.addEventListener("change",()=>{
   updateSectionGradeOptions();
@@ -812,9 +869,10 @@ el("ac-term-form").elements.endDate.addEventListener("change",()=>updateTermSugg
 for(const name of ["programId","yearId"]){
   el("ac-offering-form").elements[name].addEventListener("change",renderCatalog);
 }
-for(const name of ["termId","sectionId","subjectId","rosterMode"]){
-  el("ac-offering-form").elements[name].addEventListener("change",updateOfferingPreview);
+for(const name of ["termId","sectionId"]){
+  el("ac-offering-form").elements[name].addEventListener("change",renderOfferingSubjects);
 }
+el("ac-offering-form").elements.rosterMode.addEventListener("change",updateOfferingPreview);
 for(const button of document.querySelectorAll("[data-reset-auto]")){
   button.addEventListener("click",()=>resetAuto(button.dataset.resetAuto));
 }
@@ -886,7 +944,7 @@ picker=createTenantSchoolPicker({
     if(busy||loading)throw Error("Finish the academic operation before switching schools.");
     catalogReady=false;years=[];programs=[];terms=[];subjects=[];sections=[];offerings=[];
     allCatalog={academic_years:[],academic_programs:[],terms:[],subjects:[],sections:[]};
-    editingCatalog=null;lifecycleChange=null;currentStep=1;wizardInitialized=false;setBusy(false);
+    editingCatalog=null;lifecycleChange=null;currentStep=1;wizardInitialized=false;offeringSelectionContext="";el("ac-section-filter-query").value="";el("ac-section-filter-division").value="";el("ac-offering-subject-list").replaceChildren();renderSectionDirectory();setBusy(false);
   },
   onReady:scope=>{
     if(!scope.current?.roles.includes("school_admin")){

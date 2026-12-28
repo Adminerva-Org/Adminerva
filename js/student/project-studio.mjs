@@ -240,7 +240,8 @@ export function createProjectStudio({
         return null;
       return {schoolId:marker.schoolId,projectId,revision:marker.revision};
     },
-    hasPendingCloudSaves:()=>cloudEnabled&&cloudPending.size>0,
+    hasPendingCloudSaves:()=>cloudEnabled&&
+      (cloudPending.size>0||cloudWrites.size>0||unbackedProjectIds.size>0),
     recordRun,
     updateConfig,
     refreshEvidence:()=>renderEvidence(),
@@ -861,12 +862,68 @@ export function createProjectStudio({
     el("enableProjectDbBtn")?.addEventListener("click",()=>updateConfig({database:true}));
     document.querySelectorAll("[data-studio-view]").forEach(button=>button.addEventListener("click",()=>switchStudioView(button.dataset.studioView)));
     window.addEventListener("storage",observePeerMarker);
-    window.addEventListener("online",()=>{
+    // Mobile WebViews may suspend or terminate without firing beforeunload.
+    // Reuse the existing UID/school-scoped draft, marker and cloud queue;
+    // never create an alternate recovery store or mark a queued write saved.
+    const preserveBeforeLeave=()=>{
+      if(!activeProject||!lifecycleAccountCurrent())return;
+      try{flushDesignDraft();saveState(captureState());}
+      catch(error){
+        unbackedProjectIds.add(activeProject.id);
+        setCloudStatus("Device backup unavailable · keep this workspace open","error",activeProject.id);
+        console.warn("Studio snapshot not backed up before leaving.",error);
+      }
+    };
+    const unconfirmed=()=>cloudEnabled&&
+      (cloudPending.size>0||cloudWrites.size>0||unbackedProjectIds.size>0);
+    const lifecycleAccountCurrent=()=>guest||auth.currentUser?.uid===uid;
+    const retryLifecycleSaves=()=>{
+      if(!lifecycleAccountCurrent())return;
+      // Device backup is independent of network availability. Retry the exact
+      // live snapshot before considering any cloud work, even while offline.
+      if(activeProject&&unbackedProjectIds.has(activeProject.id))preserveBeforeLeave();
+      if(navigator.onLine===false||!unconfirmed())return;
+      // Normal cloud conflict, exam epoch and authorization checks remain in flushOne.
       for(const timer of cloudRetryTimers.values())clearTimeout(timer);
       cloudRetryTimers.clear();cloudRetryAttempts.clear();
       void flushCloudSaves();
+    };
+    const checkpointLifecycle=()=>{
+      if(!lifecycleAccountCurrent())return;
+      preserveBeforeLeave(); // synchronous device write before WebView suspension
+      if(navigator.onLine!==false&&unconfirmed())void flushCloudSaves();
+    };
+    window.addEventListener("online",retryLifecycleSaves);
+    document.addEventListener("visibilitychange",()=>{
+      if(document.visibilityState==="hidden")checkpointLifecycle();
+      else if(document.visibilityState==="visible")retryLifecycleSaves();
     });
-    document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="hidden"){if(activeProject)try{flushDesignDraft();saveState(captureState());}catch{}void flushCloudSaves();}});
+    // Native owners may report suspension without browser visibility events.
+    // Reuse the existing scoped checkpoint and retry paths.
+    const mobileLifecycle=()=>{
+      const client=window.adminervaClient;
+      return !guest&&["android","ios"].includes(client?.kind)&&client.protocol===1&&
+        client.channel==="restricted-pilot"&&client.accountUid===uid&&lifecycleAccountCurrent();
+    };
+    window.addEventListener("adminerva-native-workspace-background",()=>{if(mobileLifecycle())checkpointLifecycle();});
+    window.addEventListener("adminerva-native-workspace-foreground",()=>{if(mobileLifecycle())retryLifecycleSaves();});
+    window.addEventListener("pagehide",checkpointLifecycle);
+    window.addEventListener("pageshow",event=>{if(event.persisted)retryLifecycleSaves();});
+    window.addEventListener("adminerva:before-signout",event=>{
+      if(!lifecycleAccountCurrent())return;
+      preserveBeforeLeave();
+      if(!unconfirmed())return;
+      event.preventDefault();
+      setCloudStatus("Cloud save pending · wait for confirmation before signing out","error",activeProject?.id);
+      void flushCloudSaves();
+    });
+    window.addEventListener("beforeunload",event=>{
+      if(!lifecycleAccountCurrent())return;
+      preserveBeforeLeave();
+      if(!unconfirmed())return;
+      event.preventDefault();
+      event.returnValue="";
+    });
     document.addEventListener("keydown",event=>{
       if(event.key!=="Escape")return;
       if(!el("projectSettingsModal")?.classList.contains("hidden"))el("projectSettingsModal")?.classList.add("hidden");

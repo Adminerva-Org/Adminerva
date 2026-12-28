@@ -1,3 +1,5 @@
+import {schoolAssignmentState,schoolAssignmentToneClass} from "./school-assignment-state.mjs?v=20261213-objective";
+import {renderAssessmentContent} from "../assessment/question-content.mjs?v=20261212-question-content";
 import {app,auth} from "../core/firebase-core.js?v=1.3.0";
 import {GithubAuthProvider,linkWithPopup,reauthenticateWithPopup} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
@@ -8,8 +10,12 @@ import {activateConnectionOwner} from "../core/connection-cache.mjs?v=1.3.0";
 import {
   draftPayload,sameDraftPayload,readDeviceAssessmentDraft,writeDeviceAssessmentDraft,
   preserveRecoveryAssessmentDraft,readRecoveryAssessmentDraft,clearDeviceAssessmentDraft
-} from "./assessment-draft-recovery.mjs?v=20261121-draft-resilience";
+} from "./assessment-draft-recovery.mjs?v=20261214-matching";
+import {createMatchingResponse} from "./matching-response.mjs?v=20261227-matching-prompt-navigation";
 
+const isObjectiveSource=source=>["multiple_choice","identification","matching"].includes(source);
+const objectiveQuestions=task=>task?.submissionSource==="matching"?(task.matchingGroups||[]).flatMap(g=>g.pairs):task?.submissionSource==="identification"?task.identificationQuestions||[]:task?.multipleChoiceQuestions||[];
+const objectiveCount=task=>task.submissionSource==="matching"?task.matchingQuestionCount||objectiveQuestions(task).length:task.submissionSource==="identification"?task.identificationQuestionCount||objectiveQuestions(task).length:task.choiceQuestionCount||objectiveQuestions(task).length;
 const panel=document.getElementById("v4AssignmentsPanel");
 const list=document.getElementById("v4AssignmentsList");
 const status=document.getElementById("v4AssignmentsStatus");
@@ -28,7 +34,7 @@ function node(tag,className,text){
 }
 function date(value){return value?new Date(value).toLocaleString():"—";}
 function sourceLabel(source,task={}){
-  return ({text:"Written response",link:"Submission link",studio:task.personalizedTask?.enabled===true?"Personalized Adminerva Studio":"Adminerva Studio",github:"GitHub / repository evidence"})[source]||"Assessment response";
+  return ({multiple_choice:"Multiple choice",identification:"Identification",matching:"Matching type",text:"Written response",link:"Submission link",studio:task.personalizedTask?.enabled===true?"Personalized Adminerva Studio":"Adminerva Studio",github:"GitHub / repository evidence"})[source]||"Assessment response";
 }
 function submissionReceipt(submission,grade){
   if(!submission?.submitted||submission.status==="reopened")return null;
@@ -63,6 +69,43 @@ if(panel&&list&&status&&schoolHost){
   const githubEvidenceApi=observedAcademicCallable("schoolGithubEvidence",httpsCallable(functions,"schoolGithubEvidence"));
   const reclaimsApi=httpsCallable(functions,"schoolReclaims");
   let renderGeneration=0,picker=null,githubTask=null,githubTaskStatus=null;
+  const filters=document.getElementById("v4AssignmentFilters"),taskSearch=document.getElementById("v4AssignmentSearch"),taskViews=[...document.querySelectorAll("#v4AssignmentFilters [data-task-view]")],filterCount=document.getElementById("v4AssignmentFilterCount"),noMatches=document.getElementById("v4AssignmentNoMatches");
+  const clearTaskSearch=document.getElementById("v4AssignmentClearSearch"),showAllTasks=document.getElementById("v4AssignmentShowAll");
+  let taskView="action";
+  function resetTaskFilters(clear=false){
+    if(filters)filters.hidden=true;
+    if(noMatches)noMatches.hidden=true;
+    if(filterCount)filterCount.textContent="";
+    if(clearTaskSearch)clearTaskSearch.hidden=true;
+    if(showAllTasks)showAllTasks.hidden=true;
+    if(clear){if(taskSearch)taskSearch.value="";taskView="action";}
+  }
+  function applyTaskFilters(){
+    const rows=[...list.querySelectorAll("[data-task-id]")];
+    const term=String(taskSearch?.value||"").trim().toLowerCase(),mode=taskView;
+    const counts=new Map();let matching=0;
+    for(const row of rows){
+      if(term&&!String(row.dataset.searchText||"").includes(term))continue;
+      matching++;
+      for(const group of new Set(String(row.dataset.filterGroups||"").split(" ")))counts.set(group,(counts.get(group)||0)+1);
+    }
+    for(const button of taskViews){const key=button.dataset.taskView;button.setAttribute("aria-pressed",String(key===mode));button.textContent=button.dataset.label+" ("+(key==="all"?matching:counts.get(key)||0)+")";}
+    if(clearTaskSearch)clearTaskSearch.hidden=!String(taskSearch?.value||"").length;
+    let shown=0;
+    for(const row of rows){
+      const groups=String(row.dataset.filterGroups||"").split(" ");
+      row.hidden=Boolean((term&&!String(row.dataset.searchText||"").includes(term))||(mode!=="all"&&!groups.includes(mode)));
+      if(!row.hidden)shown++;
+    }
+    if(filterCount)filterCount.textContent=shown+" of "+rows.length+" tasks";
+    const empty=shown===0&&rows.length>0;
+    if(noMatches){noMatches.hidden=!empty;noMatches.textContent=!term&&mode==="action"?"You’re all caught up. Check other assignments below.":"No tasks match this view. Clear filters to see all loaded assignments."; }
+    if(showAllTasks)showAllTasks.hidden=!empty||(mode==="all"&&!term);
+  }
+  taskSearch?.addEventListener("input",applyTaskFilters);
+  clearTaskSearch?.addEventListener("click",()=>{if(taskSearch){taskSearch.value="";applyTaskFilters();taskSearch.focus();}});
+  showAllTasks?.addEventListener("click",()=>{if(taskSearch)taskSearch.value="";taskView="all";applyTaskFilters();taskViews.find(button=>button.dataset.taskView==="all")?.focus();});
+  for(const button of taskViews)button.addEventListener("click",()=>{taskView=button.dataset.taskView;applyTaskFilters();});
   let githubCommits=[],githubSelected=new Set(),githubCheckpoint="",githubBusy=false,reclaimTarget=null,githubSessionToken="";
   let githubClaims=new Map(),historyRepository="",githubTokenOwner="";
   async function scoped(scope,api,action,details={}){
@@ -102,28 +145,11 @@ if(panel&&list&&status&&schoolHost){
     }
   }
   function assignmentState(task,submission,grade){
-    if(grade)return {label:"Graded",className:"bg-emerald-100 text-emerald-800"};
-    if(submission?.error)return {label:"Status unavailable",className:"bg-slate-100 text-slate-700"};
-    if(submission?.status==="reopened"){
-      const due=Number(submission.revisionDueAt||task.dueAt||0);
-      return {label:due>Date.now()||task.allowLateSubmissions===true?"Revision requested":"Revision window closed",
-        className:"bg-amber-100 text-amber-900"};
-    }
-    if(submission?.submitted)return {
-      label:task.submissionSource==="studio"&&submission.canResubmit===true?"Submitted · Revision allowed":submission.status==="reviewed"?"Reviewed":
-        submission.status==="approved"?"Evidence approved":"Submitted",
-      className:"bg-blue-100 text-blue-800"
-    };
-    if(task.windowStatus==="waiting_for_teacher")return {
-      label:["closed","closing","held"].includes(task.manualAccessState)?"Closed by teacher":"Waiting for teacher",
-      className:"bg-amber-100 text-amber-900"
-    };
-    if(task.windowStatus==="upcoming")return {label:"Upcoming",className:"bg-slate-100 text-slate-700"};
-    if(task.manualOpenRequired===true&&task.manualAccessState==="open"&&task.submissionDeadlinePassed)
-      return {label:"Class open · Submission past due",className:"bg-amber-100 text-amber-900"};
-    if(task.windowStatus==="closed")return {label:"Past due",className:"bg-rose-100 text-rose-800"};
-    if(task.late===true)return {label:"Late submission allowed",className:"bg-amber-100 text-amber-900"};
-    return {label:"Ready to work",className:"bg-indigo-100 text-indigo-800"};
+    const state=schoolAssignmentState(task,submission,grade);
+    return {...state,className:schoolAssignmentToneClass(state.tone)};
+  }
+  function filterGroups(task,submission,grade,now=Date.now()){
+    return schoolAssignmentState(task,submission,grade,now).groups;
   }
   function appendDetails(article,title,body){
     if(!body)return;
@@ -136,10 +162,10 @@ if(panel&&list&&status&&schoolHost){
     const generation=++renderGeneration;
     panel.classList.remove("hidden");
     status.textContent="Loading verified school assignments…";
-    list.replaceChildren();
+    resetTaskFilters();list.replaceChildren();
     try{
       const results=await Promise.all([
-        scoped(scope,assessmentsApi,"list_student"),
+        scoped(scope,assessmentsApi,"list_student",{includeChoiceQuestions:false}),
         scoped(scope,gradebookApi,"my_published").catch(error=>({grades:[],error:error?.message||"Grades unavailable"})),
         scoped(scope,profileApi,"my_profile")
       ]);
@@ -182,12 +208,14 @@ if(panel&&list&&status&&schoolHost){
         const state=assignmentState(task,submission,grade);
         const article=node("article","rounded-xl border border-slate-200 bg-white p-4 shadow-sm");
         article.dataset.taskId=task.taskId;article.tabIndex=-1;
+        article.dataset.filterGroups=state.groups;
+        article.dataset.searchText=[task.title,classes.find(item=>item.offeringId===task.offeringId)?.subject,task.assessmentType].filter(Boolean).join(" ").toLowerCase();
         const top=node("div","flex flex-col sm:flex-row sm:justify-between gap-3");
         const identity=node("div","min-w-0");
         identity.append(
           node("h3","font-extrabold text-slate-900",task.title),
           node("p","text-xs text-slate-500 mt-1",
-            (task.assessmentType||"Assessment")+" · Due "+date(task.dueAt)+" · "+sourceLabel(task.submissionSource,task))
+            [classes.find(item=>item.offeringId===task.offeringId)?.subject,task.assessmentType||"Assessment","Due "+date(task.dueAt),sourceLabel(task.submissionSource,task)].filter(Boolean).join(" · "))
         );
         const badge=node("span","self-start rounded-full px-3 py-1 text-xs font-bold "+state.className,state.label);
         top.append(identity,badge);article.append(top);
@@ -205,7 +233,9 @@ if(panel&&list&&status&&schoolHost){
         }
         if(task.description)article.append(node("p","text-sm text-slate-700 mt-3",task.description));
         appendDetails(article,"Instructions",task.instructions||"");
-        if(Array.isArray(task.rubric)&&task.rubric.length){
+        if(isObjectiveSource(task.submissionSource)){
+          article.append(node("p","mt-3 text-sm font-semibold text-slate-700",(objectiveCount(task)||task.rubric?.length||0)+" questions · "+task.rubricMax+" points · One answer per question"));
+        }else if(Array.isArray(task.rubric)&&task.rubric.length){
           const rubric=node("details","mt-2 text-sm");
           rubric.append(node("summary","font-bold cursor-pointer","Rubric · "+task.rubricMax+" pts"));
           const rows=node("div","mt-2 text-slate-700 space-y-1");
@@ -222,22 +252,35 @@ if(panel&&list&&status&&schoolHost){
         if(grade){
           const result=node("div","mt-3 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-950");
           result.append(node("strong","","Published grade: "+grade.awarded+" / "+grade.total));
-          if(Array.isArray(grade.criteria)&&grade.criteria.length)
-            result.append(node("p","text-xs mt-1",grade.criteria.map(item=>
-              item.name+": "+item.awardedPoints+"/"+item.maximum).join(" · ")));
+          if(Array.isArray(grade.criteria)&&grade.criteria.length){
+            if(isObjectiveSource(task.submissionSource)){
+              const items=node("details","mt-2"),summary=node("summary","cursor-pointer font-semibold","View item scores ("+grade.criteria.length+")");
+              const breakdown=node("div","mt-2 grid grid-cols-2 sm:grid-cols-3 gap-2");
+              const order=task.choiceDisplayOrder;
+              const validOrder=Array.isArray(order)&&order.length===grade.criteria.length&&new Set(order).size===order.length&&order.every(index=>Number.isInteger(index)&&index>=0&&index<grade.criteria.length);
+              const ordered=validOrder?order.map(index=>grade.criteria[index]):grade.criteria;
+              for(const [index,item] of ordered.entries()){
+                const card=node("div","rounded border border-emerald-200 bg-white px-2 py-1 text-xs break-words");
+                card.append(node("p","font-semibold",(validOrder?"Question "+(index+1):item.name)+": "+item.awardedPoints+"/"+item.maximum));
+                if(item.comment)card.append(node("p","mt-1 whitespace-pre-wrap",item.comment));
+                breakdown.append(card);
+              }
+              items.append(summary,breakdown);result.append(items);
+            }else result.append(node("p","text-xs mt-1",grade.criteria.map(item=>item.name+": "+item.awardedPoints+"/"+item.maximum).join(" · ")));
+          }
           if(grade.feedback)result.append(node("p","mt-2 whitespace-pre-wrap",grade.feedback));
           article.append(result);
         }
         const actions=node("div","mt-4 flex flex-wrap gap-2");
         if(submission?.error)article.append(node("p","mt-3 text-sm text-amber-900","Submission status could not be confirmed. Refresh this page before starting a new submission."));
-        const canSubmit=!submission?.error&&(submission?.status==="reopened"?
+        const canSubmit=Boolean(submission&&!submission.error&&(submission.status==="reopened"?
           Number(submission.revisionDueAt||0)>Date.now():
-          !submission?.submitted&&!grade&&!task.submissionDeadlinePassed&&
-          !["upcoming","closed","waiting_for_teacher"].includes(task.windowStatus));
+          (!submission.submitted||submission.canResubmit===true)&&!grade&&!task.submissionDeadlinePassed&&
+          !["upcoming","closed","waiting_for_teacher"].includes(task.windowStatus)));
         if(task.submissionSource==="studio"&&task.manualOpenRequired===true&&task.manualAccessState!=="open"){
           article.append(node("p","mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm font-semibold text-amber-950",
             ["closed","closing","held"].includes(task.manualAccessState)
-              ?"Your teacher has closed this class session. Editing and personalized tasks are locked. You may submit your confirmed final cloud checkpoint while the submission window is open."
+              ?((task.lifecycle==="closed"||task.submissionDeadlinePassed===true)&&submission?.canSubmitClosedExam!==true?"This exam’s submission window has ended. Your teacher can assist with any recovery or review.":"Your teacher has closed this class session. Editing and personalized tasks are locked. You may submit your confirmed final cloud checkpoint while the submission window is open.")
               :"Your teacher has not opened this section's Studio examination. Review the general instructions above; the personalized scenario remains locked until opening."));
           const checkpoint=submission?.closedExamCheckpoint;
           if(submission?.canSubmitClosedExam===true&&checkpoint){
@@ -264,6 +307,7 @@ if(panel&&list&&status&&schoolHost){
               }
             });
             actions.append(handoff);
+            // The existing verified hand-in action is classified before any closed state.
           }else if(task.manualAccessState==="closed"&&!submission?.submitted&&!submission?.error){
             article.append(node("p","mt-2 text-sm text-slate-700",checkpoint?
               "Your checkpoint is saved, but hand-in is not currently eligible (deadline, submission lock, or assigned task verification). Contact your teacher if needed.":
@@ -298,28 +342,46 @@ if(panel&&list&&status&&schoolHost){
             repoLink.href="https://github.com/"+submission.repository;repoLink.target="_blank";repoLink.rel="noopener noreferrer";
             actions.append(repoLink);
           }
-        }else if(["text","link"].includes(task.submissionSource)){
-          const canEdit=canSubmit;
+        }else if(["text","link","multiple_choice","identification","matching"].includes(task.submissionSource)){
+          const canEdit=canSubmit&&(!isObjectiveSource(task.submissionSource)||objectiveCount(task)>0);
           const responseButton=node("button",
             "rounded-lg px-4 py-2.5 text-sm font-bold "+(canEdit?"bg-indigo-700 text-white":"border border-slate-300 text-slate-600"),
-            canEdit?(submission?.status==="reopened"?"Revise response":"Open response editor"):submission?.submitted?"✓ Response submitted":"Response unavailable for submission");
+            canEdit?(submission?.status==="reopened"||submission?.canResubmit===true?"Revise response":isObjectiveSource(task.submissionSource)?"Answer assessment":"Open response editor"):submission?.submitted?"✓ Response submitted":"Response unavailable for submission");
           responseButton.type="button";responseButton.disabled=!canEdit;
-          if(canEdit)responseButton.addEventListener("click",()=>openGeneralSubmission(task,submission));
+          if(canEdit)responseButton.addEventListener("click",()=>void (async()=>{
+            if(!isObjectiveSource(task.submissionSource)){openGeneralSubmission(task,submission);return;}
+            if(responseButton.disabled)return;
+            const originalLabel=responseButton.textContent;
+            const lease=scope.lease();responseButton.disabled=true;responseButton.textContent="Loading questions…";
+            try{
+              const detail=await scoped(scope,assessmentsApi,"student_task",{taskId:task.taskId});
+              scope.assertLease(lease);
+              if(generation!==renderGeneration||!responseButton.isConnected)return;
+              if(!detail.assignment||!objectiveQuestions(detail.assignment).length)throw Error("This assessment is no longer open. Refresh assignments.");
+              openGeneralSubmission(detail.assignment,submission);
+            }catch(error){
+              if(generation===renderGeneration&&responseButton.isConnected)status.textContent=error?.message||"Questions unavailable. Refresh and retry.";
+            }finally{if(responseButton.isConnected){responseButton.disabled=false;responseButton.textContent=originalLabel;}}
+          })());
           actions.append(responseButton);
         }
         if(actions.children.length)article.append(actions);
         list.append(article);
       }
+      if(filters)filters.hidden=false;
+      applyTaskFilters();
       let targetId=(location.hash||"").replace(/^#/,"");try{targetId=decodeURIComponent(targetId);}catch{}
       if(targetId){
         const target=[...list.querySelectorAll("[data-task-id]")].find(item=>item.dataset.taskId===targetId);
         if(target){
+          if(target.hidden){if(taskSearch)taskSearch.value="";taskView=String(target.dataset.filterGroups||"").split(" ")[0]||"all";applyTaskFilters();}
           target.classList.add("ring-2","ring-indigo-400");
           requestAnimationFrame(()=>{target.scrollIntoView({behavior:"smooth",block:"center"});target.focus({preventScroll:true});});
         }
       }
     }catch(error){
       if(generation!==renderGeneration)return;
+      resetTaskFilters();
       status.textContent="Verified school assignments are temporarily unavailable: "+(error?.message||"retry later");
       list.append(node("p","text-xs text-slate-500",
         "No school assignment data was changed. Retry when the verified-school service is available."));
@@ -336,24 +398,127 @@ if(panel&&list&&status&&schoolHost){
       return {getItem:()=>null,setItem:()=>{throw Error("Device storage blocked");},removeItem:()=>{}};
     }
   })();
-  let generalDraft=null;
+  let generalDraft=null,matchingResponse=null;
   const responseInput=document.getElementById("v4TextResponse");
   const linkInput=document.getElementById("v4LinkResponseUrl");
   const noteInput=document.getElementById("v4LinkResponseNote");
   const responseFields=[responseInput,linkInput,noteInput];
+  const choiceFields=node("div","space-y-3 hidden");
+  const choiceProgress=node("p","text-sm font-bold text-slate-700");
+  const choiceToolbar=node("div","sticky top-0 z-10 bg-white border-b border-slate-200 py-2 flex flex-wrap items-center justify-between gap-2");
+  const choiceJump=node("button","min-h-11 px-2 rounded-md text-sm font-semibold text-indigo-700 underline","Next unanswered");
+  const choiceNavigator=node("select","min-h-11 min-w-0 max-w-full rounded-lg border border-slate-300 bg-white px-2 text-base");
+  choiceNavigator.setAttribute("aria-label","Go to question");
+  choiceJump.type="button";choiceToolbar.append(choiceProgress,choiceNavigator,choiceJump);
+  let choiceNavigationEnabled=true;
+  const choiceInstructions=node("p","whitespace-pre-wrap break-words rounded-lg bg-slate-50 p-3 text-sm text-slate-700");
+  function goToObjectiveField(field){
+    if(!choiceNavigationEnabled||!field)return;
+    field.scrollIntoView({block:"center"});
+    const target=field.querySelector("input:not(:disabled)");
+    target?.focus({preventScroll:true});
+  }
+  choiceJump.addEventListener("click",()=>{
+    goToObjectiveField([...choiceFields.querySelectorAll("fieldset[data-question-id]")].find(field=>!objectiveFieldAnswered(field)));
+  });
+  choiceNavigator.addEventListener("change",()=>{
+    const field=[...choiceFields.querySelectorAll("fieldset[data-question-id]")].find(field=>field.dataset.questionId===choiceNavigator.value);
+    goToObjectiveField(field);choiceNavigator.value="";
+  });
+  choiceProgress.setAttribute("aria-live","polite");
+  document.getElementById("v4TextResponseFields").after(choiceFields);
+  function objectiveFieldAnswered(field){const text=field.querySelector("[data-identification-answer]");return text?Boolean(text.value.trim()):Boolean(field.querySelector('input[type="radio"]:checked'));}
+  function updateChoiceProgress(){
+    const fields=[...choiceFields.querySelectorAll("fieldset[data-question-id]")];
+    const answered=fields.filter(objectiveFieldAnswered).length;
+    choiceProgress.textContent=answered+" of "+fields.length+" answered";
+    choiceJump.hidden=answered===fields.length;
+    choiceJump.disabled=!choiceNavigationEnabled||answered===fields.length;
+    choiceNavigator.disabled=!choiceNavigationEnabled||!fields.length;
+    const options=[...choiceNavigator.options];
+    if(options.length!==fields.length+1||fields.some((field,index)=>options[index+1]?.value!==field.dataset.questionId)){
+      choiceNavigator.replaceChildren(new Option("Go to question…",""),...fields.map((field,index)=>new Option("Question "+(index+1),field.dataset.questionId)));
+    }
+    fields.forEach((field,index)=>{
+      const label="Question "+(index+1)+" · "+(objectiveFieldAnswered(field)?"Answered":"Unanswered");
+      if(choiceNavigator.options[index+1].textContent!==label)choiceNavigator.options[index+1].textContent=label;
+    });
+  }
+  function renderChoiceFields(task){
+    matchingResponse=null;
+    if(task.submissionSource==="matching"){
+      choiceFields.replaceChildren();
+      choiceInstructions.textContent=task.instructions||"Match each prompt to an answer from its group. Your unfinished responses are saved as a draft.";
+      const host=node("div","space-y-3 min-w-0");choiceFields.append(choiceInstructions,host);
+      matchingResponse=createMatchingResponse(host,task.matchingGroups,{onChange:()=>{if(generalDraft)storeGeneralDraftFromInputs(generalDraft);}});
+      return;
+    }
+    choiceFields.replaceChildren(choiceToolbar);
+    choiceInstructions.textContent=task.instructions||(task.submissionSource==="identification"?"Enter your answer for each question. Drafts are saved while the assessment is open.":"Select one answer for each question. You may save and return before the deadline.");
+    choiceFields.append(choiceInstructions);
+    for(const [index,question] of objectiveQuestions(task).entries()){
+      const field=node("fieldset","rounded-lg border border-slate-300 p-3 min-w-0 space-y-2");
+      field.dataset.questionId=question.id;
+      field.append(node("legend","font-bold text-sm break-words","Question "+(index+1)+" · "+question.points+" pts"));
+      const prompt=node("div","font-semibold text-sm break-words");renderAssessmentContent(prompt,question.prompt,question);field.append(prompt);
+      if(typeof question.hint==="string"&&question.hint.trim()){
+        const hint=node("details","rounded-lg bg-slate-50 p-2 text-sm");
+        hint.append(node("summary","cursor-pointer font-semibold","Show hint"),node("p","mt-2 whitespace-pre-wrap break-words",question.hint));field.append(hint);
+      }
+      if(task.submissionSource==="identification"){
+        const label=node("label","block text-sm font-semibold","Your answer"),answer=node("input","mt-1 w-full min-w-0 rounded-lg border border-slate-300 p-3 text-sm");
+        answer.type="text";answer.maxLength=500;answer.autocomplete="off";answer.spellcheck=false;answer.dataset.identificationAnswer="";
+        answer.setAttribute("aria-label","Answer to question "+(index+1));label.append(answer);field.append(label);choiceFields.append(field);continue;
+      }
+      for(const option of question.options||[]){
+        const label=node("label","flex min-h-11 gap-3 items-start rounded-lg border border-slate-200 p-3 cursor-pointer has-[:checked]:border-indigo-500 has-[:checked]:bg-indigo-50 focus-within:ring-2 focus-within:ring-indigo-500");
+        const radio=node("input","mt-1 shrink-0");
+        radio.type="radio";radio.name="v4Choice_"+question.id;radio.value=option.id;
+        const optionContent=node("span","min-w-0 break-words text-sm");renderAssessmentContent(optionContent,option.text,option);label.append(radio,optionContent);
+        field.append(label);
+      }
+      const clear=node("button","min-h-11 px-2 text-sm font-semibold text-slate-600 underline","Clear selection");
+      clear.type="button";
+      clear.addEventListener("click",()=>{
+        const selected=field.querySelector('input[type="radio"]:checked');
+        if(selected){selected.checked=false;updateChoiceProgress();if(generalDraft)storeGeneralDraftFromInputs(generalDraft);}
+      });
+      field.append(clear);choiceFields.append(field);
+    }
+    updateChoiceProgress();
+  }
+  choiceFields.addEventListener("change",()=>{
+    if(matchingResponse)return;
+    updateChoiceProgress();if(generalDraft)storeGeneralDraftFromInputs(generalDraft);
+  });
+  choiceFields.addEventListener("input",event=>{if(event.target.hasAttribute("data-identification-answer")){updateChoiceProgress();if(generalDraft)storeGeneralDraftFromInputs(generalDraft);}});
   const generalSubmitButton=document.getElementById("v4GeneralSubmissionSubmit");
-  const recoveryChoices=node("div","mt-3 flex flex-wrap gap-2");
+  const recoveryChoices=node("div","w-full flex flex-wrap gap-2");
   recoveryChoices.setAttribute("role","group");
   recoveryChoices.setAttribute("aria-label","Choose the assessment draft to recover");
   generalStatus.after(recoveryChoices);
   function currentGeneralPayload(source){
+    if(source==="matching")return draftPayload(source,{answers:matchingResponse.read()});
+    if(source==="identification"){const answers=[...choiceFields.querySelectorAll("[data-identification-answer]")].filter(field=>field.value!=="").map(field=>({questionId:field.closest("fieldset").dataset.questionId,text:field.value}));return draftPayload(source,{answers});}
+    if(source==="multiple_choice"){
+      const answers=[...choiceFields.querySelectorAll('input[type="radio"]:checked')].map(radio=>({
+        questionId:radio.closest("fieldset").dataset.questionId,optionId:radio.value
+      }));
+      return draftPayload(source,{answers});
+    }
     return draftPayload(source,source==="text"?
       {response:responseInput.value}:{url:linkInput.value,note:noteInput.value});
   }
   function applyGeneralPayload(source,payload){
     const row=draftPayload(source,payload);
-    if(source==="text")responseInput.value=row.response;
-    else{linkInput.value=row.url;noteInput.value=row.note;}
+    if(source==="matching")matchingResponse.apply(row.answers);
+    else if(source==="text")responseInput.value=row.response;
+    else if(source==="identification"){const selected=new Map(row.answers.map(answer=>[answer.questionId,answer.text]));choiceFields.querySelectorAll("[data-identification-answer]").forEach(field=>{field.value=selected.get(field.closest("fieldset").dataset.questionId)??"";});updateChoiceProgress();}
+    else if(source==="multiple_choice"){
+      const selected=new Map(row.answers.map(answer=>[answer.questionId,answer.optionId]));
+      choiceFields.querySelectorAll('input[type="radio"]').forEach(radio=>{radio.checked=selected.get(radio.closest("fieldset").dataset.questionId)===radio.value;});
+      updateChoiceProgress();
+    }else{linkInput.value=row.url;noteInput.value=row.note;}
   }
   function showDraftStatus(session,message){
     if(generalDraft===session&&generalDialog.open)generalStatus.textContent=message;
@@ -364,8 +529,24 @@ if(panel&&list&&status&&schoolHost){
     return {uid:auth.currentUser.uid,schoolId:scope.lease().schoolId,
       taskId:task.taskId,source:task.submissionSource};
   }
+  // A delayed save from a closed editor must never acquire a new school's
+  // or a replacement login's scope. Reuse the editor's original lease.
+  async function scopedDraft(session,action,details={}){
+    const scope=picker?.scope;
+    if(!scope||auth.currentUser?.uid!==session.context.uid||scope.current?.schoolId!==session.context.schoolId)
+      throw Error("The school or login changed. Your device copy has been retained.");
+    scope.assertLease(session.lease);
+    const result=(await generalSubmissionsApi({...details,schoolId:session.context.schoolId,action,taskId:session.context.taskId})).data;
+    scope.assertLease(session.lease);
+    if(auth.currentUser?.uid!==session.context.uid)throw Error("The login changed. Refresh before continuing.");
+    return result;
+  }
   function setDraftInputsEnabled(enabled){
     responseFields.forEach(field=>{field.disabled=!enabled;});
+    choiceFields.querySelectorAll("input,button,select").forEach(field=>{field.disabled=!enabled;});
+    matchingResponse?.setEnabled(enabled);
+    choiceNavigationEnabled=enabled;
+    if(!matchingResponse)updateChoiceProgress();
     generalSubmitButton.disabled=!enabled;
   }
   function scheduleGeneralCloudDraft(session,delay=1200){
@@ -376,7 +557,7 @@ if(panel&&list&&status&&schoolHost){
   async function syncGeneralCloudDraft(session){
     if(session.submitted||session.conflict||!session.remoteVerified)return false;
     if(session.inFlight)return session.inFlight;
-    const local=readDeviceAssessmentDraft(deviceDraftStorage,session.context)||session.memoryDraft;
+    const local=session.memoryDraft||readDeviceAssessmentDraft(deviceDraftStorage,session.context);
     if(!local?.pending)return true;
     if(navigator.onLine===false){
       showDraftStatus(session,"Saved on this device · waiting for a connection to school cloud.");
@@ -385,13 +566,13 @@ if(panel&&list&&status&&schoolHost){
     const submittedSnapshot=local;
     const work=(async()=>{
       try{
-        const receipt=await scoped(picker.scope,generalSubmissionsApi,"save_draft",{
+        const receipt=await scopedDraft(session,"save_draft",{
           taskId:session.context.taskId,...submittedSnapshot.payload,
           expectedRevision:session.revision,submissionVersion:session.submissionVersion
         });
         if(session.submitted){clearDeviceAssessmentDraft(deviceDraftStorage,session.context);return true;}
         session.revision=receipt.revision;
-        const current=readDeviceAssessmentDraft(deviceDraftStorage,session.context)||session.memoryDraft;
+        const current=session.memoryDraft||readDeviceAssessmentDraft(deviceDraftStorage,session.context);
         if(current){
           const unchanged=sameDraftPayload(session.context.source,current.payload,submittedSnapshot.payload);
           const updated={
@@ -469,6 +650,9 @@ if(panel&&list&&status&&schoolHost){
     recoveryChoices.replaceChildren(button);
   }
   function offerDraftConflict(session,deviceDraft,cloudPayload){
+    // Pause every automatic writer until the learner explicitly chooses a copy.
+    session.conflict=true;
+    clearTimeout(session.timer);session.timer=null;
     setDraftInputsEnabled(false);
     showDraftStatus(session,"Different unfinished drafts exist on this device and in school cloud. Choose which to continue. Neither copy will be discarded silently.");
     const localButton=node("button","rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-950",
@@ -484,13 +668,11 @@ if(panel&&list&&status&&schoolHost){
         showDraftStatus(session,"The device cannot hold a recovery backup. Free space or copy both drafts before choosing.");
         return;
       }
+      try{applyGeneralPayload(session.context.source,deviceDraft.payload);}
+      catch{showDraftStatus(session,"The device response no longer matches the verified questions. No draft was replaced.");return;}
+      retainRestoredDraft(session,deviceDraft.payload,true);
       session.conflict=false;
-      applyGeneralPayload(session.context.source,deviceDraft.payload);
       setDraftInputsEnabled(true);
-      writeDeviceAssessmentDraft(deviceDraftStorage,session.context,{
-        payload:deviceDraft.payload,pending:true,
-        revision:session.revision,submissionVersion:session.submissionVersion
-      });
       recoveryChoices.replaceChildren();
       showDraftStatus(session,"Device draft restored. School copy retained in device recovery history; syncing selected changes.");
       scheduleGeneralCloudDraft(session,100);
@@ -500,23 +682,26 @@ if(panel&&list&&status&&schoolHost){
         showDraftStatus(session,"The device cannot hold a recovery backup. Free space or copy both drafts before choosing.");
         return;
       }
+      try{applyGeneralPayload(session.context.source,cloudPayload);}
+      catch{showDraftStatus(session,"The school response no longer matches the verified questions. No draft was replaced.");return;}
+      retainRestoredDraft(session,cloudPayload,false);
       session.conflict=false;
-      applyGeneralPayload(session.context.source,cloudPayload);
       setDraftInputsEnabled(true);
-      writeDeviceAssessmentDraft(deviceDraftStorage,session.context,{
-        payload:cloudPayload,pending:false,revision:session.revision,
-        submissionVersion:session.submissionVersion
-      });
       recoveryChoices.replaceChildren();
       showDraftStatus(session,"School draft restored. The previous device copy is retained in local recovery history.");
     });
     recoveryChoices.replaceChildren(localButton,cloudButton);
   }
+  function retainRestoredDraft(session,payload,pending){
+    const row={payload:draftPayload(session.context.source,payload),pending,revision:session.revision,submissionVersion:session.submissionVersion};
+    const stored=writeDeviceAssessmentDraft(deviceDraftStorage,session.context,row);
+    session.memoryDraft=stored?null:row;
+  }
   async function restoreGeneralCloudDraft(session,submittedResponse){
-    const local=readDeviceAssessmentDraft(deviceDraftStorage,session.context)||session.memoryDraft;
+    const local=session.memoryDraft||readDeviceAssessmentDraft(deviceDraftStorage,session.context);
     let cloud;
     try{
-      cloud=await scoped(picker.scope,generalSubmissionsApi,"get_draft",{taskId:session.context.taskId});
+      cloud=await scopedDraft(session,"get_draft");
       if(!cloud||cloud.taskId!==session.context.taskId||
          !Number.isSafeInteger(Number(cloud.revision))||
          !Number.isSafeInteger(Number(cloud.submissionVersion)))
@@ -531,6 +716,7 @@ if(panel&&list&&status&&schoolHost){
       session.submissionVersion=local?.submissionVersion||session.submissionVersion;
       session.remoteVerified=false;
       setDraftInputsEnabled(true);
+      generalSubmitButton.disabled=true;
       showDraftStatus(session,"School cloud could not be reached. Device draft restored if available; editing is local-only until cloud verification succeeds.");
       return;
     }
@@ -539,6 +725,12 @@ if(panel&&list&&status&&schoolHost){
       session.loading=false;session.submitted=true;
       setDraftInputsEnabled(false);
       showDraftStatus(session,"This response was already submitted on another device. Refresh your assignments to view its official status.");
+      return;
+    }
+    if(Number(cloud.submissionVersion)!==session.submissionVersion){
+      session.loading=false;session.remoteVerified=false;session.conflict=true;
+      setDraftInputsEnabled(false);
+      showDraftStatus(session,"A newer submission was recorded. Close this editor and refresh assignments before revising.");
       return;
     }
     session.revision=Number(cloud?.revision||0);
@@ -551,10 +743,7 @@ if(panel&&list&&status&&schoolHost){
       if(!cloud?.payload&&local.submissionVersion===session.submissionVersion){
         applyGeneralPayload(session.context.source,local.payload);
         setDraftInputsEnabled(true);
-        writeDeviceAssessmentDraft(deviceDraftStorage,session.context,{
-          payload:local.payload,pending:true,revision:session.revision,
-          submissionVersion:session.submissionVersion
-        });
+        retainRestoredDraft(session,local.payload,true);
         showDraftStatus(session,"Unsynced device draft restored · saving it to school cloud.");
         scheduleGeneralCloudDraft(session,100);
       }else offerDraftConflict(session,local,cloudPayload);
@@ -562,14 +751,21 @@ if(panel&&list&&status&&schoolHost){
     }
     applyGeneralPayload(session.context.source,cloudPayload);
     setDraftInputsEnabled(true);
-    writeDeviceAssessmentDraft(deviceDraftStorage,session.context,{
-      payload:cloudPayload,pending:false,revision:session.revision,
-      submissionVersion:session.submissionVersion
-    });
+    retainRestoredDraft(session,cloudPayload,false);
     showDraftStatus(session,cloud?.payload?
       "Unsubmitted school draft restored · revision "+session.revision+".":
       "No unfinished school draft yet. Your response will save as you type.");
     offerArchivedDraftRecovery(session);
+  }
+  async function restoreGeneralCloudDraftSafely(session,submittedResponse){
+    try{await restoreGeneralCloudDraft(session,submittedResponse);}
+    catch{
+      if(generalDraft!==session)return;
+      session.loading=false;session.conflict=true;session.remoteVerified=false;
+      clearTimeout(session.timer);session.timer=null;
+      setDraftInputsEnabled(false);
+      showDraftStatus(session,"The saved response could not be matched to the verified assessment. Your saved copies are unchanged. Close and refresh before retrying, or contact your teacher.");
+    }
   }
   // Try to synchronize when students move away from the form. If the
   // browser's storage is blocked and the only copy lives in memory, warn
@@ -589,12 +785,12 @@ if(panel&&list&&status&&schoolHost){
   });
   window.addEventListener("online",()=>{
     const session=generalDraft;
-    if(!session||session.loading||session.submitted||!generalDialog.open)return;
+    if(!session||session.loading||session.submitted||session.conflict||!generalDialog.open)return;
     if(session.remoteVerified)scheduleGeneralCloudDraft(session,100);
     else{
       session.loading=true;
       setDraftInputsEnabled(false);
-      void restoreGeneralCloudDraft(session,
+      void restoreGeneralCloudDraftSafely(session,
         currentGeneralPayload(session.context.source));
     }
   });
@@ -602,12 +798,20 @@ if(panel&&list&&status&&schoolHost){
 
   function openGeneralSubmission(task,current){
     generalTask=task;generalTaskStatus=current||null;
-    const isLink=task.submissionSource==="link";
+    const isLink=task.submissionSource==="link",isChoice=isObjectiveSource(task.submissionSource);
     document.getElementById("v4GeneralSubmissionType").textContent=sourceLabel(task.submissionSource,task);
     document.getElementById("v4GeneralSubmissionTitle").textContent=task.title;
     document.getElementById("v4GeneralSubmissionMeta").textContent=
       "Due "+date(task.dueAt)+" · version "+(current?.version||0);
-    document.getElementById("v4TextResponseFields").classList.toggle("hidden",isLink);
+    document.getElementById("v4TextResponseFields").classList.toggle("hidden",isLink||isChoice);
+    choiceFields.classList.toggle("hidden",!isChoice);
+    if(isChoice)renderChoiceFields(task);else{matchingResponse=null;choiceFields.replaceChildren();}
+    generalDialog.classList.toggle("av-choice-response",isChoice);
+    document.getElementById("v4GeneralSubmissionClose").setAttribute("aria-label",isChoice?"Close and keep draft":"Close response editor");
+    document.getElementById("v4GeneralSubmissionCancel").textContent=isChoice?"Exit (keep draft)":"Cancel";
+    const repeatable=task.submissionPolicy?.version===1&&task.submissionPolicy.mode==="coursework";
+    generalSubmitButton.textContent=repeatable?"Submit response":isChoice?"Submit final answers":"Submit frozen response";
+    generalDialog.querySelector(".overflow-y-auto").scrollTop=0;
     document.getElementById("v4LinkResponseFields").classList.toggle("hidden",!isLink);
     document.getElementById("v4TextResponse").value=current?.payload?.response||"";
     document.getElementById("v4LinkResponseUrl").value=current?.payload?.url||"";
@@ -619,21 +823,21 @@ if(panel&&list&&status&&schoolHost){
         (current.revisionDueAt?" · Extension deadline: "+date(current.revisionDueAt):""):"";
     generalStatus.textContent=current?.status==="reopened"?
       "Edit the prior frozen response and submit a new immutable version.":
-      "Your response becomes read-only after submission unless your teacher requests a revision.";
+      repeatable?"You may submit an improved version while this task is open and before grading begins.":isChoice||task.submissionPolicy?.mode==="single"?"Your final submission cannot be edited.":"Your response becomes read-only after submission unless your teacher requests a revision.";
     detachGeneralDraft();
     const context=draftContext(task);
     if(!context){
       generalStatus.textContent="Choose a verified school before editing this response.";
       return;
     }
-    const session={context,loading:true,remoteVerified:false,revision:0,
+    const session={context,lease:picker.scope.lease(),loading:true,remoteVerified:false,revision:0,
       submissionVersion:Number(current?.version||0),timer:null,inFlight:null,
       conflict:false,submitted:false,memoryDraft:null};
     generalDraft=session;
     setDraftInputsEnabled(false);
     generalDialog.showModal();
     generalStatus.textContent="Checking school cloud for an unfinished response draft…";
-    void restoreGeneralCloudDraft(session,current?.payload||{});
+    void restoreGeneralCloudDraftSafely(session,current?.payload||{});
   }
   function mayCloseGeneralSubmission(){
     const session=generalDraft;
@@ -664,16 +868,26 @@ if(panel&&list&&status&&schoolHost){
     if(generalBusy||!generalTask||!picker?.scope.current||generalDraft?.loading||
        generalDraft?.conflict||!generalDraft?.remoteVerified)return;
     const source=generalTask.submissionSource;
-    const details=source==="text"?
-      {response:document.getElementById("v4TextResponse").value}:
-      {url:document.getElementById("v4LinkResponseUrl").value,note:document.getElementById("v4LinkResponseNote").value};
-    if(!confirm("Submit this frozen "+sourceLabel(source,generalTask).toLowerCase()+" for \""+generalTask.title+"\"? Changes require a teacher revision request after submission."))return;
+    const details=currentGeneralPayload(source);
+    const repeatable=generalTask.submissionPolicy?.version===1&&generalTask.submissionPolicy.mode==="coursework";
+    const policyNotice=repeatable?" You may submit a new version before grading begins and while the task is open.":isObjectiveSource(source)||generalTask.submissionPolicy?.mode==="single"?" This submission is final.":" Changes require a teacher revision request after submission.";
+    const choiceNotice=(isObjectiveSource(source)?"\n"+details.answers.filter(a=>source!=="identification"||a.text.trim()).length+" of "+objectiveQuestions(generalTask).length+" answered. Unanswered questions earn zero.":"")+policyNotice;
+    if(!confirm("Submit this "+sourceLabel(source,generalTask).toLowerCase()+" for "+generalTask.title+"?"+choiceNotice))return;
     generalBusy=true;
     const submit=document.getElementById("v4GeneralSubmissionSubmit");
-    const editable=[...generalForm.querySelectorAll("input,textarea,button")].filter(control=>!control.disabled);editable.forEach(control=>control.disabled=true);
+    const editable=[...generalForm.querySelectorAll("input,textarea,button,select")].filter(control=>!control.disabled);editable.forEach(control=>control.disabled=true);
     submit.disabled=true;generalStatus.textContent="Freezing your assessment response…";
     try{
-      const receipt=await scoped(picker.scope,generalSubmissionsApi,"submit",{taskId:generalTask.taskId,...details});
+      const session=generalDraft,taskId=generalTask.taskId;
+      if(isObjectiveSource(source)){
+        clearTimeout(session.timer);session.timer=null;
+        if(session.inFlight)await session.inFlight;
+        clearTimeout(session.timer);session.timer=null;
+        if(generalDraft!==session||session.conflict||!session.remoteVerified)
+          throw Error("A newer cloud draft exists or the verified school changed. Reopen the editor before submitting.");
+      }
+      const receipt=await scopedDraft(session,"submit",{taskId,...details,expectedSubmissionVersion:session.submissionVersion,
+        ...(isObjectiveSource(source)?{expectedDraftRevision:session.revision}:{})});
       generalStatus.textContent=receipt.alreadyExisted?
         "This exact response was already submitted. No duplicate version was created.":
         "Response submitted as frozen version "+receipt.version+".";
@@ -683,10 +897,15 @@ if(panel&&list&&status&&schoolHost){
       }
       detachGeneralDraft();
       generalDialog.close();generalTask=null;generalTaskStatus=null;
-      await render(picker.scope);
+      // A failed list refresh after the receipt is not a failed submission.
+      try{await render(picker.scope);}catch(error){console.warn("Submission confirmed; assignment refresh failed",error);}
     }catch(error){
-      generalStatus.textContent=error?.message||"Assessment response was not submitted.";
-    }finally{generalBusy=false;editable.forEach(control=>control.disabled=false);submit.disabled=false;}
+      if(isObjectiveSource(source)&&generalDraft&&/newer cloud draft/i.test(String(error?.message||"")))generalDraft.conflict=true;
+      generalStatus.textContent=(error?.message||"Submission could not be confirmed.")+" Your draft is retained. Retry the same response or refresh assignments to verify its official status.";
+    }finally{
+      generalBusy=false;editable.forEach(control=>control.disabled=false);
+      submit.disabled=Boolean(generalDraft?.conflict||generalDraft?.submitted||generalDraft?.loading||generalDraft&&!generalDraft.remoteVerified);
+    }
   })());
 
   const ghDialog=document.getElementById("v4GithubEvidenceDialog");
@@ -938,7 +1157,7 @@ if(panel&&list&&status&&schoolHost){
       onReady:scope=>void render(scope),
       onBeforeChange:async()=>{
         if(githubBusy||generalBusy||ghDialog.open||generalDialog.open)throw Error("Close the open assessment editor before switching schools.");
-        renderGeneration++;list.replaceChildren();
+        renderGeneration++;resetTaskFilters(true);list.replaceChildren();
         status.textContent="Switching verified school…";
       }
     });

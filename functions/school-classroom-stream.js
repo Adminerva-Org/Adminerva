@@ -5,7 +5,7 @@
  * classroom authority. Participation settings never change official enrollment,
  * academic access, submissions, grades, or Class Record data.
  */
-const {FieldValue}=require("firebase-admin/firestore");
+const {FieldValue,FieldPath,Timestamp}=require("firebase-admin/firestore");
 const {getSchoolContext,TenantAccessError}=require("./tenant-access.js");
 const {rowKey,checkId}=require("./school-academics.js");
 const {writeSchoolNotification}=require("./school-notifications.js");
@@ -32,6 +32,53 @@ function teachingTeam(offering,teacherUids){
     primaryNeedsReview=ids.length>0||Boolean(configured);
   }
   return {primaryTeacherUid,primarySource,primaryNeedsReview};
+}
+// The canonical post shape is shared by ordinary Classroom and the explicitly
+// opted-in restricted demo operation. Demo never sends ordinary notifications.
+function classroomPostRecord({schoolId,offeringId,uid,personId,authorName,role,kind,title,body,linkUrl,pinned,now}){
+  return {schoolId,offeringId,authorUid:uid,authorPersonId:personId||null,authorName,
+    authorRole:role,kind,title,body,linkUrl,pinned,status:"active",revision:1,createdAt:now,updatedAt:now};
+}
+async function readRestrictedDemoPosts({db,read,schoolId,offeringId}){
+  const snap=await read(db.collection("schools/"+schoolId+"/classroom_posts")
+    .where("schoolId","==",schoolId).where("offeringId","==",offeringId).where("status","==","active").limit(101));
+  if(snap.size>100)deny("resource-exhausted","This classroom requires paginated access. Ask your administrator.");
+  return snap.docs.filter(doc=>{
+    const row=doc.data();
+    return row.schoolId===schoolId&&row.offeringId===offeringId&&row.status==="active"&&row.authorRole==="teacher"&&
+      ["announcement","material"].includes(row.kind);
+  }).sort((a,b)=>Number(b.data().pinned===true)-Number(a.data().pinned===true)||
+    (millis(b.data().createdAt)||0)-(millis(a.data().createdAt)||0)||a.id.localeCompare(b.id))
+    .slice(0,20).map(doc=>{
+      const row=doc.data();
+      return {postId:doc.id,kind:row.kind,title:clean(row.title,160),body:clean(row.body,6000),
+        authorName:clean(row.authorName,140)||"Teacher",createdAt:millis(row.createdAt),pinned:row.pinned===true};
+    });
+}
+// This function is invoked only after the caller's exact demo policy, account,
+// school and current offering grant have been checked in the same transaction.
+async function prepareRestrictedDemoPost({db,read,schoolId,offeringId,binding,input}){
+  if(binding.role!=="teacher")deny("permission-denied","Only an assigned demo teacher may publish.");
+  if(!["announcement","material"].includes(input.kind)||typeof input.title!=="string"||typeof input.body!=="string"||
+     input.title.length>160||input.body.length>6000||!input.title.trim()&&!input.body.trim()||
+     typeof input.operationId!=="string"||!/^[a-f0-9-]{36}$/.test(input.operationId))
+    deny("invalid-argument","Provide a valid text announcement or material and operation ID.");
+  const title=input.title.trim(),body=input.body.trim();
+  const id=require("node:crypto").createHash("sha256").update(JSON.stringify([schoolId,offeringId,binding.uid,input.operationId])).digest("hex");
+  const prefix="schools/"+schoolId+"/",ref=db.doc(prefix+"classroom_posts/"+id);
+  const [prior,person]=await Promise.all([read(ref),read(db.doc(prefix+"people/"+binding.personId))]);
+  if(prior.exists){
+    const row=prior.data();
+    if(row.schoolId!==schoolId||row.offeringId!==offeringId||row.authorUid!==binding.uid||row.authorPersonId!==binding.personId||
+       row.authorRole!=="teacher"||row.kind!==input.kind||row.title!==title||row.body!==body||row.status!=="active")
+      deny("failed-precondition","This publishing operation has already been used. Refresh the classroom.");
+    return {postId:id,status:"active",alreadyPublished:true};
+  }
+  if(!person.exists||person.data().schoolId!==schoolId||person.data().authUid!==binding.uid)
+    deny("permission-denied","The staged teacher requires review.");
+  const now=FieldValue.serverTimestamp(),record=classroomPostRecord({schoolId,offeringId,uid:binding.uid,personId:binding.personId,
+    authorName:clean(person.data().displayName,140)||"Teacher",role:"teacher",kind:input.kind,title,body,linkUrl:"",pinned:false,now});
+  return {postId:id,status:"active",ref,record,alreadyPublished:false};
 }
 function createSchoolClassroomStreamService({db}){
  return async request=>{
@@ -125,19 +172,76 @@ function createSchoolClassroomStreamService({db}){
 
   const authority=await access(),action=input.action||"list";
 
+  // Versioned, opt-in pagination. Never use cursor content as authority.
+  // Exact timestamp nanoseconds and document ID provide a deterministic tie-break.
+  function readCursor(raw,postId=""){
+    if(raw===undefined||raw===null)return null;
+    if(typeof raw!=="object"||raw.version!==1||raw.schoolId!==ctx.schoolId||raw.offeringId!==offeringId||
+       (raw.postId||"")!==postId||!Number.isInteger(raw.seconds)||raw.seconds<0||raw.seconds>253402300799||
+       !Number.isInteger(raw.nanoseconds)||raw.nanoseconds<0||raw.nanoseconds>999999999||
+       (!postId&&typeof raw.pinned!=="boolean"))
+      deny("invalid-argument","Invalid classroom page cursor. Refresh the stream.");
+    const id=checkId(raw.id,"Classroom page cursor ID",128);
+    const time=new Timestamp(raw.seconds,raw.nanoseconds);
+    return postId?[time,id]:[raw.pinned,time,id];
+  }
+  function nextCursor(doc,postId=""){
+    if(!doc)return null;
+    const row=doc.data(),time=row.createdAt;
+    if(!time||!Number.isInteger(time.seconds)||!Number.isInteger(time.nanoseconds))
+      deny("failed-precondition","Classroom entry has no valid creation timestamp.");
+    return {version:1,schoolId:ctx.schoolId,offeringId,postId,id:doc.id,
+      seconds:time.seconds,nanoseconds:time.nanoseconds,...(postId?{}:{pinned:row.pinned===true})};
+  }
+  function activeQuery(collection){
+    return collection.where("schoolId","==",ctx.schoolId).where("offeringId","==",offeringId).where("status","==","active");
+  }
+  function commentView(doc){
+    const item=doc.data();
+    return {commentId:doc.id,body:item.body||"",authorName:item.authorName||"Class member",
+      authorRole:item.authorRole||"student",authorUid:item.authorUid||"",
+      createdAt:millis(item.createdAt),updatedAt:millis(item.updatedAt),revision:Number(item.revision||1),
+      canDelete:authority.canTeach||item.authorUid===ctx.uid};
+  }
+  async function commentPage(postId,cursor,limit=20){
+    let query=activeQuery(comments).where("postId","==",postId)
+      .orderBy("createdAt","desc").orderBy(FieldPath.documentId(),"desc");
+    const values=readCursor(cursor,postId);
+    if(values)query=query.startAfter(...values);
+    const snap=await query.limit(limit+1).get(),docs=snap.docs.slice(0,limit);
+    return {comments:docs.map(commentView).reverse(),
+      nextCommentCursor:snap.docs.length>limit?nextCursor(docs.at(-1),postId):null};
+  }
+  async function postPage(cursor){
+    let query=activeQuery(posts).orderBy("pinned","desc").orderBy("createdAt","desc").orderBy(FieldPath.documentId(),"desc");
+    const values=readCursor(cursor);
+    if(values)query=query.startAfter(...values);
+    const snap=await query.limit(21).get(),docs=snap.docs.slice(0,20);
+    return {docs,nextPostCursor:snap.docs.length>20?nextCursor(docs.at(-1)):null};
+  }
+  if(action==="list_comments"){
+    const postId=checkId(input.postId,"Classroom post ID",128),post=await posts.doc(postId).get();
+    if(!post.exists||post.data().schoolId!==ctx.schoolId||post.data().offeringId!==offeringId||post.data().status!=="active")
+      deny("not-found","Classroom post not found.");
+    const config=await settings(authority),perm=permissions(authority,config);
+    return {offeringId,postId,...await commentPage(postId,input.commentCursor),canComment:perm.canComment};
+  }
+
   if(action==="list"){
     const config=await settings(authority),perm=permissions(authority,config);
+    if(input.pageVersion!==undefined&&input.pageVersion!==1)deny("invalid-argument","Unsupported classroom pagination version.");
+    const paged=input.pageVersion===1;
     const [postSnap,commentSnap,grantSnap,muteSnap,scheduleDoc]=await Promise.all([
-      posts.where("offeringId","==",offeringId).limit(101).get(),
-      comments.where("offeringId","==",offeringId).limit(301).get(),
+      paged?postPage(input.postCursor):posts.where("offeringId","==",offeringId).limit(101).get(),
+      paged?Promise.resolve(null):comments.where("offeringId","==",offeringId).limit(301).get(),
       db.collection(prefix+"staff_assignments").where("offeringId","==",offeringId).limit(31).get(),
       authority.canTeach?db.collection(prefix+"classroom_mutes").where("offeringId","==",offeringId).limit(101).get():Promise.resolve(null),
       db.doc(prefix+"class_schedules/"+offeringId).get()
     ]);
-    if(postSnap.size===101)deny("resource-exhausted","This classroom stream requires pagination.");
-    if(commentSnap.size===301)deny("resource-exhausted","Classroom comments require pagination.");
+    if(!paged&&postSnap.size===101)deny("resource-exhausted","This classroom stream requires pagination.");
+    if(!paged&&commentSnap.size===301)deny("resource-exhausted","Classroom comments require pagination.");
     if(muteSnap?.size===101)deny("resource-exhausted","Classroom mute records require pagination.");
-    const activeComments=commentSnap.docs.map(doc=>({id:doc.id,...doc.data()}))
+    const activeComments=(commentSnap?.docs||[]).map(doc=>({id:doc.id,...doc.data()}))
       .filter(item=>item.schoolId===ctx.schoolId&&item.status==="active");
     const commentsByPost=new Map();
     for(const item of activeComments){
@@ -151,15 +255,17 @@ function createSchoolClassroomStreamService({db}){
       });commentsByPost.set(item.postId,list);
     }
     for(const list of commentsByPost.values())list.sort((a,b)=>(a.createdAt||0)-(b.createdAt||0));
+    const commentPages=paged?new Map(await Promise.all(postSnap.docs.map(async doc=>[doc.id,await commentPage(doc.id,null,10)]))):null;
     const items=postSnap.docs.map(doc=>({id:doc.id,...doc.data()}))
       .filter(item=>item.schoolId===ctx.schoolId&&item.status==="active")
-      .sort((a,b)=>(millis(b.createdAt)||0)-(millis(a.createdAt)||0))
+      .sort((a,b)=>paged?0:(millis(b.createdAt)||0)-(millis(a.createdAt)||0))
       .map(item=>({
         postId:item.id,kind:item.kind||"announcement",title:item.title||"",
         body:item.body||"",linkUrl:item.linkUrl||"",pinned:item.pinned===true,
         authorName:item.authorName||"Teacher",authorRole:item.authorRole||"teacher",
         authorUid:item.authorUid||"",createdAt:millis(item.createdAt),updatedAt:millis(item.updatedAt),
-        revision:Number(item.revision||1),comments:commentsByPost.get(item.id)||[],
+        revision:Number(item.revision||1),comments:commentPages?.get(item.id)?.comments||commentsByPost.get(item.id)||[],
+        ...(paged?{nextCommentCursor:commentPages.get(item.id)?.nextCommentCursor||null}:{}),
         canEdit:item.authorUid===ctx.uid&&(item.authorRole!=="student"||perm.canPost),
         canModerate:authority.canTeach||item.authorUid===ctx.uid
       }));
@@ -180,6 +286,7 @@ function createSchoolClassroomStreamService({db}){
     return {
       offeringId,teachers,primaryTeacherUid:team.primaryTeacherUid,
       primarySource:team.primarySource,primaryNeedsReview:team.primaryNeedsReview,posts:items,...perm,
+      ...(paged?{pageVersion:1,nextPostCursor:postSnap.nextPostCursor}:{}),
       viewer:{role:authority.role,personId:authority.personId||null,muted:config.muted},
       settings:{participationMode:config.participationMode,revision:config.revision},
       schedule:scheduleDoc.exists&&scheduleDoc.data().schoolId===ctx.schoolId&&scheduleDoc.data().status!=="archived"?{
@@ -258,11 +365,8 @@ function createSchoolClassroomStreamService({db}){
     const title=clean(input.title,160),body=clean(input.body,6000),linkUrl=student?"":safeUrl(input.linkUrl);
     if(!body&&!title)deny("invalid-argument","Write a classroom post before publishing.");
     const postRef=posts.doc(),now=FieldValue.serverTimestamp(),name=authorName(authority);
-    await postRef.create({
-      schoolId:ctx.schoolId,offeringId,authorUid:ctx.uid,authorPersonId:authority.personId||null,
-      authorName:name,authorRole:student?"student":"teacher",kind,title,body,linkUrl,
-      pinned:student?false:input.pinned===true,status:"active",revision:1,createdAt:now,updatedAt:now
-    });
+    await postRef.create(classroomPostRecord({schoolId:ctx.schoolId,offeringId,uid:ctx.uid,personId:authority.personId,
+      authorName:name,role:student?"student":"teacher",kind,title,body,linkUrl,pinned:student?false:input.pinned===true,now}));
     if(student){
       await notifyUids(await teacherRecipients(),{
         id:"classroom_student_post_"+postRef.id,title:"New student classroom post",
@@ -383,4 +487,4 @@ function createSchoolClassroomStreamService({db}){
   deny("invalid-argument","Unknown classroom stream operation.");
  };
 }
-module.exports={createSchoolClassroomStreamService};
+module.exports={createSchoolClassroomStreamService,readRestrictedDemoPosts,prepareRestrictedDemoPost};
