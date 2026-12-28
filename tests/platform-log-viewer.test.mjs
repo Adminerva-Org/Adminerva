@@ -954,3 +954,32 @@ test("diagnostic live filters capture a single control snapshot and batch visibl
  assert.match(viewer,/diagnosticClockFormats\[index\]\?\?=new Intl.DateTimeFormat/);
  assert.match(page,/id="pl-events" aria-busy="false"/);
 });
+
+test("operations batches pure presentation without detaching provider observation subscribers",()=>{
+ const ops=read("js/core/platform-operations.mjs"),page=read("platform-operations.html");
+ for(const [start,end] of [["function renderWorklist","function renderReviewMetrics"],["function renderReviewMetrics","function renderAttention"],["function render(data)","function renderCurrentView"],["function renderIncidents","function syncCurrentRoute"]]){
+  const part=ops.slice(ops.indexOf(start),ops.indexOf(end));
+  assert.match(part,/document\.createDocumentFragment\(\)/);
+  assert.match(part,/replaceChildren\(fragment\)/);
+ }
+ const detail=ops.slice(ops.indexOf("function renderDetails"),ops.indexOf("function ownershipLabel"));
+ assert.match(detail,/!firstIncidentByFingerprint\.has\(key\)/);
+ assert.match(detail,/firstIncidentByFingerprint\.get\(row\.key\)/);
+ assert.match(detail,/patterns\.replaceChildren\(patternFragment\)/);
+ const visuals=ops.slice(ops.indexOf("function renderVisuals"),ops.indexOf("function renderCloudLoader"));
+ assert.doesNotMatch(visuals,/createDocumentFragment/);
+ assert.match(ops,/if\(!output\.isConnected\)return/);
+ assert.match(ops,/manilaDateTime\?\?=new Intl\.DateTimeFormat/);
+ assert.match(page,/platform-operations\.mjs\?v=20261229-render2/);
+});
+
+test("incident creation has in-dialog pending state and offline outcomes remain unconfirmed",()=>{
+ const ops=read("js/core/platform-operations.mjs"),page=read("platform-operations.html");
+ assert.match(page,/id="opc-dialog" aria-labelledby="opc-dialog-title"/);
+ assert.match(page,/id="opc-incident-form-status" role="status"/);
+ assert.match(ops,/setApplicationState\(\$\("opc-incident-form-status"\),"saving","Creating incident…"\)/);
+ assert.match(ops,/opc-close","opc-title","opc-severity","opc-description"\]\)\$\(id\)\.disabled=busy/);
+ assert.match(ops,/\$\("opc-dialog"\)\.addEventListener\("cancel",event=>\{if\(busy\)event\.preventDefault\(\);\}\)/);
+ assert.match(ops,/Connection lost; operation not confirmed\. Reconnect and check the current record before retrying/);
+ assert.match(ops,/Overview refresh failed; reload before any further action/);
+});
