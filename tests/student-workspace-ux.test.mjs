@@ -277,7 +277,7 @@ test("student post edit checks revision, archive uses explicit confirmation, and
 
 test("student classroom lists each enrolled offering without subject-name priority or merged counts",()=>{
   const source=readFileSync(new URL("../js/student/classroom.mjs",import.meta.url),"utf8");
-  const start=source.indexOf("function groupSubjects("),end=source.indexOf("function say(",start);
+  const start=source.indexOf("function groupSubjects("),end=source.indexOf("function clearAgenda(",start);
   assert.ok(start>=0&&end>start);
   const context=vm.createContext({
     profile:{classes:[

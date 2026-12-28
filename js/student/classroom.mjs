@@ -97,8 +97,8 @@ function groupSubjects(profile,tasks){
     byOffering.set(row.offeringId,{subjectId:row.subjectId,subject:row.subject||"Subject",classes:[row],offeringIds:[row.offeringId],legacy:false,assignmentCount:countsAvailable?0:null});
   }
   const seen=new Set();
-  for(const task of tasks||[]){
-    const item=byOffering.get(task.offeringId);
+  for(const task of Array.isArray(tasks)?tasks:[]){
+    const item=byOffering.get(task?.offeringId);
     if(item&&task.taskId&&!seen.has(task.taskId)){seen.add(task.taskId);item.assignmentCount++;}
   }
   return [...byOffering.values()].sort((a,b)=>a.subject.localeCompare(b.subject)||String(a.classes[0].section||"").localeCompare(String(b.classes[0].section||""))||String(a.classes[0].term||"").localeCompare(String(b.classes[0].term||""))||a.offeringIds[0].localeCompare(b.offeringIds[0]));
@@ -127,8 +127,8 @@ function renderAgenda(){
         node("span","block text-xs text-slate-600",slot.startTime+"–"+slot.endTime+(slot.room?" · "+slot.room:"")));group.append(link);
     }scheduleHost.append(group);
   }
-  let format;try{format=new Intl.DateTimeFormat(undefined,{dateStyle:"medium",timeStyle:"short",...(timezone?{timeZone:timezone}:{})});}catch{format=new Intl.DateTimeFormat(undefined,{dateStyle:"medium",timeStyle:"short"});}
-  el("classroomScheduleZone").textContent=timezone&&!scheduleLoading?"School time: "+timezone:"Meeting times are as entered by the school. Deadlines use your device time.";
+  const format=new Intl.DateTimeFormat(undefined,{dateStyle:"medium",timeStyle:"short"});
+  el("classroomScheduleZone").textContent=(timezone&&!scheduleLoading?"Meeting times: "+timezone+".":"Meeting times are as entered by the school.")+" Deadlines use your device time.";
   if(!deadlineAvailable||!deadlines.length)deadlineHost.append(node("p","text-sm text-slate-600 p-2",deadlineAvailable?"No upcoming scheduled deadlines.":"Deadlines could not be loaded. Refresh to retry."));
   else for(const item of deadlines.slice(0,deadlineLimit)){
     const link=node("a","block rounded-lg border border-slate-200 p-3 min-h-[44px] hover:bg-slate-50");
