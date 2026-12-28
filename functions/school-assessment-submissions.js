@@ -14,11 +14,22 @@ const {studentAccountUids,studentRecordUidAllowed}=require("./student-account-hi
 
 function deny(code,message){throw new TenantAccessError(code,message)}
 const hash=(...values)=>createHash("sha256").update(JSON.stringify(values)).digest("hex");
-const {SOURCE:CHOICE_SOURCE,IDENTIFICATION_SOURCE,MATCHING_SOURCE,isObjectiveSource,objectiveQuestions,objectiveKey,normalizeObjectiveAnswers,checkedObjectiveScores}=require("./multiple-choice-assessment.js");
+const {SOURCE:CHOICE_SOURCE,IDENTIFICATION_SOURCE,MATCHING_SOURCE,isObjectiveSource,objectiveQuestions,objectiveKey,normalizeObjectiveAnswers,checkedObjectiveScores,normalizeMultipleAnswerResponses}=require("./multiple-choice-assessment.js");
 const GENERAL_SOURCES=new Set(["text","link",CHOICE_SOURCE,IDENTIFICATION_SOURCE,MATCHING_SOURCE]);
 const {singleSubmission,courseworkResubmission}=require("./assessment-submission-policy.js");
 
+// Multiple-answer codecs are prepared here before the source is registered.
+// The callable's GENERAL_SOURCES allowlist remains the authority for access.
+function normalizeMultipleAnswerPayload(input,questions){
+  if(!input||typeof input!=="object"||Array.isArray(input))
+    deny("invalid-argument","Invalid multiple-answer payload.");
+  const payload={answers:normalizeMultipleAnswerResponses(questions,input.answers)};
+  if(Buffer.byteLength(JSON.stringify(payload),"utf8")>96*1024)
+    deny("invalid-argument","The multiple-answer response exceeds the storage budget.");
+  return payload;
+}
 function normalizePayload(source,input={},questions){
+  if(source==="multiple_answer")return normalizeMultipleAnswerPayload(input,questions);
   if(isObjectiveSource(source))return {answers:normalizeObjectiveAnswers(source,questions,input.answers)};
   if(source==="text"){
     const response=String(input.response||"").trim();
@@ -40,6 +51,7 @@ function normalizePayload(source,input={},questions){
 }
 // Drafts accept incomplete answers, unlike the submitted immutable payload.
 function normalizeDraftPayload(source,input={},questions){
+  if(source==="multiple_answer")return normalizeMultipleAnswerPayload(input,questions);
   if(isObjectiveSource(source))return {answers:normalizeObjectiveAnswers(source,questions,input.answers)};
   if(source==="text"){
     const response=String(input.response??"");
@@ -55,7 +67,9 @@ function normalizeDraftPayload(source,input={},questions){
   deny("invalid-argument","Only written and link responses support this draft.");
 }
 function digestSubmission(source,payload){
-  if(!GENERAL_SOURCES.has(source))throw Error("Unsupported general assessment source.");
+  // Evidence verification hashes the stored bytes/shape as-is. Do not normalize
+  // a stored payload here: reordered or changed evidence must remain detectable.
+  if(!GENERAL_SOURCES.has(source)&&source!=="multiple_answer")throw Error("Unsupported general assessment source.");
   return createHash("sha256").update(JSON.stringify({source,payload})).digest("hex");
 }
 function extensionTimestamp(value){
@@ -541,4 +555,4 @@ function createSchoolAssessmentSubmissionService({db}){
  };
 }
 
-module.exports={createSchoolAssessmentSubmissionService,digestSubmission,normalizePayload};
+module.exports={createSchoolAssessmentSubmissionService,digestSubmission,normalizePayload,normalizeDraftPayload};

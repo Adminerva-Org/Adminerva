@@ -620,3 +620,36 @@ test("objective release and coursework revisions fail closed on malformed persis
  assert.throws(()=>multipleAnswerDeploymentContent(draft,{version:2}));
  assert.equal(isObjectiveSource("multiple_answer"),false);
 });
+
+ test("multiple-answer cloud draft and immutable evidence codecs preserve canonical selection sets without registering the source",()=>{
+ const {freezeMultipleAnswerQuestions,isObjectiveSource}=require("../functions/multiple-choice-assessment.js");
+ const {normalizeDraftPayload}=require("../functions/school-assessment-submissions.js");
+ const {createHash}=require("node:crypto");
+
+ const source="multiple_answer";
+ const draft=[{id:"q2",prompt:"Select two",selectionMode:"multiple",points:3,options:[{id:"b",text:"B"},{id:"a",text:"A"},{id:"c",text:"C"}],correctOptionIds:["b","c"]},{id:"q1",prompt:"Select all",selectionMode:"multiple",points:2,options:[{id:"a",text:"A"},{id:"b",text:"B"}],correctOptionIds:["a","b"]}];
+ const frozen=freezeMultipleAnswerQuestions(draft),questions=frozen.questions;
+ const raw={answers:[{questionId:"q1",optionIds:["b","a"]},{questionId:"q2",optionIds:["c","b"]}]};
+ const canonical={answers:[{questionId:"q2",optionIds:["b","c"]},{questionId:"q1",optionIds:["a","b"]}]};
+ const payload=normalizePayload(source,{...raw,schoolId:"untrusted",expectedRevision:2},questions);
+ assert.deepEqual(payload,canonical);
+ assert.deepEqual(normalizeDraftPayload(source,raw,questions),canonical);
+ assert.equal(digestSubmission(source,payload),digestSubmission(source,normalizePayload(source,canonical,questions)));
+ assert.equal(digestSubmission(source,payload).length,64);
+ assert.notEqual(digestSubmission(source,payload),digestSubmission(source,raw));
+ assert.notEqual(digestSubmission(source,payload),digestSubmission("multiple_choice",payload));
+ assert.notEqual(digestSubmission(source,payload),digestSubmission(source,{...payload,extra:true}));
+ assert.notEqual(digestSubmission(source,payload),digestSubmission(source,{answers:[{questionId:"q2",optionIds:["b"]},payload.answers[1]]}));
+ assert.deepEqual(normalizeDraftPayload(source,{answers:[]},questions),{answers:[]});
+ assert.deepEqual(normalizePayload(source,{answers:[{questionId:"q2",optionIds:[]}]},questions),{answers:[]});
+ assert.deepEqual(normalizeDraftPayload(source,{answers:[{questionId:"q2",optionIds:["b"]}]},questions),{answers:[{questionId:"q2",optionIds:["b"]}]});
+ for(const input of [null,[],{}, {answers:null},{answers:[{questionId:"q2",optionIds:["b","b"]}]},{answers:[{questionId:"q2",optionIds:["x"]}]},{answers:[{questionId:"x",optionIds:[]}]},{answers:[{questionId:"q1",optionIds:[],correct:true}]},{answers:[{questionId:"q2",optionIds:[]},{questionId:"q2",optionIds:["b"]}]}]){
+  assert.throws(()=>normalizePayload(source,input,questions));
+  assert.throws(()=>normalizeDraftPayload(source,input,questions));
+ }
+ assert.throws(()=>digestSubmission("unregistered",{answers:[]}));
+ assert.equal(isObjectiveSource(source),false);
+ const single=freezeQuestions([{id:"s",prompt:"Single",points:1,options:[{id:"a",text:"A"},{id:"b",text:"B"}],correctOptionId:"a"}]);
+ assert.deepEqual(normalizePayload("multiple_choice",{answers:[{questionId:"s",optionId:"a"}]},single.questions),{answers:[{questionId:"s",optionId:"a"}]});
+ assert.equal(digestSubmission("text",{response:"legacy"}),createHash("sha256").update(JSON.stringify({source:"text",payload:{response:"legacy"}})).digest("hex"));
+});

@@ -121,6 +121,21 @@ test("objective lifecycle freezes keys, rejects out-of-scope or stale answers, c
   for(const submissionSource of ["multiple_answer","text","studio","github","link","multiple_choice","identification","matching"])
    await assert.rejects(assign(req(teacher,"deploy",{blueprintId:multiple.id,offeringId,requestKey:"multiple-"+submissionSource,submissionSource,opensAt:new Date(Date.now()-60000).toISOString(),dueAt:new Date(Date.now()+600000).toISOString()})));
   assert.equal((await db.collection(p+"assessments").where("blueprintId","==",multiple.id).get()).size,0);
+  // Even a synthetically seeded published task must remain unavailable until
+  // the complete lifecycle is registered. No real deployment is performed.
+  const stagedTaskId="unregistered-multiple-answer";
+  const stagedRef=db.doc(p+"assessments/"+stagedTaskId);
+  await stagedRef.set({schoolId,offeringId,ownerUid:teacher,reviewerUid:teacher,status:"deployed",published:true,
+   lifecycle:"active",submissionSource:"multiple_answer",blueprintId:multiple.id,
+   multipleAnswerQuestions:multipleDraft.multipleAnswerQuestions.map(({correctOptionIds,...q})=>q),
+   rubric:[{name:"Question 1",points:3}],rubricMax:3});
+  try{
+   for(const action of ["get_draft","save_draft","submit"])
+    await assert.rejects(respond(req(student,action,{taskId:stagedTaskId,answers:[{questionId:"mq",optionIds:["a","b"]}],expectedRevision:0,submissionVersion:0,expectedDraftRevision:0,expectedSubmissionVersion:0})),{code:"not-found"});
+   await assert.rejects(grade(req(teacher,"get",{taskId:stagedTaskId})),{code:"permission-denied"});
+   for(const collection of ["assessment_response_drafts","assessment_submissions","student_grades"])
+    assert.equal((await db.collection(p+collection).where("taskId","==",stagedTaskId).get()).size,0);
+  }finally{await stagedRef.delete();}
   const copyMatching=await create(req(teacher,"copy",{resourceId:matching.id}));
   const matchingCopy=(await db.doc(p+"assessment_blueprints/"+copyMatching.id).get()).data();
   assert.deepEqual(matchingCopy.matchingGroups,matchingDraft.matchingGroups);
