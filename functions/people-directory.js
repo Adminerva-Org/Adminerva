@@ -1311,7 +1311,7 @@ function createPeopleDirectoryService({db,platformSummaryOnly=false,mailTranspor
           status:row.status,...state,expiresAt:Number.isFinite(expires)?expires:null,revision:Number(row.revision)||1,personRevision:Number(safePerson?.revision)||1,
           canShare:Boolean(email&&state.state==="invited"),canRenew:Boolean(eligible&&row.status==="pending"&&Number.isFinite(expires)&&expires<=now&&!row.demoAdmissionReview),
           canReissue:Boolean(recovery),delivery:mailDeliveryState(row),
-          canSendEmail:Boolean(eligible&&state.state==="invited"&&mailTransport.enabled()&&mailRetryAllowed(row,now))};
+          canSendEmail:Boolean(eligible&&(!ctx.demoDraftPreparation||ctx.platformOverride)&&state.state==="invited"&&mailTransport.enabled()&&mailRetryAllowed(row,now))};
       }));
       return {schoolId,schoolState:ctx.schoolState,mailEnabled:mailTransport.enabled(),items:items.filter(Boolean),nextCursor:snap.docs.length>limit?docs.at(-1).id:null};
     }
@@ -1563,7 +1563,7 @@ function createPeopleDirectoryService({db,platformSummaryOnly=false,mailTranspor
       const invitationId=createHash("sha256").update(input.role+"\0"+email).digest("hex").slice(0,48);
       const ref=db.collection("schools/"+ctx.schoolId+"/invitations").doc(invitationId);
       const audit=db.collection("schools/"+ctx.schoolId+"/directory_audit").doc();
-      let resultPersonId=null,personCreated=false,resultRevision=1;
+      let resultPersonId=null,personCreated=false,resultRevision=1,resultDelivery="not_sent";
       await db.runTransaction(async tx=>{
         await requireCurrentAdmin(tx);
         const existing=await tx.get(ref);
@@ -1576,7 +1576,7 @@ function createPeopleDirectoryService({db,platformSummaryOnly=false,mailTranspor
         const linkedPersonId=createStaff?(prior?id(prior.personId):newIdentity.personId):requestedPersonId;
         const personRef=base.doc(linkedPersonId),person=await tx.get(personRef);
         const creatingPerson=createStaff&&!prior&&!person.exists;
-        resultPersonId=linkedPersonId;personCreated=false;resultRevision=1;
+        resultPersonId=linkedPersonId;personCreated=false;resultRevision=1;resultDelivery="not_sent";
         const expectedKind=input.role==="student"?"student":"staff";
         if(!creatingPerson){
           if(!person.exists||person.data().schoolId!==ctx.schoolId||person.data().status!=="active")
@@ -1609,7 +1609,7 @@ function createPeopleDirectoryService({db,platformSummaryOnly=false,mailTranspor
             if((prior.personId||null)!==linkedPersonId)
               throw new TenantAccessError("failed-precondition","The linked person changed. Review the original invitation.");
             resultRevision=Number(prior.revision)||1;
-            if(prior.expiresAt?.toMillis?.() && prior.expiresAt.toMillis()>Date.now())return;
+            if(prior.expiresAt?.toMillis?.() && prior.expiresAt.toMillis()>Date.now()){resultDelivery=mailDeliveryState(prior);return;}
             resultRevision++;
             const now=FieldValue.serverTimestamp();
             tx.update(ref,{expiresAt:Timestamp.fromMillis(Date.now()+7*24*60*60*1000),
@@ -1642,7 +1642,7 @@ function createPeopleDirectoryService({db,platformSummaryOnly=false,mailTranspor
         tx.create(audit,{schoolId:ctx.schoolId,actorUid:ctx.uid,
           action:"create_invitation",invitationId,personId:linkedPersonId,...(recoveryRevisions?{reviewedRevocationIds:[...recoveryRevisions.keys()]}:{}),...(creatingPerson?{staffProfileCreated:true}:{}),createdAt:now});
       });
-      let delivery="not_sent";
+      let delivery=resultDelivery;
       if(unified&&input.sendEmail===true){
         // Invitation is already committed. Never misreport a transport failure
         // as an invitation failure or retry it by recreating the profile.

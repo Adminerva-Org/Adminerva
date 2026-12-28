@@ -8,7 +8,11 @@ const emailOK=value=>typeof value==="string"&&value.length<=254&&value===value.t
 const fail=(code,message)=>{throw new TenantAccessError(code,message);};
 function mailDeliveryState(row){
  const delivery=row?.mailDelivery;
- return delivery?.revision===(Number(row?.revision)||1)&&["sending","accepted","rejected","uncertain","cancelled"].includes(delivery.state)?delivery.state:"not_sent";
+ if(!delivery)return "not_sent";
+ const revision=Number(row?.revision)||1;
+ if(Number.isSafeInteger(delivery.revision)&&delivery.revision>=1&&delivery.revision<revision)return "not_sent";
+ if(delivery.revision!==revision||!Number.isSafeInteger(delivery.attempt)||delivery.attempt<1||delivery.attempt>MAX_ATTEMPTS||!Number.isFinite(delivery.startedAt))return "uncertain";
+ return ["sending","accepted","rejected","uncertain","cancelled"].includes(delivery.state)?delivery.state:"uncertain";
 }
 function mailRetryAllowed(row,now=Date.now()){
  const state=mailDeliveryState(row),d=row?.mailDelivery;
@@ -40,11 +44,15 @@ function createInvitationMailTransport({env=process.env,fetcher=globalThis.fetch
 async function sendStaffInvitationEmail({db,ctx,request,requireCurrentAdmin,transport,invitationId,expectedRevision,manual=false,clock=Date.now}){
  if(!/^[a-f0-9]{48}$/.test(invitationId||"")||!Number.isSafeInteger(expectedRevision)||expectedRevision<1)fail("invalid-argument","Refresh the invitation before sending.");
  if(ctx.platformOverride&&request.data?.platformMode!=="assist")fail("permission-denied","Use System Admin Assist to send school invitations.");
- if(!transport.enabled())return "not_configured";
+ const schoolId=ctx.schoolId,prefix="schools/"+schoolId+"/",ref=db.doc(prefix+"invitations/"+invitationId),now=clock();
+ const initial=await ref.get(),initialRow=initial.data();
+ if(!initial.exists||initialRow.schoolId!==schoolId||(Number(initialRow.revision)||1)!==expectedRevision||initialRow.status!=="pending")fail("failed-precondition","Refresh the pending invitation before sending.");
+ const previous=mailDeliveryState(initialRow);
+ if(previous!=="not_sent"&&(!manual||!mailRetryAllowed(initialRow,now)))return previous;
+ if(!transport.enabled())return previous==="not_sent"?"not_configured":previous;
  let send;
  try{send=await transport.prepare();}catch{return "configuration_unavailable";}
  if(typeof send!=="function")return "configuration_unavailable";
- const schoolId=ctx.schoolId,prefix="schools/"+schoolId+"/",ref=db.doc(prefix+"invitations/"+invitationId),now=clock();
  const rate=db.doc(prefix+"mail_delivery_limits/"+new Date(now).toISOString().slice(0,10)),audit=db.collection(prefix+"directory_audit").doc();
  let job=null,state="not_sent";
  await db.runTransaction(async tx=>{

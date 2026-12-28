@@ -310,10 +310,12 @@ test("unified invitation creates or reuses one school staff profile atomically",
   get:async()=>{const docs=[...rows.keys()].filter(key=>key.startsWith(path+"/")&&key.split("/").length===path.split("/").length+1&&key.split("/").at(-1)>after&&filters.every(([field,value])=>rows.get(key)[field]===value)).sort().slice(0,cap).map(snap);return {size:docs.length,docs};}
  });
  const writes=[],db={doc:ref,collection,runTransaction:async fn=>{
-  const pending=[];const result=await fn({get:r=>r.get(),create:(r,v)=>{assert(!rows.has(r.path));pending.push([r.path,v]);},update:(r,v)=>pending.push([r.path,{...rows.get(r.path),...v}])});
+  const pending=[];const result=await fn({get:r=>r.get(),create:(r,v)=>{assert(!rows.has(r.path));pending.push([r.path,v]);},update:(r,v)=>pending.push([r.path,{...rows.get(r.path),...v}]),set:(r,v)=>pending.push([r.path,v])});
   for(const [path,value] of pending){rows.set(path,value);writes.push(path);}return result;
  }};
- const service=createPeopleDirectoryService({db});
+ let mailEnabled=false,mailOutcome="accepted";const providerCalls=[];
+ const mailTransport={enabled:()=>mailEnabled,prepare:async()=>async job=>{providerCalls.push(job);if(mailOutcome==="timeout")throw Error("network timeout");return {state:mailOutcome};}};
+ const service=createPeopleDirectoryService({db,mailTransport});
  const request=data=>({auth:{uid,token:{email:"admin@example.test",email_verified:true}},data:{schoolId,...data}});
  const invite={action:"invite",role,email,unifiedStaff:true,createStaffProfile:true,displayName:"New Teacher"};
  const key=createHash("sha256").update(role+"\0"+email).digest("hex").slice(0,48);
@@ -353,6 +355,25 @@ test("unified invitation creates or reuses one school staff profile atomically",
  assert.equal(rows.get(invitePath).revision,4);assert.equal(rows.get(invitePath).status,"pending");assert.equal(rows.get(prefix+"people/"+first.personId).authUid,null);
  assert.equal([...rows.keys()].filter(key=>key.startsWith(prefix+"people/")).length,1);
  assert.equal([...rows.keys()].filter(key=>key.includes("/memberships/")).length,1);
+ const send={action:"send_invitation_email",invitationId:key,expectedRevision:4,platformMode:"assist"};
+ const beforeMail=writes.length;
+ assert.equal((await service(request(send))).delivery,"not_configured");assert.equal(writes.length,beforeMail);assert.equal(providerCalls.length,0);
+ mailEnabled=true;
+ await assert.rejects(service(request({...send,platformMode:""})),/System Admin Assist/);
+ await assert.rejects(service(request({...send,expectedRevision:3})),/Refresh/);
+ assert.equal(providerCalls.length,0);
+ const sent=await service(request(send));assert.equal(sent.delivery,"accepted");assert.equal(providerCalls.length,1);
+ assert.equal(providerCalls[0].email,email);assert.equal(providerCalls[0].schoolId,schoolId);assert.equal(providerCalls[0].draft,true);
+ assert.equal(rows.get(invitePath).status,"pending");assert.equal(rows.get(invitePath).revision,4);
+ assert.equal((await service(request(send))).delivery,"accepted");assert.equal(providerCalls.length,1);
+ const repeated=await service(request({...invite,platformMode:"assist",sendEmail:true}));assert.equal(repeated.delivery,"accepted");assert.equal(providerCalls.length,1);
+ rows.get(invitePath).mailDelivery.startedAt-=301000;mailOutcome="timeout";
+ assert.equal((await service(request(send))).delivery,"uncertain");assert.equal(providerCalls.length,2);
+ assert.equal((await service(request(send))).delivery,"uncertain");assert.equal(providerCalls.length,2);
+ assert.equal(rows.get(invitePath).mailDelivery.state,"uncertain");
+ assert.equal(rows.get(prefix+"people/"+first.personId).authUid,null);
+ assert.equal([...rows.keys()].filter(key=>key.startsWith(prefix+"people/")).length,1);
+ assert.equal([...rows.keys()].filter(key=>key.includes("/memberships/")).length,1);
 });
 
 test("bulk staff invitations validate every row, reuse canonical writer and stop on uncertain receipt",async()=>{
@@ -389,4 +410,18 @@ test("invitation workspace states reflect exact school membership and do not inf
  assert.equal(state({person:{...person,authUid:"u"},invitation:{...invitation,status:"demo_staged",stagedUid:"u"},membership:{...membership,status:"suspended",demoPreparation:{invitationId}}}),"suspended");
  assert.equal(state({person:{...person,authUid:"other"},invitation:{...invitation,status:"accepted",acceptedByUid:"u"},membership}),"attention");
  assert.equal(state({person:{...person,status:"archived"}}),"attention");
+});
+
+test("staff email state fails closed on malformed delivery and blocks duplicate attempts",async()=>{
+ const {mailDeliveryState,mailRetryAllowed,createInvitationMailTransport}=require("../functions/staff-invitation-mail.js");
+ const row={revision:4,mailDelivery:{revision:4,attempt:1,state:"accepted",startedAt:1000}};
+ assert.equal(mailDeliveryState(row),"accepted");assert.equal(mailRetryAllowed(row,1001),false);assert.equal(mailRetryAllowed(row,301001),true);
+ for(const state of ["sending","uncertain","cancelled"])assert.equal(mailRetryAllowed({...row,mailDelivery:{...row.mailDelivery,state}},400000),false);
+ assert.equal(mailRetryAllowed({...row,mailDelivery:{...row.mailDelivery,attempt:3}},400000),false);
+ assert.equal(mailDeliveryState({...row,mailDelivery:{...row.mailDelivery,state:"broken"}}),"uncertain");
+ assert.equal(mailDeliveryState({...row,mailDelivery:{...row.mailDelivery,attempt:0}}),"uncertain");
+ assert.equal(mailDeliveryState({...row,revision:5}),"not_sent");
+ let externalCalls=0;
+ const off=createInvitationMailTransport({env:{},fetcher:()=>{externalCalls++;throw Error("unexpected external call");},credential:()=>{externalCalls++;throw Error("unexpected credential call");}});
+ assert.equal(off.enabled(),false);assert.equal(await off.prepare(),null);assert.equal(externalCalls,0);
 });
