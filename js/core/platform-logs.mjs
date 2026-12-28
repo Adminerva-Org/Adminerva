@@ -221,6 +221,18 @@ function flag(level){
   element.append(dot,document.createTextNode(labels[severity(level)]));
   return element;
 }
+// Check the existing response contract before replacing a reviewed sample.
+function diagnosticPage(result,view,targetUid=""){
+  const accountView=view==="user",recent=view==="recent";
+  const expectedScope=recent?"account_activity_index":view==="live"?"live_indexed_account_events":"all_recorded_account_events";
+  const rows=recent?result?.accounts:result?.events;
+  if(!result||!Array.isArray(rows)||typeof result.hasMore!=="boolean"||
+    (result.hasMore&&(typeof result.cursor!=="string"||!result.cursor))||
+    (accountView?(result.targetUid!==targetUid||!Array.isArray(result.accountAudit)):result.scope!==expectedScope)||
+    rows.some(row=>!row||typeof row!=="object"||(!recent&&(typeof row.id!=="string"||!row.id))||(!accountView&&(typeof row.ownerUid!=="string"||!row.ownerUid))))
+    throw Error("Unexpected diagnostic response.");
+  return rows;
+}
 function logReadStatus(phase,message){
   setApplicationState($("pl-log-status"),phase,message);
 }
@@ -434,7 +446,7 @@ function renderEvents(){
   for(const row of filtered)fragment.append(eventRow(row,state.view==="user"?state.selectedUid:row.ownerUid,state.view!=="user"));
   if(!filtered.length){
     const empty=make("tr"),cell=make("td","pl-empty",
-      rows.length?"No loaded events match these filters.":"No recorded activity loaded for this view.");
+      rows.length?"No loaded events match these filters.":state.readConfirmed?"No recorded activity returned for this view.":"No diagnostic sample loaded for this view.");
     cell.colSpan=5;empty.append(cell);fragment.append(empty);
   }
   host.replaceChildren(fragment);
@@ -462,7 +474,7 @@ async function loadRecent({older=false}={}){
   try{
     const result=(await getLogs({action:"recent_accounts",reason,limit:LIMIT,...(cursor?{cursor}:{})})).data;
     if(epoch!==state.epoch||token!==state.readEpoch||state.view!=="recent")return;
-    const fresh=Array.isArray(result.accounts)?result.accounts:[];
+    const fresh=diagnosticPage(result,"recent");
     if(!older)state.recent=[];
     const byId=new Map(state.recent.map(row=>[row.ownerUid,row]));
     for(const entry of fresh)if(typeof entry.ownerUid==="string"&&entry.ownerUid){
@@ -495,11 +507,12 @@ async function loadAccount({older=false}={}){
       action:"list",targetUid:selected,reason,limit:LIMIT,...(cursor?{cursor}:{})
     })).data;
     if(epoch!==state.epoch||token!==state.readEpoch||state.selectedUid!==selected)return;
+    const fresh=diagnosticPage(result,"user",selected);
     if(!older){
-      state.events=[];state.audit=Array.isArray(result.accountAudit)?result.accountAudit:[];
+      state.events=[];state.audit=result.accountAudit;
       state.auditCapped=result.auditSampleCapped===true;
     }
-    for(const row of Array.isArray(result.events)?result.events:[]){
+    for(const row of fresh){
       state.events.push({...row,severity:severity(row.severity)});
     }
     state.eventNext=result.hasMore?result.cursor:null;
@@ -749,8 +762,9 @@ async function loadGlobal({older=false}={}){
     };
     const result=(await getLogs(filter)).data;
     if(epoch!==state.epoch||token!==state.readEpoch||state.view!=="global")return;
+    const fresh=diagnosticPage(result,"global");
     if(!older)state.global=[];
-    for(const row of Array.isArray(result.events)?result.events:[])
+    for(const row of fresh)
       state.global.push({...row,severity:severity(row.severity)});
     state.globalNext=result.hasMore?result.cursor:null;
     state.canMore=Boolean(state.globalNext);
@@ -925,10 +939,11 @@ async function pollLive(generation){
     if(generation!==live.generation||state.view!=="live"||!live.running||live.paused)return;
     if(result.scope!=="live_indexed_account_events")
       throw Error("Unexpected live feed response");
+    const fresh=diagnosticPage(result,"live");
     markAudited(live.reason);
     const first=!live.baseline;
     const additions=[];
-    for(const row of Array.isArray(result.events)?result.events:[]){
+    for(const row of fresh){
       if(typeof row.ownerUid!=="string"||typeof row.id!=="string")continue;
       const key=row.ownerUid+"|"+row.id;
       if(live.seen.has(key))continue;
