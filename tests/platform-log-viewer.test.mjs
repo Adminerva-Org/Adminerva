@@ -376,7 +376,7 @@ test("platform dashboard preferences are allowlisted, workspace-bound and never 
 test("operations overview avoids hidden detailed rendering and preserves specialized maintenance handoffs",()=>{
  const ops=read("js/core/platform-operations.mjs"),page=read("platform-operations.html");
  assert.match(ops,/if\(!detailView\)\{\s*if\(!overviewRendered\)\{renderVisuals\(data\);overviewRendered=true;\}\s*return;\s*\}\s*if\(detailsRendered\)return;\s*renderDetails\(data\);detailsRendered=true;/);
- assert.match(ops,/function clear\(\)\{ready=false;loadedOverview=null;overviewRendered=false;detailsRendered=false;/);
+ assert.match(ops,/function clear\(\)\{historyIncidentId=null;\$\("opc-history-receipt"\)\.hidden=true;\$\("opc-history-receipt"\)\.textContent="";ready=false;loadedOverview=null;overviewRendered=false;detailsRendered=false;/);
  assert.match(ops,/worklist\.snapshot\.incidentCoverage==="partial"/);
  assert.match(ops,/const impact=available\("impact"\)\?data\.impact:null,trends=available\("trends"\)/);
  assert.match(page,/href="admin-analytics.html#operations"/);
@@ -404,7 +404,7 @@ test("platform users and logs share admission and clear sensitive views; uncerta
  for(const source of [users,logs])assert.match(source,/platformScopedRequest/);
  assert.match(users,/\+\+workspaceEpoch;\+\+listRun;\+\+detailRun/);assert.match(users,/pu-reset-link","pu-create-link/);assert.match(users,/creationNeedsRefresh=true/);assert.match(users,/if\(!current\(turn\)\)return;\s*await sendPasswordResetEmail/);
  assert.match(logs,/\$\("pl-live-console"\)\.replaceChildren\(\)/);assert.match(logs,/state\.byUid\.has\(state\.selectedUid\)/);assert.match(logs,/system-users\.html#"\+new URLSearchParams\(\{account:state.selectedUid\}\)/);
- assert.match(read("platform-logs.html"),/id="pl-retry-directory"/);assert.match(ops,/clear\(\);\s*status\(e\?\.code==="functions\/failed-precondition"/);assert.match(ops,/Operation confirmed by backend, but refresh failed/);
+ assert.match(read("platform-logs.html"),/id="pl-retry-directory"/);assert.match(ops,/clear\(\);\s*status\(e\?\.code==="functions\/failed-precondition"/);assert.match(ops,/Overview refresh failed; reload before any further action/);
 });
 
 
@@ -592,7 +592,7 @@ test("session readiness evidence distinguishes callable, provider data and unver
 test("operations readiness uses existing requests and clears session evidence on scope denial",()=>{
  const page=read("platform-operations.html"),ops=read("js/core/platform-operations.mjs");
  assert.match(page,/id="opc-readiness-evidence"/);
- assert.match(ops,/function clear\(\)\{ready=false;loadedOverview=null;overviewRendered=false;detailsRendered=false;readinessEvidence=\{\}/);
+ assert.match(ops,/function clear\(\)\{historyIncidentId=null;\$\("opc-history-receipt"\)\.hidden=true;\$\("opc-history-receipt"\)\.textContent="";ready=false;loadedOverview=null;overviewRendered=false;detailsRendered=false;readinessEvidence=\{\}/);
  assert.match(ops,/onDenied:\(\)=>\{\+\+epoch;busy=false;clear\(\)/);
  assert.match(ops,/action==="billing_metrics"\?"billing":action==="infrastructure_metrics"\?"infrastructure":null/);
  assert.match(ops,/recordReadiness\(kind,result\.state==="ready"\?result\.value:null\)/);
@@ -793,4 +793,92 @@ test("operations decisions reuse a single scoped evidence dialog and preserve ex
  assert.match(ops,/decision.revision!==revision/);
  assert.ok(page.indexOf('id="opc-attention-list"')<page.indexOf('id="opc-continuity-summary"'));
  assert.ok(page.indexOf('id="opc-attention-list"')<page.indexOf('id="opc-acceptance-guide"'));
+});
+
+test("compact platform navigation keeps the canonical catalog and direct management handoffs",async()=>{
+ const {compactPlatformNavigation}=await import("../js/core/navigation-ia.mjs");
+ const make=(id,route)=>[id,id,route,{future:false}];
+ const groups=[{name:"Access",items:[make("audit-log","platform-governance.html?view=audit"),make("security-events","platform-governance.html?view=security"),make("platform-admin-access","system-users.html?workspace=platform-governance")]},{name:"Other",items:[make("governance-roles","owner-schools.html"),make("incident-response","platform-operations.html?view=details#opc-incidents"),make("resource-trend-review","platform-governance.html?view=trends")]}];
+ const before=JSON.stringify(groups);
+ const compact=compactPlatformNavigation(groups,"platform-governance","platform-governance.html?view=security");
+ assert.deepEqual(compact.map(g=>g.name),["Reviews","Manage"]);
+ assert.deepEqual(compact[0].items.map(x=>x[0]),["audit-log","security-events"]);
+ assert.deepEqual(compact[1].items.map(x=>x[0]),["platform-admin-access","governance-roles","incident-response"]);
+ assert.equal(JSON.stringify(groups),before);
+ assert.equal(compactPlatformNavigation(groups,"platform-admin",""),groups);
+ assert.match(read("js/core/adminerva-nav.js"),/compactPlatformNavigation\(ia.groups,activeWorkspaceId,currentRoute\)/);
+});
+test("operations reminder confirmations require no typed explanation and retain explicit audited decisions",()=>{
+ const ops=read("js/core/platform-operations.mjs"),html=read("platform-operations.html");
+ assert.doesNotMatch(ops,/\b(?:prompt|confirm)\(/);
+ assert.match(ops,/openEvidenceForm\(\{revision\},"reminder_preference",\{enabled\}\)/);
+ assert.match(ops,/openEvidenceForm\(row,"acknowledge_reminder"\)/);
+ assert.match(ops,/openEvidenceForm\(row,"queue_reminder"\)/);
+ assert.match(ops,/\$\("opc-evidence-note"\)\.disabled=max===0;\$\("opc-evidence-note"\)\.required=max>0/);
+ assert.match(ops,/decision.revision!==revision\|\|decision.enabled!==enabled/);
+ assert.match(ops,/incidentId:row.id,revision:row.revision,confirm:true/);
+ assert.match(html,/id="opc-evidence-note-wrap"/);
+});
+test("action shortcuts prioritize urgent and personal work without duplicate controls",()=>{
+ const ops=read("js/core/platform-operations.mjs"),html=read("platform-operations.html");
+ assert.match(ops,/filterIncidentFollowups\(worklist.followups,"mine",owner\)\.length/);
+ assert.match(ops,/\["Urgent unassigned",snap.unassignedUrgent,"unassigned_urgent"\],\["My reviews due",mineDue,"mine_due"\],\["My active cases",mine,"mine"\],\["Review targets due",snap.reviewDue,"review_due"\],\["All active cases",snap.active,"all"\]/);
+ assert.match(ops,/card\.setAttribute\("aria-pressed"/);
+ assert.doesNotMatch(html,/id="opc-review-unassigned"/);
+});
+
+test("compact navigation retains every canonical governance review and updates the shared shell",()=>{
+ const nav=read("js/core/navigation-ia.mjs"),page=read("platform-governance.html"),gov=read("js/core/platform-governance.mjs"),ops=read("js/core/platform-operations.mjs");
+ const section=nav.slice(nav.indexOf('ws("platform-governance"'),nav.indexOf('ws("platform-integrations"'));
+ const views=[...section.matchAll(/platform-governance\.html\?view=([a-z_]+)/g)].map(m=>m[1]);
+ assert.ok(views.length>=30);
+ for(const view of views)assert.ok(page.includes('platform-governance.html?view='+view+'"'),view);
+ assert.match(gov,/if\(view==="audit"\)\$\("pg-tool-picker"\)\.open=true/);
+ assert.match(gov,/governanceRoute\(location.href,admittedReviewHref,Object.keys\(views\)\)/);
+ for(const client of [gov,ops])assert.match(client,/document.dispatchEvent\(new CustomEvent\("adminerva:navigation-context-changed"\)\)/);
+});
+
+test("personal due work is limited to the verified owner and known due cycles",async()=>{
+ const {filterIncidentFollowups,normalizeOperationsPreferences}=await import("../js/core/platform-operations-attention.mjs");
+ const rows=[{id:"mine-due",ownership:{state:"assigned",uid:"owner"},reviewAge:{state:"review_due"}},{id:"mine-unknown",ownership:{state:"assigned",uid:"owner"},reviewAge:{state:"unknown"}},{id:"other",ownership:{state:"assigned",uid:"other"},reviewAge:{state:"review_due"}},{id:"unassigned",ownership:{state:"unassigned"},reviewAge:{state:"review_due"}}];
+ assert.deepEqual(filterIncidentFollowups(rows,"mine_due","owner").map(r=>r.id),["mine-due"]);
+ assert.deepEqual(filterIncidentFollowups(rows,"mine_due",""),[]);
+ assert.equal(normalizeOperationsPreferences({ownership:"mine_due"}).ownership,"mine_due");
+ const ops=read("js/core/platform-operations.mjs"),page=read("platform-operations.html");
+ assert.match(ops,/item.title\|\|"Incident "\+item.id/);
+ assert.match(ops,/status\("Loading exact incident history…","loading"\)/);
+ assert.match(page,/option value="mine_due"/);
+});
+
+test("incident continuation is exact, contextual and never changes the reviewed target",async()=>{
+ const {incidentReviewContinuation}=await import("../js/core/platform-operations-attention.mjs");
+ for(const action of ["change_incident","change_incident_ownership","change_preventive_action","acknowledge_incident_reminder","queue_incident_reminder"]){
+  assert.equal(incidentReviewContinuation(action,{incidentId:"case-1"},"case-1",true),"case-1");
+  assert.equal(incidentReviewContinuation(action,{incidentId:"case-2"},"case-1",true),null);
+  assert.equal(incidentReviewContinuation(action,{incidentId:"case-1"},"case-1",false),null);
+ }
+ assert.equal(incidentReviewContinuation("update_monitoring",{incidentId:"case-1"},"case-1",true),null);
+ assert.equal(incidentReviewContinuation("change_incident",{incidentId:"../case"},"../case",true),null);
+ const ops=read("js/core/platform-operations.mjs"),page=read("platform-operations.html");
+ assert.match(ops,/if\(turn!==epoch\|\|uid!==owner\|\|!valid\(\)\|\|hours!==windowHours\(\)\)return false/);
+ assert.match(ops,/if\(!refreshed\)\{status\(receipt\+" Overview refresh failed/);
+ assert.match(ops,/if\(reviewId&&current\(\)&&!busy\)\{const opened=await history\(\{id:reviewId\},null,receipt\+" "\+overviewStatus\)/);
+ assert.match(ops,/result\?\.incidentId!==expectedId\|\|\(result.incident\?result.incident.id!==expectedId:!pattern\)/);
+ assert.match(ops,/function clear\(\)\{historyIncidentId=null/);
+ assert.match(page,/id="opc-history-dialog" aria-labelledby="opc-history-heading"/);
+ assert.match(page,/id="opc-history-receipt" role="status"/);
+});
+
+test("operations and governance dark surfaces follow the device palette with readable status text",()=>{
+ const css=read("css/platform-operations.css"),dark=css.slice(css.indexOf("@media (prefers-color-scheme: dark)"));
+ const token=name=>{const found=dark.match(new RegExp("--"+name+":(#[0-9a-f]{6})"));assert.ok(found,name);return found[1]};
+ const luminance=hex=>hex.slice(1).match(/../g).map(s=>parseInt(s,16)/255).map(v=>v<=0.04045?v/12.92:((v+.055)/1.055)**2.4).reduce((a,v,i)=>a+v*[.2126,.7152,.0722][i],0);
+ const contrast=(a,b)=>{const x=luminance(a),y=luminance(b);return (Math.max(x,y)+.05)/(Math.min(x,y)+.05)};
+ for(const bg of ["av-bg","av-surface","av-surface-muted"])for(const fg of ["av-ink","av-muted","opc-link","opc-danger","opc-warning","opc-healthy"])assert.ok(contrast(token(fg),token(bg))>=4.5,fg+" / "+bg);
+ assert.ok(contrast("#ffffff",token("av-primary"))>=4.5);
+ assert.ok(contrast(token("opc-focus"),token("av-surface"))>=3);
+ assert.match(dark,/\.opc\{[\s\S]*color-scheme:dark/);
+ assert.match(dark,/forced-colors:active/);
+ assert.match(dark,/data-coverage=partial/);
+ for(const path of ["platform-operations.html","platform-governance.html"])assert.match(read(path),/platform-operations\.css\?v=20261229-theme1/);
 });

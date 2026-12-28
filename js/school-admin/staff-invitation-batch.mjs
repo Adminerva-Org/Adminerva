@@ -57,7 +57,7 @@ export function staffInvitationReview(row,record,invitationId){
     return {blocked:"Staff profile changed, is inactive or already linked. Review the person record."};
   if(!Array.isArray(record.invitations)||record.invitations.length>=50)
     return {blocked:"Invitation history is unavailable or incomplete. Review the person record."};
-  const revoked=record.invitations.filter(item=>item.status==="revoked"&&item.recoverableDemoRevocation===true&&item.requestedRole===row.role&&Number.isSafeInteger(item.revision)&&item.revision>0);
+  const revoked=record.invitations.filter(item=>item.invitationId===invitationId&&item.status==="revoked"&&item.recoverableDemoRevocation===true&&item.requestedRole===row.role&&Number.isSafeInteger(item.revision)&&item.revision>0);
   const others=record.invitations.filter(item=>!revoked.includes(item));
   if(others.some(item=>item.invitationId!==invitationId||item.requestedRole!==row.role||item.status!=="pending"))
     return {blocked:"Conflicting invitation history. Review the existing invitation on this staff profile."};

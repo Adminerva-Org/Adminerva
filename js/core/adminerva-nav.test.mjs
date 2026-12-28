@@ -9,11 +9,11 @@ import { roleHome } from './session-destination.mjs';
 // fixture. The browser loads it as an async ESM chunk; the fixture supplies the
 // already-resolved module so legacy synchronous DOM assertions remain meaningful.
 const navigationIA = readFileSync('js/core/navigation-ia.mjs','utf8').replace(
-  /^export function buildNavigationIA/m, 'function fixtureNavigationIA').replace(/^export function contextualGroupLimit/m,'function fixtureContextualGroupLimit').replace(/^export function /gm,'function ');
+  /^export function buildNavigationIA/m, 'function fixtureNavigationIA').replace(/^export function contextualGroupLimit/m,'function fixtureContextualGroupLimit').replace(/^export function compactPlatformNavigation/m,'function fixtureCompactPlatformNavigation').replace(/^export function /gm,'function ');
 const source = readFileSync('js/core/adminerva-nav.js', 'utf8');
 const forFixture = code => navigationIA + '\n' +
   code.replace(/await import\("\.\/navigation-ia\.mjs\?v=[^"]+"\)/,
-    '({buildNavigationIA:fixtureNavigationIA,contextualGroupLimit:fixtureContextualGroupLimit})')
+    '({buildNavigationIA:fixtureNavigationIA,contextualGroupLimit:fixtureContextualGroupLimit,compactPlatformNavigation:fixtureCompactPlatformNavigation})')
     .replace(/\bimport\(/g,'fixtureImport(');
 class Element {
   constructor(tag = 'div') {
@@ -495,4 +495,13 @@ test('current desktop uses one direct switch after save guard without guest navi
  view.window.dispatchEvent=()=>true;
  await Promise.all(view.root.dispatch('click',{target:link,preventDefault(){},stopPropagation(){}}));
  assert.deepEqual(calls,['direct-switch']);
+});
+
+test('platform governance compact navigation preserves management handoffs and active review',()=>{
+ const view=mount('admin','platform-governance','superadmin',false,{search:'?view=security',dataset:{verifiedRole:'superadmin',verifiedAccountUid:'owner',platformAdmin:'true'}});
+ const routes=links(view.desktop).map(link=>link.href);
+ assert.ok(routes.includes('platform-governance.html?view=audit'));
+ assert.ok(routes.includes('platform-governance.html?view=security'));
+ assert.ok(routes.includes('system-users.html?workspace=platform-governance'));
+ assert.ok(!routes.includes('platform-governance.html?view=budget'));
 });

@@ -55,7 +55,7 @@ test("canonical Assessment Studio separates archived blueprint restore from depl
   assert.match(library,/openBlueprintLifecycle\(item,"archive"\)/);
   assert.match(library,/await perform\(action,\{resourceId:item\.id,expectedRevision:item\.contentRevision,reason\}\)/);
   assert.match(library,/performScoped\(scopedAssessmentApi,action,details\)/);
-  assert.match(shell,/teacher-assessment-library\.mjs\?v=20261227-preview-key-visibility/);
+  assert.match(shell,/teacher-assessment-library\.mjs\?v=20261227-multiple-answer-private/);
 });
 
 test("blueprint archival automatically audits the action and retains original history",()=>{
@@ -273,7 +273,7 @@ test("identification authoring and deployment negotiate a separate school capabi
  assert.match(library,/Private preparation · deployment pending/);
  assert.match(library,/identificationDeploymentReady=identificationDraftReady&&deployed\.identificationDeploymentVersion===1/);
  assert.match(library,/item\.defaultSubmissionSource==="identification"&&!identificationDeploymentReady/);
- assert.match(library,/\["multiple_choice","identification","matching"\]\.includes\(item\.defaultSubmissionSource\)/);
+ assert.match(library,/\["multiple_choice","identification","matching","multiple_answer"\]\.includes\(item\.defaultSubmissionSource\)/);
  assert.match(shell,/<option value="identification" disabled>Identification in Adminerva<\/option>/);
  assert.match(library,/row\.readIdentification/);
 });
@@ -548,4 +548,40 @@ test("class deployment selection shares bounded eligibility and preserves cross-
  assert.match(library,/setPreviewAnswerKeyVisible\(false\);\s*previewDialog.showModal\(\)/);
  assert.match(shell,/id="tl-preview-key-toggle"[^>]*aria-expanded="false"/);
  assert.match(library,/marker.dataset.previewKey=""/);
+});
+
+ test("multiple-answer editor shares duplication and preserves keys when switching response modes",()=>{
+
+ const start=library.indexOf("function convertChoiceDraftMode("),end=library.indexOf("function moveChoiceQuestion",start);
+ assert.ok(start>=0&&end>start);
+ let n=0;
+ const {copyChoiceDraft,convertChoiceDraftMode}=new Function("choiceId",library.slice(start,end)+";return {copyChoiceDraft,convertChoiceDraftMode};")(()=> "fresh"+(++n));
+ const original={id:"q",prompt:"Select answers",points:"3",options:[{id:"a",text:"A"},{id:"b",text:"B"}],correctOptionId:"a"};
+ const multi=convertChoiceDraftMode([original],true)[0];
+ assert.deepEqual(multi.correctOptionIds,["a"]);assert.equal(multi.selectionMode,"multiple");assert.equal("correctOptionId" in multi,false);assert.equal(multi.id,"q");
+ assert.deepEqual(convertChoiceDraftMode([multi],false),[original]);
+ assert.throws(()=>convertChoiceDraftMode([{...multi,correctOptionIds:["a","b"]}],false),/reduce each answer key/);
+ const lines=original.options.map(o=>({dataset:{optionId:o.id},querySelector:s=>s.includes("checkbox")?{checked:true}:{value:o.text},readOptionContent:()=>({})}));
+ const row={dataset:{selectionMode:"multiple"},querySelector:s=>s.includes("radio")?null:{value:s.includes("points")?"3":"Select answers"},querySelectorAll:()=>lines,readPromptContent:()=>({})};
+ const copy=copyChoiceDraft(row);
+ assert.equal(copy.selectionMode,"multiple");assert.deepEqual(copy.correctOptionIds,copy.options.map(o=>o.id));assert.equal("correctOptionId" in copy,false);assert.notEqual(copy.id,"q");
+ assert.match(library,/if\(item.defaultSubmissionSource==="multiple_answer"\)\{say\("Multiple-answer questions are available for private preparation only/);
+ assert.match(shell,/value="multiple_answer" disabled/);
+});
+
+ test("multiple-answer tab recovery permits incomplete keys but rejects scope and format drift",async()=>{
+ const {teacherDraftFields,writeTeacherDraftRecovery,readTeacherDraftRecovery}=await import("../js/assessment/teacher-draft-recovery.mjs");
+
+ const map=new Map(),storage={getItem:k=>map.get(k)??null,setItem:(k,v)=>map.set(k,v),removeItem:k=>map.delete(k)};
+ const scope={uid:"teacher",schoolId:"school",slot:"new"},support={hint:"",correctFeedback:"",incorrectFeedback:"",hintEnabled:false};
+ const fields=Object.fromEntries(Object.keys(teacherDraftFields).map(key=>[key,""]));fields.defaultSubmissionSource="multiple_answer";
+ const q={id:"q",prompt:"Unfinished",points:"",options:[{id:"a",text:"A"},{id:"b",text:"B"}],selectionMode:"multiple",correctOptionIds:["a"],learningSupport:support};
+ const record={version:1,...scope,revision:0,createKey:"request",fields,shuffleQuestions:false,shuffleChoices:true,multipleChoiceQuestions:[q],identificationQuestions:[]};
+ writeTeacherDraftRecovery(storage,scope,record);assert.deepEqual(readTeacherDraftRecovery(storage,scope),record);
+ assert.equal(readTeacherDraftRecovery(storage,{...scope,schoolId:"other"}),null);
+ for(const ids of [["x"],["a","a"]])assert.throws(()=>writeTeacherDraftRecovery(storage,scope,{...record,multipleChoiceQuestions:[{...q,correctOptionIds:ids}]}));
+ assert.throws(()=>writeTeacherDraftRecovery(storage,scope,{...record,multipleChoiceQuestions:[{...q,correctOptionId:"a"}]}));
+ assert.throws(()=>writeTeacherDraftRecovery(storage,scope,{...record,fields:{...fields,defaultSubmissionSource:"multiple_choice"}}));
+ writeTeacherDraftRecovery(storage,scope,{...record,multipleChoiceQuestions:[{...q,correctOptionIds:[]}]});
+ assert.deepEqual(readTeacherDraftRecovery(storage,scope).multipleChoiceQuestions[0].correctOptionIds,[]);
 });

@@ -3,7 +3,7 @@ import {sendPasswordResetEmail} from "https://www.gstatic.com/firebasejs/10.13.0
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs";
 import {staffOnboardingReadiness} from "./staff-onboarding-readiness.mjs?v=20261218";
-import {STAFF_BATCH_LIMIT,normalizeStaffBatch,prepareStaffBatch,staffAliases,staffInvitationReview,isMissingStaffLogin} from "./staff-invitation-batch.mjs?v=20261227-recovery2";
+import {STAFF_BATCH_LIMIT,normalizeStaffBatch,prepareStaffBatch,staffAliases,staffInvitationReview,isMissingStaffLogin} from "./staff-invitation-batch.mjs?v=20261229-recovery3";
 const api=httpsCallable(getFunctions(app,"asia-southeast1"),"peopleDirectory");
 const platformUserApi=httpsCallable(getFunctions(app,"asia-southeast1"),"platformUsers");
 const rosterSourceApi=httpsCallable(getFunctions(app,"asia-southeast1"),"schoolRosterSource");
@@ -398,7 +398,7 @@ function confirmStaffBatchInPage(reviewed,{provision,schoolId}){
   if(staffBatchConfirmation)throw Error("A staff confirmation is already pending.");
   const panel=get("pa-batch-staff-confirm-panel"),list=get("pa-batch-staff-confirm-list");
   get("pa-batch-staff-confirm-summary").textContent="Prepare "+eligible.length+" of "+reviewed.length+" staff accounts for "+schoolId+"?";
-  get("pa-batch-staff-confirm-help").textContent=(provision?"Create missing logins only and request password setup emails. Existing accounts will not be reset.":"Record invitations only; no logins will be created.")+" Blocked rows will be skipped. Reviewed demo revocations may be reissued only for the same person; prior audit history stays intact. No school access will be granted.";
+  get("pa-batch-staff-confirm-help").textContent=(provision?"Create missing logins only and request password setup emails. Existing accounts will not be reset.":"Record invitations only; no logins will be created.")+" Blocked rows will be skipped. Only the exact reviewed revoked invitation may be reissued for the same person and role; prior audit history stays intact. No school access will be granted.";
   list.replaceChildren();
   for(const item of eligible){const li=document.createElement("li");li.textContent=item.row.displayName+" · "+item.row.email+(item.review?.reviewedRevocations?" · reissue after reviewed revocation":"");list.append(li);}
   get("pa-batch-staff-confirm-accept").textContent="Prepare "+eligible.length+" eligible staff";

@@ -156,6 +156,7 @@ test("batch server refuses conflicting invitation history while preserving exact
  const snap=(id,data=row)=>({size:1,docs:[{id,data:()=>data}]});
  const empty={size:0,docs:[]},input={schoolId:"demo",personId:"person",email:"a@example.test",invitationId:"exact",personMatches:empty,emailMatches:empty};
  assert.doesNotThrow(()=>assertBatchStaffInvitationHistory(input));
+ assert.throws(()=>assertBatchStaffInvitationHistory({...input,personMatches:snap("different",row),emailMatches:snap("different",row),recoveryRevisions:new Map([["different",2]])}),/Conflicting/);
  assert.doesNotThrow(()=>assertBatchStaffInvitationHistory({...input,personMatches:snap("exact"),emailMatches:snap("exact")}));
  assert.throws(()=>assertBatchStaffInvitationHistory({...input,personMatches:snap("other")}),/Conflicting invitation/);
  assert.throws(()=>assertBatchStaffInvitationHistory({...input,emailMatches:snap("exact",{...row,status:"revoked"})}),/Conflicting invitation/);
@@ -279,11 +280,12 @@ test("demo revoked history recovery is exact, revision-bound and rejects cross-p
  const input={schoolId:"demo",personId:"p",email:"a@example.test",invitationId:"exact",role:"teacher",personMatches:snap("exact",row),emailMatches:snap("exact",row),recoveryRevisions:new Map([["exact",2]])};
  assert.doesNotThrow(()=>assertBatchStaffInvitationHistory(input));
  assert.throws(()=>assertBatchStaffInvitationHistory({...input,recoveryRevisions:new Map([["exact",1]])}),/Conflicting/);
- for(const altered of [{...row,personId:"other"},{...row,schoolId:"other"},{...row,acceptedByUid:"prior"},{...row,demoAdmissionReview:{status:"prepared_only"}},{...row,requestedRole:"registrar"}])
+ for(const altered of [{...row,email:"other@example.test"},{...row,personId:"other"},{...row,schoolId:"other"},{...row,acceptedByUid:"prior"},{...row,demoAdmissionReview:{status:"prepared_only"}},{...row,requestedRole:"registrar"}])
    assert.throws(()=>assertBatchStaffInvitationHistory({...input,emailMatches:snap("exact",altered)}),/Conflicting/);
  const record={person:{personId:"p",kind:"staff",status:"active",revision:1,accountLinked:false},invitations:[{invitationId:"exact",status:"revoked",requestedRole:"teacher",revision:2,recoverableDemoRevocation:true}]};
  assert.deepEqual(staffInvitationReview({personId:"p",role:"teacher",expectedPersonRevision:1},record,"exact").reviewedRevocations,[{invitationId:"exact",revision:2}]);
  assert.ok(staffInvitationReview({personId:"p",role:"teacher",expectedPersonRevision:1},{...record,invitations:[{...record.invitations[0],recoverableDemoRevocation:false}]},"exact").blocked);
+ assert.ok(staffInvitationReview({personId:"p",role:"teacher",expectedPersonRevision:1},{...record,invitations:[{...record.invitations[0],invitationId:"different"}]},"exact").blocked);
 });
 test("person inspection dialogs live outside hidden tab panels and close before tab shortcut",()=>{
  const client=readFileSync(new URL("../js/school-admin/people-access.mjs",import.meta.url),"utf8"),html=readFileSync(new URL("../people-access.html",import.meta.url),"utf8");

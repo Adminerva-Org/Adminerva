@@ -131,7 +131,7 @@ export function operationsWorklist(data={},windowHours=24){
   if(item.handoverReviewState==="recorded")handoverRecorded++;else if(!["not_recorded","recorded"].includes(item.handoverReviewState))handoverUnknown++;
   const next={open:"Review and acknowledge",acknowledged:"Begin investigation",investigating:"Review evidence and resolution"}[item.status];
   const ownership=item.ownership?.state==="assigned"&&safeId(item.ownership.uid)?{state:"assigned",uid:item.ownership.uid}:item.ownership?.state==="unassigned"?{state:"unassigned",uid:null}:{state:"unknown",uid:null};
-  followups.push({id:item.id,status:item.status,severity:item.severity,updatedAt:item.updatedAt,ownership,recurrence,handoverRecorded:item.handoverReviewState==="recorded",reviewAge:incidentReviewAge(item,at),next:ownership.state==="unassigned"&&["critical","high"].includes(item.severity)?"Review and claim ownership":next,kind:item.severity==="critical"||item.severity==="high"?"failure":"attention"});
+  followups.push({id:item.id,title:typeof item.title==="string"&&item.title.trim().length>0&&item.title.length<=150?item.title.trim():null,status:item.status,severity:item.severity,updatedAt:item.updatedAt,ownership,recurrence,handoverRecorded:item.handoverReviewState==="recorded",reviewAge:incidentReviewAge(item,at),next:ownership.state==="unassigned"&&["critical","high"].includes(item.severity)?"Review and claim ownership":next,kind:item.severity==="critical"||item.severity==="high"?"failure":"attention"});
  }
  followups.sort((a,b)=>rank[a.severity]-rank[b.severity]||Number(b.reviewAge.state==="review_due")-Number(a.reviewAge.state==="review_due")||activeStates.indexOf(a.status)-activeStates.indexOf(b.status)||b.updatedAt-a.updatedAt);
  const gaps=[...attention.gaps];
@@ -190,10 +190,10 @@ export function executiveOperationsReport(snapshot){
 // Presentation preferences contain only fixed enums, never case IDs or data.
 export function normalizeOperationsPreferences(value){
  const v=value&&typeof value==="object"?value:{};
- return {windowHours:[24,168,720].includes(v.windowHours)?v.windowHours:24,filter:["all","followups","alerts","coverage"].includes(v.filter)?v.filter:"all",ownership:["all","mine","unassigned","unassigned_urgent","review_due"].includes(v.ownership)?v.ownership:"all"};
+ return {windowHours:[24,168,720].includes(v.windowHours)?v.windowHours:24,filter:["all","followups","alerts","coverage"].includes(v.filter)?v.filter:"all",ownership:["all","mine","mine_due","unassigned","unassigned_urgent","review_due"].includes(v.ownership)?v.ownership:"all"};
 }
 export function filterIncidentFollowups(rows,scope,uid){
- return (Array.isArray(rows)?rows:[]).filter(row=>scope==="mine"?Boolean(uid&&row.ownership?.state==="assigned"&&row.ownership.uid===uid):scope==="review_due"?row.reviewAge?.state==="review_due":scope==="unassigned_urgent"?row.ownership?.state==="unassigned"&&["critical","high"].includes(row.severity):scope==="unassigned"?row.ownership?.state==="unassigned":true);
+ return (Array.isArray(rows)?rows:[]).filter(row=>scope==="mine"||scope==="mine_due"?Boolean(uid&&row.ownership?.state==="assigned"&&row.ownership.uid===uid&&(scope==="mine"||row.reviewAge?.state==="review_due")):scope==="review_due"?row.reviewAge?.state==="review_due":scope==="unassigned_urgent"?row.ownership?.state==="unassigned"&&["critical","high"].includes(row.severity):scope==="unassigned"?row.ownership?.state==="unassigned":true);
 }
 export function platformWorkspaceAdmitted(dataset,uid){
  return Boolean(uid&&dataset?.verifiedAccountUid===uid&&dataset.platformAdmin==="true"&&!dataset.platformViewSchool&&dataset.platformTestMode!=="true"&&dataset.platformAssistMode!=="true");
@@ -345,4 +345,12 @@ export function createOperationsObservationStore({request,isCurrent,onSettled=()
  }
  function clear(){generation++;entries.clear();listeners.clear();}
  return {subscribe,load,clear};
+}
+
+
+// Continuation is limited to the exact, currently displayed incident. Never
+// infer a new target from a refreshed list or from a policy/probe response.
+export function incidentReviewContinuation(action,fields,reviewedId,dialogOpen){
+ const incidentActions=["change_incident","change_incident_ownership","change_preventive_action","acknowledge_incident_reminder","queue_incident_reminder"];
+ return dialogOpen===true&&incidentActions.includes(action)&&typeof reviewedId==="string"&&/^[A-Za-z0-9_-]{1,120}$/.test(reviewedId)&&fields?.incidentId===reviewedId?reviewedId:null;
 }

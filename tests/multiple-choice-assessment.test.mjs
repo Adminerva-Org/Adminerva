@@ -544,3 +544,49 @@ test("objective release and coursework revisions fail closed on malformed persis
  assert.match(indexSource,/matchingRolloutConfiguration\(process\.env\)/);
  assert.match(indexSource,/createSchoolAssessmentService\(\{db,identificationDeploymentEnabled,\.\.\.matchingRollout\}\)/);
 });
+
+ test("multiple-answer foundation uses exact canonical selection and remains unregistered",()=>{
+ const {freezeMultipleAnswerQuestions,normalizeMultipleAnswerResponses,checkedMultipleAnswerScores,isObjectiveSource}=require("../functions/multiple-choice-assessment.js");
+
+ const options=[{id:"a",text:"Alpha"},{id:"b",text:"Beta"},{id:"c",text:"Gamma"}];
+ const draft=[{id:"m1",prompt:"Select two.",points:3,selectionMode:"multiple",options,correctOptionIds:["c","a"],learningSupport:{correctFeedback:"Well done"}},{id:"m2",prompt:"Select all.",points:2,selectionMode:"multiple",options,correctOptionIds:["a","b","c"]}];
+ const frozen=freezeMultipleAnswerQuestions(draft);
+ assert.deepEqual(frozen.key[0].correctOptionIds,["a","c"]);
+ assert.equal(frozen.questions[0].selectionMode,"multiple");
+ assert.equal(JSON.stringify(frozen.questions).includes("correctOption"),false);
+ assert.equal(JSON.stringify(frozen.questions).includes("learningSupport"),false);
+ assert.deepEqual(frozen.rubric,[{name:"Question 1",points:3},{name:"Question 2",points:2}]);
+ const correct=[{questionId:"m2",optionIds:["c","b","a"]},{questionId:"m1",optionIds:["c","a"]}];
+ assert.deepEqual(normalizeMultipleAnswerResponses(frozen.questions,correct),[{questionId:"m1",optionIds:["a","c"]},{questionId:"m2",optionIds:["a","b","c"]}]);
+ const score=answers=>checkedMultipleAnswerScores(frozen.questions,frozen.key,answers,frozen.rubric);
+ assert.equal(score(correct).awarded,5);
+ assert.equal(score(correct).total,5);
+ assert.equal(score(correct).criteria[0].comment,"Correct · Well done");
+ for(const ids of [["a"],["a","b"],["a","b","c"]])assert.equal(score([{questionId:"m1",optionIds:ids}]).awarded,0);
+ assert.equal(score([]).criteria[0].comment,"Unanswered");
+ assert.deepEqual(normalizeMultipleAnswerResponses(frozen.questions,[{questionId:"m1",optionIds:[]}]),[]);
+ for(const ids of [["a","a"],["a","x"],["a"],[]])assert.throws(()=>freezeMultipleAnswerQuestions([{...draft[0],correctOptionIds:ids}]));
+ assert.throws(()=>freezeMultipleAnswerQuestions([{...draft[0],correctOptionId:"a"}]));
+ assert.throws(()=>freezeMultipleAnswerQuestions([draft[0],draft[0]]));
+ assert.throws(()=>freezeMultipleAnswerQuestions([{...draft[0],selectionMode:"single"}]));
+ for(const answers of [[{questionId:"m1",optionIds:["a","a"]}],[{questionId:"m1",optionIds:["x"]}],[{questionId:"x",optionIds:[]}],[{questionId:"m1",optionIds:[]},{questionId:"m1",optionIds:["a"]}],[{questionId:"m1",optionIds:["a"],correct:true}],[{questionId:"m1",optionId:"a"}]])assert.throws(()=>score(answers));
+ assert.throws(()=>checkedMultipleAnswerScores(frozen.questions,frozen.key.slice().reverse(),correct,frozen.rubric));
+ assert.throws(()=>checkedMultipleAnswerScores(frozen.questions,frozen.key,correct,[{name:"Question 1",points:4},frozen.rubric[1]]));
+ assert.throws(()=>normalizeMultipleAnswerResponses([{...frozen.questions[0],correctOptionIds:["a","c"]}],[]));
+ assert.equal(isObjectiveSource("multiple_answer"),false);
+ assert.throws(()=>freezeQuestions(draft));
+});
+
+ test("multiple-answer private blueprints use canonical frozen content without registering submission",()=>{
+ const {isObjectiveSource}=require("../functions/multiple-choice-assessment.js");
+ const draft={title:"Multiple answers",defaultSubmissionSource:"multiple_answer",multipleAnswerQuestions:[{id:"q",prompt:"Select two",selectionMode:"multiple",points:4,options:[{id:"a",text:"A"},{id:"b",text:"B"},{id:"c",text:"C"}],correctOptionIds:["b","a"]}],choiceSettings:{version:1,shuffleQuestions:true,shuffleChoices:false}};
+ const content=reusableContent(draft);
+ assert.equal(content.defaultSubmissionSource,"multiple_answer");
+ assert.deepEqual(content.multipleAnswerQuestions[0].correctOptionIds,["a","b"]);
+ assert.deepEqual(content.rubric,[{name:"Question 1",points:4}]);
+ assert.equal(content.choiceSettings.shuffleQuestions,true);
+ assert.deepEqual(reusableContent(content),content);
+ assert.throws(()=>reusableContent({...draft,personalization:{enabled:true}}));
+ assert.throws(()=>reusableContent({...draft,multipleAnswerQuestions:[{...draft.multipleAnswerQuestions[0],correctOptionIds:["a"]}]}));
+ assert.equal(isObjectiveSource("multiple_answer"),false);
+});

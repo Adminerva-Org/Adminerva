@@ -15,7 +15,7 @@ function assertBatchStaffInvitationHistory({schoolId,personId,email,invitationId
       throw new TenantAccessError("failed-precondition","Invitation history is too large for batch preparation. Review the staff record individually.");
     for(const doc of snap.docs){
       const row=doc.data();
-      if(recoveryRevisions&&row?.schoolId===schoolId&&row.personId===personId&&row.requestedRole===role&&recoverableDemoRevocation(row)&&recoveryRevisions.get(doc.id)===(Number(row.revision)||1)){
+      if(recoveryRevisions&&doc.id===invitationId&&row?.schoolId===schoolId&&row.personId===personId&&row.email===email&&row.requestedRole===role&&recoverableDemoRevocation(row)&&recoveryRevisions.get(doc.id)===(Number(row.revision)||1)){
         recovered.add(doc.id);continue;
       }
       if(doc.id!==invitationId||row?.schoolId!==schoolId||row.personId!==personId||row.email!==email||row.status!=="pending")
@@ -1489,7 +1489,7 @@ function createPeopleDirectoryService({db,platformSummaryOnly=false}) {
       if(input.reviewedRevocations!==undefined){
         if(!batch||!ctx.platformOverride||!ctx.demoDraftPreparation||input.platformMode!=="assist")throw new TenantAccessError("permission-denied","Revoked invitation recovery requires explicit demo System Admin Assist.");
         const rows=input.reviewedRevocations;
-        if(!Array.isArray(rows)||!rows.length||rows.length>49)invalid("Review revoked invitations before recovery.");
+        if(!Array.isArray(rows)||rows.length!==1)invalid("Review revoked invitations before recovery.");
         recoveryRevisions=new Map();
         for(const row of rows){const key=id(row?.invitationId);if(recoveryRevisions.has(key)||!Number.isSafeInteger(row.revision)||row.revision<1)invalid("Review current revoked invitation revisions.");recoveryRevisions.set(key,row.revision);}
       }
