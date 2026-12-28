@@ -5,6 +5,7 @@
  */
 import {platformWorkspaceAdmitted,platformScopedRequest} from "./platform-operations-attention.mjs?v=20261225-resilience1";
 import {app,auth} from "./firebase-core.js?v=1.3.0";
+import {setApplicationState} from "./application-state.mjs?v=20261227-ux1";
 import {onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 
@@ -172,9 +173,12 @@ function diagnosticActionLabel(action){
   if(action==="auth_session_observed")return "Authenticated session observed";
   return humanize(action||"unknown event");
 }
+const diagnosticDateFormat=new Intl.DateTimeFormat("en-PH",{timeZone:"Asia/Manila",dateStyle:"medium",timeStyle:"medium"});
+const diagnosticDayFormat=new Intl.DateTimeFormat("en-PH",{timeZone:"Asia/Manila",month:"short",day:"numeric"});
+const diagnosticClockFormats=[false,true].map(precise=>new Intl.DateTimeFormat("en-PH",{timeZone:"Asia/Manila",hour:"2-digit",minute:"2-digit",second:"2-digit",hour12:false,...(precise?{fractionalSecondDigits:3}:{})}));
 function time(value){
   if(!Number.isFinite(value)||value<=0)return "Time unavailable";
-  try{return new Intl.DateTimeFormat("en-PH",{timeZone:"Asia/Manila",dateStyle:"medium",timeStyle:"medium"}).format(new Date(value))+" PHT";}
+  try{return diagnosticDateFormat.format(value)+" PHT";}
   catch{return "Time unavailable";}
 }
 function permissionError(error){
@@ -260,7 +264,7 @@ function updateHead(){
   $("pl-more").hidden=live||!state.canMore;
 }
 function renderAccounts(){
-  const host=$("pl-accounts");host.replaceChildren();
+  const host=$("pl-accounts"),fragment=document.createDocumentFragment();
   const query=$("pl-search").value.trim().toLocaleLowerCase();
   const matching=state.accounts.filter(item=>!query||
     [item.displayName,item.email,item.uid].some(value=>String(value||"").toLocaleLowerCase().includes(query)));
@@ -271,28 +275,34 @@ function renderAccounts(){
     button.append(make("strong","",item.displayName||item.email||"Unnamed account"),
       make("small","",item.email||"No email address"));
     button.addEventListener("click",()=>chooseAccount(item.uid));
-    host.append(button);
+    fragment.append(button);
   }
-  if(!matching.length)host.append(make("p","pl-empty",state.accounts.length?
+  if(!matching.length)fragment.append(make("p","pl-empty",state.accounts.length?
     "No accounts match your search.":"No accounts are available. Check your authorization or reload."));
-  if(matching.length>2000)host.append(make("p","pl-empty","Showing the first 2,000 matching accounts. Narrow the search."));
+  if(matching.length>2000)fragment.append(make("p","pl-empty","Showing the first 2,000 matching accounts. Narrow the search."));
+  host.replaceChildren(fragment);
 }
 function renderAudit(){
-  const host=$("pl-audit-records");host.replaceChildren();
+  const host=$("pl-audit-records"),fragment=document.createDocumentFragment();
   for(const item of state.audit){
     const card=make("article");
     const actor=item.actorUid?labelFor(item.actorUid)+" ("+item.actorUid+")":"Not recorded";
     card.append(make("strong","",humanize(item.action)),
       make("span","", " · "+time(item.at)+" · Performed by: "+actor));
-    host.append(card);
+    fragment.append(card);
   }
-  if(!state.audit.length)host.append(make("p","pl-empty","No account administration records found in the bounded audit sample."));
-  if(state.auditCapped)host.append(make("p","pl-empty","The administrative audit sample is capped at 100 records."));
+  if(!state.audit.length)fragment.append(make("p","pl-empty","No account administration records found in the bounded audit sample."));
+  if(state.auditCapped)fragment.append(make("p","pl-empty","The administrative audit sample is capped at 100 records."));
+  host.replaceChildren(fragment);
   $("pl-audit-wrap").hidden=state.view!=="user"||!state.events.length&&!state.audit.length;
+}
+function diagnosticDay(at){
+  if(!Number.isFinite(at)||at<=0)return "";
+  try{return diagnosticDayFormat.format(at);}catch{return "";}
 }
 function eventRow(record,ownerUid,overview){
   const tr=make("tr");
-  const when=make("td");when.textContent=Number.isFinite(record.at)&&record.at>0?liveTime(record.at):"—";when.title=time(record.at);when.append(make("small","pl-event-date",record.at>0?new Intl.DateTimeFormat("en-PH",{timeZone:"Asia/Manila",month:"short",day:"numeric"}).format(new Date(record.at)):""));
+  const when=make("td");when.textContent=Number.isFinite(record.at)&&record.at>0?liveTime(record.at):"—";when.title=time(record.at);when.append(make("small","pl-event-date",diagnosticDay(record.at)));
   const owner=make("td");
   if(overview){
     const button=make("button","pl-inline-button",labelFor(ownerUid));
@@ -403,23 +413,24 @@ function renderEvents(){
   const summary={normal:0,warning:0,failure:0,unknown:0};
   for(const row of rows)summary[severity(row.severity)]++;
   for(const key of flags)$(["pl",key,"count"].join("-")).textContent=state.readConfirmed||rows.length?summary[key]:"—";
+  if(state.view==="live"){
+    $("pl-audit-wrap").hidden=true;$("pl-impact").hidden=true;
+    renderLive();return;
+  }
   const level=$("pl-level").value,module=$("pl-module").value;
   const search=$("pl-event-search").value.trim().toLocaleLowerCase();
   const filtered=rows.filter(row=>(state.view==="global"?(level!=="unknown"||severity(row.severity)==="unknown"):(!level||severity(row.severity)===level)&&(!module||row.module===module))&&
     (!search||[row.ownerUid,state.selectedUid,row.action,row.errorCode,row.fingerprint,row.module+" / "+row.action,
       row.traceId,row.service,row.sessionId,row.module,row.route,row.operationId,row.context?.control,row.context?.process,row.context?.reasonCode,row.context?.saveStage,row.context?.peerMarker,row.context?.localSaveState,row.context?.pageInstanceId,row.context?.transactionOutcome,row.context?.parentOperationId,...(row.context?.active||[]).flatMap(p=>[p.id,p.name])].some(value=>String(value||"").toLowerCase().includes(search))));
-  if(state.view==="live"){
-    $("pl-audit-wrap").hidden=true;$("pl-impact").hidden=true;
-    renderLive();return;
-  }
   renderFilterSummary(filtered.length,rows.length);
-  const host=$("pl-events");host.replaceChildren();
-  for(const row of filtered)host.append(eventRow(row,state.view==="user"?state.selectedUid:row.ownerUid,state.view!=="user"));
+  const host=$("pl-events"),fragment=document.createDocumentFragment();
+  for(const row of filtered)fragment.append(eventRow(row,state.view==="user"?state.selectedUid:row.ownerUid,state.view!=="user"));
   if(!filtered.length){
     const empty=make("tr"),cell=make("td","pl-empty",
       rows.length?"No loaded events match these filters.":"No recorded activity loaded for this view.");
-    cell.colSpan=5;empty.append(cell);host.append(empty);
+    cell.colSpan=5;empty.append(cell);fragment.append(empty);
   }
+  host.replaceChildren(fragment);
   $("pl-more").hidden=!state.canMore;$("pl-more").disabled=state.loading||!state.canMore;
   renderAudit();renderInspector();
 }
@@ -785,14 +796,13 @@ function liveStatus(message,{error=false}={}){
 }
 function liveTime(at){
   if(!Number.isFinite(at)||at<=0)return "No timestamp";
-  try{return new Intl.DateTimeFormat("en-PH",{timeZone:"Asia/Manila",
-    hour:"2-digit",minute:"2-digit",second:"2-digit",hour12:false,...($("pl-milliseconds").checked?{fractionalSecondDigits:3}:{})}).format(new Date(at));}
+  try{return diagnosticClockFormats[Number($("pl-milliseconds").checked)].format(at);}
   catch{return "Unknown time";}
 }
-function liveMatches(row){
+function liveFilterSnapshot(){
   const level=$("pl-level").value,module=$("pl-module").value;
   const search=$("pl-event-search").value.trim().toLowerCase();
-  return (!level||severity(row.severity)===level)&&(!module||row.module===module)&&
+  return row=> (!level||severity(row.severity)===level)&&(!module||row.module===module)&&
     (!search||[row.ownerUid,labelFor(row.ownerUid),row.action,row.module,row.module+" / "+row.action,
       row.errorCode,row.service,row.traceId,row.operationId,row.sessionId,
       row.fingerprint,row.route,row.context?.control,row.context?.process,row.context?.reasonCode,row.context?.saveStage,row.context?.peerMarker,row.context?.localSaveState,row.context?.pageInstanceId,row.context?.transactionOutcome,row.context?.parentOperationId,...(row.context?.active||[]).flatMap(p=>[p.id,p.name])].some(value=>String(value||"").toLowerCase().includes(search)));
@@ -857,19 +867,19 @@ function renderLive({append=[]}={}){
   const host=$("pl-live-console"),live=state.live;
   const shouldFollow=$("pl-live-follow").checked;
   // Append new entries without resetting expanded developer details.
-  const hasFilters=Boolean($("pl-level").value||$("pl-module").value||
-    $("pl-event-search").value.trim());
+  const liveMatches=liveFilterSnapshot(),fragment=document.createDocumentFragment();
   if(!append.length){
-    host.replaceChildren();
-    for(const row of live.rows)if(liveMatches(row))host.append(liveLine(row));
+    for(const row of live.rows)if(liveMatches(row))fragment.append(liveLine(row));
+    host.replaceChildren(fragment);
   }else{
     if(host.querySelector(".pl-live-empty"))host.replaceChildren();
-    for(const row of append)if(liveMatches(row))host.append(liveLine(row));
+    for(const row of append)if(liveMatches(row))fragment.append(liveLine(row));
+    host.append(fragment);
     // At most LIVE_MAX_LINES can remain in DOM; the history is not a permanent cache.
     const visibleIds=new Set(live.rows.map(row=>row.ownerUid+"|"+row.id));
     for(const child of [...host.children])if(child.dataset.key&&!visibleIds.has(child.dataset.key))
       child.remove();
-    if(hasFilters&&host.querySelector(".pl-live-empty"))host.querySelector(".pl-live-empty").remove();
+
   }
   if(!host.children.length)host.append(make("p","pl-live-empty",live.running?
     "Waiting for matching recorded events. The watch remains active for all accounts.":
