@@ -1,4 +1,5 @@
 import {app,auth} from "./firebase-core.js?v=1.3.0";
+import {invitationEntryDestination,acceptedInvitationDestination} from "./session-destination-v4-pilot.mjs?v=20261229-invite-entry";
 import {onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 const functions=getFunctions(app,"asia-southeast1");
@@ -13,6 +14,7 @@ const params=new URLSearchParams(location.search);
 const school=params.get("schoolId"),invitation=params.get("invitationId");
 const rosterMode=params.get("mode")==="roster"&&school==="manila-cathedral-school";
 const demoMode=params.get("mode")==="demo-check";
+const exactEntry=!rosterMode&&!demoMode?invitationEntryDestination("join-school.html"+location.search):null;
 const previewHost=document.getElementById("join-demo-classes");
 let previewEpoch=0,expiryTimer=null,reviewTimer=null;
 function clearPreview(){
@@ -33,6 +35,17 @@ if(/^[A-Za-z0-9_-]{1,128}$/.test(invitation||"")){
   form.elements.invitationId.required=true;
 }
 if(!invitation&&!rosterMode)submit.textContent="Confirm staff invitation by email";
+if(exactEntry){
+  title.textContent="Accept your school invitation";
+  intro.textContent="Sign in using the email address your school invited. Adminerva will check your invitation and school access.";
+  document.getElementById("join-school-field").hidden=true;
+  form.elements.schoolId.readOnly=true;
+  if(exactEntry.invitationId){
+    document.getElementById("join-invite-field").hidden=true;form.elements.invitationId.readOnly=true;
+  }else document.getElementById("join-invite-field").hidden=true;
+  submit.textContent="Accept invitation";
+  help.textContent="If your invitation has expired or your email does not match, ask your school administrator to renew the existing invitation.";
+}
 
 if(rosterMode){
   title.textContent="Activate your Manila Cathedral School account";
@@ -79,7 +92,9 @@ form.addEventListener("submit",async event=>{
   event.preventDefault();
   if(!form.reportValidity())return;
   const actor=auth.currentUser?.uid;
+  if(!actor||!auth.currentUser?.emailVerified){status.textContent="Sign in with your verified invited email first.";return;}
   const button=form.querySelector("button");
+  if(button.disabled)return;
   const schoolId=form.elements.schoolId.value.trim();
   const invitationId=form.elements.invitationId.value.trim();
   button.disabled=true;
@@ -149,9 +164,11 @@ form.addEventListener("submit",async event=>{
       }
       return;
     }
+    if(exactEntry&&(schoolId!==exactEntry.schoolId||invitationId!==(exactEntry.invitationId||"")))throw Error("Open the original invitation again.");
     const data=rosterMode
       ?(await rosterAction({schoolId})).data
       :(await invitationAction({schoolId,invitationId})).data;
+    if(auth.currentUser?.uid!==actor||!auth.currentUser?.emailVerified)return;
     status.replaceChildren();
     const message=document.createElement("span");
     if(rosterMode){
@@ -161,20 +178,19 @@ form.addEventListener("submit",async event=>{
       home.href="student-home.html";home.textContent="Open your student workspace";
       status.append(message," ",home);
     }else{
-      message.textContent="School access approved for "+data.schoolId+". Your account is now a "+data.role+".";
-      if(data.role==="teacher"){
-        const home=document.createElement("a");
-        home.href="teacher-home.html";
-        home.textContent="Open your teacher workspace";
-        status.append(message," ",home);
-      }else{
-        const home=document.createElement("a");
-        home.href=data.role==="registrar"?"school-enrollment.html":"student-home.html";home.textContent=data.role==="registrar"?"Open Registrar workspace":"Open your student workspace";
-        status.append(message," ",home);
-      }
+      const destination=acceptedInvitationDestination(data,schoolId);
+      if(!destination)throw Error("School access result could not be confirmed. Retry the original invitation.");
+      message.textContent="School access approved. Opening your workspace…";
+      const home=document.createElement("a");home.href=destination;home.textContent="Open your workspace";
+      status.append(message," ",home);
+      // This is a preference only. The destination verifies membership again.
+      try{sessionStorage.setItem("Adminerva_last_verified_school_"+actor,schoolId);}catch{}
+      form.hidden=true;
+      location.assign(destination);return;
     }
     form.hidden=true;
   }catch(error){
+    if(auth.currentUser?.uid!==actor)return;
     status.textContent=error?.message||(rosterMode
       ?"Your account could not be matched to an active school enrollment record."
       :"The invitation could not be accepted. Confirm the school and invitation IDs with your administrator.");

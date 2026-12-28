@@ -40,6 +40,27 @@ export function homeResumeCandidate(uid,{storageSchoolId="",verifiedSchoolId=""}
     return candidate;
   }catch{return "";}
 }
+// Public invitation entry is navigation only. Do not resolve or rewrite its
+// school using the account's previous workspace, and never grant access here.
+export function invitationEntryDestination(candidate,baseHref=location.href){
+  if(typeof candidate!=="string"||!candidate)return null;
+  try{
+    const base=new URL(".",baseHref),target=new URL(candidate,base);
+    if(target.origin!==base.origin||target.pathname!==base.pathname+"join-school.html"||target.hash||target.username||target.password)return null;
+    const keys=[...target.searchParams.keys()];
+    if(keys.some(key=>!["schoolId","invitationId"].includes(key))||new Set(keys).size!==keys.length)return null;
+    const schoolId=target.searchParams.get("schoolId")||"",invitationId=target.searchParams.get("invitationId");
+    if(!/^[a-z][a-z0-9-]{1,63}$/.test(schoolId)||(invitationId!==null&&!/^[a-f0-9]{48}$/.test(invitationId)))return null;
+    const params=new URLSearchParams({schoolId});
+    if(invitationId)params.set("invitationId",invitationId);
+    return {destination:"join-school.html?"+params.toString(),schoolId,invitationId};
+  }catch{return null;}
+}
+export function acceptedInvitationDestination(receipt,schoolId){
+  if(!/^[a-z][a-z0-9-]{1,63}$/.test(schoolId||"")||receipt?.schoolId!==schoolId||receipt.status!=="active")return "";
+  const page=({teacher:"teacher-home.html",registrar:"school-enrollment.html",student:"student-home.html"})[receipt.role];
+  return page?page+"?schoolId="+encodeURIComponent(schoolId):"";
+}
 export function sessionDestination(candidate,access,{uid=""}={}){
   if(access?.demoReserved===true)return demoHomeDestination(access);
   const initialSchool=selectedMembership(access,uid);

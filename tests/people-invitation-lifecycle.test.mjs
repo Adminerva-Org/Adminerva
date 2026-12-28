@@ -390,3 +390,30 @@ test("invitation workspace states reflect exact school membership and do not inf
  assert.equal(state({person:{...person,authUid:"other"},invitation:{...invitation,status:"accepted",acceptedByUid:"u"},membership}),"attention");
  assert.equal(state({person:{...person,status:"archived"}}),"attention");
 });
+
+test("invitation return stays in its exact school and never accepts an external or demo route",async()=>{
+ const {invitationEntryDestination,acceptedInvitationDestination}=await import("../js/core/session-destination-v4-pilot.mjs");
+ const base="https://example.test/Adminerva/login.html",key="a".repeat(48);
+ const link="join-school.html?schoolId=school-one&invitationId="+key;
+ assert.deepEqual(invitationEntryDestination(link,base),{destination:link,schoolId:"school-one",invitationId:key});
+ assert.equal(invitationEntryDestination("join-school.html?schoolId=school-one",base).invitationId,null);
+ for(const invalid of ["https://other.test/Adminerva/"+link,"../"+link,"//other.test/"+link,link+"&schoolId=school-two",link+"&mode=demo-check",link+"#other","join-school.html?schoolId=school-one&invitationId=bad","join-school.html?mode=roster&schoolId=school-one"])assert.equal(invitationEntryDestination(invalid,base),null);
+ assert.equal(acceptedInvitationDestination({schoolId:"school-one",status:"active",role:"teacher"},"school-one"),"teacher-home.html?schoolId=school-one");
+ assert.equal(acceptedInvitationDestination({schoolId:"school-one",status:"active",role:"registrar"},"school-one"),"school-enrollment.html?schoolId=school-one");
+ assert.equal(acceptedInvitationDestination({schoolId:"school-two",status:"active",role:"teacher"},"school-one"),"");
+ assert.equal(acceptedInvitationDestination({schoolId:"school-one",status:"suspended",role:"teacher"},"school-one"),"");
+ assert.equal(acceptedInvitationDestination({schoolId:"school-one",status:"active",role:"school_admin"},"school-one"),"");
+});
+test("invitation sign-in reaches the public acceptance page before unrelated directory writes",()=>{
+ const read=path=>readFileSync(new URL("../"+path,import.meta.url),"utf8");
+ const login=read("js/core/login.js"),page=read("login.html"),join=read("js/core/school-invitation.mjs");
+ const resume=login.slice(login.indexOf("async function continueWorkspace"),login.indexOf("// UI STATE MANAGERS"));
+ const fresh=login.slice(login.indexOf("const handleOAuthLogin"),login.indexOf("// EVENT LISTENERS"));
+ assert.ok(resume.indexOf("openInvitationEntry(user)")<resume.indexOf("resolveAccountAccess(user)"));
+ assert.ok(fresh.indexOf("openInvitationEntry(result.user)")<fresh.indexOf("resolveAccountAccess(result.user)"));
+ assert.match(fresh,/passwordLogin\?\.create&&!invitationEntry\?\.invitationId/);
+ assert.match(fresh,/await createUserWithEmailAndPassword/);
+ assert.match(page,/id="invitationCreateAccountBtn"[^>]*hidden disabled/);
+ assert.match(join,/acceptedInvitationDestination\(data,schoolId\)/);
+ assert.match(join,/auth\.currentUser\?\.uid!==actor\|\|!auth\.currentUser\?\.emailVerified/);
+});
