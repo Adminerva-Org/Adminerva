@@ -4,9 +4,14 @@ const {getSchoolContext,TenantAccessError}=require("./tenant-access.js");
 const {FieldValue,FieldPath}=require("firebase-admin/firestore");
 const {planPersonalizationForOfferings}=require("./assessment-personalization-planning.js");
 const deny=(code,message)=>{throw new TenantAccessError(code,message)};
-const {SOURCE:CHOICE_SOURCE,IDENTIFICATION_SOURCE,isObjectiveSource,normalizeIdentificationQuestions,normalizeQuestions,normalizeChoiceSettings,hasChoiceContent,hasLearningSupport,assertChoiceAuthoringCapacity,questionRubric}=require("./multiple-choice-assessment.js");
+const {SOURCE:CHOICE_SOURCE,IDENTIFICATION_SOURCE,isObjectiveSource,normalizeIdentificationQuestions,normalizeQuestions,normalizeChoiceSettings,hasChoiceContent,hasLearningSupport,assertChoiceAuthoringCapacity,questionRubric,freezeMultipleAnswerQuestions}=require("./multiple-choice-assessment.js");
 const {MATCHING_SOURCE,normalizeMatchingDraft}=require("./matching-assessment.js");
-const isPrivateObjectiveSource=source=>isObjectiveSource(source)||source===MATCHING_SOURCE;
+const MULTIPLE_ANSWER_SOURCE="multiple_answer";
+const isPrivateObjectiveSource=source=>isObjectiveSource(source)||source===MATCHING_SOURCE||source===MULTIPLE_ANSWER_SOURCE;
+function normalizeMultipleAnswerDraft(input){
+ const frozen=freezeMultipleAnswerQuestions(input);
+ return {questions:frozen.questions.map((q,i)=>({...q,correctOptionIds:frozen.key[i].correctOptionIds,...(frozen.key[i].learningSupport?{learningSupport:frozen.key[i].learningSupport}:{})})),rubric:frozen.rubric};
+}
 function documentId(value) {
   if(typeof value!=="string"||!/^[a-zA-Z0-9_-]{1,128}$/.test(value))deny("invalid-argument","Invalid assessment identifier.");
   return value;
@@ -47,8 +52,15 @@ function reusableContent(input) {
   const subject=cleanText(input.subject||"General",120,"Subject",{required:true});
   const assessmentType=cleanText(input.assessmentType||"Assessment",80,"Assessment type",{required:true});
   const defaultSubmissionSource=String(input.defaultSubmissionSource||"text");
-  if(!["text","link","studio","github",CHOICE_SOURCE,IDENTIFICATION_SOURCE,MATCHING_SOURCE].includes(defaultSubmissionSource))
+  if(!["text","link","studio","github",CHOICE_SOURCE,IDENTIFICATION_SOURCE,MATCHING_SOURCE,MULTIPLE_ANSWER_SOURCE].includes(defaultSubmissionSource))
     deny("invalid-argument","Choose a supported default submission method.");
+  if(defaultSubmissionSource===MULTIPLE_ANSWER_SOURCE){
+    if(personalizationContent(input.personalization).enabled)deny("invalid-argument","Multiple-answer assessments do not support personalized Studio variants.");
+    const multiple=normalizeMultipleAnswerDraft(input.multipleAnswerQuestions);
+    return {title,description,instructions,subject,assessmentType,defaultSubmissionSource,
+      studioProjectProfile:"auto",rubric:multiple.rubric,personalization:personalizationContent(),
+      multipleAnswerQuestions:multiple.questions,choiceSettings:normalizeChoiceSettings(input.choiceSettings)};
+  }
   if(defaultSubmissionSource===MATCHING_SOURCE){
     if(personalizationContent(input.personalization).enabled)deny("invalid-argument","Matching does not support personalized Studio variants.");
     const matching=normalizeMatchingDraft(input.matchingGroups);
@@ -134,6 +146,7 @@ function serialize(doc,access) {
     title:data.title,description:data.description,instructions:data.instructions,
     subject:data.subject||"General",assessmentType:data.assessmentType||"Assessment",
     defaultSubmissionSource:data.defaultSubmissionSource||"text",
+    ...(data.defaultSubmissionSource===MULTIPLE_ANSWER_SOURCE?{multipleAnswerQuestions:normalizeMultipleAnswerDraft(data.multipleAnswerQuestions).questions,choiceSettings:normalizeChoiceSettings(data.choiceSettings)}:{}),
     ...(data.defaultSubmissionSource===CHOICE_SOURCE?{multipleChoiceQuestions:normalizeQuestions(data.multipleChoiceQuestions),choiceSettings:normalizeChoiceSettings(data.choiceSettings)}:{}),
     ...(data.defaultSubmissionSource===IDENTIFICATION_SOURCE?{identificationQuestions:normalizeIdentificationQuestions(data.identificationQuestions)}:{}),
     ...(data.defaultSubmissionSource===MATCHING_SOURCE?{matchingGroups:normalizeMatchingDraft(data.matchingGroups).groups,matchingSettings:normalizeChoiceSettings(data.matchingSettings)}:{}),
@@ -279,6 +292,8 @@ function createTeacherBlueprintService({db}) {
     }
     if(action==="create") {
       const fields=reusableContent(input.blueprint),checkingInstructions=privateCheckingContent(input.blueprint);
+      if(fields.defaultSubmissionSource===MULTIPLE_ANSWER_SOURCE&&input.blueprint.multipleAnswerDraftVersion!==1)
+        deny("failed-precondition","Reload Assessment Studio before creating multiple-answer drafts.");
       if(fields.defaultSubmissionSource===MATCHING_SOURCE&&input.blueprint.matchingDraftVersion!==1)
         deny("failed-precondition","Reload Assessment Studio before creating matching drafts.");
       if(fields.defaultSubmissionSource===IDENTIFICATION_SOURCE&&input.blueprint.identificationDraftVersion!==1)
@@ -335,7 +350,7 @@ function createTeacherBlueprintService({db}) {
     if(action==="list") {
       if(ctx.platformOverride){
         const all=await collection.limit(151).get();
-        return {choiceContentVersion:1,choiceLearningSupportVersion:1,identificationDraftVersion:1,matchingDraftVersion:1,items:all.docs.filter(doc=>doc.data().schoolId===ctx.schoolId&&doc.data().status!=="archived")
+        return {choiceContentVersion:1,choiceLearningSupportVersion:1,identificationDraftVersion:1,matchingDraftVersion:1,multipleAnswerDraftVersion:1,items:all.docs.filter(doc=>doc.data().schoolId===ctx.schoolId&&doc.data().status!=="archived")
           .slice(0,150).map(doc=>serialize(doc,ctx)),truncated:all.size===151};
       }
       const [owned,schoolShared,individual]=await Promise.all([
@@ -349,7 +364,7 @@ function createTeacherBlueprintService({db}) {
         if(value.schoolId===ctx.schoolId && canReadBlueprint(value,ctx.uid) && value.status!=="archived")
           records.set(doc.id,serialize(doc,ctx));
       }
-      return {choiceContentVersion:1,choiceLearningSupportVersion:1,identificationDraftVersion:1,matchingDraftVersion:1,items:[...records.values()].slice(0,150),truncated:owned.size===50||schoolShared.size===50||individual.size===50};
+      return {choiceContentVersion:1,choiceLearningSupportVersion:1,identificationDraftVersion:1,matchingDraftVersion:1,multipleAnswerDraftVersion:1,items:[...records.values()].slice(0,150),truncated:owned.size===50||schoolShared.size===50||individual.size===50};
     }
     if(action==="update" || action==="archive") {
       const id=documentId(input.resourceId),ref=collection.doc(id);
@@ -378,6 +393,8 @@ function createTeacherBlueprintService({db}) {
         if(fields&&original.data().defaultSubmissionSource!==fields.defaultSubmissionSource&&
            (isPrivateObjectiveSource(original.data().defaultSubmissionSource)||isPrivateObjectiveSource(fields.defaultSubmissionSource)))
           deny("failed-precondition","Create a separate blueprint to change an objective response format.");
+        if(fields?.defaultSubmissionSource===MULTIPLE_ANSWER_SOURCE&&(input.blueprint.multipleAnswerDraftVersion!==1||input.blueprint.choiceSettings===undefined))
+          deny("failed-precondition","Reload Assessment Studio before editing multiple-answer drafts and their settings.");
         if(fields?.defaultSubmissionSource===MATCHING_SOURCE&&(input.blueprint.matchingDraftVersion!==1||input.blueprint.matchingSettings===undefined))
           deny("failed-precondition","Reload Assessment Studio before editing matching drafts and their settings.");
         if(fields?.defaultSubmissionSource===IDENTIFICATION_SOURCE&&input.blueprint.identificationDraftVersion!==1)

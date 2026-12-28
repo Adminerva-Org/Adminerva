@@ -165,6 +165,8 @@ function createSchoolAssessmentService({db,identificationDeploymentEnabled=false
     // private answer keys or share grants in a student-visible deployment.
     // Gate is server-owned, never taken from callable input. Default false
     // until explicit school rollout configuration is supplied.
+    if(original.defaultSubmissionSource==="multiple_answer")
+      deny("failed-precondition","Multiple-answer questions are available for private preparation only.");
     if(original.defaultSubmissionSource===MATCHING_SOURCE&&!matchingPrepareReady)
       deny("failed-precondition","Matching is available for private preparation only. No deployment method is enabled.");
     if((source===MATCHING_SOURCE)!==(original.defaultSubmissionSource===MATCHING_SOURCE))
