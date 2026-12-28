@@ -1269,7 +1269,9 @@ function createPeopleDirectoryService({db,platformSummaryOnly=false}) {
       const snap=await base.where("kind","==",kind).limit(201).get();
       if(snap.size===201)
         throw new TenantAccessError("resource-exhausted","The invitation picker requires paginated directory search.");
-      return {people:snap.docs.filter(person=>person.data().schoolId===ctx.schoolId&&
+      return {schoolId:ctx.schoolId,schoolState:ctx.schoolState,
+        demoStaffPreparation:ctx.demoDraftPreparation===true&&ctx.platformOverride===true&&input.platformMode==="assist",
+        people:snap.docs.filter(person=>person.data().schoolId===ctx.schoolId&&
           person.data().status==="active"&&!person.data().authUid)
         .map(person=>({personId:person.id,displayName:person.data().displayName,kind,revision:Number(person.data().revision)||1}))};
     }
@@ -1576,7 +1578,7 @@ function createPeopleDirectoryService({db,platformSummaryOnly=false}) {
         tx.create(audit,{schoolId:ctx.schoolId,actorUid:ctx.uid,
           action:"create_invitation",invitationId,personId:linkedPersonId,...(recoveryRevisions?{reviewedRevocationIds:[...recoveryRevisions.keys()]}:{}),...(creatingPerson?{staffProfileCreated:true}:{}),createdAt:now});
       });
-      return {invitationId,status:"pending",...(unified?{personId:resultPersonId,personCreated}:{} )};
+      return {invitationId,status:"pending",...(unified?{schoolId:ctx.schoolId,email,role:input.role,personId:resultPersonId,personCreated}:{} )};
     }
     invalid("Unknown People & Access operation.");
   };

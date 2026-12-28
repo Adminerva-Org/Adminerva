@@ -234,6 +234,13 @@
         <p id="pa-invite-help" class="pa-muted">The invitation is tied to this school person record. Acceptance links the verified account to that person; it still does not create an enrollment or teaching assignment.</p>
         <div id="pa-invitation-result" role="status" aria-live="polite"></div>
       </form>
+      <section id="pa-demo-staff" class="pa-card" style="max-width:760px;margin-top:1rem" hidden>
+        <h2 style="font-weight:750;font-size:1.1rem">Prepare demo staff</h2>
+        <p class="pa-muted">Prepare verified staff invitations for restricted demo access here. No production access is granted.</p>
+        <button id="pa-demo-staff-load" type="button" class="pa-action">Check demo staff</button>
+        <div id="pa-demo-staff-result" role="status" aria-live="polite" style="margin-top:.6rem"></div>
+        <p class="pa-muted">The Platform School Registry manages the controlled demo access window.</p>
+      </section>
       <section class="pa-card" style="max-width:760px;margin-top:1rem">
         <h2 style="font-weight:750;font-size:1.1rem">Invite existing staff in bulk</h2>
         <p class="pa-muted">Select up to 12 existing unlinked staff profiles. Use exact, distinct email addresses. Pending invitations do not grant access; draft schools remain closed.</p>
@@ -556,7 +563,7 @@
 <script defer src="js/core/adminerva-nav.js?v=b75bbfafa308"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=b75bbfafa308"></script>
 <script type="module" src="js/school-admin/legacy-directory-adoption.mjs?v=20261120-assist-context"></script>
-<script type="module" src="js/school-admin/people-access.mjs?v=b75bbfafa308"></script>
+<script type="module" src="js/school-admin/people-access.mjs?v=20261229-shared"></script>
 <script type="module" src="js/school-admin/workflow-shell.mjs?v=b75bbfafa308"></script>
 </body>
 </html>

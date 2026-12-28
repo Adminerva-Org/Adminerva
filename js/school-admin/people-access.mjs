@@ -4,8 +4,10 @@ import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.
 import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs";
 import {staffOnboardingReadiness} from "./staff-onboarding-readiness.mjs?v=20261218";
 import {STAFF_BATCH_LIMIT,normalizeStaffBatch,prepareStaffBatch,staffAliases,staffInvitationReview,isMissingStaffLogin} from "./staff-invitation-batch.mjs?v=20261229-recovery3";
+import {renderDemoStaffPreparation} from "../core/demo-staff-preparation-view.mjs?v=20261229-shared";
 const api=httpsCallable(getFunctions(app,"asia-southeast1"),"peopleDirectory");
 const platformUserApi=httpsCallable(getFunctions(app,"asia-southeast1"),"platformUsers");
+const platformSchoolApi=httpsCallable(getFunctions(app,"asia-southeast1"),"platformSchools");
 const rosterSourceApi=httpsCallable(getFunctions(app,"asia-southeast1"),"schoolRosterSource");
 const get=id=>document.getElementById(id);
 const academicsApi=httpsCallable(getFunctions(app,"asia-southeast1"),"schoolAcademics");
@@ -25,7 +27,11 @@ const requestedKind=["student","staff"].includes(directoryParams.get("kind"))?di
 let requestedPersonSchoolId=null;
 let schoolReady=false,canonicalClassMode=false,standardEnrollmentMode=false,reconciliationRun=0,overviewRun=0;
 let staffBatchPeople=[],staffBatchLease=null,staffBatchActor=null,staffBatchLoadRun=0;
-let staffBatchConfirmation=null;
+let staffBatchConfirmation=null,demoStaffRun=0,inviteSchoolState=null;
+function resetInlineDemoStaff(){
+  ++demoStaffRun;inviteSchoolState=null;
+  get("pa-demo-staff").hidden=true;get("pa-demo-staff-result").replaceChildren();get("pa-demo-staff-load").disabled=false;
+}
 function rememberedTab(){
   const hash=location.hash.slice(1);
   if(tabNames.has(hash))return hash;
@@ -117,7 +123,7 @@ const picker=createTenantSchoolPicker({
   host:get("school-picker-host"),status,
   onBeforeChange:async()=>{
     if(pendingWrite)throw new Error("Finish saving before switching schools.");
-    resetStaffBatch();
+    resetStaffBatch();resetInlineDemoStaff();
     schoolReady=false;++reconciliationRun;++overviewRun;++peopleRun;for(const id of ["pa-people-count","pa-enroll-count","pa-staff-count","pa-invite-count"]){get(id).textContent="—";}get("pa-reconcile-coverage").textContent="";peopleReloadQueued=false;clearTimeout(peopleSearchTimer);clearTimeout(recoverySearchTimer);++recoverySearchRun;recoveryPreview=null;recoveryCanonicalPersonId=null;++workloadRun;++rosterRun;++inviteRun;++staffSearchRun;++detailRun;++academicRun;++membershipRun;workload=null;resetWorkload();
     linkedStaffById=new Map();legacyPlacementReview=null;directoryPlacementCatalog=null;workspace.hidden=true;list.replaceChildren();get("pa-invitation-result").replaceChildren();get("pa-class-roster").replaceChildren();get("pa-membership-list").replaceChildren();get("pa-invite-person").replaceChildren();get("pa-suspension-dialog").close?.();get("pa-person-dialog").close?.();get("pa-person-detail-dialog").close?.();get("pa-academic-lifecycle-dialog").close?.();accessChange=null;personChange=null;lifecycleChange=null;currentRosterOfferingId=null;after=null;importRows=[];importDigest=null;importPreview=null;importCommitted=false;schoolPrograms=[];schoolTerms=[];schoolSections=[];schoolOfferings=[];get("pa-import-results").replaceChildren();get("pa-import-summary").textContent="No file previewed.";get("pa-import-status").textContent="Choose a CSV with up to 200 people.";get("pa-import-file").value="";get("pa-import-preview").disabled=true;get("pa-import-commit").disabled=true;resetImportCourseMapping();
     get("pa-reconcile-results")?.replaceChildren();for(const id of ["pa-reconcile-integrity","pa-reconcile-attention","pa-reconcile-review","pa-reconcile-total"]){if(get(id))get(id).textContent="—";}if(get("pa-reconcile-status"))get("pa-reconcile-status").textContent="Loading school relationship checks…";
@@ -143,7 +149,7 @@ const picker=createTenantSchoolPicker({
       inviteForm.elements.role.value="teacher";
     }
     updateProvisionOption();
-    resetStaffBatch();updateStaffBatchAuthority();
+    resetStaffBatch();resetInlineDemoStaff();updateStaffBatchAuthority();
     if(get("pa-invite-title"))get("pa-invite-title").textContent=
       standardEnrollmentMode?"Invite staff":"Invite staff or students";
     if(get("pa-invite-help"))get("pa-invite-help").textContent=standardEnrollmentMode
@@ -225,6 +231,8 @@ async function loadInvitePeople(){
   try{
     const result=await perform("list_invitable_people",{role});
     if(!active())return;
+    inviteSchoolState=result.schoolId===picker.scope.current?.schoolId?result.schoolState:null;
+    get("pa-demo-staff").hidden=!(result.schoolId===picker.scope.current?.schoolId&&result.demoStaffPreparation===true&&batchProvisionAllowed());
     select.replaceChildren();
     const blank=document.createElement("option");blank.value="";blank.disabled=true;blank.selected=true;
     blank.textContent=result.people?.length?"Choose an active unlinked person":"No matching unlinked person records";
@@ -284,7 +292,7 @@ function updateStaffBatchAuthority(){
   const platform=picker.scope.current?.platformOverride===true,allowed=batchProvisionAllowed(),link=get("pa-batch-staff-assist");
   get("pa-batch-staff-authority").textContent=allowed?"System Admin Assist: account creation is available.":platform?"Enter System Admin Assist to prepare staff and create new logins.":"Invitation-only mode. Ask a Platform Administrator to create missing global logins through System Admin Assist.";
   link.hidden=!platform||allowed;
-  const registry=get("pa-batch-staff-registry");registry.hidden=!allowed;
+  const registry=get("pa-batch-staff-registry");registry.hidden=true;
   if(platform){const url=new URL("owner-schools.html",location.href);url.searchParams.set("schoolId",picker.scope.lease().schoolId);link.href=url.href;registry.href=url.href;}
 }
 function assertStaffBatchContext(){
@@ -473,6 +481,32 @@ async function runStaffBatch(reviewOnly){
   finally{pendingWrite=false;if(run===staffBatchLoadRun){load.disabled=false;settleStaffBatchConfirmation(false);}}
 }
 
+
+function inviteLeaseCheck(lease,actor){
+  picker.scope.assertLease(lease);
+  if(!schoolReady||auth.currentUser?.uid!==actor||!actor)throw Error("School or account changed.");
+  if(picker.scope.current?.platformOverride===true&&assistMode()!=="assist")throw Error("Enter System Admin Assist for school changes.");
+}
+async function loadInlineDemoStaff(){
+  if(pendingWrite||get("pa-demo-staff").hidden||!batchProvisionAllowed())return;
+  const lease=picker.scope.lease(),actor=auth.currentUser?.uid,run=++demoStaffRun;
+  const host=get("pa-demo-staff-result"),button=get("pa-demo-staff-load");
+  const checkScope=()=>{inviteLeaseCheck(lease,actor);if(run!==demoStaffRun||!batchProvisionAllowed()||get("pa-demo-staff").hidden)throw Error("Demo preparation context changed.");};
+  const current=()=>{try{checkScope();return true;}catch{return false;}};
+  const execute=async(action,details)=>{checkScope();const result=(await platformSchoolApi({action,...details,schoolId:lease.schoolId})).data;checkScope();return result;};
+  button.disabled=true;host.textContent="Checking pending staff invitations…";
+  try{
+    const result=await execute("list_demo_staff_candidates",{});
+    if(result?.schoolId!==lease.schoolId||!Number.isSafeInteger(result.schoolRevision)||result.accessEnabled!==false||!Array.isArray(result.candidates))throw Error("Demo preparation could not be verified.");
+    if(!current())return;
+    renderDemoStaffPreparation({host,button,result,schoolId:lease.schoolId,schoolRevision:result.schoolRevision,actor,current,checkScope,execute,buttonClass:"pa-action",
+      isBusy:()=>pendingWrite,
+      begin:()=>{if(pendingWrite||!current())return false;pendingWrite=true;return true;},
+      finish:()=>{pendingWrite=false;}});
+  }catch(error){if(current())host.textContent=error?.message||"Demo preparation unavailable.";}
+  finally{if(current())button.disabled=false;}
+}
+get("pa-demo-staff-load").addEventListener("click",()=>void loadInlineDemoStaff());
 function parseCsv(text){
   const rows=[];let row=[],field="",quoted=false;
   for(let i=0;i<text.length;i++){
@@ -2158,7 +2192,7 @@ async function submitForm(form,action,details,{provisionName=""}={}) {
     if(action==="invite"&&result.invitationId){
       const host=get("pa-invitation-result");
       host.replaceChildren();
-      const title=document.createElement("p"),draft=picker.scope.current?.schoolState==="draft";
+      const title=document.createElement("p"),draft=inviteSchoolState!=="active"&&inviteSchoolState!=="pilot";
       title.textContent=result.personCreated?"Staff profile and invitation created together.":"Invitation ready — existing profile preserved.";
       title.textContent+=" Share it with the exact invited email. No membership has been granted.";
       if(draft)title.textContent+=" Draft school: prepare account setup now, but do not attempt school invitation acceptance until access is authorized.";
