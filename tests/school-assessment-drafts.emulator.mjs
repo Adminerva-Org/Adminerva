@@ -180,7 +180,14 @@ test("objective lifecycle freezes keys, rejects out-of-scope or stale answers, c
    await assert.rejects(enabledRespond(req(teacher,"request_revision",{taskId:stagedTaskId,submissionId:receipt.submissionId})),{code:"failed-precondition"});
    await assert.rejects(grade(req(teacher,"get",{taskId:stagedTaskId})),{code:"permission-denied"});
    assert.equal((await grade(req(student,"my_published"))).grades.some(row=>row.taskId===stagedTaskId),false);
-  }finally{await multiLockRef.delete();await stagedRef.delete();await stagedKeyRef.delete();}
+  }finally{
+   // Isolate the synthetic fixture from the remainder of the lifecycle suite.
+   for(const name of ["assessment_response_drafts","assessment_submissions","student_grades","submission_audit","grade_audit"]){
+    const rows=await db.collection(p+name).where("taskId","==",stagedTaskId).get();
+    for(const row of rows.docs)await db.recursiveDelete(row.ref);
+   }
+   await multiLockRef.delete();await stagedRef.delete();await stagedKeyRef.delete();
+  }
   const copyMatching=await create(req(teacher,"copy",{resourceId:matching.id}));
   const matchingCopy=(await db.doc(p+"assessment_blueprints/"+copyMatching.id).get()).data();
   assert.deepEqual(matchingCopy.matchingGroups,matchingDraft.matchingGroups);
