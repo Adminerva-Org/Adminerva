@@ -1479,12 +1479,19 @@ function createPeopleDirectoryService({db,platformSummaryOnly=false}) {
       if(ctx.schoolId==="manila-cathedral-school"&&input.role==="student")
         throw new TenantAccessError("failed-precondition",
           "Manila Cathedral School students use verified roster activation instead of individual invitations.");
-      const batch=input.batchPreparation===true;
-      if(batch&&(!["teacher","registrar"].includes(input.role)||!Number.isSafeInteger(input.expectedPersonRevision)||input.expectedPersonRevision<1))
-        invalid("Refresh the staff batch before preparing an invitation.");
-      if(batch&&ctx.platformOverride&&input.platformMode!=="assist")
+      const batch=input.batchPreparation===true,unified=input.unifiedStaff===true,strictStaff=batch||unified;
+      const createStaff=input.createStaffProfile===true;
+      if(createStaff&&(!unified||batch||input.personId))invalid("Choose either a new staff profile or an existing person.");
+      if(strictStaff&&(!["teacher","registrar"].includes(input.role)||(!createStaff&&(!Number.isSafeInteger(input.expectedPersonRevision)||input.expectedPersonRevision<1))))
+        invalid("Refresh the staff profile before preparing an invitation.");
+      if(strictStaff&&ctx.platformOverride&&input.platformMode!=="assist")
         throw new TenantAccessError("permission-denied","Batch staff preparation requires explicit System Admin Assist.");
-      const linkedPersonId=id(input.personId);
+      const requestedPersonId=createStaff?null:id(input.personId);
+      const staffName=createStaff?field(input.displayName,140,"Staff name"):null;
+      // Reuse the canonical import identity key for an email-based new staff record.
+      // No matching by display name alone, no rewriting an existing person's name.
+      const newIdentity=createStaff?importIdentity({kind:"staff",email,displayName:staffName},0):null;
+      if(createStaff&&(!newIdentity?.valid||!newIdentity.personId))invalid("Enter a valid staff name and email.");
       let recoveryRevisions=null;
       if(input.reviewedRevocations!==undefined){
         if(!batch||!ctx.platformOverride||!ctx.demoDraftPreparation||input.platformMode!=="assist")throw new TenantAccessError("permission-denied","Revoked invitation recovery requires explicit demo System Admin Assist.");
@@ -1496,25 +1503,36 @@ function createPeopleDirectoryService({db,platformSummaryOnly=false}) {
       const invitationId=createHash("sha256").update(input.role+"\0"+email).digest("hex").slice(0,48);
       const ref=db.collection("schools/"+ctx.schoolId+"/invitations").doc(invitationId);
       const audit=db.collection("schools/"+ctx.schoolId+"/directory_audit").doc();
-      const personRef=linkedPersonId?base.doc(linkedPersonId):null;
+      let resultPersonId=null,personCreated=false;
       await db.runTransaction(async tx=>{
         await requireCurrentAdmin(tx);
         const existing=await tx.get(ref);
-        const person=await tx.get(personRef);
-        if(!person.exists||person.data().schoolId!==ctx.schoolId||person.data().status!=="active")
-          throw new TenantAccessError("failed-precondition","Choose an active person in this school directory.");
+        const prior=existing.exists?existing.data():null;
+        if(createStaff&&prior&&(prior.schoolId!==ctx.schoolId||prior.email!==email||prior.requestedRole!==input.role))
+          throw new TenantAccessError("failed-precondition","The original invitation identity requires review.");
+        const linkedPersonId=createStaff?(prior?id(prior.personId):newIdentity.personId):requestedPersonId;
+        const personRef=base.doc(linkedPersonId),person=await tx.get(personRef);
+        const creatingPerson=createStaff&&!prior&&!person.exists;
+        resultPersonId=linkedPersonId;personCreated=false;
         const expectedKind=input.role==="student"?"student":"staff";
-        if(person.data().kind!==expectedKind)
-          throw new TenantAccessError("failed-precondition","The selected person record does not match the invitation role.");
-        if(person.data().authUid)
-          throw new TenantAccessError("failed-precondition","This person already has a linked account. Use role or access recovery instead of another invitation.");
-        if(batch){
-          if((Number(person.data().revision)||1)!==input.expectedPersonRevision)
+        if(!creatingPerson){
+          if(!person.exists||person.data().schoolId!==ctx.schoolId||person.data().status!=="active")
+            throw new TenantAccessError("failed-precondition","Choose an active person in this school directory.");
+          if(person.data().kind!==expectedKind)
+            throw new TenantAccessError("failed-precondition","The selected person record does not match the invitation role.");
+          if(createStaff&&((!prior&&person.data().importIdentityHash!==newIdentity.identityHash)||
+              String(person.data().displayName||"").trim().toLocaleLowerCase("en")!==staffName.toLocaleLowerCase("en")))
+            throw new TenantAccessError("failed-precondition","This email already belongs to a staff record. Choose that existing profile instead of creating another.");
+          if(person.data().authUid)
+            throw new TenantAccessError("failed-precondition","This person already has a linked account. Use role or access recovery instead of another invitation.");
+        }
+        if(strictStaff){
+          if(!createStaff&&(Number(person.data().revision)||1)!==input.expectedPersonRevision)
             throw new TenantAccessError("failed-precondition","The selected staff profile changed. Reload staff before preparing another invitation.");
           const school=await tx.get(schoolRef);
           if(!school.exists||!["draft","active","pilot"].includes(school.data().state))
             throw new TenantAccessError("failed-precondition","School setup is unavailable.");
-          if(recoveryRevisions&&!isDraftDemoSchool(school.data()))throw new TenantAccessError("failed-precondition","Demo school designation changed.");
+          if((recoveryRevisions||school.data().tenantPurpose==="demo")&&!isDraftDemoSchool(school.data()))throw new TenantAccessError("failed-precondition","Demo school designation changed.");
           const invitations=db.collection("schools/"+ctx.schoolId+"/invitations");
           const [personMatches,emailMatches]=await Promise.all([
             tx.get(invitations.where("personId","==",linkedPersonId).limit(51)),
@@ -1544,15 +1562,21 @@ function createPeopleDirectoryService({db,platformSummaryOnly=false}) {
           throw new TenantAccessError("already-exists","This invitation has already been processed. Use the recovery workflow.");
         }
         const now=FieldValue.serverTimestamp();
+        if(creatingPerson){
+          tx.create(personRef,{schoolId:ctx.schoolId,kind:"staff",status:"active",authUid:null,displayName:staffName,
+            searchKey:staffName.toLocaleLowerCase("en")+"#"+linkedPersonId,importIdentityHash:newIdentity.identityHash,
+            createdByUid:ctx.uid,createdAt:now,updatedAt:now,revision:1});
+          personCreated=true;
+        }
         tx.create(ref,{schoolId:ctx.schoolId,email,requestedRole:input.role,
           personId:linkedPersonId,status:"pending",createdByUid:ctx.uid,createdAt:now,
           expiresAt:Timestamp.fromMillis(Date.now()+7*24*60*60*1000),
           // Invitation does not confer active membership. Approval is a separate server action.
           acceptedByUid:null,revision:1});
         tx.create(audit,{schoolId:ctx.schoolId,actorUid:ctx.uid,
-          action:"create_invitation",invitationId,personId:linkedPersonId,...(recoveryRevisions?{reviewedRevocationIds:[...recoveryRevisions.keys()]}:{}),createdAt:now});
+          action:"create_invitation",invitationId,personId:linkedPersonId,...(recoveryRevisions?{reviewedRevocationIds:[...recoveryRevisions.keys()]}:{}),...(creatingPerson?{staffProfileCreated:true}:{}),createdAt:now});
       });
-      return {invitationId,status:"pending"};
+      return {invitationId,status:"pending",...(unified?{personId:resultPersonId,personCreated}:{} )};
     }
     invalid("Unknown People & Access operation.");
   };

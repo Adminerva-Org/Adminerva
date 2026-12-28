@@ -15,7 +15,7 @@ export const demoStaffBlockerLabels=Object.freeze({
  review_changed:"Exact verified-login review changed; review again.",
  privileged_login:"Privileged login cannot be staged as demo staff."
 });
-export async function stageDemoStaffSelection(items,{schoolId,schoolRevision,reason,checkScope,readCandidates,execute,onChange=()=>{}}){
+export async function stageDemoStaffSelection(items,{schoolId,schoolRevision,reason,checkScope,readCandidates,execute,atomic=false,onChange=()=>{}}){
   if(!Array.isArray(items)||items.length<1||items.length>DEMO_STAFF_STAGE_LIMIT||new Set(items.map(row=>row.personId)).size!==items.length||new Set(items.map(row=>row.invitationId)).size!==items.length||new Set(items.map(row=>row.email)).size!==items.length||typeof reason!=="string"||reason.trim().length<12||reason.length>500)
     throw Error("Select 1–12 distinct candidates and enter a synthetic-only review reason.");
   const results=items.map(item=>({item,state:"not_started"}));
@@ -23,7 +23,7 @@ export async function stageDemoStaffSelection(items,{schoolId,schoolRevision,rea
   const read=async()=>{
     checkScope();
     const result=await readCandidates();checkScope();
-    if(result?.schoolId!==schoolId||result.schoolRevision!==schoolRevision||result.accessEnabled!==false||result.stagingAuthority!=="explicit_active"||!Array.isArray(result.candidates))throw Error("Candidate review scope changed.");
+    if(result?.schoolId!==schoolId||result.schoolRevision!==schoolRevision||result.accessEnabled!==false||result.stagingAuthority!=="explicit_active"||(atomic&&result.completionMode!=="atomic_v1")||!Array.isArray(result.candidates))throw Error("Candidate review scope changed.");
     return result.candidates;
   };
   const match=(rows,item)=>rows.find(row=>row.personId===item.personId&&row.invitationId===item.invitationId&&row.email===item.email&&row.role===item.role&&row.personRevision===item.personRevision);
@@ -34,6 +34,18 @@ export async function stageDemoStaffSelection(items,{schoolId,schoolRevision,rea
       if(!row||row.invitationRevision!==entry.item.invitationRevision||row.reviewed!==entry.item.reviewed||row.reservationState!==entry.item.reservationState||row.reservationState==="review_required"||row.loginState!=="verified"){
         update(entry,"review_required");continue;
       }
+      if(atomic){
+        checkScope();entry.phase="prepare demo account";update(entry,"staging");
+        const action="complete_demo_staff_candidate";
+        const receipt=await execute(action,{schoolId,personId:row.personId,invitationId:row.invitationId,expectedSchoolRevision:schoolRevision,expectedPersonRevision:row.personRevision,expectedInvitationRevision:row.invitationRevision,confirmEmail:row.email,confirmSyntheticOnly:true,reason:reason.trim(),reportBlocked:true});
+        checkScope();
+        if(receipt?.status==="blocked"&&receipt.schoolId===schoolId&&receipt.invitationId===row.invitationId&&receipt.revision===row.invitationRevision&&receipt.action===action&&receipt.accessEnabled===false&&blockers.has(receipt.blocker)){
+          entry.blocker=receipt.blocker;update(entry,"blocked");continue;
+        }
+        if(receipt?.schoolId!==schoolId||receipt.invitationId!==row.invitationId||receipt.revision!==row.invitationRevision+1||receipt.status!=="staged"||receipt.accessEnabled!==false)throw Error("Candidate action receipt not confirmed.");
+        update(entry,"staged");continue;
+      }
+      // Compatibility only for already published clients and older regression fixtures.
       for(let step=0;step<3;step++){
         checkScope();
         const staging=row.reservationState==="reserved"&&row.reviewed===true,reserving=row.reservationState==="none"&&row.reviewed===true,reviewing=row.reservationState==="none"&&row.reviewed===false;
