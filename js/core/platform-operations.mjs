@@ -540,7 +540,7 @@ async function refreshAfterDecision({turn,uid,hours,reviewId,followupPage,receip
  if(turn!==epoch||uid!==owner||!valid()||hours!==windowHours())return false;
  if(!refreshed){status(receipt+" Overview refresh failed; reload before any further action.","attention");return false;}
  const overviewStatus=$("opc-status").textContent,overviewState=$("opc-status").dataset.avState==="attention"?"attention":"ready";
- if(reviewId&&current()&&!busy){await history({id:reviewId},null,receipt+" "+overviewStatus);return true;}
+ if(reviewId&&current()&&!busy){const opened=await history({id:reviewId},null,receipt+" "+overviewStatus);if(opened&&turn===epoch&&uid===owner&&current()&&hours===windowHours())status(receipt+" "+overviewStatus,overviewState);return true;}
  status(receipt+" "+overviewStatus,overviewState);return true;
 }
 async function mutate(action,fields){
@@ -680,7 +680,7 @@ async function history(row,pattern=null,receipt=""){
    for(const item of result.history||[])host.append(node("p",when(item.at)+" · "+item.transition+" · "+(item.from?item.from+" → ":"")+item.to+(Object.hasOwn(item,"assignmentFrom")?" · owner "+(item.assignmentFrom||"unassigned")+" → "+(item.assignmentTo||"unassigned"):"")+" · "+item.note+(item.resolutionReview?.state==="recorded"?" · Cause "+item.resolutionReview.causeState+": "+item.resolutionReview.causeNote+" · "+item.resolutionReview.verification+": "+item.resolutionReview.verificationNote:"")+(item.handoverReview?.state==="recorded"?" · Next action: "+item.handoverReview.nextAction:""),"opc-item"));
    if(!result.history?.length)host.append(node("p","No transition history observed.","opc-muted"));
   }
-  $("opc-history-dialog").showModal();historyIncidentId=result.incident?.id||null;$("opc-history-heading").focus();status("Exact incident history loaded.","ready");
+  $("opc-history-dialog").showModal();historyIncidentId=result.incident?.id||null;$("opc-history-heading").focus();status("Exact incident history loaded.","ready");return true;
  }catch{if(turn===epoch&&uid===owner&&valid()){historyIncidentId=null;$("opc-history").replaceChildren();$("opc-history-receipt").hidden=true;$("opc-history-receipt").textContent="";status((receipt?receipt+" ":"")+"Exact incident or history unavailable. Refresh and retry.","error");}}
  finally{if(turn===epoch){busy=false;updateButtons();}}
 }
