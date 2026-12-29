@@ -620,3 +620,44 @@ body{background:#f2f5fa;color:#102139;font-family:system-ui,-apple-system,BlinkM
 
 /* Routine reviews require no typed purpose; use the full form width. */
 #pl-reason-label[hidden],#pl-reason[hidden]{display:none!important}.pl-purpose-form.pl-routine-purpose{grid-template-columns:minmax(0,1fr);align-items:center}.pl-purpose-form.pl-routine-purpose .pl-actions{grid-column:1/-1;grid-row:auto}.pl-purpose-form.pl-routine-purpose .pl-actions button{min-height:44px}
+
+
+/* Preserve the dense diagnostic console, but make its controls usable by touch
+   and use the same scoped platform palette as Operations and Governance. */
+@media(max-width:780px){
+ .pl-shell :is(.pl-console-toolbar .pl-button,.pl-mode-bar .pl-button,.pl-quick-filter,.pl-inspect-button,.pl-view-heading .pl-button,.pl-filter-feedback .pl-button,.pl-live-actions .pl-button){min-height:44px}
+ .pl-shell :is(.pl-log-search input,.pl-directory input,.pl-filters select,.pl-purpose textarea){min-height:44px}
+ .pl-shell .pl-filter-status{max-height:none;overflow-wrap:anywhere}
+ .pl-shell .pl-account{min-height:44px}
+ .pl-shell .pl-inspector-fields{grid-template-columns:minmax(0,1fr)}
+}
+@media (prefers-color-scheme: dark){
+ .pl-shell :is(.pl-card,.pl-access-disclosure,.pl-access-disclosure .pl-purpose,.pl-cluster,.pl-live-metrics>div,.pl-trend-metric,.pl-trends-chart,.pl-trends-breakdowns>div,.pl-trends-data,.pl-operation-timeline li,.pl-panel-settings>div){background:var(--av-surface);border-color:var(--av-border);color:var(--av-ink)}
+ .pl-shell :is(.pl-inspector,.pl-impact,.pl-live,.pl-trends,.pl-analysis-drawer,.pl-filter-disclosure,.pl-filter-feedback,.pl-audit,.pl-stats>div,.pl-inspector-summary>div,.pl-status,.pl-count,.pl-panel-settings summary){background:var(--av-surface-muted);border-color:var(--av-border);color:var(--av-ink)}
+ .pl-shell :is(.pl-hero,h1,h2,h3,h4,.pl-directory-summary strong,.pl-stats strong,.pl-live-metrics strong,.pl-trend-metric strong,.pl-trend-breakdown strong,.pl-cluster strong,.pl-table .pl-primary-cell,.pl-event-fields dd,.pl-inspector-summary strong,.pl-investigation-target){color:var(--av-ink)}
+ .pl-shell :is(.pl-eyebrow,.pl-purpose p,.pl-view-heading p:not(.pl-eyebrow),.pl-purpose-help,.pl-purpose-form label,.pl-directory label,.pl-filters label,.pl-log-search,.pl-actions span,.pl-account small,.pl-stats span,.pl-directory-summary small,.pl-directory-summary::after,.pl-directory-note,.pl-footnote,.pl-empty,.pl-table .pl-muted,.pl-table .pl-cell-time,.pl-table .pl-cell-context,.pl-event-date,.pl-audit p,.pl-audit article span,.pl-event-fields dt,.pl-impact-head p,.pl-impact-summary,.pl-cluster p,.pl-live-header p:not(.pl-eyebrow),.pl-live-metrics span,.pl-live-options,.pl-live-footnote,.pl-trends-heading p:not(.pl-eyebrow),.pl-trends-status,.pl-trends-notice,.pl-trend-metric span,.pl-trend-time,.pl-trend-breakdown span,.pl-trend-legend,.pl-analysis-drawer>summary span,.pl-filter-status,.pl-inspector-event>span:not(.pl-flag),.pl-inspector-fields dt,.pl-inspector-note,.pl-operation-timeline time,.pl-operation-timeline small,.pl-policy,#pl-access-summary){color:var(--av-muted)}
+ .pl-shell :is(.pl-hero .pl-link,.pl-access-change,.pl-purpose-help summary,.pl-event-detail summary,.pl-table .pl-inline-button,.pl-trends-data summary,.pl-operation-event,.pl-analysis-drawer>summary,.pl-filter-disclosure>summary){color:var(--opc-link)}
+ .pl-shell :is(.pl-button,.pl-hero .pl-link,.pl-inspect-button,.pl-account,.pl-mode-bar .pl-button:not([aria-pressed=true]),.pl-quick-filter,.pl-log-search input,.pl-directory input,.pl-filters select,.pl-purpose textarea){background:var(--av-surface);color:var(--av-ink);border-color:var(--av-border-strong)}
+ .pl-shell :is(.pl-account[aria-pressed=true],.pl-mode-bar .pl-button[aria-pressed=true],.pl-quick-filter[aria-pressed=true]){background:var(--av-surface-muted);border-color:var(--opc-focus);box-shadow:inset 0 -2px var(--opc-focus)}
+ .pl-shell :is(.pl-button,.pl-account,.pl-inspect-button):hover:not(:disabled){background:var(--av-surface-muted)}
+ .pl-shell .pl-button.pl-primary,.pl-shell .pl-button.pl-primary:hover:not(:disabled){background:var(--av-primary);border-color:var(--av-primary);color:#fff}
+ .pl-shell :is(.pl-table-wrap,.pl-table th,.pl-table td,.pl-event-detail,.pl-audit article,.pl-analysis-content,.pl-filter-feedback,.pl-inspector-event,.pl-inspector-fields>div,.pl-trend-breakdown,.pl-trends-table td,.pl-trends-table th){border-color:var(--av-border)}
+ .pl-shell :is(.pl-table th,.pl-trends-table th){background:var(--av-surface-muted);color:var(--av-ink)}
+ .pl-shell .pl-table tbody tr{background:var(--av-surface);border-color:var(--av-border)}
+ .pl-shell .pl-table tbody tr:hover{background:var(--av-surface-muted)}
+ .pl-shell .pl-flag,.pl-shell .pl-live-lamp{background:var(--av-surface-muted);border-color:var(--av-border);color:var(--av-muted)}
+ .pl-shell :is(.pl-flag[data-level=normal],.pl-quick-filter[data-filter=normal],.pl-live-lamp[data-status=watching],.pl-live-metrics #pl-live-batch[data-arrived=true]){color:var(--opc-healthy)}
+ .pl-shell :is(.pl-flag[data-level=warning],.pl-quick-filter[data-filter=warning],.pl-live-lamp[data-status=paused]){color:var(--opc-warning)}
+ .pl-shell :is(.pl-flag[data-level=failure],.pl-quick-filter[data-filter=failure],.pl-live-lamp[data-status=error]){color:var(--opc-danger)}
+ .pl-shell :is(.pl-trend-legend i[data-level=unsampled],.pl-trend-bucket[data-coverage=unsampled]){background:repeating-linear-gradient(135deg,var(--av-border) 0 5px,var(--av-surface-muted) 5px 9px)}
+ .pl-shell :is(.pl-trend-bucket[data-coverage=partial],.pl-trends-table tr[data-coverage=partial] td){background:var(--av-surface-muted);border-color:var(--opc-warning)}
+ .pl-shell .pl-trends-table tr[data-coverage=unsampled] td{background:var(--av-surface-muted);color:var(--av-muted)}
+ .pl-shell .pl-operation-timeline li[data-severity=failure]{border-inline-start-color:var(--opc-danger)}
+ .pl-shell .pl-operation-timeline li[data-severity=warning]{border-inline-start-color:var(--opc-warning)}
+ /* The live console already has its own readable dark background in light mode. */
+ .pl-shell .pl-live-line .pl-inspect-button{background:#1a344a;color:#dbeafe;border-color:#8298b2}
+ .pl-shell :is(button,a,input,select,textarea,summary):focus-visible{outline:3px solid var(--opc-focus);outline-offset:2px}
+}
+@media (forced-colors:active){
+ .pl-shell :is(.pl-account,.pl-button,.pl-quick-filter)[aria-pressed=true]{outline:2px solid Highlight;outline-offset:-2px}
+}

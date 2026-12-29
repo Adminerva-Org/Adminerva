@@ -1,7 +1,7 @@
 import {platformWorkspaceAdmitted,platformScopedRequest} from "./platform-operations-attention.mjs?v=20261225-resilience1";
 import {app,auth} from "./firebase-core.js?v=1.3.0";
 import {normalizeDemoStudentBatch,prepareDemoStudentBatch,stageDemoStudentBatch} from "./demo-student-batch.mjs?v=20261227-stage";
-import {renderDemoStaffPreparation} from "./demo-staff-preparation-view.mjs?v=20261229-shared";
+import {renderDemoStaffPreparation} from "./demo-staff-preparation-view.mjs?v=20261229-theme2";
 import {sendPasswordResetEmail,onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 const functions=getFunctions(app,"asia-southeast1");
@@ -186,7 +186,7 @@ function renderSchoolAdmins(){
   const activeCount=schoolAdmins.filter(admin=>admin.status==="active").length;
   for(const admin of schoolAdmins){
     const card=document.createElement("article");
-    card.style.cssText="display:flex;justify-content:space-between;align-items:flex-start;gap:.75rem;flex-wrap:wrap;border:1px solid #e2e8f0;border-radius:10px;padding:.75rem;background:#f8fafc";
+    card.style.cssText="display:flex;justify-content:space-between;align-items:flex-start;gap:.75rem;flex-wrap:wrap;border:1px solid var(--av-border,#e2e8f0);border-radius:10px;padding:.75rem;background:var(--av-surface-muted,#f8fafc)";
     const info=document.createElement("div"),name=document.createElement("strong"),meta=document.createElement("p");
     name.textContent=admin.displayName||admin.email||admin.uid;meta.className="own-muted";
     meta.textContent=[
@@ -250,7 +250,7 @@ async function loadSchoolAudit(schoolId=selected?.schoolId){
     if(turn!==selectionEpoch||selected?.schoolId!==schoolId)return null;
     for(const event of result.events||[]){
       const card=document.createElement("article");
-      card.style.cssText="border:1px solid #e2e8f0;border-radius:10px;padding:.75rem;background:#f8fafc";
+      card.style.cssText="border:1px solid var(--av-border,#e2e8f0);border-radius:10px;padding:.75rem;background:var(--av-surface-muted,#f8fafc)";
       const title=document.createElement("strong");title.textContent=auditLabel(event.action);
       const meta=document.createElement("p");meta.className="own-muted";
       meta.textContent=(event.source==="assist"?"System Admin assist · ":"Platform control · ")+
@@ -381,7 +381,7 @@ async function loadDemoOnboardingReview(){
         for(const row of accounts)removal.append(makeOption(row.uid,"Remove "+(candidateNames.get(row.uid)||row.role+" · "+row.uid.slice(-8))));
         form.append(removal);
       }else{
-        const fieldset=document.createElement("fieldset");fieldset.style.cssText="display:grid;gap:.35rem;min-width:0;max-height:18rem;overflow:auto;border:1px solid #cbd5e1;border-radius:.5rem;padding:.6rem";
+        const fieldset=document.createElement("fieldset");fieldset.style.cssText="display:grid;gap:.35rem;min-width:0;max-height:18rem;overflow:auto;border:1px solid var(--av-border,#cbd5e1);border-radius:.5rem;padding:.6rem";
         const legend=document.createElement("legend");legend.textContent="Select 1–24 prepared synthetic accounts";fieldset.append(legend);
         for(const item of candidates){
           const label=document.createElement("label"),input=document.createElement("input");
@@ -477,7 +477,7 @@ async function loadDemoStudentPreparation(){
     host.replaceChildren();
     if(!result.students.length){host.textContent="No active student profiles found. Prepare official registrations in Enrollment & Registration first.";return;}
     const batchRows=[];
-    const batchPanel=document.createElement("section");batchPanel.style.cssText="display:grid;gap:.5rem;border:1px solid #cbd5e1;border-radius:.5rem;padding:.75rem;min-width:0";
+    const batchPanel=document.createElement("section");batchPanel.style.cssText="display:grid;gap:.5rem;border:1px solid var(--av-border,#cbd5e1);border-radius:.5rem;padding:.75rem;min-width:0";
     const batchTitle=document.createElement("strong");batchTitle.textContent="Prepare up to 12 registered student logins";
     const batchHelp=document.createElement("p");batchHelp.textContent="Select eligible students below, enter each exact registered email and confirm synthetic-only use. All selected identities are reviewed before new accounts are created. Use Prepare missing logins to create accounts, or Stage verified students to link existing verified accounts without granting access. Existing passwords are never reset.";
     const batchButton=document.createElement("button");batchButton.type="button";batchButton.className="own-button";batchButton.textContent="Prepare missing logins";
@@ -490,7 +490,7 @@ async function loadDemoStudentPreparation(){
     batchPanel.append(batchTitle,batchHelp,selectStudents,syntheticLabel,batchButton,stageButton,batchStatus);host.append(batchPanel);
     const labels={linked:"Existing account link — review school access",registration_required:"Official registration required",guardian_managed:"Guardian-managed — no student login required",registration_review:"Review registration and account responsibility",email_required:"Registered activation email required",review_email:"Ready for exact registered email review"};
     for(const item of result.students){
-      const card=document.createElement("section");card.style.cssText="display:grid;gap:.5rem;border:1px solid #cbd5e1;border-radius:.5rem;padding:.75rem;min-width:0;overflow-wrap:anywhere";
+      const card=document.createElement("section");card.style.cssText="display:grid;gap:.5rem;border:1px solid var(--av-border,#cbd5e1);border-radius:.5rem;padding:.75rem;min-width:0;overflow-wrap:anywhere";
       const title=document.createElement("strong");title.textContent=item.displayName;
       const state=document.createElement("p");state.textContent=labels[item.state]||"Review required";card.append(title,state);
       if(item.state==="review_email"){
@@ -628,7 +628,7 @@ async function loadStandardSetup(schoolId=selected?.schoolId){
     for(const check of result.checks||[]){
       const item=document.createElement("li");
       item.textContent=(check.ok?"✓ ":"○ ")+check.label+" — "+check.detail;
-      item.style.color=check.ok?"#166534":"#475569";
+      item.style.color=check.ok?"var(--opc-healthy,#166534)":"var(--av-muted,#475569)";
       list.append(item);
     }
     host.append(list);
@@ -657,7 +657,7 @@ async function loadReadiness(schoolId=selected?.schoolId){
     for(const check of result.checks||[]){
       const item=document.createElement("li");
       item.textContent=(check.ok?"✓ ":"✕ ")+check.label+" — "+check.detail;
-      if(!check.ok)item.style.color="#9f1239";
+      if(!check.ok)item.style.color="var(--opc-danger,#9f1239)";
       list.append(item);
     }
     host.append(list);
@@ -753,7 +753,7 @@ function renderGovernanceRoles(){
       String(a.displayName||a.roleId).localeCompare(String(b.displayName||b.roleId)));
     for(const role of ordered){
       const card=document.createElement("article");
-      card.style.cssText="display:flex;justify-content:space-between;align-items:flex-start;gap:.65rem;flex-wrap:wrap;border:1px solid #e2e8f0;border-radius:10px;padding:.7rem;background:#f8fafc";
+      card.style.cssText="display:flex;justify-content:space-between;align-items:flex-start;gap:.65rem;flex-wrap:wrap;border:1px solid var(--av-border,#e2e8f0);border-radius:10px;padding:.7rem;background:var(--av-surface-muted,#f8fafc)";
       const info=document.createElement("div"),name=document.createElement("strong"),meta=document.createElement("p");
       name.textContent=role.displayName||role.roleId;meta.className="own-muted";
       meta.textContent=role.roleId+" · "+role.status+" · revision "+(role.revision||1)+(role.description?" · "+role.description:"");
@@ -781,7 +781,7 @@ function renderGovernanceRoles(){
       String(governanceRoleById(a.roleId)?.displayName||a.roleId).localeCompare(String(governanceRoleById(b.roleId)?.displayName||b.roleId)));
     for(const assignment of ordered){
       const role=governanceRoleById(assignment.roleId),card=document.createElement("article");
-      card.style.cssText="display:flex;justify-content:space-between;align-items:flex-start;gap:.65rem;flex-wrap:wrap;border:1px solid #e2e8f0;border-radius:10px;padding:.7rem;background:#f8fafc";
+      card.style.cssText="display:flex;justify-content:space-between;align-items:flex-start;gap:.65rem;flex-wrap:wrap;border:1px solid var(--av-border,#e2e8f0);border-radius:10px;padding:.7rem;background:var(--av-surface-muted,#f8fafc)";
       const info=document.createElement("div"),name=document.createElement("strong"),meta=document.createElement("p");
       name.textContent=role?.displayName||assignment.roleId;meta.className="own-muted";
       meta.textContent=assignment.status+" · revision "+(assignment.revision||1)+
@@ -876,7 +876,7 @@ function renderSchoolList(){
   const query=byId("owner-school-search").value.trim().toLocaleLowerCase(),state=byId("owner-school-state").value;
   const visible=schools.filter(school=>(!state||school.state===state)&&(!query||[school.displayName,school.schoolId].some(value=>String(value||"").toLocaleLowerCase().includes(query))));
   byId("owner-school-count").textContent=visible.length+" matching · "+schools.length+" loaded"+(selected&&!visible.some(school=>school.schoolId===selected.schoolId)?" · Selected institution is outside filter":"");
-  schoolList.replaceChildren();
+  const fragment=document.createDocumentFragment();
   for(const school of visible){
     const item=document.createElement("div");item.setAttribute("role","listitem");
     const button=document.createElement("button");button.type="button";button.dataset.schoolId=school.schoolId;
@@ -885,9 +885,10 @@ function renderSchoolList(){
     const meta=document.createElement("span");meta.className="own-muted";
     meta.textContent=school.state+" · "+school.schoolId+" · "+(school.tenantPurpose==="demo"?"demo":isLegacyProvisioning(school)?"legacy migration":"standard");
     button.append(name,meta);button.addEventListener("click",()=>{if(!busy&&selected?.schoolId!==school.schoolId){choose(school.schoolId);byId("owner-school-count").textContent=visible.length+" matching · "+schools.length+" loaded";if(selected?.schoolId===school.schoolId&&matchMedia("(max-width: 960px)").matches)byId("owner-current").focus();}});
-    item.append(button);schoolList.append(item);
+    item.append(button);fragment.append(item);
   }
-  if(!visible.length){const blank=document.createElement("p");blank.className="own-muted";blank.textContent=schools.length?"No matching institutions.":"No schools have been provisioned.";schoolList.append(blank);}
+  if(!visible.length){const blank=document.createElement("p");blank.className="own-muted";blank.textContent=schools.length?"No matching institutions.":"No schools have been provisioned.";fragment.append(blank);}
+  schoolList.replaceChildren(fragment);
 }
 byId("owner-open-selected").addEventListener("click",()=>{if(admitted()&&registryReady&&selected&&!actions.hidden)byId("owner-current").focus();});
 byId("owner-return-directory").addEventListener("click",()=>{if(admitted()&&registryReady)byId("owner-school-search").focus();});
