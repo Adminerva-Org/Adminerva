@@ -6,24 +6,58 @@ import {mountClassAssessmentAlignment} from "./assessment-curriculum.mjs?v=20261
 import {mountMasteryPanel} from "./competency-mastery.mjs?v=20261208-2";
 const el=(tag,text="",cls="")=>{const e=document.createElement(tag);e.textContent=text;e.className=cls;return e;};
 const button=(label,action)=>{const b=el("button",label,"av-secondary-button min-h-11");b.type="button";b.onclick=action;return b;};
-function overview({host,api,current,open}){
- let alive=true,serial=0;const status=el("p","","text-sm"),grid=el("div","","grid gap-3 sm:grid-cols-2");status.setAttribute("role","status");
+/** Join read-time reports only when the exact published map and version agree. */
+export function unitProgressRows(materialReport,pacingReport){
+ if(!materialReport||!pacingReport||materialReport.limited||pacingReport.limited||!materialReport.mapId||
+    materialReport.mapId!==pacingReport.mapId||!Number.isSafeInteger(materialReport.publishedVersion)||
+    materialReport.publishedVersion<1||materialReport.publishedVersion!==pacingReport.publishedVersion)return null;
+ const materials=materialReport.materials?.units,pacing=pacingReport.pacing?.units;
+ if(!Array.isArray(materials)||!Array.isArray(pacing)||materials.length!==pacing.length)return null;
+ const byUnit=new Map(pacing.map(u=>[u.unitId,u]));
+ if(byUnit.size!==pacing.length||new Set(materials.map(u=>u.unitId)).size!==materials.length)return null;
+ const rows=[];
+ for(const m of materials){
+  const p=byUnit.get(m.unitId);
+  if(!p||!Number.isSafeInteger(m.materialCount)||m.materialCount<0||!Number.isSafeInteger(p.reported)||!Number.isSafeInteger(p.total)||p.reported<0||p.total<0||p.reported>p.total)return null;
+  rows.push({unitId:m.unitId,title:m.title,week:m.week,materialCount:m.materialCount,reported:p.reported,total:p.total,targetDate:p.targetDate||null,status:p.status});
+ }
+ return rows;
+}
+function renderUnitProgress(host,materialReport,pacingReport,open){
+ const rows=unitProgressRows(materialReport,pacingReport);
+ host.replaceChildren(el("h4","Unit-by-unit instructional progress","font-semibold"));
+ if(!rows){host.append(el("p","A consistent current-version breakdown is unavailable. Refresh the overview or inspect the source reports.","text-sm text-slate-600"));return;}
+ const details=el("details","","space-y-2");
+ details.append(el("summary",rows.length+" official units · curriculum v"+materialReport.publishedVersion,"cursor-pointer font-semibold text-sm"),el("p","Published resources and explicitly reported competency coverage are separate measures. No student mastery is inferred.","text-xs text-slate-600"));
+ const list=el("div","","grid gap-2 sm:grid-cols-2");
+ for(const row of rows){
+  const card=el("article","","border rounded-lg p-3 space-y-1 min-w-0");
+  card.append(el("h5","Week "+row.week+" · "+row.title,"font-semibold text-sm break-words"),el("p",row.materialCount+" current-version published material(s)","text-sm break-words"),el("p",row.reported+" / "+row.total+" competency occurrences explicitly reported covered","text-sm break-words"));
+  if(row.targetDate)card.append(el("p","Target: "+row.targetDate,"text-xs text-slate-600"));
+  if(row.status==="past_target")card.append(el("p","Past target · coverage report incomplete","text-xs font-semibold"));
+  list.append(card);
+ }
+ details.append(list);host.append(details,button("Review pacing and follow-up",()=>open("pacing")));
+}
+function overview({host,api,current,open,scope,offeringId}){
+ let alive=true,serial=0;const status=el("p","","text-sm"),grid=el("div","","grid gap-3 sm:grid-cols-2"),unitHost=el("section","","border rounded-lg p-3 space-y-2 min-w-0");status.setAttribute("role","status");
  const refresh=button("Refresh overview",()=>load());
- host.replaceChildren(el("p","Class-level indicators from official curriculum, teacher delivery attestations, assessment mappings and follow-up records. Missing evidence is not a finding of poor performance.","text-sm text-slate-600"),refresh,status,grid);
+ host.replaceChildren(el("p","Class-level indicators from official curriculum, published Classroom materials, teacher delivery attestations, assessment mappings and follow-up records. Missing evidence is not a finding of poor performance.","text-sm text-slate-600"),refresh,status,grid,unitHost);
  const cards=[
   {title:"Planned curriculum alignment",tab:"curriculum",action:"get_curriculum_planning_coverage",format:d=>{const p=d.planned;if(!p)return "No published curriculum.";return p.approvedOccurrences+" / "+p.totalOccurrences+" occurrences in approved latest submissions · "+p.pendingOccurrences+" additional pending review. "+(d.scope==="own_class"?"Your submitted plans for this class.":"Across this curriculum scope, not every section.");},ratio:d=>d.planned?coverageRatio(d.planned.approvedOccurrences,d.planned.totalOccurrences):null,ratioLabel:"Approved planned alignment"},
+  {title:"Published Classroom materials",tab:"curriculum",buttonLabel:"Review official units",classroomLink:true,action:"get_curriculum_material_coverage",format:d=>{const m=d.materials;if(!m)return "No published curriculum.";return m.coveredUnits+" / "+m.totalUnits+" current-version units with published materials · "+m.activeMaterials+" active materials · "+m.olderVersionMaterials+" older-version, "+m.unlinkedMaterials+" unlinked, "+m.inconsistentMaterials+" inconsistent link(s). Publication is not evidence of delivery.";},ratio:d=>d.materials?coverageRatio(d.materials.coveredUnits,d.materials.totalUnits):null,ratioLabel:"Units with published materials"},
   {title:"Instructional pacing",tab:"pacing",action:"get_curriculum_pacing",format:d=>{const p=d.pacing;if(!p)return "No published curriculum.";return p.totals.pastDueMissing+" past-target occurrences without coverage reports · "+p.totals.reported+" / "+p.totals.total+" reported · "+p.counts.pastProposedDate+" past proposed follow-up dates with missing evidence.";},ratio:d=>d.pacing?coverageRatio(d.pacing.totals.reported,d.pacing.totals.total):null,ratioLabel:"Reported instructional coverage"},
   {title:"Assessment alignment",tab:"assessment",action:"list_class_assessment_alignment",format:d=>{const rows=d.assessments;return rows.filter(t=>t.mappedCriteria>0&&t.currentVersion).length+" / "+rows.length+" deployments linked to the current publication · "+rows.filter(t=>t.mappedCriteria>0&&!t.currentVersion).length+" linked to older versions.";},ratio:d=>coverageRatio(d.assessments.filter(t=>t.mappedCriteria>0&&t.currentVersion).length,d.assessments.length),ratioLabel:"Deployments linked to current curriculum"},
   {title:"Instructional follow-up",tab:"competency",action:"list_interventions",fields:{summaryOnly:true},format:d=>{const c=d.summary;return c.planned+" planned · "+c.delivered+" awaiting review · "+c.closed+" closed · "+c.olderVersion+" older-publication record(s).";}}
  ];
  async function load(){
-  const run=++serial;refresh.disabled=true;status.textContent="Loading class indicators…";grid.replaceChildren();let failed=0;
+  const run=++serial;refresh.disabled=true;status.textContent="Loading class indicators…";grid.replaceChildren();unitHost.replaceChildren(el("p","Loading unit-level progress…","text-sm"));let failed=0;const responses=new Map();
   const requests=cards.map(card=>{
    const section=el("article","","border rounded-lg p-3 space-y-2 min-w-0"),value=el("p","Loading…","text-sm break-words");
-   section.append(el("h4",card.title,"font-semibold"),value,button("Open "+card.title.toLowerCase(),()=>open(card.tab)));grid.append(section);
-   return api(card.action,card.fields||{}).then(data=>{if(!alive||!current()||run!==serial)return;if(data.limited){failed++;value.textContent="Report exceeds current capacity; open the detailed view.";return;}value.textContent=card.format(data);const ratio=card.ratio?.(data);if(ratio){const meter=el("progress","","block w-full h-3");meter.max=ratio.total;meter.value=ratio.reported;meter.setAttribute("aria-label",card.ratioLabel);section.append(meter,el("p",ratio.percent+"% · "+card.ratioLabel,"text-xs font-semibold break-words"));}}).catch(error=>{if(alive&&current()&&run===serial){failed++;value.textContent=error.message||"Report unavailable.";}});});
+   section.append(el("h4",card.title,"font-semibold"),value,button(card.buttonLabel||"Open "+card.title.toLowerCase(),()=>open(card.tab)));grid.append(section);
+   return api(card.action,card.fields||{}).then(data=>{if(!alive||!current()||run!==serial)return;responses.set(card.action,data);if(data.limited){failed++;value.textContent="Report exceeds current capacity; open the detailed view.";return;}value.textContent=card.format(data);if(card.classroomLink&&scope==="teacher"&&data.offeringId===offeringId&&data.schoolId){const link=el("a","Open class materials","av-secondary-button min-h-11 inline-flex items-center");link.href="teacher-classroom.html?"+new URLSearchParams({schoolId:data.schoolId,offeringId})+"#class-classwork";section.append(link);}const ratio=card.ratio?.(data);if(ratio){const meter=el("progress","","block w-full h-3");meter.max=ratio.total;meter.value=ratio.reported;meter.setAttribute("aria-label",card.ratioLabel);section.append(meter,el("p",ratio.percent+"% · "+card.ratioLabel,"text-xs font-semibold break-words"));}}).catch(error=>{if(alive&&current()&&run===serial){failed++;value.textContent=error.message||"Report unavailable.";}});});
   await Promise.allSettled(requests);
-  if(alive&&current()&&run===serial){status.textContent=failed?"Some indicators are unavailable. Open a detailed view or refresh.":"Overview loaded. Planning, reported instruction and assessment mapping are different measures; none is student mastery. Open a section for source records.";refresh.disabled=false;}
+  if(alive&&current()&&run===serial){renderUnitProgress(unitHost,responses.get("get_curriculum_material_coverage"),responses.get("get_curriculum_pacing"),open);status.textContent=failed?"Some indicators are unavailable. Open a detailed view or refresh.":"Overview loaded. Planning, publication, reported instruction and assessment mapping are different measures; none is student mastery. Open a section for source records.";refresh.disabled=false;}
  }
  void load();return ()=>{alive=false;++serial;host.replaceChildren();};
 }
@@ -45,7 +79,7 @@ export function mountInstructionWorkspace({host,call,isCurrent,offeringId,scope=
   if(panels.has(key))return;
   const panel=el("section","","space-y-3 min-w-0");panels.set(key,panel);body.append(panel);
   const args={host:panel,call,isCurrent:current,offeringId,scope};
-  if(key==="overview")disposers.push(overview({host:panel,api,current,open}));
+  if(key==="overview")disposers.push(overview({host:panel,api,current,open,scope,offeringId}));
   if(key==="curriculum"){curriculum=mountCurriculumMap({...args,alignmentEditor,curriculumSources});disposers.push(()=>curriculum?.dispose());}
   if(key==="pacing")disposers.push(mountDeliveryReport(args));
   if(key==="delivery"){const records=el("div","","space-y-3");if(onOpenLibrary)panel.append(button("Record delivery from a saved lesson",onOpenLibrary));panel.append(records);disposers.push(mountDeliveryLedger({...args,host:records}));}

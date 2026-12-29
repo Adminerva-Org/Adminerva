@@ -885,8 +885,10 @@ test("operations and governance dark surfaces follow the device palette with rea
 
 test("platform directories and logs reuse scoped theme without changing diagnostic authority",()=>{
  const shared=read("css/platform-admin-workflow.css"),logs=read("css/platform-logs.css"),ops=read("css/platform-operations.css");
- const marker=/css\/platform-admin-workflow\.css\?v=20261229-admin-theme2/;
- for(const path of ["platform-operations.html","platform-governance.html","platform-logs.html","system-users.html","owner-schools.html"])assert.match(read(path),marker);
+ const marker=/css\/platform-admin-workflow\.css\?v=([A-Za-z0-9][A-Za-z0-9._-]*)["']/;
+ const versions=[];
+ for(const path of ["platform-operations.html","platform-governance.html","platform-logs.html","system-users.html","owner-schools.html"]){const match=read(path).match(marker);assert.ok(match,path+" must reference versioned shared platform CSS");versions.push(match[1]);}
+ assert.equal(new Set(versions).size,1,"shared platform surfaces must use one cache version");
  assert.equal((shared.match(/--av-bg:#0d1929/g)||[]).length,1);
  assert.doesNotMatch(ops,/--av-bg:#0d1929/);
  assert.match(logs,/\.pl-shell :is\(\.pl-flag\[data-level=failure\]/);
@@ -913,8 +915,8 @@ test("registry uses shared theme and directories batch their presentation",()=>{
  assert.match(render,/list.replaceChildren\(fragment\)/);
  assert.doesNotMatch(render,/items.filter\(/);
  assert.match(render,/rows.slice\(start,end\)/);
- assert.match(read("owner-schools.html"),/owner-school-registry\.mjs\?v=20261229-admin-theme2/);
- assert.match(read("system-users.html"),/platform-users\.mjs\?v=20261229-directory1/);
+ assert.match(read("owner-schools.html"),/owner-school-registry\.mjs\?v=[A-Za-z0-9][A-Za-z0-9._-]*["']/);
+ assert.match(read("system-users.html"),/platform-users\.mjs\?v=[A-Za-z0-9][A-Za-z0-9._-]*["']/);
 });
 
 
