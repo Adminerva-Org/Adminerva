@@ -77,25 +77,6 @@
 /* Local operational surfaces follow the device preference using the existing
    native/mobile palette. The shared school shell retains its own theme. */
 @media (prefers-color-scheme: dark){
- .opc{
-  --av-bg:#0d1929;
-  --av-surface:#17283c;
-  --av-surface-muted:#233955;
-  --av-ink:#f0f5ff;
-  --av-muted:#b6c7dc;
-  --av-border:#4c6077;
-  --av-border-strong:#8298b2;
-  --av-primary:#315ac1;
-  --av-primary-hover:#274b9f;
-  --opc-link:#a5d8ff;
-  --opc-focus:#72d0e0;
-  --opc-danger:#ffb4ab;
-  --opc-warning:#ffd18a;
-  --opc-healthy:#9fe6bd;
-  color-scheme:dark;
-  background:var(--av-bg);
-  color:var(--av-ink);
- }
  .opc a,.opc .opc-integration a{color:var(--opc-link)}
  .opc :is(.opc-muted,.opc-pattern-details,.opc-visual-caption,.opc-visual-axis,.opc-review-metric small,.opc-stat span){color:var(--av-muted)}
  .opc :is(.opc-item,.opc-attention-row,.opc-job-timeline-card,.opc-cloud-metric,.opc-disclosure[open]>summary){border-color:var(--av-border)}

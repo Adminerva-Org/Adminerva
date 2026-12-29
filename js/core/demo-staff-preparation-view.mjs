@@ -17,7 +17,7 @@ export function renderDemoStaffPreparation({host,button,result,schoolId,schoolRe
     const picks=[],count=document.createElement("p");count.setAttribute("role","status");
     const list=document.createElement("div");list.style.cssText="display:grid;gap:.5rem";
     for(const item of candidates){
-      const card=document.createElement("section");card.style.cssText="display:grid;gap:.35rem;border:1px solid #cbd5e1;border-radius:.5rem;padding:.65rem;min-width:0;overflow-wrap:anywhere";
+      const card=document.createElement("section");card.style.cssText="display:grid;gap:.35rem;border:1px solid var(--av-border,#cbd5e1);border-radius:.5rem;padding:.65rem;min-width:0;overflow-wrap:anywhere";
       const label=document.createElement("label"),pick=document.createElement("input");pick.type="checkbox";
       const title=document.createElement("strong");title.textContent=item.displayName+" · "+item.role;
       label.append(pick,document.createTextNode(" "),title);

@@ -74,10 +74,8 @@ function replaceItem(account){
   if(index>=0)items[index]=account;else items.push(account);
   sortItems();
 }
-function visible(item){
+function visible(item,{query,account,role}){
   if(selectedDemoMailbox&&!matchesDemoMailbox(item.email,selectedDemoMailbox))return false;
-  const query=el("pu-search").value.trim().toLocaleLowerCase("en");
-  const account=el("pu-account-filter").value,role=el("pu-role-filter").value;
   if(query&&![item.displayName,item.email,item.uid].some(value=>String(value||"").toLocaleLowerCase("en").includes(query)))return false;
   if(account==="enabled"&&item.disabled)return false;
   if(account==="disabled"&&!item.disabled)return false;
@@ -89,22 +87,30 @@ function visible(item){
   return true;
 }
 function render(){
-  list.replaceChildren();
-  const rows=items.filter(visible);
+  const filters={query:el("pu-search").value.trim().toLocaleLowerCase("en"),account:el("pu-account-filter").value,role:el("pu-role-filter").value};
+  const rows=[],metrics={total:items.length,enabled:0,disabled:0,unverified:0,admins:0};let demoCount=0;
+  for(const item of items){
+    if(visible(item,filters))rows.push(item);
+    if(item.disabled)metrics.disabled++;else metrics.enabled++;
+    if(!item.emailVerified)metrics.unverified++;
+    if(item.platformAdmin)metrics.admins++;
+    if(selectedDemoMailbox&&matchesDemoMailbox(item.email,selectedDemoMailbox))demoCount++;
+  }
+  const fragment=document.createDocumentFragment();
   el("pu-directory-title").textContent=selectedDemoMailbox?"Demo accounts matching mailbox":"Account directory";
   el("pu-demo-clear").hidden=!selectedDemoMailbox;
   if(selectedDemoMailbox){
-    const count=items.filter(item=>matchesDemoMailbox(item.email,selectedDemoMailbox)).length;
+    const count=demoCount;
     el("pu-demo-status").textContent=directoryLoaded?count+" existing login"+(count===1?"":"s")+" match this mailbox. Manage an account to review its school memberships or generate a recovery link.":directoryError?"Directory unavailable. Refresh to retry.":"Waiting for verified account directory.";
   }
   const pages=Math.max(1,Math.ceil(rows.length/displayPageSize));displayPage=Math.max(0,Math.min(displayPage,pages-1));
   const start=displayPage*displayPageSize,end=Math.min(start+displayPageSize,rows.length);
-  for(const [id,value] of [["total",items.length],["enabled",items.filter(item=>!item.disabled).length],["disabled",items.filter(item=>item.disabled).length],["unverified",items.filter(item=>!item.emailVerified).length],["admins",items.filter(item=>item.platformAdmin).length]])el("pu-stat-"+id).textContent=directoryLoaded?String(value):"—";
+  for(const [id,value] of Object.entries(metrics))el("pu-stat-"+id).textContent=directoryLoaded?String(value):"—";
   el("pu-count").textContent=directoryLoaded?rows.length+" matching · "+items.length+" total":"Unavailable";
   el("pu-page-label").textContent=directoryLoaded&&rows.length?(start+1)+"–"+end+" of "+rows.length:"—";
   el("pu-page-back").disabled=!directoryLoaded||displayPage===0;el("pu-page-forward").disabled=!directoryLoaded||displayPage>=pages-1;
   if(!directoryLoaded||!rows.length){
-    list.append(node("p","text-sm text-slate-600 py-8 text-center",!directoryLoaded?(directoryError?"Account directory unavailable. Refresh to retry.":"Waiting for verified account directory."):items.length?
+    list.replaceChildren(node("p","text-sm text-slate-600 py-8 text-center",!directoryLoaded?(directoryError?"Account directory unavailable. Refresh to retry.":"Waiting for verified account directory."):items.length?
       "No accounts match the current search and filters.":"No Firebase Auth accounts were returned."));
     return;
   }
@@ -129,8 +135,9 @@ function render(){
         try{await navigator.clipboard.writeText(item.email);if(current(turn))el("pu-demo-status").textContent="Login email copied.";}catch{if(current(turn))el("pu-demo-status").textContent="Clipboard unavailable. Select the displayed email and copy it manually.";}
       });actions.append(copy);
     }
-    actions.append(open);row.append(info,actions);list.append(row);
+    actions.append(open);row.append(info,actions);fragment.append(row);
   }
+  list.replaceChildren(fragment);
 }
 async function loadAll(){
   if(!admitted()||busy)return;
