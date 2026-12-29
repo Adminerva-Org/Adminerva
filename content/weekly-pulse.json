@@ -40,6 +40,19 @@
       ],
       "url": "guest-playground.html",
       "sourceUrl": "https://adminerva-org.github.io/Adminerva/guest-playground.html"
+    },
+    {
+      "id": "java-oop-setter-state-2026-12-29",
+      "status": "published",
+      "publishedAt": "2026-12-29T09:00:00+08:00",
+      "expiresAt": "2027-01-19T23:59:59+08:00",
+      "title": "Java OOP: can a setter reject a score?",
+      "summary": "Open the OOP Builder mission Validate state in a setter. Suppose an object starts with a stored score of 8. Call setScore(-4), then setScore(0). Write down the stored score after each call and explain why the condition matters. Read the mission in guest preview; sign in to submit an answer.",
+      "audience": [
+        "all"
+      ],
+      "url": "guest-practice.html?game=oop-builder&course=java&mission=java-oop-2-16",
+      "sourceUrl": "https://adminerva-org.github.io/Adminerva/guest-practice.html?game=oop-builder&course=java&mission=java-oop-2-16"
     }
   ]
 }
