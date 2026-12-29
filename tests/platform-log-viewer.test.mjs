@@ -101,8 +101,8 @@ test("wide-screen compact workspace retains canonical log controls and responsiv
   assert.match(css,/\.pl-live-line\{grid-template-columns:77px 48px minmax\(0,1fr\)/);
   assert.match(css,/\.pl-analysis-drawer>summary/);
   assert.match(css,/\.pl-filter-bar\{display:flex;flex-direction:column/);
-  assert.match(page,/css\/platform-logs\.css\?v=20261227-reason1/);
-  assert.match(page,/js\/core\/platform-logs\.mjs\?v=20261227-reason1/);
+  assert.match(page,/css\/platform-logs\.css\?v=20261229-admin-theme1/);
+  assert.match(page,/js\/core\/platform-logs\.mjs\?v=20261229-render1/);
   assert.doesNotMatch(viewer,/setDoc|updateDoc|deleteDoc/);
 });
 
@@ -870,15 +870,151 @@ test("incident continuation is exact, contextual and never changes the reviewed 
 });
 
 test("operations and governance dark surfaces follow the device palette with readable status text",()=>{
- const css=read("css/platform-operations.css"),dark=css.slice(css.indexOf("@media (prefers-color-scheme: dark)"));
+ const css=read("css/platform-operations.css"),shared=read("css/platform-admin-workflow.css"),dark=shared.slice(shared.indexOf("@media (prefers-color-scheme: dark)"))+"\n"+css.slice(css.indexOf("@media (prefers-color-scheme: dark)"));
  const token=name=>{const found=dark.match(new RegExp("--"+name+":(#[0-9a-f]{6})"));assert.ok(found,name);return found[1]};
  const luminance=hex=>hex.slice(1).match(/../g).map(s=>parseInt(s,16)/255).map(v=>v<=0.04045?v/12.92:((v+.055)/1.055)**2.4).reduce((a,v,i)=>a+v*[.2126,.7152,.0722][i],0);
  const contrast=(a,b)=>{const x=luminance(a),y=luminance(b);return (Math.max(x,y)+.05)/(Math.min(x,y)+.05)};
  for(const bg of ["av-bg","av-surface","av-surface-muted"])for(const fg of ["av-ink","av-muted","opc-link","opc-danger","opc-warning","opc-healthy"])assert.ok(contrast(token(fg),token(bg))>=4.5,fg+" / "+bg);
  assert.ok(contrast("#ffffff",token("av-primary"))>=4.5);
  assert.ok(contrast(token("opc-focus"),token("av-surface"))>=3);
- assert.match(dark,/\.opc\{[\s\S]*color-scheme:dark/);
+ assert.match(dark,/:is\(\.opc,\.pl-shell,\.pu-shell,\.pu-dialog,\.own-shell\[data-home-experience="platform"\]\)\{[\s\S]*color-scheme:dark/);
  assert.match(dark,/forced-colors:active/);
  assert.match(dark,/data-coverage=partial/);
- for(const path of ["platform-operations.html","platform-governance.html"])assert.match(read(path),/platform-operations\.css\?v=20261229-theme1/);
+ for(const path of ["platform-operations.html","platform-governance.html"])assert.match(read(path),/platform-operations\.css\?v=20261229-admin-theme1/);
+});
+
+test("platform directories and logs reuse scoped theme without changing diagnostic authority",()=>{
+ const shared=read("css/platform-admin-workflow.css"),logs=read("css/platform-logs.css"),ops=read("css/platform-operations.css");
+ const marker=/css\/platform-admin-workflow\.css\?v=([A-Za-z0-9][A-Za-z0-9._-]*)["']/;
+ const versions=[];
+ for(const path of ["platform-operations.html","platform-governance.html","platform-logs.html","system-users.html","owner-schools.html"]){const match=read(path).match(marker);assert.ok(match,path+" must reference versioned shared platform CSS");versions.push(match[1]);}
+ assert.equal(new Set(versions).size,1,"shared platform surfaces must use one cache version");
+ assert.equal((shared.match(/--av-bg:#0d1929/g)||[]).length,1);
+ assert.doesNotMatch(ops,/--av-bg:#0d1929/);
+ assert.match(logs,/\.pl-shell :is\(\.pl-flag\[data-level=failure\]/);
+ assert.match(logs,/data-coverage=unsampled/);
+ assert.match(logs,/\.pl-shell \.pl-filter-status\{max-height:none;overflow-wrap:anywhere\}/);
+ assert.match(logs,/\.pl-shell :is\(\.pl-console-toolbar \.pl-button,[^}]+min-height:44px/);
+ assert.match(shared,/\.pu-dialog \.pu-btn\{min-height:44px/);
+ assert.match(shared,/\.pu-shell \.pu-account-row \.pu-btn\{width:100%\}/);
+});
+
+test("registry uses shared theme and directories batch their presentation",()=>{
+ const shared=read("css/platform-admin-workflow.css"),owner=read("js/core/owner-school-registry.mjs"),users=read("js/core/platform-users.mjs");
+ assert.match(shared,/\.own-shell \.own-list button\[aria-pressed=true\]/);
+ assert.match(shared,/\.own-shell #owner-onboarding \.own-onboard-actions\{display:grid/);
+ const schools=owner.slice(owner.indexOf("function renderSchoolList()"),owner.indexOf('byId("owner-open-selected").addEventListener'));
+ assert.match(schools,/const fragment=document.createDocumentFragment\(\)/);
+ assert.match(schools,/schoolList.replaceChildren\(fragment\)/);
+ assert.match(schools,/choose\(school.schoolId\)/);
+ const render=users.slice(users.indexOf("function render()"),users.indexOf("async function loadAll()"));
+ assert.match(render,/const filters=\{query:el\("pu-search"\)/);
+ assert.match(render,/for\(const item of items\)/);
+ assert.match(render,/if\(visible\(item,filters\)\)rows.push\(item\)/);
+ assert.match(render,/for\(const \[id,value\] of Object.entries\(metrics\)\)/);
+ assert.match(render,/list.replaceChildren\(fragment\)/);
+ assert.doesNotMatch(render,/items.filter\(/);
+ assert.match(render,/rows.slice\(start,end\)/);
+ assert.match(read("owner-schools.html"),/owner-school-registry\.mjs\?v=[A-Za-z0-9][A-Za-z0-9._-]*["']/);
+ assert.match(read("system-users.html"),/platform-users\.mjs\?v=[A-Za-z0-9][A-Za-z0-9._-]*["']/);
+});
+
+
+test("diagnostic read presentation rejects malformed or cross-account samples",()=>{
+ const start=viewer.indexOf("function diagnosticPage("),end=viewer.indexOf("function logReadStatus(",start);
+ const pageCheck=new Function(viewer.slice(start,end)+";return diagnosticPage;")();
+ const row={id:"event-1",ownerUid:"account-a"};
+ const account={targetUid:"account-a",events:[row],accountAudit:[],hasMore:false};
+ assert.deepEqual(pageCheck(account,"user","account-a"),[row]);
+ assert.throws(()=>pageCheck(account,"user","account-b"),/Unexpected diagnostic response/);
+ assert.throws(()=>pageCheck({...account,events:undefined},"user","account-a"),/Unexpected diagnostic response/);
+ assert.throws(()=>pageCheck({...account,events:[null]},"user","account-a"),/Unexpected diagnostic response/);
+ const global={scope:"all_recorded_account_events",events:[],hasMore:false};
+ assert.deepEqual(pageCheck(global,"global"),[]);
+ assert.throws(()=>pageCheck({...global,hasMore:true},"global"),/Unexpected diagnostic response/);
+ assert.throws(()=>pageCheck(global,"live"),/Unexpected diagnostic response/);
+ assert.deepEqual(pageCheck({scope:"account_activity_index",accounts:[{ownerUid:"a"}],hasMore:false},"recent"),[{ownerUid:"a"}]);
+ assert.match(viewer,/const fresh=diagnosticPage\(result,"user",selected\);\s*if\(!older\)/);
+ assert.match(viewer,/Previously loaded records are still shown; this read did not refresh them/);
+ assert.match(viewer,/\$\("pl-events"\)\.setAttribute\("aria-busy",String\(state.loading\)\)/);
+ assert.match(viewer,/!live.baseline\?"Connecting":"Watching"/);
+});
+
+test("diagnostic live filters capture a single control snapshot and batch visible DOM updates",()=>{
+ const elements={"pl-level":{value:"failure"},"pl-module":{value:""},"pl-event-search":{value:"Trace-7"}};
+ const start=viewer.indexOf("function liveFilterSnapshot()"),end=viewer.indexOf("function liveLine(",start);
+ const snapshot=new Function("$","severity","labelFor",viewer.slice(start,end)+";return liveFilterSnapshot;")(id=>elements[id],v=>v,uid=>uid);
+ const match=snapshot(),row={ownerUid:"a",severity:"failure",traceId:"trace-7"};
+ elements["pl-level"].value="normal";
+ assert.ok(match(row));assert.equal(snapshot()(row),false);
+ assert.equal(match({...row,traceId:"different"}),false);
+ for(const name of ["renderAccounts","renderAudit","renderEvents","renderLive"]){
+   const part=viewer.slice(viewer.indexOf("function "+name+"("));
+   assert.match(part,/document.createDocumentFragment\(\)/);
+ }
+ assert.match(viewer,/host.append\(fragment\);\s*\/\/ At most LIVE_MAX_LINES/);
+ assert.match(viewer,/diagnosticClockFormats\[index\]\?\?=new Intl.DateTimeFormat/);
+ assert.match(page,/id="pl-events" aria-busy="false"/);
+});
+
+test("operations batches pure presentation without detaching provider observation subscribers",()=>{
+ const ops=read("js/core/platform-operations.mjs"),page=read("platform-operations.html");
+ for(const [start,end] of [["function renderWorklist","function renderReviewMetrics"],["function renderReviewMetrics","function renderAttention"],["function render(data)","function renderCurrentView"],["function renderIncidents","function syncCurrentRoute"]]){
+  const part=ops.slice(ops.indexOf(start),ops.indexOf(end));
+  assert.match(part,/document\.createDocumentFragment\(\)/);
+  assert.match(part,/replaceChildren\(fragment\)/);
+ }
+ const detail=ops.slice(ops.indexOf("function renderDetails"),ops.indexOf("function ownershipLabel"));
+ assert.match(detail,/!firstIncidentByFingerprint\.has\(key\)/);
+ assert.match(detail,/firstIncidentByFingerprint\.get\(row\.key\)/);
+ assert.match(detail,/patterns\.replaceChildren\(patternFragment\)/);
+ const visuals=ops.slice(ops.indexOf("function renderVisuals"),ops.indexOf("function renderCloudLoader"));
+ assert.doesNotMatch(visuals,/createDocumentFragment/);
+ assert.match(ops,/if\(!output\.isConnected\)return/);
+ assert.match(ops,/manilaDateTime\?\?=new Intl\.DateTimeFormat/);
+ assert.match(page,/platform-operations\.mjs\?v=20261229-render3/);
+});
+
+test("incident creation has in-dialog pending state and offline outcomes remain unconfirmed",()=>{
+ const ops=read("js/core/platform-operations.mjs"),page=read("platform-operations.html");
+ assert.match(page,/id="opc-dialog" aria-labelledby="opc-dialog-title"/);
+ assert.match(page,/id="opc-incident-form-status" role="status"/);
+ assert.match(ops,/setApplicationState\(\$\("opc-incident-form-status"\),"saving","Creating incident…"\)/);
+ assert.match(ops,/opc-close","opc-title","opc-severity","opc-description"\]\)\$\(id\)\.disabled=busy/);
+ assert.match(ops,/\$\("opc-dialog"\)\.addEventListener\("cancel",event=>\{if\(busy\)event\.preventDefault\(\);\}\)/);
+ assert.match(ops,/Connection lost; operation not confirmed\. Reconnect and check the current record before retrying/);
+ assert.match(ops,/Overview refresh failed; reload before any further action/);
+});
+
+test("action center hides irrelevant owner filtering and announces bounded case pagination",()=>{
+ const ops=read("js/core/platform-operations.mjs"),page=read("platform-operations.html");
+ const source=ops.slice(ops.indexOf("function renderWorklist()"),ops.indexOf("function renderReviewMetrics"));
+ const make=()=>({dataset:{},children:[],append(...values){this.children.push(...values)},get childElementCount(){return this.children.length},replaceChildren(...values){this.children=values},querySelectorAll(){return []}});
+ const elements=new Map(),get=id=>{if(!elements.has(id))elements.set(id,make());return elements.get(id)};
+ get("opc-action-filter").value="alerts";get("opc-owner-filter").value="mine";get("opc-followup-page").value="0";
+ const followups=Array.from({length:6},(_,i)=>({id:String(i),reviewAge:{state:"unknown"}}));
+ let calls=0;
+ const render=new Function("$","document","worklist","filterIncidentFollowups","owner","node","button","ownershipLabel","when",source+";return renderWorklist;")(get,{createDocumentFragment:make},{followups,alerts:[],gaps:[]},(rows,filter)=>{calls++;assert.equal(filter,"mine");return rows;},"account-a",make,make,()=>"",()=>"");
+ render();
+ assert.equal(calls,0);assert.equal(get("opc-owner-filter-wrap").hidden,true);assert.equal(get("opc-owner-filter").disabled,true);assert.equal(get("opc-followup-summary").hidden,true);
+ get("opc-action-filter").value="followups";render();
+ assert.equal(calls,1);assert.equal(get("opc-owner-filter-wrap").hidden,false);assert.equal(get("opc-owner-filter").disabled,false);assert.equal(get("opc-owner-filter").value,"mine");
+ assert.equal(get("opc-followup-summary").textContent,"Showing 1–5 of 6 matching active incident(s)");
+ get("opc-followup-page").value="1";render();
+ assert.equal(get("opc-followup-summary").textContent,"Showing 6–6 of 6 matching active incident(s)");assert.equal(get("opc-followup-next").disabled,true);
+ assert.match(page,/id="opc-followup-summary" role="status" aria-live="polite" aria-atomic="true"/);
+ assert.match(page,/id="opc-owner-filter-wrap"/);
+});
+
+test("incident decision dialog identifies exact case and gives actionable field feedback",()=>{
+ const ops=read("js/core/platform-operations.mjs"),page=read("platform-operations.html");
+ assert.match(ops,/typeof row\.title==="string"&&row\.title\.trim\(\)/);
+ assert.match(ops,/\$\("opc-evidence-save"\)\.textContent=title/);
+ assert.match(ops,/\$\("opc-evidence-cancel"\)\.disabled=busy/);
+ assert.match(ops,/opc-evidence-note-wrap","opc-resolution-fields","opc-handover-fields"\]\)\$\(id\)\.inert=busy/);
+ assert.match(ops,/Describe the reported cause \(at least 12 characters\), or choose Unknown\."\);\$\("opc-cause-note"\)\.focus\(\)/);
+ assert.match(ops,/verification limitation \(at least 12 characters\)\."\);\$\("opc-verification-note"\)\.focus\(\)/);
+ assert.match(ops,/row\.epoch!==epoch\|\|row\.uid!==owner/);
+ assert.match(page,/id="opc-evidence-form" aria-busy="false"/);
+ assert.match(page,/id="opc-evidence-form-status" role="status" aria-live="polite"/);
 });

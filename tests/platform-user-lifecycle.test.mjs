@@ -180,7 +180,9 @@ test("prior consent import is previewed, attested, bounded and preserves saved p
 
 test("account pagination is presentation-only after full directory authorization",()=>{
  assert.match(client,/const displayPageSize=30/);
- assert.match(client,/const rows=items\.filter\(visible\)/);
+ assert.match(client,/const filters=\{query:el\("pu-search"\)/);
+ assert.match(client,/for\(const item of items\)/);
+ assert.match(client,/if\(visible\(item,filters\)\)rows.push\(item\)/);
  assert.match(client,/rows\.slice\(start,end\)/);
  assert.match(client,/directoryLoaded\?String\(value\):"—"/);
  assert.match(client,/if\(!directoryLoaded\|\|!rows\.length\)/);
