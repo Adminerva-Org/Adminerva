@@ -3,6 +3,7 @@ const {getSchoolContext,TenantAccessError,checkedSchoolId,verifiedUid,assertOrdi
 const {FieldValue,Timestamp}=require("firebase-admin/firestore");
 const {createHash}=require("node:crypto");
 const {rosterEmailHash}=require("./school-roster-identity.js");
+const {enabledRosterActivation,hasEligibleRegistration}=require("./school-roster-activation.js");
 const {validLegacyStudentId}=require("./legacy-student-identity.js");
 const {readAccountReadiness}=require("./student-account-readiness.js");
 const {readStaffAppointment,changeStaffAppointment,refFor:staffAppointmentRef}=require("./staff-appointments.js");
@@ -181,6 +182,27 @@ function reviewPlacementRelationships({people,offerings,activeEnrollments,active
       detail:"Active official registration has no matching automatic class enrollments in its own academic period and section.",recordId:doc.id,personId:row.personId,targetTab:"classes"});
   }
   return {validPlacementPeople,issues};
+}
+// Preparation fills a missing verified-email match, not a login or admission.
+function validateActivationPreparation({schoolId,personId,school,person,registrations,expectedRevision,emailHash,matches,personInvitations,emailInvitations}){
+  const deny=message=>{throw new TenantAccessError("failed-precondition",message);};
+  if(!enabledRosterActivation(schoolId,school))deny("Student activation is not enabled for this school.");
+  if(!person||person.schoolId!==schoolId||person.kind!=="student"||person.status!=="active"||person.authUid)deny("Choose an active unlinked student. Linked accounts require identity recovery.");
+  if((Number(person.revision)||1)!==expectedRevision)deny("Student record changed. Refresh before saving.");
+  if(!Array.isArray(registrations)||registrations.length>=101||!hasEligibleRegistration(registrations,schoolId,personId)||person.accountResponsibility==="guardian"||
+     registrations.some(row=>row.schoolId!==schoolId||row.personId!==personId||row.status!=="active"||row.accountResponsibility!=="student"||row.studentEmailRequired!==true))
+    deny("An eligible active student-managed registration without conflicting account policies is required.");
+  if(person.activationEmailHash&&person.activationEmailHash!==emailHash)deny("A different activation email already exists. Use reviewed identity recovery instead.");
+  if(!Array.isArray(matches)||matches.length>=3||matches.some(doc=>doc.id!==personId))deny("This email matches another student identity. Review the records before activation.");
+  for(const list of [personInvitations,emailInvitations]){
+    if(!Array.isArray(list)||list.length>=51)deny("Invitation history requires individual identity review.");
+    for(const doc of list){
+      const row=doc.data();
+      if(row.schoolId!==schoolId||row.personId!==personId||row.requestedRole!=="student"||rosterEmailHash(row.email)!==emailHash||
+        row.status==="accepted"||row.acceptedByUid||row.acceptedAt||row.demoAdmissionReview)
+        deny("Existing invitation history conflicts with this student identity. Review it before preparing activation.");
+    }
+  }
 }
 function createPeopleDirectoryService({db,platformSummaryOnly=false}) {
   return async request=>{
@@ -1492,6 +1514,33 @@ function createPeopleDirectoryService({db,platformSummaryOnly=false}) {
       });
       return {personId:ref.id,accountLinked:false,activationReady:Boolean(activationEmailHash)};
     }
+    if(input.action==="prepare_student_activation_email"){
+      const personId=id(input.personId),expectedRevision=input.expectedRevision,email=field(input.email,254,"Student enrollment email").toLowerCase();
+      if(!Number.isSafeInteger(expectedRevision)||expectedRevision<1||!/^[^\s@/,;<>]+@[^\s@/,;<>]+\.[^\s@/,;<>]+$/.test(email))invalid("Refresh the student and enter a valid student enrollment email.");
+      if(ctx.platformOverride&&input.platformMode!=="assist")throw new TenantAccessError("permission-denied","Use System Admin Assist for school changes.");
+      const root="schools/"+ctx.schoolId+"/",emailHash=rosterEmailHash(email),personRef=base.doc(personId);
+      const registrationQuery=db.collection(root+"student_registrations").where("personId","==",personId).where("status","==","active").limit(101);
+      const inviteCollection=db.collection(root+"invitations"),audit=db.collection(root+"directory_audit").doc();
+      let revision=expectedRevision,alreadyPrepared=false;
+      await db.runTransaction(async tx=>{
+        revision=expectedRevision;alreadyPrepared=false;
+        await requireCurrentAdmin(tx);
+        await assertOrdinarySchoolIdentity({db,uid:ctx.uid,read:r=>tx.get(r)});
+        if(ctx.platformOverride){
+          const grant=await tx.get(db.doc("platform_admins/"+ctx.uid));
+          if(!grant.exists||grant.data()?.role!=="platform_admin"||grant.data()?.status!=="active")
+            throw new TenantAccessError("permission-denied","An active Platform Administrator grant is required.");
+        }
+        const [school,person,regs,matches,personInvites,emailInvites]=await Promise.all([tx.get(schoolRef),tx.get(personRef),tx.get(registrationQuery),tx.get(base.where("activationEmailHash","==",emailHash).limit(3)),tx.get(inviteCollection.where("personId","==",personId).limit(51)),tx.get(inviteCollection.where("email","==",email).limit(51))]);
+        validateActivationPreparation({schoolId:ctx.schoolId,personId,school:school.data(),person:person.data(),registrations:regs.docs.map(doc=>doc.data()),expectedRevision,emailHash,matches:matches.docs,personInvitations:personInvites.docs,emailInvitations:emailInvites.docs});
+        if(person.data().primaryGuardianEmail&&rosterEmailHash(person.data().primaryGuardianEmail)===emailHash)throw new TenantAccessError("failed-precondition","Use the student's own email rather than their guardian's.");
+        if(person.data().activationEmailHash===emailHash){alreadyPrepared=true;return;}
+        revision++;const now=FieldValue.serverTimestamp();
+        tx.update(personRef,{activationEmailHash:emailHash,revision,updatedAt:now,updatedByUid:ctx.uid});
+        tx.create(audit,{schoolId:ctx.schoolId,actorUid:ctx.uid,personId,action:"student_activation_email_prepared",revision,createdAt:now});
+      });
+      return {schoolId:ctx.schoolId,personId,revision,alreadyPrepared,status:"verified_email_activation_pending"};
+    }
     if(input.action==="revoke_invitation"){
       const invitationId=id(input.invitationId),expectedRevision=Number(input.expectedRevision),
         reason=field(input.reason,500,"Invitation revoke reason"),
@@ -1728,4 +1777,4 @@ function createInvitationAcceptanceService({db}) {
   };
 }
 
-module.exports={invitationWorkspaceState,createPeopleDirectoryService,createInvitationAcceptanceService,importIdentity,normalizedImport,invitationIsActivePending,checkedBirthDate,studentIdentityChange,assertDemoAdmissionBlocked,assertBatchStaffInvitationHistory};
+module.exports={validateActivationPreparation,invitationWorkspaceState,createPeopleDirectoryService,createInvitationAcceptanceService,importIdentity,normalizedImport,invitationIsActivePending,checkedBirthDate,studentIdentityChange,assertDemoAdmissionBlocked,assertBatchStaffInvitationHistory};

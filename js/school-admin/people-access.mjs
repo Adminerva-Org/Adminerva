@@ -1709,11 +1709,33 @@ async function saveStaffAppointment(ending=false){
 get("pa-staff-appointment-form").addEventListener("submit",event=>{event.preventDefault();void saveStaffAppointment();});
 get("pa-staff-appointment-form").elements.managementLevel.addEventListener("change",event=>{get("pa-staff-appointment-form").elements.positionTitle.required=event.target.value!=="none";});
 get("pa-staff-appointment-end").addEventListener("click",()=>void saveStaffAppointment(true));
+get("pa-student-activation-form").addEventListener("submit",async event=>{
+  event.preventDefault();const form=event.currentTarget,p=currentDetailPerson;
+  if(pendingWrite||!p||p.accountReadiness!=="email_review_required"||p.accountLinked||!form.reportValidity())return;
+  const lease=picker.scope.lease(),actor=auth.currentUser?.uid,run=detailRun,status=get("pa-student-activation-status"),button=form.querySelector("button");
+  const check=()=>{inviteLeaseCheck(lease,actor);if(detailRun!==run||!get("pa-person-detail-dialog").open||currentDetailPerson?.personId!==p.personId)throw Error("Student selection changed.");};
+  pendingWrite=true;button.disabled=true;status.textContent="Saving activation email…";
+  try{
+    check();const result=await perform("prepare_student_activation_email",{personId:p.personId,expectedRevision:p.revision,email:form.elements.email.value.trim()});check();
+    if(result?.schoolId!==lease.schoolId||result.personId!==p.personId||result.status!=="verified_email_activation_pending"||![p.revision,p.revision+1].includes(result.revision))throw Error("Activation preparation could not be confirmed.");
+    await openPersonDetail(p);
+  }catch(error){try{check();status.textContent=(error?.message||"Preparation unconfirmed.")+" Refresh before retrying.";}catch{}}
+  finally{pendingWrite=false;if(detailRun===run)button.disabled=false;}
+});
+get("pa-student-activation-copy").addEventListener("click",async()=>{
+  const p=currentDetailPerson;if(!p||p.accountReadiness!=="verified_email_activation_pending"||!get("pa-person-detail-dialog").open)return;
+  const lease=picker.scope.lease(),actor=auth.currentUser?.uid,run=detailRun,status=get("pa-student-activation-status");
+  try{
+    inviteLeaseCheck(lease,actor);const url=new URL("join-school.html",location.href);url.searchParams.set("mode","roster");url.searchParams.set("schoolId",lease.schoolId);
+    await navigator.clipboard.writeText(url.href);inviteLeaseCheck(lease,actor);if(run===detailRun)status.textContent="Copied — share the activation link with the student.";
+  }catch{if(run===detailRun)status.textContent="Copy unavailable. Use the activation page from Enrollment & Registration.";}
+});
 async function openPersonDetail(person){
   const run=++detailRun,dialog=get("pa-person-detail-dialog"),lease=picker.scope.lease();
   currentStaffAppointment=null;get("pa-staff-appointment-card").hidden=true;get("pa-staff-appointment-unavailable").hidden=true;
   currentDetailPerson=null;legacyPlacementReview=null;legacyIdentityCandidate=null;recoveryPreview=null;recoveryCanonicalPersonId=null;++recoverySearchRun;
-  for(const id of ["pa-account-recovery-card","pa-legacy-identity-card","pa-detail-placement-card"])get(id).hidden=true;
+  for(const id of ["pa-account-recovery-card","pa-legacy-identity-card","pa-detail-placement-card","pa-student-activation-card"])get(id).hidden=true;
+  get("pa-student-activation-form").reset();get("pa-student-activation-status").textContent="";
   get("pa-person-detail-account-readiness").textContent="Checking account readiness…";
   get("pa-person-detail-enrollment-action").style.display="none";get("pa-person-detail-records-action").style.display="none";get("pa-person-detail-classes-action").hidden=true;
   get("pa-person-detail-title").textContent=person.displayName;
@@ -1729,6 +1751,13 @@ async function openPersonDetail(person){
     const p=result.person;if(result.schoolId!==lease.schoolId||p?.personId!==person.personId)throw Error("Person scope could not be verified.");currentDetailPerson=p;
     renderStaffAppointment(p,result.staffAppointment,result.membership,result.demoDraftPreparation===true);
     get("pa-person-detail-account-readiness").textContent=p.kind==="student"?accountReadinessLabel(p.accountReadiness)+". School membership does not verify Firebase password or sign-in availability.":staffOnboardingReadiness({person:p,membership:result.membership,invitations:result.invitations,schoolState:picker.scope.current?.schoolState}).message;
+    const activationCard=get("pa-student-activation-card"),activationForm=get("pa-student-activation-form"),activationCopy=get("pa-student-activation-copy");
+    const missing=p.kind==="student"&&p.accountReadiness==="email_review_required"&&!p.accountLinked;
+    const ready=p.kind==="student"&&p.accountReadiness==="verified_email_activation_pending"&&!p.accountLinked;
+    activationCard.hidden=!(missing||ready);
+    activationForm.hidden=!missing;activationCopy.hidden=!ready;
+    activationForm.querySelector("button").disabled=false;
+    if(ready)get("pa-student-activation-status").textContent="Ready for verified-email activation. Share the link with the student; school access has not been granted.";
     const personQuery=new URLSearchParams({schoolId:lease.schoolId,personId:p.personId});
     get("pa-person-detail-title").textContent=p.displayName;
     get("pa-person-detail-meta").textContent=p.kind+" · "+p.status+" · directory revision "+p.revision+

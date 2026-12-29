@@ -263,3 +263,16 @@ test("new-school student activation atomically binds only the official registere
   const count=writes.length;assert.equal((await service(request)).alreadyActive,true);assert.equal(writes.length,count);
  }
 });
+
+test("missing student activation email preparation protects existing identity and registration policy",()=>{
+ const {validateActivationPreparation}=require("../functions/people-directory.js");
+ const schoolId="new-school",personId="p",emailHash="hash";
+ const school={state:"active",productionAuthorized:true,compatibilityMode:"v4_only",provisioningMode:"standard"};
+ const person={schoolId,kind:"student",status:"active",revision:2,accountResponsibility:"student"};
+ const reg={schoolId,personId,status:"active",accountResponsibility:"student",studentEmailRequired:true};
+ const args={schoolId,personId,school,person,registrations:[reg],expectedRevision:2,emailHash,matches:[],personInvitations:[],emailInvitations:[]};
+ assert.doesNotThrow(()=>validateActivationPreparation(args));
+ assert.doesNotThrow(()=>validateActivationPreparation({...args,person:{...person,activationEmailHash:emailHash}}));
+ for(const changes of [{school:{...school,tenantPurpose:"demo"}},{school:{...school,state:"draft"}},{person:{...person,authUid:"u"}},{person:{...person,activationEmailHash:"different"}},{expectedRevision:1},{registrations:[]},{registrations:[reg,{...reg,accountResponsibility:"guardian"}]},{matches:[{id:"other"}]},{emailInvitations:[{data:()=>({schoolId,personId:"other",requestedRole:"teacher",status:"pending"})}]},{personInvitations:[{data:()=>({schoolId,personId,requestedRole:"student",email:"other@example.test",status:"accepted"})}]}])
+   assert.throws(()=>validateActivationPreparation({...args,...changes}));
+});

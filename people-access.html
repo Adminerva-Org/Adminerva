@@ -562,6 +562,16 @@
               <p class="pa-muted">Adminerva will never auto-link a candidate by name alone. A legacy record already linked to another canonical person is blocked.</p>
             </form>
           </section>
+          <section id="pa-student-activation-card" class="pa-card" style="margin-top:1rem" hidden>
+            <h3 style="font-weight:750">Student account activation</h3>
+            <p class="pa-muted">Use the student's own email from their official registration. This prepares verified-email activation without creating a login or changing school access.</p>
+            <form id="pa-student-activation-form" style="display:grid;gap:.5rem;margin-top:.5rem" hidden>
+              <label>Student email<input name="email" type="email" class="pa-field" required maxlength="254" autocomplete="off"></label>
+              <button type="submit" class="pa-action">Save activation email</button>
+            </form>
+            <button id="pa-student-activation-copy" type="button" class="pa-action" hidden>Copy student activation link</button>
+            <p id="pa-student-activation-status" role="status" aria-live="polite" class="pa-muted"></p>
+          </section>
           <section class="pa-card" style="margin-top:1rem"><h3 style="font-weight:750">Invitations</h3><div id="pa-person-detail-invites"></div></section>
           <section class="pa-card" style="margin-top:1rem"><h3 style="font-weight:750">Enrollments / teaching assignments</h3><div id="pa-person-detail-links"></div></section>
           <section class="pa-card" style="margin-top:1rem"><h3 style="font-weight:750">Recent audit history</h3><div id="pa-person-detail-audit"></div></section>
@@ -586,7 +596,7 @@
 <script defer src="js/core/adminerva-nav.js?v=d966135d3669"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=d966135d3669"></script>
 <script type="module" src="js/school-admin/legacy-directory-adoption.mjs?v=20261120-assist-context"></script>
-<script type="module" src="js/school-admin/people-access.mjs?v=d966135d3669"></script>
+<script type="module" src="js/school-admin/people-access.mjs?v=20261229-student-activation"></script>
 <script type="module" src="js/school-admin/workflow-shell.mjs?v=d966135d3669"></script>
 </body>
 </html>
