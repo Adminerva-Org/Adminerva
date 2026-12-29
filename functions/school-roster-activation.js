@@ -1,11 +1,8 @@
 "use strict";
 /**
- * Standard roster activation for Manila Cathedral School.
- *
- * This intentionally does not replace the legacy-compatible MCS pilot flow.
- * A student must already exist in the standard school directory with a
- * school-admin supplied activationEmailHash. The authenticated verified email
- * is matched server-side; no reusable link by itself grants access.
+ * Official-registration roster activation for standard schools.
+ * Preserve the existing standard MCS path; other schools must already have
+ * production authorization. A public link never grants school access.
  */
 const {FieldValue}=require("firebase-admin/firestore");
 const {TenantAccessError,checkedSchoolId,verifiedUid,assertOrdinarySchoolIdentity}=require("./tenant-access.js");
@@ -18,6 +15,12 @@ function enabledStandardMcs(schoolId,school){
     school?.compatibilityMode==="v4_only" &&
     (school?.provisioningMode||"standard")==="standard";
 }
+function enabledRosterActivation(schoolId,school){
+  if(!/^[a-z][a-z0-9-]{1,63}$/.test(schoolId||"")||!["active","pilot"].includes(school?.state)||school.tenantPurpose==="demo")return false;
+  if(enabledStandardMcs(schoolId,school))return true;
+  return school.state==="active"&&school.productionAuthorized===true&&
+    school.compatibilityMode==="v4_only"&&(school.provisioningMode||"standard")==="standard";
+}
 function hasEligibleRegistration(rows,schoolId,personId){
  return rows.some(row=>row.schoolId===schoolId&&row.personId===personId&&row.status==="active"&&row.accountResponsibility==="student"&&row.studentEmailRequired===true);
 }
@@ -25,19 +28,15 @@ function createSchoolRosterActivationService({db}){
   return async request=>{
     const uid=verifiedUid(request),input=request.data||{};
     const schoolId=checkedSchoolId(input.schoolId);
-    if(schoolId!==STANDARD_MCS_SCHOOL_ID)
-      throw new TenantAccessError("failed-precondition",
-        "Roster activation is available only for Manila Cathedral School standard onboarding.");
-
     const email=normalizedRosterEmail(request.auth?.token?.email);
     if(!email||request.auth?.token?.email_verified!==true)
       throw new TenantAccessError("unauthenticated","Use a verified school email account.");
 
     const schoolRef=db.doc("platform_schools/"+schoolId);
     const school=await schoolRef.get();
-    if(!school.exists||!["active","pilot"].includes(school.data().state)||!enabledStandardMcs(schoolId,school.data()))
+    if(!school.exists||!enabledRosterActivation(schoolId,school.data()))
       throw new TenantAccessError("failed-precondition",
-        "Manila Cathedral School roster activation is not enabled for this school state.");
+        "Student roster activation is not enabled for this school state.");
 
     const activationEmailHash=rosterEmailHash(email);
     const matches=await db.collection("schools/"+schoolId+"/people")
@@ -48,8 +47,8 @@ function createSchoolRosterActivationService({db}){
     });
     if(!candidates.length)
       throw new TenantAccessError("permission-denied",
-        "No active Manila Cathedral School student record matches this verified email. Ask the School Administrator to check the roster email.");
-    if(candidates.length!==1)
+        "No eligible student account matches this verified email. Ask your Registrar to check your official registration.");
+    if(matches.size===3||candidates.length!==1)
       throw new TenantAccessError("failed-precondition",
         "More than one student record matches this email. School administration must resolve the duplicate before activation.");
 
@@ -63,15 +62,14 @@ function createSchoolRosterActivationService({db}){
     let alreadyActive=false,displayName="Student";
 
     await db.runTransaction(async tx=>{
-      const [freshSchool,person,member,registrations,freshMatches,uidMatches]=await Promise.all([
-        tx.get(schoolRef),tx.get(personRef),tx.get(memberRef),tx.get(registrationQuery),tx.get(matchQuery),tx.get(uidQuery)
+      const [freshSchool,person,member,registrations,freshMatches,uidMatches,index]=await Promise.all([
+        tx.get(schoolRef),tx.get(personRef),tx.get(memberRef),tx.get(registrationQuery),tx.get(matchQuery),tx.get(uidQuery),tx.get(indexRef)
       ]);
       await assertOrdinarySchoolIdentity({db,uid,read:ref=>tx.get(ref)});
       const registrationDocs=registrations.docs,freshCandidates=freshMatches.docs.filter(doc=>doc.data().schoolId===schoolId&&doc.data().kind==="student"&&doc.data().status==="active");
       if(freshMatches.size===3||freshCandidates.length!==1||freshCandidates[0].id!==personId||uidMatches.size===3||uidMatches.docs.some(doc=>doc.id!==personId))
         throw new TenantAccessError("failed-precondition","Roster account identity requires administrator reconciliation.");
-      if(!freshSchool.exists||!["active","pilot"].includes(freshSchool.data().state)||
-         !enabledStandardMcs(schoolId,freshSchool.data()))
+      if(!freshSchool.exists||!enabledRosterActivation(schoolId,freshSchool.data()))
         throw new TenantAccessError("failed-precondition","School onboarding mode changed. Ask the School Administrator to review access.");
       if(!person.exists||person.data().schoolId!==schoolId||person.data().kind!=="student"||
          person.data().status!=="active"||person.data().activationEmailHash!==activationEmailHash)
@@ -95,6 +93,10 @@ function createSchoolRosterActivationService({db}){
       if(prior?.status==="active"&&priorRoles.includes("student")&&person.data().authUid===uid){
         alreadyActive=true;return;
       }
+      if(index.exists&&(!prior||index.data().schoolId!==schoolId||index.data().status!=="active"||
+          !Array.isArray(index.data().roles)||index.data().roles.length!==1||index.data().roles[0]!=="student"||
+          index.data().revision!==prior.revision))
+        throw new TenantAccessError("failed-precondition","Existing school access records require administrator reconciliation.");
       if(registrations.size===101||!hasEligibleRegistration(registrationDocs.map(doc=>doc.data()),schoolId,personId)||person.data().accountResponsibility==="guardian")
         throw new TenantAccessError("failed-precondition","An eligible active student-managed official registration is required before first account activation. Contact your Registrar.");
       const revision=(prior?.revision||0)+1,now=FieldValue.serverTimestamp(),roles=["student"];
@@ -116,4 +118,4 @@ function createSchoolRosterActivationService({db}){
     return {schoolId,personId,displayName,status:"active",role:"student",alreadyActive};
   };
 }
-module.exports={createSchoolRosterActivationService,enabledStandardMcs,STANDARD_MCS_SCHOOL_ID,hasEligibleRegistration};
+module.exports={createSchoolRosterActivationService,enabledRosterActivation,enabledStandardMcs,STANDARD_MCS_SCHOOL_ID,hasEligibleRegistration};

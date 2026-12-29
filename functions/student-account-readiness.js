@@ -1,5 +1,5 @@
 "use strict";
-const {enabledStandardMcs,hasEligibleRegistration}=require("./school-roster-activation.js");
+const {enabledRosterActivation,hasEligibleRegistration}=require("./school-roster-activation.js");
 const validId=value=>typeof value==="string"&&/^[A-Za-z0-9_-]{1,128}$/.test(value);
 // School access is not proof of an enabled Firebase login or a configured password.
 function studentAccountReadiness({schoolId,personId,person,membership,registrations,canonical,rosterActivationEnabled}){
@@ -48,7 +48,7 @@ async function readAccountReadiness({db,schoolId,school,personIds,registrations,
   if(validId(person?.authUid)&&!members.has(person.authUid))continue;
   result.set(id,studentAccountReadiness({schoolId,personId:id,person,membership:members.get(person?.authUid),
    registrations:Array.isArray(registrations)?byPerson.get(id)||[]:null,canonical,
-   rosterActivationEnabled:["active","pilot"].includes(school?.state)&&enabledStandardMcs(schoolId,school)}));
+   rosterActivationEnabled:enabledRosterActivation(schoolId,school)}));
  }
  return result;
 }
