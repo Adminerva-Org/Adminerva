@@ -116,7 +116,7 @@ test("school lesson saves, frozen reviews and history enforce ownership and real
  const materialAction={action:"get_curriculum_material_coverage",...map};
  const material={schoolId,offeringId:"class-a",kind:"material",authorRole:"teacher",status:"active",curriculumUnit:{mapId:savedMap.mapId,version:2,unitId:"unit-a"},body:"not part of aggregate"};
  await Promise.all(Object.entries({current:material,duplicate:material,old:{...material,curriculumUnit:{...material.curriculumUnit,version:1}},unlinked:{...material,curriculumUnit:null},archived:{...material,status:"archived"},foreign:{...material,schoolId:other},otherClass:{...material,offeringId:"class-b"},student:{...material,authorRole:"student"}}).map(([name,data])=>db.doc(prefix+"classroom_posts/material-test-"+name).set(data)));
- const expectedMaterials={totalUnits:1,coveredUnits:1,activeMaterials:4,currentVersionMaterials:2,olderVersionMaterials:1,unlinkedMaterials:1,inconsistentMaterials:0};
+ const expectedMaterials={totalUnits:1,coveredUnits:1,activeMaterials:4,currentVersionMaterials:2,olderVersionMaterials:1,unlinkedMaterials:1,inconsistentMaterials:0,units:[{unitId:"unit-a",title:"Algebra",week:1,materialCount:2}]};
  for(const [uid,scope] of [["teacher-a","teacher"],["teacher-b","coordinator"],["admin-a","school"]]){
   const result=await call(uid,{...materialAction,scope});
   assert.deepEqual(result.materials,expectedMaterials);assert.equal(result.schoolId,schoolId);assert.equal(result.offeringId,"class-a");assert.equal(JSON.stringify(result).includes("not part of aggregate"),false);

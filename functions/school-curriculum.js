@@ -245,7 +245,7 @@ function deliveryCoverage(publication,records,{schoolId,offeringId}){
 }
 /** Count current-version official units with active teacher-published materials, never infer instruction. */
 function materialCoverage(publication,records,{schoolId,offeringId}){
- const units=new Set((publication.content.units||[]).map(u=>u.unitId)),covered=new Set();
+ const rows=(publication.content.units||[]).map(u=>({unitId:u.unitId,title:u.title,week:u.week,materialCount:0})),units=new Map(rows.map(u=>[u.unitId,u]));
  const totals={totalUnits:units.size,coveredUnits:0,activeMaterials:0,currentVersionMaterials:0,olderVersionMaterials:0,unlinkedMaterials:0,inconsistentMaterials:0};
  for(const row of records){
   if(row.schoolId!==schoolId||row.offeringId!==offeringId||row.kind!=="material"||row.authorRole!=="teacher"||row.status!=="active")continue;
@@ -255,8 +255,8 @@ function materialCoverage(publication,records,{schoolId,offeringId}){
   if(link.mapId!==publication.mapId||!Number.isSafeInteger(link.version)||link.version<1||link.version>publication.version||typeof link.unitId!=="string"||!link.unitId){totals.inconsistentMaterials++;continue;}
   if(link.version<publication.version){totals.olderVersionMaterials++;continue;}
   if(!units.has(link.unitId)){totals.inconsistentMaterials++;continue;}
-  totals.currentVersionMaterials++;covered.add(link.unitId);
+  totals.currentVersionMaterials++;units.get(link.unitId).materialCount++;
  }
- totals.coveredUnits=covered.size;return totals;
+ totals.coveredUnits=rows.filter(u=>u.materialCount>0).length;return {...totals,units:rows};
 }
 module.exports={mapReadiness,ACTIONS,handleCurriculum,mapKey,validateMap,planningCoverage,deliveryCoverage,materialCoverage};

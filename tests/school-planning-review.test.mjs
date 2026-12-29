@@ -253,11 +253,11 @@ test("shared instruction workspace retains context and lazily mounts detailed vi
  try{
   const {mountInstructionWorkspace}=await import("../js/lesson-review/instruction-workspace.mjs");
   const host=new Node("div"),calls=[];
-  const call=async(action,fields)=>{calls.push([action,fields]);if(action==="get_curriculum_planning_coverage")return {planned:{approvedOccurrences:2,totalOccurrences:4,pendingOccurrences:1},scope:"map"};if(action==="get_curriculum_material_coverage")return {schoolId:"school-a",offeringId:"class-a",materials:{totalUnits:4,coveredUnits:1,activeMaterials:2,currentVersionMaterials:1,olderVersionMaterials:1,unlinkedMaterials:0,inconsistentMaterials:0}};if(action==="get_curriculum_pacing")return {pacing:null};if(action==="list_class_assessment_alignment")return {assessments:[]};if(action==="list_interventions")return {summary:{planned:0,delivered:0,closed:0,olderVersion:0}};if(action==="list_delivery")return {records:[],nextCursor:null};throw Error("Unexpected action "+action);};
+  const call=async(action,fields)=>{calls.push([action,fields]);if(action==="get_curriculum_planning_coverage")return {planned:{approvedOccurrences:2,totalOccurrences:4,pendingOccurrences:1},scope:"map"};if(action==="get_curriculum_material_coverage")return {schoolId:"school-a",offeringId:"class-a",mapId:"map-a",publishedVersion:2,materials:{totalUnits:4,coveredUnits:1,activeMaterials:2,currentVersionMaterials:1,olderVersionMaterials:1,unlinkedMaterials:0,inconsistentMaterials:0,units:[{unitId:"a",title:"Algebra",week:1,materialCount:1},{unitId:"b",title:"Geometry",week:2,materialCount:0},{unitId:"c",title:"Statistics",week:3,materialCount:0},{unitId:"d",title:"Probability",week:4,materialCount:0}]}};if(action==="get_curriculum_pacing")return {mapId:"map-a",publishedVersion:2,pacing:{totals:{pastDueMissing:0,reported:1,total:4},counts:{pastProposedDate:0},units:[{unitId:"a",reported:0,total:1},{unitId:"b",reported:1,total:1},{unitId:"c",reported:0,total:1},{unitId:"d",reported:0,total:1}]}};if(action==="list_class_assessment_alignment")return {assessments:[]};if(action==="list_interventions")return {summary:{planned:0,delivered:0,closed:0,olderVersion:0}};if(action==="list_delivery")return {records:[],nextCursor:null};throw Error("Unexpected action "+action);};
   const workspace=mountInstructionWorkspace({host,call,isCurrent:()=>true,offeringId:"class-a",scope:"coordinator"});
   await new Promise(resolve=>setImmediate(resolve));
   assert.equal(workspace.activeView(),"overview");
-  assert.equal(calls.length,5);assert.ok(host.textContent.includes("50% · Approved planned alignment"));assert.ok(host.textContent.includes("25% · Units with published materials"));assert.ok(host.textContent.includes("Publication is not evidence of delivery."));
+  assert.equal(calls.length,5);assert.ok(host.textContent.includes("50% · Approved planned alignment"));assert.ok(host.textContent.includes("25% · Units with published materials"));assert.ok(host.textContent.includes("Publication is not evidence of delivery."));assert.ok(host.textContent.includes("Week 1 · Algebra"));assert.ok(host.textContent.includes("0 / 1 competency occurrences explicitly reported covered"));
   assert.ok(calls.every(([,fields])=>fields.offeringId==="class-a"&&fields.scope==="coordinator"));
   assert.equal(calls.find(([action])=>action==="list_interventions")[1].summaryOnly,true);
   workspace.open("delivery");await new Promise(resolve=>setImmediate(resolve));
@@ -398,7 +398,18 @@ test("curriculum readiness counts only verified map states and retains pathway c
 
 test("published material coverage counts exact class and current unit once, not instruction",()=>{
  const {materialCoverage}=require("../functions/school-curriculum.js");
- const publication={mapId:"map",version:2,content:{units:[{unitId:"a"},{unitId:"b"}]}};
+ const publication={mapId:"map",version:2,content:{units:[{unitId:"a",title:"A",week:1},{unitId:"b",title:"B",week:2}]}};
  const scope={schoolId:"school",offeringId:"class"},row={...scope,kind:"material",authorRole:"teacher",status:"active",curriculumUnit:{mapId:"map",version:2,unitId:"a"}};
- assert.deepEqual(materialCoverage(publication,[row,row,{...row,curriculumUnit:null},{...row,curriculumUnit:{mapId:"map",version:1,unitId:"old"}},{...row,curriculumUnit:{mapId:"map",version:2,unitId:"wrong"}},{...row,curriculumUnit:{mapId:"foreign",version:2,unitId:"a"}},{...row,curriculumUnit:{mapId:"map",version:3,unitId:"a"}},{...row,status:"archived"},{...row,schoolId:"foreign"},{...row,offeringId:"other"},{...row,authorRole:"student"},{...row,kind:"announcement"}],scope),{totalUnits:2,coveredUnits:1,activeMaterials:7,currentVersionMaterials:2,olderVersionMaterials:1,unlinkedMaterials:1,inconsistentMaterials:3});
+ assert.deepEqual(materialCoverage(publication,[row,row,{...row,curriculumUnit:null},{...row,curriculumUnit:{mapId:"map",version:1,unitId:"old"}},{...row,curriculumUnit:{mapId:"map",version:2,unitId:"wrong"}},{...row,curriculumUnit:{mapId:"foreign",version:2,unitId:"a"}},{...row,curriculumUnit:{mapId:"map",version:3,unitId:"a"}},{...row,status:"archived"},{...row,schoolId:"foreign"},{...row,offeringId:"other"},{...row,authorRole:"student"},{...row,kind:"announcement"}],scope),{totalUnits:2,coveredUnits:1,activeMaterials:7,currentVersionMaterials:2,olderVersionMaterials:1,unlinkedMaterials:1,inconsistentMaterials:3,units:[{unitId:"a",title:"A",week:1,materialCount:2},{unitId:"b",title:"B",week:2,materialCount:0}]});
+});
+
+test("unit progress joins only complete, consistent current publications and preserves explicit zero counts",async()=>{
+ const {unitProgressRows}=await import("../js/lesson-review/instruction-workspace.mjs");
+ const m={mapId:"m",publishedVersion:2,materials:{units:[{unitId:"a",title:"A",week:1,materialCount:0},{unitId:"b",title:"B",week:2,materialCount:3}]}};
+ const p={mapId:"m",publishedVersion:2,pacing:{units:[{unitId:"b",reported:0,total:2,status:"past_target"},{unitId:"a",reported:1,total:1,status:"reported"}]}};
+ const rows=unitProgressRows(m,p);
+ assert.deepEqual(rows.map(r=>[r.unitId,r.materialCount,r.reported,r.total]),[["a",0,1,1],["b",3,0,2]]);
+ for(const stale of [{...p,publishedVersion:3},{...p,mapId:"other"},{...p,limited:true},{...p,pacing:{units:[p.pacing.units[0]]}},{...p,pacing:{units:[p.pacing.units[0],p.pacing.units[0]]}},{...p,pacing:{units:[{...p.pacing.units[0],reported:3},p.pacing.units[1]]}}])assert.equal(unitProgressRows(m,stale),null);
+ assert.equal(unitProgressRows({...m,limited:true},p),null);
+ assert.equal(unitProgressRows({...m,publishedVersion:0},{...p,publishedVersion:0}),null);
 });
