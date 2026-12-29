@@ -4,7 +4,7 @@
  * copies are isolated by login UID, school, assessment and response type.
  */
 export function assessmentDraftKey({uid,schoolId,taskId,source}){
-  if(!uid||!schoolId||!taskId||!["text","link","multiple_choice","identification","matching"].includes(source))
+  if(!uid||!schoolId||!taskId||!["text","link","multiple_choice","identification","matching","multiple_answer"].includes(source))
     throw Error("A verified school, learner and supported task are required.");
   return "Adminerva_School_Assessment_Draft_v1_"+[uid,schoolId,taskId,source]
     .map(value=>encodeURIComponent(String(value))).join("_");
@@ -23,6 +23,19 @@ export function draftPayload(source,payload={}){
       throw Error("Invalid selected-answer draft.");
     return {answers:answers.map(({questionId,optionId})=>({questionId,optionId}))
       .sort((a,b)=>a.questionId.localeCompare(b.questionId))};
+  }
+  if(source==="multiple_answer"){
+    const answers=payload.answers??[],validId=v=>typeof v==="string"&&/^[A-Za-z0-9_-]{1,64}$/.test(v);
+    if(!Array.isArray(answers)||answers.length>2000||
+       answers.some(row=>!row||!validId(row.questionId)||!Array.isArray(row.optionIds)||row.optionIds.length>6||
+        row.optionIds.some(id=>!validId(id))||new Set(row.optionIds).size!==row.optionIds.length||
+        Object.keys(row).some(k=>!["questionId","optionIds"].includes(k)))||
+       new Set(answers.map(row=>row.questionId)).size!==answers.length)
+      throw Error("Invalid multiple-answer draft.");
+    const normalized=answers.filter(row=>row.optionIds.length).map(({questionId,optionIds})=>({questionId,optionIds:[...optionIds].sort()}))
+      .sort((a,b)=>a.questionId<b.questionId?-1:a.questionId>b.questionId?1:0);
+    if(JSON.stringify(normalized).length>96*1024)throw Error("Multiple-answer draft exceeds the storage budget.");
+    return {answers:normalized};
   }
   if(source==="identification"){
     const answers=payload.answers??[];

@@ -1,8 +1,9 @@
 import {mountAssessmentAlignment} from "../lesson-review/assessment-curriculum.mjs?v=20261207-1";
 import {createMatchingResponse,publicMatchingPreview} from "../student/matching-response.mjs?v=20261227-matching-prompt-navigation";
+import {createMultipleAnswerResponse,publicMultipleAnswerPreview} from "../student/multiple-answer-response.mjs?v=20261229-multiple-answer-response";
 import {createMatchingEditor,readMatchingDraft} from "../assessment/matching-editor.mjs?v=1";
 import {teacherDraftFields,readTeacherDraftRecovery,writeTeacherDraftRecovery,clearTeacherDraftRecovery} from "../assessment/teacher-draft-recovery.mjs?v=20261227-multiple-answer-private";
-import {readDeploymentRecovery,writeDeploymentRecovery,clearDeploymentRecovery} from "../assessment/teacher-deployment-recovery.mjs?v=20261214-matching";
+import {readDeploymentRecovery,writeDeploymentRecovery,clearDeploymentRecovery} from "../assessment/teacher-deployment-recovery.mjs?v=20261229-multiple-answer-preparation";
 import {questionEnhancementPayload,parseQuestionEnhancement,validateQuestionEnhancement,constrainQuestionProposal,DETAILS_FIELDS,detailsEnhancementPayload,parseDetailsProposal,validateDetailsProposal,inspectQuestionDrafts,qualityInspectionPayload,parseQualityInspection,SUPPORT_FIELDS,learningSupportPayload,parseLearningSupportProposal,identificationEnhancementPayload,parseIdentificationProposal,validateIdentificationProposal,validateIdentificationAcceptedAnswers,identificationMatchValue,shouldPreselectLearningSupport,resolveReviewedLearningSupport,QUESTION_SET_LEVELS,normalizeQuestionSetRequest,questionSetPayload,parseQuestionSet,summarizeQuestionSet,normalizeRubricGenerationRequest,rubricGenerationPayload,parseRubricGeneration} from "../assessment/question-ai-enhancement.mjs?v=7";
 import {createAssessmentContentEditor,renderAssessmentContent} from "../assessment/question-content.mjs?v=20261213-draft-snapshot";
 import {app,auth} from "../core/firebase-core.js?v=1.3.0";
@@ -23,7 +24,7 @@ const requestedFilter=new URL(location.href).searchParams.get("view");
 let requestedDeployment=new URL(location.href).searchParams.get("task")||"";
 let items=[],archivedItems=[],archivedNextCursor=null,archivedLoading=false,archivedEpoch=0,deployments=[],legacyDeploymentHistory=[],legacyDeploymentWarning="",filter=["mine","shared","school","deployed","archived"].includes(requestedFilter)?requestedFilter:"mine",editing=null,sharing=null,deploying=null,
   lifecycleTask=null,lifecycleAction=null,blueprintLifecycle=null,deploymentSettingsTask=null,pendingWrite=false,personalizing=null,personalizationState=null,shareEpoch=0,deployEpoch=0,deployReady=false,recipientsReady=false,finalSaveRefreshTimer=null;
-let multipleAnswerDraftReady=false;
+let multipleAnswerDraftReady=false,multipleAnswerPreparationReady=false;
 let choiceContentReady=false,choiceLearningSupportReady=false,identificationDraftReady=false,identificationDeploymentReady=false,matchingDraftReady=false,matchingDeploymentReady=false,aiEditorEpoch=0,editorCreateKey=null;
 const say=message=>status.textContent=message;
 function editorStatus(message=""){const target=el("tl-editor-status");target.textContent=message;target.hidden=!message;}
@@ -34,7 +35,7 @@ const picker=createTenantSchoolPicker({
     if(pendingWrite||editorDialog?.open)throw new Error("Save or close the assessment editor before switching schools.");
     if(alignmentEditor?.hasUnsaved())throw new Error("Save or discard curriculum alignment before switching schools.");
     alignmentDialog?.close();alignmentEditor?.dispose();alignmentEditor=null;
-    clearAuthoringAI();multipleAnswerDraftReady=false;form.elements.defaultSubmissionSource.querySelector('option[value="multiple_answer"]').disabled=true;choiceContentReady=false;choiceLearningSupportReady=false;identificationDraftReady=false;identificationDeploymentReady=false;matchingDraftReady=false;matchingDeploymentReady=false;form.elements.defaultSubmissionSource.querySelector('option[value="matching"]').disabled=true;form.elements.defaultSubmissionSource.querySelector('option[value="identification"]').disabled=true;++shareEpoch;++deployEpoch;deployReady=false;recipientsReady=false;items=[];archivedItems=[];archivedNextCursor=null;archivedEpoch++;archivedLoading=false;deployments=[];legacyDeploymentHistory=[];legacyDeploymentWarning="";editing=null;sharing=null;deploying=null;
+    clearAuthoringAI();multipleAnswerDraftReady=false;multipleAnswerPreparationReady=false;form.elements.defaultSubmissionSource.querySelector('option[value="multiple_answer"]').disabled=true;choiceContentReady=false;choiceLearningSupportReady=false;identificationDraftReady=false;identificationDeploymentReady=false;matchingDraftReady=false;matchingDeploymentReady=false;form.elements.defaultSubmissionSource.querySelector('option[value="matching"]').disabled=true;form.elements.defaultSubmissionSource.querySelector('option[value="identification"]').disabled=true;++shareEpoch;++deployEpoch;deployReady=false;recipientsReady=false;items=[];archivedItems=[];archivedNextCursor=null;archivedEpoch++;archivedLoading=false;deployments=[];legacyDeploymentHistory=[];legacyDeploymentWarning="";editing=null;sharing=null;deploying=null;
     if(finalSaveRefreshTimer){clearTimeout(finalSaveRefreshTimer);finalSaveRefreshTimer=null;}
     deployOfferings=[];deploymentOfferingNames.clear();deploySelectedOfferings.clear();deploySucceededOfferings.clear();deployRequestKeys.clear();
     bulkSettingsDialog?.close();bulkSettingsTasks=[];bulkSettingsSucceeded.clear();
@@ -741,7 +742,7 @@ function openLifecycle(task,action){
     cancel:["Cancel assessment","Allowed only when no submission, evidence, or grade history exists."]
   };
   el("tl-lifecycle-heading").textContent=labels[action]?.[0]||"Update deployment";
-  const objective=["multiple_choice","identification","matching"].includes(task.submissionSource);
+  const objective=["multiple_choice","identification","matching","multiple_answer"].includes(task.submissionSource);
   el("tl-lifecycle-help").textContent=objective&&action==="close"?"Ends the response window, including late submissions. Saved final responses and grades are preserved. Review answers and release scores in Results.":labels[action]?.[1]||"";
   el("tl-lifecycle-task").textContent=task.title+" · current state: "+(task.lifecycle||"active");
   if(action==="reopen"&&task.dueAt&&task.dueAt<=Date.now()){
@@ -977,7 +978,7 @@ function setPreviewAnswerKeyVisible(visible){
  const toggle=el("tl-preview-key-toggle"),list=el("tl-preview-rubric");
  const show=visible===true&&!toggle.hidden;
  for(const marker of list.querySelectorAll("[data-preview-key]"))marker.hidden=!show;
- list.hidden=toggle.dataset.matching==="true"&&!show;
+ list.hidden=toggle.dataset.interactive==="true"&&!show;
  toggle.setAttribute("aria-expanded",String(show));
  toggle.textContent=show?"Hide teacher answer key":"Show teacher answer key";
 }
@@ -990,8 +991,9 @@ function showPreview(item){
   el("tl-preview-instructions").textContent=item.instructions||"No instructions provided.";
   const rubric=el("tl-preview-rubric");rubric.replaceChildren();
   const objective=["multiple_choice","identification","matching","multiple_answer"].includes(item.defaultSubmissionSource);
-  const keyToggle=el("tl-preview-key-toggle");keyToggle.hidden=!objective;keyToggle.dataset.matching=String(item.defaultSubmissionSource==="matching");
-  el("tl-preview-rubric-title").textContent=item.defaultSubmissionSource==="matching"?"Teacher answer key":objective?"Questions":"Rubric";
+  const interactive=["matching","multiple_answer"].includes(item.defaultSubmissionSource);
+  const keyToggle=el("tl-preview-key-toggle");keyToggle.hidden=!objective;keyToggle.dataset.interactive=String(interactive);
+  el("tl-preview-rubric-title").textContent=interactive?"Teacher answer key":objective?"Questions":"Rubric";
   if(!item.rubric?.length){
     const li=document.createElement("li");li.textContent="No rubric criteria in this blueprint.";rubric.append(li);
   }else if(["multiple_choice","multiple_answer"].includes(item.defaultSubmissionSource)){
@@ -1021,8 +1023,11 @@ function showPreview(item){
     ?"Personalized Studio assessment · variant count calculated when deployment classes are selected. Private prompts/evaluator notes are not included in shared previews."
     :"Standard assessment · one task for the class.";
   const matchingPreview=el("tl-preview-matching"),matchingHost=el("tl-preview-matching-response");
-  matchingHost.replaceChildren();matchingPreview.hidden=item.defaultSubmissionSource!=="matching";
-  if(!matchingPreview.hidden){try{createMatchingResponse(matchingHost,publicMatchingPreview(item.matchingGroups));}catch(error){matchingHost.textContent="Preview unavailable: "+error.message;}}
+  matchingHost.replaceChildren();matchingPreview.hidden=!interactive;
+  if(interactive){try{
+    if(item.defaultSubmissionSource==="multiple_answer")createMultipleAnswerResponse(matchingHost,publicMultipleAnswerPreview(item.multipleAnswerQuestions));
+    else createMatchingResponse(matchingHost,publicMatchingPreview(item.matchingGroups));
+  }catch(error){matchingHost.textContent="Preview unavailable: "+error.message;}}
   setPreviewAnswerKeyVisible(false);
   previewDialog.showModal();
 }
@@ -1070,14 +1075,15 @@ function deploymentClassRow(task){
     (task.manualOpenRequired?" · "+manualState:"")+
     (task.allowLateSubmissions?" · Late allowed":"")+(task.choiceResultsReleased?" · Results released; responses final":"");
   info.append(name,meta);
-  if(task.submissionSource==="multiple_choice"){const ordering=document.createElement("p");ordering.className="tl-muted";ordering.textContent=choiceSettingsLabel(task.choiceSettings);info.append(ordering);}
+  if(task.submissionSource==="multiple_answer"&&!task.published)info.append(choiceControl("p",{className:"tl-muted",textContent:"Prepared privately · student publication not enabled"}));
+  if(["multiple_choice","multiple_answer"].includes(task.submissionSource)){const ordering=document.createElement("p");ordering.className="tl-muted";ordering.textContent=choiceSettingsLabel(task.choiceSettings);info.append(ordering);}
   const quick=document.createElement("div");quick.className="tl-deploy-quick";
-  if(lifecycle!=="cancelled"){
+  if(lifecycle!=="cancelled"&&(task.submissionSource!=="multiple_answer"||task.published)){
     quick.append(deployedActionLink("Review & Grade",
       "school-gradebook.html?view=review&task="+encodeURIComponent(task.taskId),true));
-    if(["multiple_choice","identification","matching"].includes(task.submissionSource))quick.append(deployedActionLink("Results","school-gradebook.html?view=results&task="+encodeURIComponent(task.taskId),true));
+    if(["multiple_choice","identification","matching","multiple_answer"].includes(task.submissionSource))quick.append(deployedActionLink("Results","school-gradebook.html?view=results&task="+encodeURIComponent(task.taskId),true));
   }
-  if(["active","closed"].includes(lifecycle)&&(task.submissionSource!=="matching"||task.published||matchingDeploymentReady)){
+  if(["active","closed"].includes(lifecycle)&&(task.submissionSource!=="matching"||task.published||matchingDeploymentReady)&&(task.submissionSource!=="multiple_answer"||task.published)){
     quick.append(actionButton(task.published?"Unpublish":"Publish",
       ()=>void setPublication(task,!task.published),!task.published));
   }
@@ -1091,7 +1097,7 @@ function deploymentClassRow(task){
     if(finalSaving)control.title="Previous session's final cloud checkpoints are still being accepted.";
     quick.append(control);
   }
-  const objective=["multiple_choice","identification","matching"].includes(task.submissionSource);
+  const objective=["multiple_choice","identification","matching","multiple_answer"].includes(task.submissionSource);
   if(objective&&task.published&&lifecycle==="active"&&!task.choiceResultsReleased){
     quick.append(actionButton("Close responses",()=>openLifecycle(task,"close"),true));
   }
@@ -1399,7 +1405,7 @@ function render(){
       if(["matching","multiple_answer"].includes(item.defaultSubmissionSource))controls.append(actionButton("Make a copy",()=>void write("copy",{resourceId:item.id},"Independent private copy created. The source remains unchanged.").catch(()=>{}),true));
       controls.append(actionButton("Share",()=>void share(item)));
       if(personalized(item))controls.append(actionButton(item.legacyImport?.assessmentId?"New school pool":"Personalization",()=>void loadPersonalization(item)));
-      if(item.defaultSubmissionSource==="multiple_answer"||(item.defaultSubmissionSource==="matching"&&!matchingDeploymentReady)||(item.defaultSubmissionSource==="identification"&&!identificationDeploymentReady)){controls.append(choiceControl("span",{className:"tl-muted",textContent:"Private preparation · deployment pending"}));}
+      if((item.defaultSubmissionSource==="multiple_answer"&&!multipleAnswerPreparationReady)||(item.defaultSubmissionSource==="matching"&&!matchingDeploymentReady)||(item.defaultSubmissionSource==="identification"&&!identificationDeploymentReady)){controls.append(choiceControl("span",{className:"tl-muted",textContent:"Private preparation · deployment pending"}));}
       else controls.append(actionButton(item.legacyImport?.assessmentId?"Deploy new":"Deploy",()=>void prepareDeployment(item),true));
       controls.append(actionButton("Archive",()=>openBlueprintLifecycle(item,"archive"),true));
     }else{
@@ -1821,6 +1827,8 @@ async function refresh(){
   choiceContentReady=result.choiceContentVersion===1&&deployed.choiceContentVersion===1;
   choiceLearningSupportReady=result.choiceLearningSupportVersion===1&&deployed.choiceLearningSupportVersion===1;
   multipleAnswerDraftReady=result.multipleAnswerDraftVersion===1;
+  multipleAnswerPreparationReady=multipleAnswerDraftReady&&deployed.multipleAnswerPreparationVersion===1;
+  form.elements.defaultSubmissionSource.querySelector('option[value="multiple_answer"]').textContent=multipleAnswerPreparationReady?"Multiple answer · prepare classes":"Multiple answer · private draft";
   form.elements.defaultSubmissionSource.querySelector('option[value="multiple_answer"]').disabled=!multipleAnswerDraftReady;
   matchingDraftReady=result.matchingDraftVersion===1;
   matchingDeploymentReady=matchingDraftReady&&deployed.matchingDeploymentVersion===1;
@@ -1979,6 +1987,7 @@ el("tl-share-form").addEventListener("submit",event=>{
 });
 async function setPublication(task,publish){
   if(pendingWrite)return;
+  if(publish&&task.submissionSource==="multiple_answer"){say("Multiple-answer classroom publication is not enabled.");return;}
   if(publish&&task.submissionSource==="matching"&&!matchingDeploymentReady){say("Matching publication is not enabled for this school.");return;}
   const action=publish?"publish":"unpublish";
   if(!confirm(publish?
@@ -2482,7 +2491,7 @@ function freezeBulkDeploymentSettings(){
 }
 async function prepareDeployment(item){
   if(pendingWrite)return;
-  if(item.defaultSubmissionSource==="multiple_answer"){say("Multiple-answer questions are available for private preparation only.");return;}
+  if(item.defaultSubmissionSource==="multiple_answer"&&!multipleAnswerPreparationReady){say("Multiple-answer classroom preparation is not enabled. Refresh before retrying.");return;}
   if(item.defaultSubmissionSource==="matching"&&!matchingDeploymentReady){say("Matching deployment is not enabled for this school. Refresh before retrying.");return;}
   if(item.defaultSubmissionSource==="identification"&&!identificationDeploymentReady){say("Identification deployment is not enabled for this school. Refresh and retry after activation.");return;}
   if(!choiceContentReady&&item.defaultSubmissionSource==="multiple_choice"&&item.multipleChoiceQuestions?.some(q=>q.contentFormat||q.image||q.options?.some(o=>o.contentFormat||o.image))){say("Formatted assessment deployment is not available yet. Refresh and retry.");return;}
@@ -2500,12 +2509,13 @@ async function prepareDeployment(item){
   deployRequestKeys.clear();deployRun=null;deployAttempted=false;deployTimesEdited=false;deployRangePending=false;
   deployVariantReview=null;deployVariantLoading=false;
   el("tl-deploy-title").textContent=item.title;
-  const shuffleSummary=el("tl-deploy-choice-settings");shuffleSummary.hidden=!["multiple_choice","matching"].includes(item.defaultSubmissionSource);shuffleSummary.textContent=choiceSettingsLabel(item.defaultSubmissionSource==="matching"?item.matchingSettings:item.choiceSettings)+". This order policy is frozen for the class deployment.";
+  const shuffleSummary=el("tl-deploy-choice-settings");shuffleSummary.hidden=!["multiple_choice","matching","multiple_answer"].includes(item.defaultSubmissionSource);shuffleSummary.textContent=choiceSettingsLabel(item.defaultSubmissionSource==="matching"?item.matchingSettings:item.choiceSettings)+". This order policy is frozen for the class deployment.";
   const form=el("tl-deploy-form");form.reset();
-  form.elements.submissionSource.disabled=personalized(item)||["multiple_choice","identification","matching"].includes(item.defaultSubmissionSource);
+  form.elements.submissionSource.disabled=personalized(item)||["multiple_choice","identification","matching","multiple_answer"].includes(item.defaultSubmissionSource);
   form.elements.submissionSource.querySelector('option[value="multiple_choice"]').disabled=item.defaultSubmissionSource!=="multiple_choice";
   form.elements.submissionSource.querySelector('option[value="identification"]').disabled=item.defaultSubmissionSource!=="identification"||!identificationDeploymentReady;
   form.elements.submissionSource.querySelector('option[value="matching"]').disabled=item.defaultSubmissionSource!=="matching"||!matchingDeploymentReady;
+  form.elements.submissionSource.querySelector('option[value="multiple_answer"]').disabled=item.defaultSubmissionSource!=="multiple_answer"||!multipleAnswerPreparationReady;
   form.elements.submissionSource.value=personalized(item)?"studio":(item.defaultSubmissionSource||"text");
   for(const name of ["manualOpenRequired","opensAt","dueAt","allowLateSubmissions"])
     form.elements[name].disabled=false;
@@ -2724,6 +2734,7 @@ for(const name of ["opensAt","dueAt"]){
 }
 el("tl-deploy-form").addEventListener("submit",event=>{
   event.preventDefault();if(!deploying||pendingWrite||!deployReady)return;
+  if(deploying.defaultSubmissionSource==="multiple_answer"&&!multipleAnswerPreparationReady){el("tl-deploy-feedback").textContent="Multiple-answer classroom preparation is not enabled. Refresh before retrying.";return;}
   if(deploying.defaultSubmissionSource==="matching"&&!matchingDeploymentReady){el("tl-deploy-feedback").textContent="Matching deployment is not enabled. Refresh before retrying.";return;}
   if(deploying.defaultSubmissionSource==="identification"&&!identificationDeploymentReady){el("tl-deploy-feedback").textContent="Identification deployment is not enabled. Refresh before retrying.";return;}
   const form=event.currentTarget;
@@ -2756,6 +2767,7 @@ el("tl-deploy-form").addEventListener("submit",event=>{
     allowLateSubmissions:form.elements.allowLateSubmissions.checked===true,
     manualOpenRequired:form.elements.manualOpenRequired.checked===true
   };
+  if((resource.defaultSubmissionSource==="multiple_answer"||settings.submissionSource==="multiple_answer")&&(!multipleAnswerPreparationReady||resource.defaultSubmissionSource!=="multiple_answer"||settings.submissionSource!=="multiple_answer")){el("tl-deploy-feedback").textContent="Multiple-answer preparation requires the verified format and school capability.";return;}
   // Pin the original actor/school and immutable settings across partial retries.
   if(!deployRun){
     const lease=picker.scope.lease();
@@ -2767,6 +2779,7 @@ el("tl-deploy-form").addEventListener("submit",event=>{
     catch(error){deployRun=null;deployRequestKeys.clear();el("tl-deploy-feedback").textContent="No deployment started. Recovery storage must be available: "+error.message;return;}
   }
   const run=deployRun;
+  if((resource.defaultSubmissionSource==="multiple_answer"||run.settings.submissionSource==="multiple_answer")&&(!multipleAnswerPreparationReady||resource.defaultSubmissionSource!=="multiple_answer"||run.settings.submissionSource!=="multiple_answer")){el("tl-deploy-feedback").textContent="Multiple-answer retry does not match the verified format or capability.";return;}
   if((resource.defaultSubmissionSource==="matching"||run.settings.submissionSource==="matching")&&(!matchingDeploymentReady||resource.defaultSubmissionSource!=="matching"||run.settings.submissionSource!=="matching")){el("tl-deploy-feedback").textContent="Matching deployment recovery does not match the verified format or capability. Review the saved deployment before retrying.";return;}
   try{
     const checkpoint=persistDeploymentRecovery(run);

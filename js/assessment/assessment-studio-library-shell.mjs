@@ -417,6 +417,7 @@ if(host){
               <select name="submissionSource" class="tl-input" required>
                 <option value="text">Written response in Adminerva</option>
                 <option value="multiple_choice">Multiple choice in Adminerva</option>
+                <option value="multiple_answer" disabled>Multiple answer in Adminerva</option>
                 <option value="identification" disabled>Identification in Adminerva</option>
                  <option value="matching" disabled>Matching Type in Adminerva</option>
                 <option value="link">Submission link</option>
@@ -505,5 +506,5 @@ if(host){
 
   `;
 
-  await import("../repo-review/teacher-assessment-library.mjs?v=20261229-curriculum-reconcile2");
+  await import("../repo-review/teacher-assessment-library.mjs?v=20261229-multiple-answer-reconcile");
 }

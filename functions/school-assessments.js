@@ -14,8 +14,9 @@ const {studentAccountUids,studentRecordUidAllowed}=require("./student-account-hi
 const {writeSchoolNotification}=require("./school-notifications.js");
 const {blueprintFingerprint,personalizationContent,PERSONALIZATION_MODE}=require("./teacher-blueprints.js");
 const {planPersonalizationForOfferings}=require("./assessment-personalization-planning.js");
-const {SOURCE:CHOICE_SOURCE,IDENTIFICATION_SOURCE,isObjectiveSource,projectIdentificationQuestions,freezeQuestions,freezeIdentificationQuestions,normalizeChoiceSettings,choicePresentation,hintsAllowed,projectChoiceHints}=require("./multiple-choice-assessment.js");
+const {SOURCE:CHOICE_SOURCE,IDENTIFICATION_SOURCE,isObjectiveSource,projectIdentificationQuestions,freezeQuestions,freezeIdentificationQuestions,normalizeChoiceSettings,choicePresentation,hintsAllowed,projectChoiceHints,multipleAnswerDeploymentContent,multipleAnswerPresentation}=require("./multiple-choice-assessment.js");
 const {deriveSubmissionPolicy}=require("./assessment-submission-policy.js");
+const {multipleAnswerTransactionAllowed}=require("./school-assessment-submissions.js");
 const {MATCHING_SOURCE,matchingDeploymentContent,matchingPresentation}=require("./matching-assessment.js");
 const {createExamIntegrityStatusService,createExamPolicyDraftService}=require("./school-exam-integrity.js");
 function deny(code,message){throw new TenantAccessError(code,message)}
@@ -78,7 +79,7 @@ function matchingRolloutConfiguration(env={}){
  return {matchingPreparationEnabled,matchingLifecycleEnabled};
 }
 
-function createSchoolAssessmentService({db,identificationDeploymentEnabled=false,matchingPreparationEnabled=null,matchingLifecycleEnabled=null}){
+function createSchoolAssessmentService({db,identificationDeploymentEnabled=false,matchingPreparationEnabled=null,matchingLifecycleEnabled=null,multipleAnswerPreparationEnabled=null,multipleAnswerTransactionEnabled=null}){
  const examIntegrityStatus=createExamIntegrityStatusService({db});
  const examPolicyDraft=createExamPolicyDraftService({db});
  return async request=>{
@@ -90,6 +91,7 @@ function createSchoolAssessmentService({db,identificationDeploymentEnabled=false
   // Server-owned preparation and publication gates; default to disabled.
   const matchingPrepareReady=typeof matchingPreparationEnabled==="function"&&matchingPreparationEnabled(ctx.schoolId)===true;
   const matchingLifecycleReady=matchingPrepareReady&&typeof matchingLifecycleEnabled==="function"&&matchingLifecycleEnabled(ctx.schoolId)===true;
+  const multiplePrepareReady=typeof multipleAnswerPreparationEnabled==="function"&&multipleAnswerPreparationEnabled(ctx.schoolId)===true;
   const prefix="schools/"+ctx.schoolId+"/";
   const schoolRef=db.doc("platform_schools/"+ctx.schoolId);
   const membershipRef=db.doc(prefix+"memberships/"+ctx.uid);
@@ -104,8 +106,11 @@ function createSchoolAssessmentService({db,identificationDeploymentEnabled=false
     deny("invalid-argument","The selected blueprint revision is invalid.");
    const source=input.submissionSource;
    if(!["studio","github","text","link",CHOICE_SOURCE].includes(source)&&
-      !(source===IDENTIFICATION_SOURCE&&identificationDeployReady)&&!(source===MATCHING_SOURCE&&matchingPrepareReady))
+      !(source===IDENTIFICATION_SOURCE&&identificationDeployReady)&&!(source===MATCHING_SOURCE&&matchingPrepareReady)&&!(source==="multiple_answer"&&multiplePrepareReady))
     deny("invalid-argument","Choose a supported assessment submission method.");
+   if(source==="multiple_answer"&&ctx.platformOverride)deny("permission-denied","Multiple-answer preparation requires assigned school teaching authority.");
+   if(source==="multiple_answer"&&expectedBlueprintRevision===undefined)
+    deny("invalid-argument","The exact multiple-answer blueprint revision is required.");
    if(source===MATCHING_SOURCE&&expectedBlueprintRevision===undefined)
     deny("invalid-argument","The exact matching blueprint revision is required.");
    const manualOpenRequired=input.manualOpenRequired===true;
@@ -165,8 +170,12 @@ function createSchoolAssessmentService({db,identificationDeploymentEnabled=false
     // private answer keys or share grants in a student-visible deployment.
     // Gate is server-owned, never taken from callable input. Default false
     // until explicit school rollout configuration is supplied.
-    if(original.defaultSubmissionSource==="multiple_answer")
+    if(original.defaultSubmissionSource==="multiple_answer"&&!multiplePrepareReady)
       deny("failed-precondition","Multiple-answer questions are available for private preparation only.");
+    if((source==="multiple_answer")!==(original.defaultSubmissionSource==="multiple_answer"))
+      deny("failed-precondition","Multiple-answer deployment requires a matching blueprint and response method.");
+    if(source==="multiple_answer"&&original.multipleAnswerDraftVersion!==1)
+      deny("failed-precondition","Review the current multiple-answer blueprint format before deployment.");
     if(original.defaultSubmissionSource===MATCHING_SOURCE&&!matchingPrepareReady)
       deny("failed-precondition","Matching is available for private preparation only. No deployment method is enabled.");
     if((source===MATCHING_SOURCE)!==(original.defaultSubmissionSource===MATCHING_SOURCE))
@@ -180,7 +189,8 @@ function createSchoolAssessmentService({db,identificationDeploymentEnabled=false
     const choice=source===CHOICE_SOURCE?freezeQuestions(original.multipleChoiceQuestions):null;
     const identification=source===IDENTIFICATION_SOURCE?freezeIdentificationQuestions(original.identificationQuestions):null;
     const matching=source===MATCHING_SOURCE?matchingDeploymentContent(original.matchingGroups,original.matchingSettings):null;
-    const objective=choice||identification||matching?.publicContent;
+    const multiple=source==="multiple_answer"?multipleAnswerDeploymentContent(original.multipleAnswerQuestions,original.choiceSettings):null;
+    const objective=choice||identification||matching?.publicContent||multiple?.publicContent;
     const personalization=personalizationContent(original.personalization);
     if(personalization.enabled&&source!=="studio")
       deny("failed-precondition","Personalized assessments currently require Adminerva Studio submission.");
@@ -224,7 +234,8 @@ function createSchoolAssessmentService({db,identificationDeploymentEnabled=false
        original.rubric.reduce((sum,row)=>sum+Number(row.points||0),0):0,
      ...(choice?{multipleChoiceQuestions:choice.questions,choiceSettings:normalizeChoiceSettings(original.choiceSettings)}:{}),
      ...(identification?{identificationQuestions:identification.questions}:{}),
-     ...(matching?{matchingGroups:matching.publicContent.matchingGroups,matchingSettings:matching.publicContent.matchingSettings}:{})
+     ...(matching?{matchingGroups:matching.publicContent.matchingGroups,matchingSettings:matching.publicContent.matchingSettings}:{}),
+     ...(multiple?{...multiple.publicContent,multipleAnswerLifecycleVersion:1}:{})
     };
     if(!frozen.title||!frozen.rubric.length||frozen.rubricMax<=0||frozen.rubricMax>2000)
       deny("failed-precondition","The blueprint must have a valid title and rubric.");
@@ -245,6 +256,7 @@ function createSchoolAssessmentService({db,identificationDeploymentEnabled=false
      ...(choice?{multipleChoiceKey:choice.key}:{}),
      ...(identification?{identificationKey:identification.key}:{}),
      ...(matching?matching.privateContent:{}),
+     ...(multiple?multiple.privateContent:{}),
      blueprintRevision:original.contentRevision,createdAt:now,updatedAt:now
     });
     tx.create(auditRef,{schoolId:ctx.schoolId,taskId,actorUid:ctx.uid,
@@ -538,6 +550,8 @@ function createSchoolAssessmentService({db,identificationDeploymentEnabled=false
     }
     // Closing the rollout gate blocks new publication, not access to issued work.
     // A separate lifecycle gate controls new publication.
+    if(publish&&data.submissionSource==="multiple_answer")
+      deny("failed-precondition","Multiple-answer classroom publication is not enabled.");
     if(publish&&data.submissionSource===MATCHING_SOURCE&&!matchingLifecycleReady)
       deny("failed-precondition","Matching publication is not enabled.");
     if(publish&&data.submissionSource===IDENTIFICATION_SOURCE&&!identificationDeployReady)
@@ -626,7 +640,7 @@ function createSchoolAssessmentService({db,identificationDeploymentEnabled=false
     await assertOfferingGradeWritable({db,tx,schoolId:ctx.schoolId,offeringId:data.offeringId});
     if(["archived","cancelled"].includes(lifecycle))
       deny("failed-precondition","Restore this assessment before editing its deployment settings.");
-    if(isObjectiveSource(data.submissionSource)&&data.choiceResultsReleasedAt&&
+    if((isObjectiveSource(data.submissionSource)||data.submissionSource==="multiple_answer")&&data.choiceResultsReleasedAt&&
        (start.toMillis()!==data.opensAt.toMillis()||end.toMillis()!==data.dueAt.toMillis()||allowLateSubmissions!==(data.allowLateSubmissions===true)))
       deny("failed-precondition","Results have been released. Create a new assessment for another attempt window.");
     if(manualOpenRequired&&data.submissionSource!=="studio")
@@ -698,7 +712,7 @@ function createSchoolAssessmentService({db,identificationDeploymentEnabled=false
       if(lifecycle!=="active")deny("failed-precondition","Only an active assessment can be closed.");
       next="closed";
     }else if(input.action==="reopen"){
-      if(isObjectiveSource(data.submissionSource)&&data.choiceResultsReleasedAt)
+      if((isObjectiveSource(data.submissionSource)||data.submissionSource==="multiple_answer")&&data.choiceResultsReleasedAt)
        deny("failed-precondition","Results have been released. Create a new assessment for another attempt window.");
       if(lifecycle!=="closed")deny("failed-precondition","Only a closed assessment can be reopened.");
       if(data.dueAt.toMillis()<=Date.now()&&!newDueAt)
@@ -711,7 +725,7 @@ function createSchoolAssessmentService({db,identificationDeploymentEnabled=false
     }else if(input.action==="restore_archive"){
       if(lifecycle!=="archived")
        deny("failed-precondition","Only an archived assessment can be restored.");
-      next=isObjectiveSource(data.submissionSource)&&data.choiceResultsReleasedAt?"closed":
+      next=(isObjectiveSource(data.submissionSource)||data.submissionSource==="multiple_answer")&&data.choiceResultsReleasedAt?"closed":
        ["active","closed"].includes(data.preArchiveLifecycle)?data.preArchiveLifecycle:"closed";
       extra.preArchiveLifecycle=FieldValue.delete();
     }else if(input.action==="cancel"){
@@ -863,7 +877,7 @@ function createSchoolAssessmentService({db,identificationDeploymentEnabled=false
         unique.set(doc.id,doc);
     docs=[...unique.values()];
    }
-   return {choiceContentVersion:1,choiceLearningSupportVersion:1,identificationDeploymentVersion:identificationDeployReady?1:0,matchingDeploymentVersion:matchingLifecycleReady?1:0,assessments:docs.map(doc=>({
+   return {choiceContentVersion:1,choiceLearningSupportVersion:1,identificationDeploymentVersion:identificationDeployReady?1:0,matchingDeploymentVersion:matchingLifecycleReady?1:0,multipleAnswerPreparationVersion:multiplePrepareReady&&!ctx.platformOverride?1:0,multipleAnswerPublicationVersion:0,assessments:docs.filter(doc=>doc.data().submissionSource!=="multiple_answer"||(!ctx.platformOverride&&(!doc.data().published?multipleAnswerTransactionAllowed(doc.data(),ctx.schoolId,multipleAnswerPreparationEnabled):multipleAnswerTransactionAllowed(doc.data(),ctx.schoolId,multipleAnswerTransactionEnabled)))).map(doc=>({
       taskId:doc.id,blueprintId:doc.data().blueprintId||null,
       blueprintRevision:doc.data().blueprintRevision||null,
       title:doc.data().title,description:doc.data().description||"",
@@ -872,6 +886,7 @@ function createSchoolAssessmentService({db,identificationDeploymentEnabled=false
       rubric:doc.data().rubric||[],
       ...(doc.data().submissionSource===CHOICE_SOURCE?{multipleChoiceQuestions:doc.data().multipleChoiceQuestions||[],choiceSettings:normalizeChoiceSettings(doc.data().choiceSettings),choiceResultsReleased:!!doc.data().choiceResultsReleasedAt}:{}),
       ...(doc.data().submissionSource===IDENTIFICATION_SOURCE?{identificationQuestions:projectIdentificationQuestions(doc.data().identificationQuestions),choiceResultsReleased:!!doc.data().choiceResultsReleasedAt}:{}),
+      ...(doc.data().submissionSource==="multiple_answer"?{multipleAnswerQuestions:multipleAnswerPresentation(doc.data().multipleAnswerQuestions,{}, {schoolId:ctx.schoolId,taskId:doc.id,personId:ctx.uid}).questions,choiceResultsReleased:!!doc.data().choiceResultsReleasedAt}:{}),
       ...(doc.data().submissionSource===MATCHING_SOURCE?{matchingGroups:matchingPresentation(doc.data().matchingGroups,{}, {schoolId:ctx.schoolId,taskId:doc.id,personId:ctx.uid}),choiceResultsReleased:!!doc.data().choiceResultsReleasedAt}:{}),
       rubricMax:doc.data().rubricMax||0,offeringId:doc.data().offeringId,
       yearId:doc.data().yearId,termId:doc.data().termId,
@@ -956,14 +971,37 @@ function createSchoolAssessmentService({db,identificationDeploymentEnabled=false
      }
     }
    }
-   const results=[];
+   const results=[],multipleOfferings=new Map();
+   let multipleSchoolActive;
    for(const snap of pages){
     for(const doc of snap.docs){
      const task=doc.data();
      const lifecycle=task.lifecycle||"active";
      if(task.schoolId!==ctx.schoolId||task.status!=="deployed"||task.published!==true||
         ["archived","cancelled"].includes(lifecycle)||!offered.includes(task.offeringId))continue;
+     const multiple=task.submissionSource==="multiple_answer";
+     if(multiple){
+      // Issued work uses the same server-owned capability as submission and
+      // Gradebook. Preparation alone never grants learner discovery.
+      if(ctx.platformOverride||member.data()?.schoolId!==ctx.schoolId||
+         !Array.isArray(member.data()?.roles)||!member.data().roles.includes("student")||
+         !multipleAnswerTransactionAllowed(task,ctx.schoolId,multipleAnswerTransactionEnabled))continue;
+      if(multipleSchoolActive===undefined){
+       const school=await schoolRef.get();
+       multipleSchoolActive=school.exists&&["active","pilot"].includes(school.data().state);
+      }
+      if(!multipleSchoolActive)continue;
+      if(!multipleOfferings.has(task.offeringId)){
+       const offering=await db.doc(prefix+"course_offerings/"+task.offeringId).get();
+       multipleOfferings.set(task.offeringId,offering.exists&&offering.data().schoolId===ctx.schoolId&&offering.data().status==="active");
+      }
+      if(!multipleOfferings.get(task.offeringId))continue;
+     }
      const now=Date.now(),open=task.opensAt.toMillis(),due=task.dueAt.toMillis();
+     const multipleOpen=multiple&&input.action==="student_task"&&lifecycle==="active"&&!task.choiceResultsReleasedAt&&now>=open&&(now<=due||task.allowLateSubmissions===true);
+     // Retain the original displayed item numbering for published grades without exposing prompts.
+     const multipleShuffle=multiple&&normalizeChoiceSettings(task.choiceSettings).shuffleQuestions;
+     const multipleDisplay=(multipleOpen||multipleShuffle)?multipleAnswerPresentation(task.multipleAnswerQuestions,task.choiceSettings,{schoolId:ctx.schoolId,taskId:doc.id,personId},{includeQuestions:multipleOpen}):null;
      const manualExam=task.submissionSource==="studio"&&task.manualOpenRequired===true;
      const waiting=manualExam&&task.manualAccessState!=="open";
      const choiceSettings=task.submissionSource===CHOICE_SOURCE?normalizeChoiceSettings(task.choiceSettings):null;
@@ -1004,6 +1042,7 @@ function createSchoolAssessmentService({db,identificationDeploymentEnabled=false
       }:{}),
       ...(identification?{identificationQuestionCount:(task.identificationQuestions||[]).length,identificationQuestions:idQuestions}:{}),
       ...(matching?{matchingQuestionCount:(task.rubric||[]).length,matchingGroups,...(matchingOrder?{choiceDisplayOrder:matchingOrder}:{})}:{}),
+      ...(multiple?{multipleAnswerQuestionCount:(task.rubric||[]).length,multipleAnswerQuestions:multipleDisplay?.questions||[],...(multipleDisplay&&normalizeChoiceSettings(task.choiceSettings).shuffleQuestions?{choiceDisplayOrder:multipleDisplay.order}:{})}:{}),
       submissionSource:task.submissionSource,
       studioProjectProfile:task.studioProjectProfile||"auto",
       personalizedTask:task.personalizedTask?.enabled===true?{
@@ -1016,7 +1055,7 @@ function createSchoolAssessmentService({db,identificationDeploymentEnabled=false
       allowLateSubmissions:task.allowLateSubmissions===true,
       late:task.allowLateSubmissions===true&&now>due,
       lifecycle,submissionDeadlinePassed:now>due&&task.allowLateSubmissions!==true,
-      windowStatus:lifecycle==="closed"?"closed":
+      windowStatus:lifecycle==="closed"||(multiple&&task.choiceResultsReleasedAt)?"closed":
        waiting?"waiting_for_teacher":(!manualExam&&now<open)?"upcoming":
        (!manualExam&&now>due&&task.allowLateSubmissions!==true)?"closed":"open"});
     }

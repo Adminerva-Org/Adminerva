@@ -30,9 +30,9 @@ function make(tag,className,text){
   return element;
 }
 function sourceLabel(source){
-  return ({multiple_choice:"Multiple choice",identification:"Identification",matching:"Matching Type",text:"Written response",link:"Submission link",studio:"Adminerva Studio",github:"GitHub / repository evidence"})[source]||"Assessment response";
+  return ({multiple_choice:"Multiple choice",multiple_answer:"Multiple answer",identification:"Identification",matching:"Matching Type",text:"Written response",link:"Submission link",studio:"Adminerva Studio",github:"GitHub / repository evidence"})[source]||"Assessment response";
 }
-const objectiveSource=source=>["multiple_choice","identification","matching"].includes(source);
+const objectiveSource=source=>["multiple_choice","identification","matching","multiple_answer"].includes(source);
 function choiceReleaseReady(task){
   if(!objectiveSource(task?.submissionSource))return true;
   return task.lifecycle==="closed"||(!["archived","cancelled"].includes(task.lifecycle)&&
@@ -218,8 +218,8 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
     choiceSummary.hidden=false;choiceSummary.replaceChildren(make("p","text-sm text-slate-600","Loading verified response analysis…"));
     try{
       const identification=task.submissionSource==="identification";
-      const matching=task.submissionSource==="matching";
-      const data=await scoped(gradeApi,identification?"identification_review":matching?"matching_summary":"choice_summary",{taskId:task.taskId});
+      const matching=task.submissionSource==="matching",multiple=task.submissionSource==="multiple_answer";
+      const data=await scoped(gradeApi,identification?"identification_review":matching?"matching_summary":multiple?"multiple_answer_summary":"choice_summary",{taskId:task.taskId});
       picker.scope.assertLease(lease);
       if(token!==generation||currentTask?.taskId!==task.taskId)return;
       choiceSummary.replaceChildren(make("h2","text-base font-bold","Response summary"),
@@ -257,9 +257,10 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
       }
 
       const groups=new Map((task.matchingGroups||[]).map((g,i)=>[g.id,{...g,number:i+1}]));
-      const questions=new Map((matching?(task.matchingGroups||[]).flatMap(g=>g.pairs.map(p=>({...p,options:g.options}))):task.multipleChoiceQuestions||[]).map(q=>[q.id,q]));
+      const questions=new Map((matching?(task.matchingGroups||[]).flatMap(g=>g.pairs.map(p=>({...p,options:g.options}))):multiple?task.multipleAnswerQuestions||[]:task.multipleChoiceQuestions||[]).map(q=>[q.id,q]));
       const items=make("details","rounded-lg border p-3");items.append(make("summary","cursor-pointer font-bold text-sm",(matching?"Matching prompt analysis (":"Question analysis (")+(data.items||[]).length+")"));
       const content=make("div","mt-3 space-y-3");
+      if(multiple)content.append(make("p","text-xs text-slate-600","Correct means the exact full set. Option percentages use all verified responses and may add to more than 100%."));
       for(const item of data.items||[]){
         const q=questions.get(item.questionId),card=make("div","border rounded-lg p-3 space-y-2");
         const group=groups.get(item.groupId);
@@ -268,7 +269,7 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
         if(q){const prompt=make("div","text-sm");renderAssessmentContent(prompt,q.prompt,{contentFormat:q.contentFormat});card.append(prompt);}
         for(const [index,option] of item.options.entries()){
           const label=q?.options?.find(o=>o.id===option.optionId)?.text||"";
-          card.append(bar(String.fromCharCode(65+index)+". "+label+(option.correct?" · Correct answer":""),option.count,data.responses,option.correct));
+          card.append(bar(String.fromCharCode(65+index)+". "+label+(option.correct?(multiple?" · Required option":" · Correct answer"):""),option.count,data.responses,option.correct));
         }
         card.append(bar("Unanswered",item.unanswered,data.responses));content.append(card);
       }
@@ -669,7 +670,7 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
     ]);
     if(token!==generation)return;
     const v4Items=(result.assessments||[]).filter(item=>
-      ["studio","github","text","link","multiple_choice","identification","matching"].includes(item.submissionSource)&&item.status==="deployed");
+      ["studio","github","text","link","multiple_choice","identification","matching","multiple_answer"].includes(item.submissionSource)&&item.status==="deployed"&&(item.submissionSource!=="multiple_answer"||item.published===true));
     const legacyItems=(legacyResult.items||[]).map(item=>({
       taskId:"legacy:"+item.legacyAssessmentId+
         (item.legacyOfferingId?"@"+item.legacyOfferingId:""),
@@ -1138,7 +1139,7 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
   function renderGeneralEvidence(snapshot){
     const isLink=currentTask?.submissionSource==="link",isChoice=objectiveSource(currentTask?.submissionSource);
     const payload=snapshot?.payload||{};
-    document.getElementById("gbV4GeneralHeading").textContent=currentTask?.submissionSource==="matching"?"Frozen matching answers · original teacher order":currentTask?.submissionSource==="identification"?"Frozen identification answers":isChoice?"Frozen multiple-choice answers · original teacher order":isLink?"Frozen submission link":"Frozen written response";
+    document.getElementById("gbV4GeneralHeading").textContent=currentTask?.submissionSource==="matching"?"Frozen matching answers · original teacher order":currentTask?.submissionSource==="identification"?"Frozen identification answers":currentTask?.submissionSource==="multiple_answer"?"Frozen multiple-answer selections · original teacher order":isChoice?"Frozen multiple-choice answers · original teacher order":isLink?"Frozen submission link":"Frozen written response";
     document.getElementById("gbV4GeneralMeta").textContent=
       "Version "+(snapshot?.version||"—")+" · "+(snapshot?.status||"submitted");
     const link=document.getElementById("gbV4GeneralLink");
@@ -1165,6 +1166,25 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
           row.append(make("p","font-semibold text-sm break-words",(i+1)+". "+pair.prompt+" · "+pair.points+" pts"),make("p","text-sm break-words",option?"Selected: "+option.text:optionId?"Unrecognized frozen answer · review evidence":"Unanswered"));
           section.append(row);
         }
+        body.append(section);
+      }
+    }else if(currentTask?.submissionSource==="multiple_answer"){
+      body.replaceChildren();
+      const questions=currentTask.multipleAnswerQuestions||[],answers=payload.answers;
+      if(!Array.isArray(answers)||!questions.length)throw Error("Frozen multiple-answer evidence is unavailable. Refresh before grading.");
+      const byId=new Map(questions.map(q=>[q.id,q])),selected=new Map();
+      for(const row of answers){
+        const question=byId.get(row.questionId);
+        if(!question||selected.has(row.questionId)||!Array.isArray(row.optionIds)||new Set(row.optionIds).size!==row.optionIds.length||row.optionIds.some(id=>!question.options.some(o=>o.id===id)))throw Error("Frozen multiple-answer evidence could not be matched to the question set.");
+        selected.set(row.questionId,new Set(row.optionIds));
+      }
+      for(const [index,question] of questions.entries()){
+        const section=make("section","rounded-lg border border-slate-200 p-3 mb-2 space-y-2 min-w-0 whitespace-normal");
+        section.append(make("h3","text-xs font-bold","Question "+(index+1)+" · "+question.points+" pts"));
+        const prompt=make("div","font-semibold break-words");renderAssessmentContent(prompt,question.prompt,question);section.append(prompt);
+        const set=selected.get(question.id),options=question.options.filter(o=>set?.has(o.id));
+        section.append(make("p","text-xs font-semibold text-slate-600",options.length?options.length+" selected":"Unanswered"));
+        for(const option of options){const row=make("div","rounded border border-slate-200 bg-slate-50 p-2 text-sm break-words");renderAssessmentContent(row,option.text,option);section.append(row);}
         body.append(section);
       }
     }else if(isChoice){
@@ -1467,7 +1487,7 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
     document.getElementById("gbV4PersonalizedPrompt").textContent="";
     document.getElementById("gbV4PersonalizedNotes").textContent="";
     document.getElementById("gbV4GithubEvidence").classList.toggle("hidden",currentTask.submissionSource!=="github");
-    document.getElementById("gbV4GeneralEvidence").classList.toggle("hidden",!["text","link","multiple_choice","identification","matching"].includes(currentTask.submissionSource));
+    document.getElementById("gbV4GeneralEvidence").classList.toggle("hidden",!["text","link","multiple_choice","identification","matching","multiple_answer"].includes(currentTask.submissionSource));
     document.getElementById("gbV4EvidenceType").textContent="Verified "+sourceLabel(currentTask.submissionSource);
     githubVerification=null;if(!dialog.open)dialog.showModal();
     document.getElementById("gbV4ReviewBody").scrollTop=0;

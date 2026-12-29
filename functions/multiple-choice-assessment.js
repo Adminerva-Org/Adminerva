@@ -197,6 +197,54 @@ function checkedMultipleAnswerScores(questions,key,answers,rubric){
  return normalizedObjectiveScores(items,rubric);
 }
 
+// Teacher-only aggregate of verified immutable responses, not published grades.
+function summarizeMultipleAnswerResponses(questions,key,rubric,responses){
+ if(!Array.isArray(responses)||responses.length>200)fail("Multiple-answer analysis exceeds its response limit.");
+ checkedMultipleAnswerScores(questions,key,[],rubric);
+ const items=questions.map((q,i)=>({questionId:q.id,number:i+1,points:q.points,
+  options:q.options.map(o=>({optionId:o.id,count:0,correct:key[i].correctOptionIds.includes(o.id)})),unanswered:0,correct:0}));
+ let total=0,min=null,max=null;const distribution=new Map();
+ for(const answers of responses){
+  const normalized=normalizeMultipleAnswerResponses(questions,answers);
+  const score=checkedMultipleAnswerScores(questions,key,normalized,rubric).awarded;
+  total+=score;min=min===null?score:Math.min(min,score);max=max===null?score:Math.max(max,score);
+  distribution.set(score,(distribution.get(score)||0)+1);
+  const selected=new Map(normalized.map(row=>[row.questionId,new Set(row.optionIds)]));
+  for(const item of items){
+   const set=selected.get(item.questionId);
+   if(!set?.size){item.unanswered++;continue;}
+   let correct=true;
+   for(const option of item.options){
+    const chosen=set.has(option.optionId);
+    if(chosen)option.count++;
+    if(chosen!==option.correct)correct=false;
+   }
+   if(correct)item.correct++;
+  }
+ }
+ return {responses:responses.length,maximum:rubric.reduce((sum,row)=>sum+row.points,0),
+  mean:responses.length?total/responses.length:null,min,max,
+  distribution:[...distribution].sort((a,b)=>a[0]-b[0]).map(([score,count])=>({score,count})),items};
+}
+
+// Pure deployment contract only. No task write, source registration or activation.
+function multipleAnswerDeploymentContent(input,settings){
+ const frozen=freezeMultipleAnswerQuestions(input);
+ return {publicContent:{multipleAnswerQuestions:frozen.questions,choiceSettings:normalizeChoiceSettings(settings),
+  rubric:frozen.rubric,rubricMax:frozen.rubric.reduce((sum,row)=>sum+row.points,0)},
+  privateContent:{multipleAnswerKey:frozen.key}};
+}
+function multipleAnswerPresentation(questions,settings,identity,{includeQuestions=true}={}){
+ if(!identity||!["schoolId","taskId","personId"].every(k=>typeof identity[k]==="string"&&identity[k].trim()&&identity[k].length<=330))
+  fail("Verified school, assessment and student identity are required for multiple-answer presentation.");
+ if(typeof includeQuestions!=="boolean")fail("Invalid multiple-answer presentation options.");
+ // Validate public content independently of the answer key. Reuse the same
+ // stable school/task/person ordering algorithm as single-choice questions.
+ normalizeMultipleAnswerResponses(questions,[]);
+ const result=choicePresentation(questions,settings,identity,{includeQuestions});
+ return {questions:result.questions.map(q=>({...q,selectionMode:"multiple"})),order:result.order};
+}
+
 function assertChoiceAuthoringCapacity(questions){
  const rubric=questionRubric(questions);
  if(rubric.reduce((sum,row)=>sum+row.points,0)>MAX_DEPLOYMENT_POINTS)
@@ -490,7 +538,7 @@ function checkedObjectiveScores(source,questions,key,answers,rubric){
 // A teacher may check private drafts at any time, but releasing results must
 // not reveal item correctness to learners who can still submit in this class.
 function choiceReleaseAllowed(task,now=Date.now()){
- if(!isObjectiveSource(task?.submissionSource))return true;
+ if(!isObjectiveSource(task?.submissionSource)&&task?.submissionSource!=="multiple_answer")return true;
  if(task.lifecycle==="closed")return true;
  if((task.lifecycle||"active")!=="active")return false;
  const due=task.dueAt?.toMillis?.();
@@ -501,4 +549,4 @@ function assertChoiceRelease(task,now=Date.now()){
  if(!choiceReleaseAllowed(task,now))
   throw new TenantAccessError("failed-precondition","Close the objective assessment or wait until its submission window ends before publishing grades.");
 }
-module.exports={freezeMultipleAnswerQuestions,normalizeMultipleAnswerResponses,checkedMultipleAnswerScores,SOURCE,IDENTIFICATION_SOURCE,MATCHING_SOURCE,isObjectiveSource,objectiveQuestions,objectiveKey,projectIdentificationQuestions,freezeObjectiveQuestions,normalizeObjectiveAnswers,checkedObjectiveScores,normalizeIdentificationMatching,identificationMatchValue,normalizeIdentificationQuestions,freezeIdentificationQuestions,normalizeIdentificationAnswers,scoreIdentificationAnswers,checkedIdentificationScores,identificationResponseSummary,previewIdentificationAcceptance,normalizeLearningSupport,hasLearningSupport,hintsAllowed,projectChoiceHints,hasChoiceContent,normalizeChoiceContent,normalizeChoiceSettings,choicePresentation,normalizeQuestions,questionRubric,freezeQuestions,normalizeAnswers,scoreAnswers,checkedChoiceScores,summarizeChoiceResponses,choiceReleaseAllowed,assertChoiceRelease,assertChoiceAuthoringCapacity,assertChoiceGradeCapacity,CHOICE_CONTENT_BUDGET_BYTES,MAX_DEPLOYMENT_POINTS};
+module.exports={summarizeMultipleAnswerResponses,multipleAnswerDeploymentContent,multipleAnswerPresentation,freezeMultipleAnswerQuestions,normalizeMultipleAnswerResponses,checkedMultipleAnswerScores,SOURCE,IDENTIFICATION_SOURCE,MATCHING_SOURCE,isObjectiveSource,objectiveQuestions,objectiveKey,projectIdentificationQuestions,freezeObjectiveQuestions,normalizeObjectiveAnswers,checkedObjectiveScores,normalizeIdentificationMatching,identificationMatchValue,normalizeIdentificationQuestions,freezeIdentificationQuestions,normalizeIdentificationAnswers,scoreIdentificationAnswers,checkedIdentificationScores,identificationResponseSummary,previewIdentificationAcceptance,normalizeLearningSupport,hasLearningSupport,hintsAllowed,projectChoiceHints,hasChoiceContent,normalizeChoiceContent,normalizeChoiceSettings,choicePresentation,normalizeQuestions,questionRubric,freezeQuestions,normalizeAnswers,scoreAnswers,checkedChoiceScores,summarizeChoiceResponses,choiceReleaseAllowed,assertChoiceRelease,assertChoiceAuthoringCapacity,assertChoiceGradeCapacity,CHOICE_CONTENT_BUDGET_BYTES,MAX_DEPLOYMENT_POINTS};

@@ -11,8 +11,8 @@ const {assertOfferingGradeWritable}=require("./school-grade-write-fence.js");
 const {rowKey,checkId}=require("./school-academics.js");
 const {digestProject}=require("./school-studio-projects.js");
 const {digestEvidence}=require("./school-github-evidence.js");
-const {digestSubmission}=require("./school-assessment-submissions.js");
-const {SOURCE:CHOICE_SOURCE,IDENTIFICATION_SOURCE,MATCHING_SOURCE,isObjectiveSource,objectiveQuestions,objectiveKey,checkedObjectiveScores,summarizeChoiceResponses,identificationResponseSummary,previewIdentificationAcceptance,choiceReleaseAllowed,assertChoiceRelease,assertChoiceGradeCapacity}=require("./multiple-choice-assessment.js");
+const {digestSubmission,multipleAnswerTransactionAllowed}=require("./school-assessment-submissions.js");
+const {SOURCE:CHOICE_SOURCE,IDENTIFICATION_SOURCE,MATCHING_SOURCE,isObjectiveSource,objectiveQuestions,objectiveKey,checkedObjectiveScores,checkedMultipleAnswerScores,summarizeMultipleAnswerResponses,summarizeChoiceResponses,identificationResponseSummary,previewIdentificationAcceptance,choiceReleaseAllowed,assertChoiceRelease,assertChoiceGradeCapacity}=require("./multiple-choice-assessment.js");
 const {writeSchoolNotification}=require("./school-notifications.js");
 const {studentRecordUidAllowed}=require("./student-account-history.js");
 const {planIdentificationGradeUpdates}=require("./identification-review.js");
@@ -55,7 +55,22 @@ function validatedBulkLinkReview(source,input){
   deny("failed-precondition","Bulk grading of an external submission link requires individual teacher artifact verification and a 15–3000 character review note.");
  return note;
 }
-function createSchoolGradebookService({db}){
+// Reuse the internal school capability; production supplies no capability.
+function multipleAnswerGradebookAllowed(task,schoolId,enabled){
+ return task?.status==="deployed"&&task.published===true&&multipleAnswerTransactionAllowed(task,schoolId,enabled);
+}
+function assertMultipleAnswerGradeReady(grade,task,submission){
+ const scores=validateScores(grade.criteria,task.rubric);
+ assertChoiceGradeCapacity(scores.criteria);
+ if(grade.gradeSchema!=="rubric_v1"||grade.evidenceType!=="multiple_answer"||
+    submission.submissionSource!=="multiple_answer"||grade.personId!==submission.personId||
+    grade.studentUid!==submission.studentUid||grade.submissionVersion!==submission.currentVersion||
+    grade.submissionDigest!==submission.submissionDigest||
+    digestSubmission("multiple_answer",submission.payload)!==submission.submissionDigest||
+    scores.pending!==0||grade.pending!==0||scores.total!==grade.total||scores.awarded!==grade.awarded)
+  deny("failed-precondition","Multiple-answer grade no longer matches its frozen evidence and rubric.");
+}
+function createSchoolGradebookService({db,multipleAnswerTransactionEnabled=null}){
  return async request=>{
   const input=request.data||{},ctx=await getSchoolContext({db,request,schoolId:input.schoolId});
   const prefix="schools/"+ctx.schoolId+"/";
@@ -90,11 +105,13 @@ function createSchoolGradebookService({db}){
   const task=await taskRef.get();
   if(!task.exists||task.data().schoolId!==ctx.schoolId||
      (!ctx.platformOverride&&(task.data().reviewerUid||task.data().ownerUid)!==ctx.uid)||
-     !["studio","github","text","link",CHOICE_SOURCE,IDENTIFICATION_SOURCE,MATCHING_SOURCE].includes(task.data().submissionSource))
+     !(["studio","github","text","link",CHOICE_SOURCE,IDENTIFICATION_SOURCE,MATCHING_SOURCE].includes(task.data().submissionSource)||multipleAnswerGradebookAllowed(task.data(),ctx.schoolId,multipleAnswerTransactionEnabled)))
    deny("permission-denied","You are not the currently responsible teacher for this school assessment.");
   const source=task.data().submissionSource,offeringId=task.data().offeringId;
-  if(["choice_summary","matching_summary","identification_review","identification_preview","identification_accept"].includes(input.action)){
-   if(input.action==="choice_summary"?source!==CHOICE_SOURCE:input.action==="matching_summary"?source!==MATCHING_SOURCE:source!==IDENTIFICATION_SOURCE)
+  const multiple=source==="multiple_answer",objective=isObjectiveSource(source)||multiple;
+  if(multiple&&["convert_legacy_scalar","convert_legacy_published"].includes(input.action))deny("invalid-argument","Multiple-answer grades do not use historical scalar conversion.");
+  if(["choice_summary","matching_summary","multiple_answer_summary","identification_review","identification_preview","identification_accept"].includes(input.action)){
+   if(input.action==="choice_summary"?source!==CHOICE_SOURCE:input.action==="matching_summary"?source!==MATCHING_SOURCE:input.action==="multiple_answer_summary"?!multiple:source!==IDENTIFICATION_SOURCE)
     deny("invalid-argument","Choose the corresponding objective assessment format.");
    const grantRef=db.doc(prefix+"staff_assignments/"+rowKey(ctx.uid,offeringId));
    const approvalAction=["identification_preview","identification_accept"].includes(input.action);
@@ -115,6 +132,8 @@ function createSchoolGradebookService({db}){
         grant.data().offeringId!==offeringId||grant.data().status!=="active"||
         (task.reviewerUid||task.ownerUid)!==ctx.uid)))
      deny("permission-denied","Your assigned assessment access changed.");
+    if(multiple&&(ctx.platformOverride||!multipleAnswerGradebookAllowed(task,ctx.schoolId,multipleAnswerTransactionEnabled)))
+     deny("permission-denied","Multiple-answer analysis requires the current assigned teacher and enabled school capability.");
     if(!key||key.schoolId!==ctx.schoolId||key.taskId!==taskId||
        key.blueprintId!==task.blueprintId||key.blueprintRevision!==task.blueprintRevision)
      deny("failed-precondition","The frozen teacher answer key is unavailable.");
@@ -158,6 +177,8 @@ function createSchoolGradebookService({db}){
         row.submissionSource!==source||row.submissionDigest!==head.submissionDigest||
         row.submissionDigest!==digestSubmission(source,row.payload))
       deny("failed-precondition","An immutable response could not be verified.");
+     if(multiple&&digestSubmission(source,head.payload)!==head.submissionDigest)
+      deny("failed-precondition","Multiple-answer response head differs from frozen evidence.");
      answers.push(row.payload.answers);
      bindings.push({submissionId:doc.id,head,identity});
     }
@@ -239,6 +260,11 @@ function createSchoolGradebookService({db}){
       deny("resource-exhausted","Identification review exceeds the current response budget; question-scoped pagination is required.");
      return {taskId,...summary,approvalCapacityAvailable:submissions.size<=100,excluded:submissions.size-rows.length};
     }
+    if(multiple){
+     const summary=summarizeMultipleAnswerResponses(task.multipleAnswerQuestions,key.multipleAnswerKey,task.rubric,answers);
+     if(Buffer.byteLength(JSON.stringify(summary),"utf8")>512*1024)deny("resource-exhausted","Multiple-answer analysis exceeds its response budget.");
+     return {taskId,...summary,excluded:submissions.size-rows.length};
+    }
     if(source===MATCHING_SOURCE)return {taskId,...summarizeMatchingResponses(objectiveQuestions(task),objectiveKey(source,key),task.rubric,answers),excluded:submissions.size-rows.length};
     return {taskId,...summarizeChoiceResponses(task.multipleChoiceQuestions,key.multipleChoiceKey,task.rubric,answers),
      excluded:submissions.size-rows.length};
@@ -254,10 +280,10 @@ function createSchoolGradebookService({db}){
          grant.data().offeringId!==offeringId||grant.data().status!=="active")
         deny("permission-denied","This assessment's result access is no longer assigned to you.");
     }
-    const resultLimit=isObjectiveSource(source)?200:100;
+    const resultLimit=objective?200:100;
     const snap=await grades.where("taskId","==",taskId).limit(resultLimit+1).get();
     if(snap.size>resultLimit)deny("resource-exhausted","Assessment results require pagination.");
-    const rows=snap.docs.filter(doc=>doc.data().schoolId===ctx.schoolId&&doc.data().offeringId===offeringId);
+    const rows=snap.docs.filter(doc=>doc.data().schoolId===ctx.schoolId&&doc.data().offeringId===offeringId&&(!multiple||doc.data().evidenceType===source));
     const people=await Promise.all(rows.map(doc=>db.doc(prefix+"people/"+doc.data().personId).get()));
     return {taskId,bulkPublicationRevisionVersion:1,results:rows.map((doc,index)=>{
       const data=doc.data(),person=people[index];
@@ -291,6 +317,7 @@ function createSchoolGradebookService({db}){
    // New objective clients bind confirmation to the displayed grade revisions.
    // Older callers retain compatibility, but every transaction pins its query snapshot.
    let expected=null;
+   if(multiple&&input.expectedGradeRevisions===undefined)deny("invalid-argument","Select the exact reviewed grade revisions before publication.");
    if(input.expectedGradeRevisions!==undefined){
     if(!Array.isArray(input.expectedGradeRevisions)||input.expectedGradeRevisions.length<1||input.expectedGradeRevisions.length>200)
      deny("invalid-argument","Select 1–200 reviewed grade revisions for publication.");
@@ -335,7 +362,7 @@ function createSchoolGradebookService({db}){
       // Recheck current teacher authority and submission-window state inside
       // the objective publication transaction, not only before the loop.
       let objectiveTask=null;
-      if(isObjectiveSource(source)){
+      if(objective){
        const [school,member,grant,latest]=await Promise.all([tx.get(schoolRef),tx.get(memberRef),tx.get(grantRef),tx.get(taskRef)]);
        if(!school.exists||!["active","pilot"].includes(school.data().state)||
           !latest.exists||latest.data().schoolId!==ctx.schoolId||latest.data().offeringId!==offeringId||
@@ -346,7 +373,9 @@ function createSchoolGradebookService({db}){
            grant.data().offeringId!==offeringId||grant.data().status!=="active"||
            (latest.data().reviewerUid||latest.data().ownerUid)!==ctx.uid)))
         deny("permission-denied","Objective grade publication authority changed.");
-       objectiveTask=latest.data();assertChoiceRelease(objectiveTask);
+       objectiveTask=latest.data();
+       if(multiple&&!multipleAnswerGradebookAllowed(objectiveTask,ctx.schoolId,multipleAnswerTransactionEnabled))deny("failed-precondition","Multiple-answer grading capability changed.");
+       assertChoiceRelease(objectiveTask);
       }
       await assertOfferingGradeWritable({db,tx,schoolId:ctx.schoolId,offeringId});
       const current=await tx.get(record.ref);
@@ -378,6 +407,10 @@ function createSchoolGradebookService({db}){
          version.data().version!==grade.submissionVersion||
          digestOf(version.data())!==grade.submissionDigest||!frozenValid(version))
        deny("failed-precondition","Frozen evidence validation failed.");
+      if(multiple){
+       if(version.data().submissionSource!==source)deny("failed-precondition","Frozen multiple-answer format changed.");
+       assertMultipleAnswerGradeReady(grade,objectiveTask,submission.data());
+      }
       if(!studentPerson.exists||studentPerson.data().schoolId!==ctx.schoolId||
          studentPerson.data().kind!=="student"||studentPerson.data().status!=="active"||
          typeof studentPerson.data().authUid!=="string")
@@ -442,6 +475,7 @@ function createSchoolGradebookService({db}){
     return data.schoolId===ctx.schoolId&&data.taskId===taskId&&
       data.offeringId===offeringId&&data.studentUid===studentUid&&
       data.personId===submission.personId&&data.version===version&&
+      (!multiple||(data.submissionSource===source&&submission.submissionSource===source&&digestSubmission(source,submission.payload)===evidenceDigest(submission)))&&
       evidenceDigest(data)===evidenceDigest(submission)&&verifyFrozen(snapshot);
   };
   const grantRef=db.doc(prefix+"staff_assignments/"+rowKey(ctx.uid,offeringId));
@@ -462,7 +496,7 @@ function createSchoolGradebookService({db}){
       !submission.exists||submission.data().schoolId!==ctx.schoolId||
       submission.data().taskId!==taskId||submission.data().studentUid!==studentUid||
       submission.data().offeringId!==offeringId;
-   if(schoolInvalid||teacherAuthorityInvalid||bindingInvalid)
+   if(schoolInvalid||teacherAuthorityInvalid||bindingInvalid||(multiple&&(!multipleAnswerGradebookAllowed(currentTask.data(),ctx.schoolId,multipleAnswerTransactionEnabled)||submission.data().submissionSource!==source)))
     deny("permission-denied","Review permission, assessment, or student submission is no longer valid.");
    return {task:currentTask.data(),submission:submission.data()};
   }
@@ -487,10 +521,14 @@ function createSchoolGradebookService({db}){
    if(!ctx.platformOverride&&(!grant.exists||grant.data().status!=="active"||
       grant.data().schoolId!==ctx.schoolId||grant.data().teacherUid!==ctx.uid))
     deny("permission-denied","This task's grading rights are not assigned to you.");
-   const [submission,grade]=await Promise.all([submissionRef.get(),gradeRef.get()]);
+   const [submission,grade]=multiple?await db.runTransaction(async tx=>{
+    await authorize(tx);return Promise.all([tx.get(submissionRef),tx.get(gradeRef)]);
+   }):await Promise.all([submissionRef.get(),gradeRef.get()]);
    if(!submission.exists||submission.data().schoolId!==ctx.schoolId||
       submission.data().taskId!==taskId||submission.data().studentUid!==studentUid)
     deny("not-found","Student submission is unavailable.");
+   if(multiple&&grade.exists&&(grade.data().schoolId!==ctx.schoolId||grade.data().taskId!==taskId||grade.data().offeringId!==offeringId||grade.data().personId!==submission.data().personId||grade.data().studentUid!==studentUid||grade.data().evidenceType!==source||grade.data().submissionVersion!==submission.data().currentVersion||grade.data().submissionDigest!==submission.data().submissionDigest))
+    deny("data-loss","Multiple-answer grade requires evidence reconciliation.");
    return {taskId,studentUid,evidenceType:source,currentVersion:submission.data().currentVersion,
     grade:grade.exists&&grade.data().schoolId===ctx.schoolId?{
       status:grade.data().status,evidenceType:grade.data().evidenceType||source,
@@ -506,7 +544,9 @@ function createSchoolGradebookService({db}){
   }
   if(["save_draft","auto_check"].includes(input.action)){
    const autoCheck=input.action==="auto_check";
-   if(autoCheck&&!isObjectiveSource(source))deny("invalid-argument","Automatic checking is only available for objective assessments.");
+   if(autoCheck&&!objective)deny("invalid-argument","Automatic checking is only available for objective assessments.");
+   if(multiple&&(!Number.isSafeInteger(input.expectedGradeRevision)||input.expectedGradeRevision<0))deny("invalid-argument","Confirm the current grade revision before checking or saving.");
+   if(multiple&&!autoCheck&&input.draftSource!==undefined&&input.draftSource!=="teacher")deny("invalid-argument","Multiple-answer review requires teacher scoring; AI grading is not available.");
    const submissionVersion=input.submissionVersion;
    if(!Number.isInteger(submissionVersion)||submissionVersion<1)
     deny("invalid-argument","Choose the current frozen submission version.");
@@ -548,10 +588,10 @@ function createSchoolGradebookService({db}){
      if(!key||key.schoolId!==ctx.schoolId||key.taskId!==taskId||
         key.blueprintId!==task.blueprintId||key.blueprintRevision!==task.blueprintRevision)
       deny("failed-precondition","The frozen teacher answer key is unavailable.");
-     scores=checkedObjectiveScores(source,objectiveQuestions(task),objectiveKey(source,key),snapshot.data().payload.answers,task.rubric);
+     scores=multiple?checkedMultipleAnswerScores(task.multipleAnswerQuestions,key.multipleAnswerKey,snapshot.data().payload.answers,task.rubric):checkedObjectiveScores(source,objectiveQuestions(task),objectiveKey(source,key),snapshot.data().payload.answers,task.rubric);
      if(source===IDENTIFICATION_SOURCE)automaticKeyRevision=key.identificationKeyRevision??1;
     }else scores=validateScores(input.criteria,task.rubric);
-    if(isObjectiveSource(source))assertChoiceGradeCapacity(scores.criteria);
+    if(objective)assertChoiceGradeCapacity(scores.criteria);
     const revision=grade.exists?(grade.data().revision||0)+1:1;
     if(grade.exists&&grade.data().status!=="draft")
      deny("failed-precondition","Only an unpublished draft may be revised.");
@@ -652,6 +692,7 @@ function createSchoolGradebookService({db}){
     if(!grade.exists||grade.data().status!=="published")
      deny("failed-precondition","Only a published grade may use the correction workflow.");
     const previous=grade.data();
+    if(multiple){assertChoiceRelease(task);if(!task.choiceResultsReleasedAt)deny("failed-precondition","Multiple-answer results have not been released.");assertMultipleAnswerGradeReady(previous,task,submission);}
     if(previous.gradeSchema==="legacy_scalar_v1")
      deny("failed-precondition","This imported historical grade has no saved criterion breakdown. Convert its rubric breakdown without changing the historical total before using the correction workflow.");
     if(previous.revision!==expectedRevision)
@@ -670,7 +711,7 @@ function createSchoolGradebookService({db}){
      deny("failed-precondition","The student's current verified account is unavailable for grade correction.");
     notificationUid=studentPerson.data().authUid;
     const scores=validateScores(input.criteria,task.rubric);
-    if(isObjectiveSource(source))assertChoiceGradeCapacity(scores.criteria);
+    if(objective)assertChoiceGradeCapacity(scores.criteria);
     if(scores.pending>0)
      deny("failed-precondition","Published-grade corrections cannot leave pending rubric points.");
     const now=FieldValue.serverTimestamp(),revision=previous.revision+1;
@@ -706,6 +747,11 @@ function createSchoolGradebookService({db}){
     if(!grade.exists||grade.data().status!=="draft")
      deny("failed-precondition","Save and review an unpublished grade draft before publication.");
     const data=grade.data();
+    if(multiple){
+     if(!Number.isSafeInteger(input.expectedGradeRevision)||input.expectedGradeRevision<1)deny("invalid-argument","Confirm the reviewed grade revision before publication.");
+     if(data.schoolId!==ctx.schoolId||data.offeringId!==offeringId)deny("permission-denied","Grade is outside the verified assessment context.");
+     assertMultipleAnswerGradeReady(data,task,submission);
+    }
     if(input.expectedGradeRevision!==undefined&&(!Number.isInteger(input.expectedGradeRevision)||data.revision!==input.expectedGradeRevision))
      deny("failed-precondition","Grade changed since review. Reload before publishing.");
     if(!gradeable(submission))
@@ -725,7 +771,7 @@ function createSchoolGradebookService({db}){
      deny("failed-precondition","The student's current verified account is unavailable for grade publication.");
     notificationUid=studentPerson.data().authUid;
     const now=FieldValue.serverTimestamp(),revision=data.revision+1;
-    if(isObjectiveSource(source)&&!task.choiceResultsReleasedAt)
+    if(objective&&!task.choiceResultsReleasedAt)
      tx.update(taskRef,{choiceResultsReleasedAt:now,choiceResultsReleasedByUid:ctx.uid});
     tx.update(gradeRef,{status:"published",publishedAt:now,publishedByUid:ctx.uid,
       revision,updatedAt:now});
@@ -751,4 +797,4 @@ function createSchoolGradebookService({db}){
   deny("invalid-argument","Unknown Gradebook operation.");
  };
 }
-module.exports={createSchoolGradebookService,validateScores,validatedBulkLinkReview,githubHasSubmission};
+module.exports={createSchoolGradebookService,multipleAnswerGradebookAllowed,assertMultipleAnswerGradeReady,validateScores,validatedBulkLinkReview,githubHasSubmission};

@@ -590,3 +590,171 @@ test("objective release and coursework revisions fail closed on malformed persis
  assert.throws(()=>reusableContent({...draft,multipleAnswerQuestions:[{...draft.multipleAnswerQuestions[0],correctOptionIds:["a"]}]}));
  assert.equal(isObjectiveSource("multiple_answer"),false);
 });
+
+ test("multiple-answer frozen deployment projection and deterministic public presentation stay unregistered",()=>{
+ const {multipleAnswerDeploymentContent,multipleAnswerPresentation,isObjectiveSource}=require("../functions/multiple-choice-assessment.js");
+
+ const opts=[{id:"a",text:"Alpha"},{id:"b",text:"Beta"},{id:"c",text:"Gamma"}];
+ const draft=[{id:"q1",selectionMode:"multiple",prompt:"First",points:3,options:opts,correctOptionIds:["c","a"],learningSupport:{hint:"Private hint",hintEnabled:true,correctFeedback:"Private feedback"}},{id:"q2",selectionMode:"multiple",prompt:"Second",points:2,options:opts,correctOptionIds:["b","c"]}];
+ const settings={version:1,shuffleQuestions:true,shuffleChoices:true};
+ const frozen=multipleAnswerDeploymentContent(draft,settings),pub=frozen.publicContent;
+ assert.equal(pub.rubricMax,5);assert.deepEqual(pub.choiceSettings,settings);
+ assert.deepEqual(frozen.privateContent.multipleAnswerKey[0].correctOptionIds,["a","c"]);
+ assert.equal(frozen.privateContent.multipleAnswerKey[0].learningSupport.hint,"Private hint");
+ for(const secret of ["correctOption","learningSupport","Private hint","Private feedback","multipleAnswerKey"])assert.equal(JSON.stringify(pub).includes(secret),false);
+ draft[0].prompt="Changed later";draft[0].correctOptionIds[0]="b";opts[0].text="Changed";
+ assert.equal(pub.multipleAnswerQuestions[0].prompt,"First");assert.equal(pub.multipleAnswerQuestions[0].options[0].text,"Alpha");
+ assert.deepEqual(frozen.privateContent.multipleAnswerKey[0].correctOptionIds,["a","c"]);
+ const identity={schoolId:"school",taskId:"task",personId:"person"};
+ const shown=multipleAnswerPresentation(pub.multipleAnswerQuestions,settings,identity);
+ assert.deepEqual(shown,multipleAnswerPresentation(pub.multipleAnswerQuestions,settings,{...identity,uid:"replacement"}));
+ assert.deepEqual(shown.questions.map(q=>q.id),shown.order.map(i=>pub.multipleAnswerQuestions[i].id));
+ assert.ok(shown.questions.every(q=>q.selectionMode==="multiple"));
+ assert.ok(shown.questions.every(q=>q.options.map(o=>o.id).sort().join("")==="abc"));
+ assert.deepEqual(multipleAnswerPresentation(pub.multipleAnswerQuestions,settings,identity,{includeQuestions:false}),{questions:[],order:shown.order});
+ for(const secret of ["correctOption","learningSupport","Private hint","Private feedback"])assert.equal(JSON.stringify(shown).includes(secret),false);
+ assert.deepEqual(multipleAnswerPresentation(pub.multipleAnswerQuestions,undefined,identity).questions,pub.multipleAnswerQuestions);
+ for(const id of [{}, {...identity,schoolId:""},{...identity,personId:" "},null])assert.throws(()=>multipleAnswerPresentation(pub.multipleAnswerQuestions,settings,id));
+ assert.throws(()=>multipleAnswerPresentation([{...pub.multipleAnswerQuestions[0],correctOptionIds:["a","c"]}],settings,identity));
+ assert.throws(()=>multipleAnswerPresentation(pub.multipleAnswerQuestions,settings,identity,{includeQuestions:"false"}));
+ assert.throws(()=>multipleAnswerDeploymentContent(draft,{version:2}));
+ assert.equal(isObjectiveSource("multiple_answer"),false);
+});
+
+ test("multiple-answer cloud draft and immutable evidence codecs preserve canonical selection sets without registering the source",()=>{
+ const {freezeMultipleAnswerQuestions,isObjectiveSource}=require("../functions/multiple-choice-assessment.js");
+ const {normalizeDraftPayload}=require("../functions/school-assessment-submissions.js");
+ const {createHash}=require("node:crypto");
+
+ const source="multiple_answer";
+ const draft=[{id:"q2",prompt:"Select two",selectionMode:"multiple",points:3,options:[{id:"b",text:"B"},{id:"a",text:"A"},{id:"c",text:"C"}],correctOptionIds:["b","c"]},{id:"q1",prompt:"Select all",selectionMode:"multiple",points:2,options:[{id:"a",text:"A"},{id:"b",text:"B"}],correctOptionIds:["a","b"]}];
+ const frozen=freezeMultipleAnswerQuestions(draft),questions=frozen.questions;
+ const raw={answers:[{questionId:"q1",optionIds:["b","a"]},{questionId:"q2",optionIds:["c","b"]}]};
+ const canonical={answers:[{questionId:"q2",optionIds:["b","c"]},{questionId:"q1",optionIds:["a","b"]}]};
+ const payload=normalizePayload(source,{...raw,schoolId:"untrusted",expectedRevision:2},questions);
+ assert.deepEqual(payload,canonical);
+ assert.deepEqual(normalizeDraftPayload(source,raw,questions),canonical);
+ assert.equal(digestSubmission(source,payload),digestSubmission(source,normalizePayload(source,canonical,questions)));
+ assert.equal(digestSubmission(source,payload).length,64);
+ assert.notEqual(digestSubmission(source,payload),digestSubmission(source,raw));
+ assert.notEqual(digestSubmission(source,payload),digestSubmission("multiple_choice",payload));
+ assert.notEqual(digestSubmission(source,payload),digestSubmission(source,{...payload,extra:true}));
+ assert.notEqual(digestSubmission(source,payload),digestSubmission(source,{answers:[{questionId:"q2",optionIds:["b"]},payload.answers[1]]}));
+ assert.deepEqual(normalizeDraftPayload(source,{answers:[]},questions),{answers:[]});
+ assert.deepEqual(normalizePayload(source,{answers:[{questionId:"q2",optionIds:[]}]},questions),{answers:[]});
+ assert.deepEqual(normalizeDraftPayload(source,{answers:[{questionId:"q2",optionIds:["b"]}]},questions),{answers:[{questionId:"q2",optionIds:["b"]}]});
+ for(const input of [null,[],{}, {answers:null},{answers:[{questionId:"q2",optionIds:["b","b"]}]},{answers:[{questionId:"q2",optionIds:["x"]}]},{answers:[{questionId:"x",optionIds:[]}]},{answers:[{questionId:"q1",optionIds:[],correct:true}]},{answers:[{questionId:"q2",optionIds:[]},{questionId:"q2",optionIds:["b"]}]}]){
+  assert.throws(()=>normalizePayload(source,input,questions));
+  assert.throws(()=>normalizeDraftPayload(source,input,questions));
+ }
+ assert.throws(()=>digestSubmission("unregistered",{answers:[]}));
+ assert.equal(isObjectiveSource(source),false);
+ const single=freezeQuestions([{id:"s",prompt:"Single",points:1,options:[{id:"a",text:"A"},{id:"b",text:"B"}],correctOptionId:"a"}]);
+ assert.deepEqual(normalizePayload("multiple_choice",{answers:[{questionId:"s",optionId:"a"}]},single.questions),{answers:[{questionId:"s",optionId:"a"}]});
+ assert.equal(digestSubmission("text",{response:"legacy"}),createHash("sha256").update(JSON.stringify({source:"text",payload:{response:"legacy"}})).digest("hex"));
+});
+
+ test("multiple-answer transaction capability is server-injected and defaults to unavailable",()=>{
+ const {multipleAnswerTransactionAllowed}=require("../functions/school-assessment-submissions.js");
+ const {isObjectiveSource}=require("../functions/multiple-choice-assessment.js");
+ const indexSource=readFileSync(new URL("../functions/index.js",import.meta.url),"utf8");
+
+ const task={schoolId:"school-a",submissionSource:"multiple_answer",multipleAnswerLifecycleVersion:1,
+  submissionPolicy:{version:1,mode:"single"},lifecycle:"active",opensAt:{toMillis:()=>1},dueAt:{toMillis:()=>2}};
+ const allowed=id=>id==="school-a";
+ assert.equal(multipleAnswerTransactionAllowed(task,"school-a",allowed),true);
+ assert.equal(multipleAnswerTransactionAllowed({...task,submissionPolicy:{version:1,mode:"coursework"}},"school-a",allowed),true);
+ for(const capability of [undefined,null,true,()=>1,()=>false,()=> "true"])assert.equal(multipleAnswerTransactionAllowed(task,"school-a",capability),false);
+ for(const bad of [{schoolId:"school-b"},{submissionSource:"text"},{multipleAnswerLifecycleVersion:undefined},{multipleAnswerLifecycleVersion:2},{submissionPolicy:{version:1,mode:"other"}},{submissionPolicy:{version:2,mode:"single"}},{lifecycle:"unknown"},{lifecycle:undefined},{manualOpenRequired:true},{opensAt:null},{dueAt:{toMillis:()=>0}},{dueAt:{toMillis:()=>NaN}},{allowLateSubmissions:"true"}])
+  assert.equal(multipleAnswerTransactionAllowed({...task,...bad},"school-a",allowed),false);
+ assert.equal(multipleAnswerTransactionAllowed(task,"school-b",()=>true),false);
+ assert.equal(multipleAnswerTransactionAllowed(task,"school-a",id=>id==="school-b"),false);
+ assert.match(indexSource,/createSchoolAssessmentSubmissionService\(\{db\}\)/);
+ assert.equal(isObjectiveSource("multiple_answer"),false);
+});
+
+ test("multiple-answer Gradebook capability, release window and frozen score binding",()=>{
+ const {multipleAnswerGradebookAllowed,assertMultipleAnswerGradeReady}=require("../functions/school-gradebook.js");
+ const {choiceReleaseAllowed,isObjectiveSource}=require("../functions/multiple-choice-assessment.js");
+ const {digestSubmission}=require("../functions/school-assessment-submissions.js");
+ const indexSource=readFileSync(new URL("../functions/index.js",import.meta.url),"utf8");
+
+ const task={schoolId:"school-a",submissionSource:"multiple_answer",status:"deployed",published:true,multipleAnswerLifecycleVersion:1,submissionPolicy:{version:1,mode:"single"},lifecycle:"active",opensAt:{toMillis:()=>1},dueAt:{toMillis:()=>10},rubric:[{name:"Question 1",points:3}]};
+ const enabled=id=>id==="school-a";
+ assert.equal(multipleAnswerGradebookAllowed(task,"school-a",enabled),true);
+ for(const invalid of [{published:false},{status:"draft"},{multipleAnswerLifecycleVersion:undefined},{schoolId:"school-b"},{manualOpenRequired:true}])assert.equal(multipleAnswerGradebookAllowed({...task,...invalid},"school-a",enabled),false);
+ assert.equal(multipleAnswerGradebookAllowed(task,"school-a"),false);
+ assert.equal(multipleAnswerGradebookAllowed(task,"school-a",()=>false),false);
+ assert.equal(choiceReleaseAllowed(task,10),false);
+ assert.equal(choiceReleaseAllowed(task,11),true);
+ assert.equal(choiceReleaseAllowed({...task,allowLateSubmissions:true},11),false);
+ assert.equal(choiceReleaseAllowed({...task,lifecycle:"closed",allowLateSubmissions:true},5),true);
+ assert.equal(choiceReleaseAllowed({...task,lifecycle:"archived"},11),false);
+ assert.equal(isObjectiveSource("multiple_answer"),false);
+ const payload={answers:[{questionId:"q",optionIds:["a","b"]}]};
+ const submission={personId:"person",studentUid:"student",submissionSource:"multiple_answer",currentVersion:1,payload,submissionDigest:digestSubmission("multiple_answer",payload)};
+ const grade={gradeSchema:"rubric_v1",evidenceType:"multiple_answer",personId:"person",studentUid:"student",submissionVersion:1,submissionDigest:submission.submissionDigest,awarded:3,total:3,pending:0,criteria:[{name:"Question 1",maximum:3,awardedPoints:3,pendingPoints:0,comment:"Correct"}]};
+ assert.doesNotThrow(()=>assertMultipleAnswerGradeReady(grade,task,submission));
+ for(const invalid of [{gradeSchema:"legacy_scalar_v1"},{evidenceType:"multiple_choice"},{personId:"other"},{studentUid:"other"},{submissionVersion:2},{submissionDigest:"stale"},{awarded:2},{total:4},{pending:1},{criteria:[{awardedPoints:1,pendingPoints:0}]}])assert.throws(()=>assertMultipleAnswerGradeReady({...grade,...invalid},task,submission));
+ assert.throws(()=>assertMultipleAnswerGradeReady(grade,task,{...submission,submissionSource:"multiple_choice"}));
+ assert.throws(()=>assertMultipleAnswerGradeReady(grade,task,{...submission,payload:{answers:[]}}));
+ assert.match(indexSource,/createSchoolGradebookService\(\{db\}\)/);
+});
+
+test("multiple-answer analysis counts exact sets and independent option frequencies",()=>{
+ const {freezeMultipleAnswerQuestions,summarizeMultipleAnswerResponses}=require("../functions/multiple-choice-assessment.js");
+ const frozen=freezeMultipleAnswerQuestions([{id:"q",prompt:"Select all",selectionMode:"multiple",points:3,options:[{id:"a",text:"A"},{id:"b",text:"B"},{id:"c",text:"C"}],correctOptionIds:["a","b"]}]);
+ const summary=answers=>summarizeMultipleAnswerResponses(frozen.questions,frozen.key,frozen.rubric,answers);
+ const row=optionIds=>[{questionId:"q",optionIds}];
+ const data=summary([row(["b","a"]),row(["a"]),row(["a","b","c"]),[]]);
+ assert.equal(data.responses,4);assert.equal(data.mean,0.75);assert.equal(data.min,0);assert.equal(data.max,3);
+ assert.deepEqual(data.distribution,[{score:0,count:3},{score:3,count:1}]);
+ assert.equal(data.items[0].correct,1);assert.equal(data.items[0].unanswered,1);
+ assert.deepEqual(data.items[0].options.map(o=>o.count),[3,2,1]);
+ assert.deepEqual(data.items[0].options.map(o=>o.correct),[true,true,false]);
+ assert.equal(summary([]).mean,null);
+ assert.throws(()=>summary([row(["a","a"])]));
+ assert.throws(()=>summary([row(["unknown"])]));
+ assert.throws(()=>summary(Array(201).fill([])));
+ assert.throws(()=>summarizeMultipleAnswerResponses(frozen.questions,[],frozen.rubric,[]));
+});
+
+test("teacher Multiple Answer review renders all selections and gates release",()=>{
+ const source=readFileSync(new URL("../js/repo-review/v4-gradebook.mjs",import.meta.url),"utf8");
+ const start=source.indexOf("  function renderGeneralEvidence("),end=source.indexOf("  async function verifyGithubEvidence(",start);
+ assert.ok(start>=0&&end>start);
+ const nodes=new Map();
+ function make(tag,cls,text){return {tag,cls,textContent:text||"",children:[],append(...rows){this.children.push(...rows)},replaceChildren(...rows){this.children=rows;this.textContent=""},classList:{toggle(){}}};}
+ const document={getElementById(id){if(!nodes.has(id))nodes.set(id,make("div",""));return nodes.get(id);}};
+ const task={submissionSource:"multiple_answer",multipleAnswerQuestions:[{id:"q",prompt:"Prompt",points:3,options:[{id:"a",text:"Alpha"},{id:"b",text:"Beta"},{id:"c",text:"Gamma"}]},{id:"q2",prompt:"Another",points:1,options:[{id:"a",text:"A"},{id:"b",text:"B"}]}]};
+ const render=new Function("document","make","currentTask","objectiveSource","renderAssessmentContent",source.slice(start,end)+";return renderGeneralEvidence;")(document,make,task,x=>x==="multiple_answer",(el,txt)=>{el.textContent=txt});
+ render({payload:{answers:[{questionId:"q",optionIds:["b","a"]}]},version:1});
+ const body=nodes.get("gbV4GeneralBody");
+ assert.equal(body.children.length,2);
+ assert.equal(body.children[0].children[2].textContent,"2 selected");
+ assert.equal(body.children[0].children[3].textContent,"Alpha");
+ assert.equal(body.children[0].children[4].textContent,"Beta");
+ assert.equal(body.children[1].children[2].textContent,"Unanswered");
+ for(const answers of [[{questionId:"q",optionIds:["x"]}],[{questionId:"q",optionIds:["a","a"]}],[{questionId:"x",optionIds:[]}]])assert.throws(()=>render({payload:{answers}}));
+ const a=source.indexOf("const objectiveSource="),b=source.indexOf("function sourceApi(",a);
+ const api=new Function(source.slice(a,b)+";return {objectiveSource,choiceReleaseReady};")();
+ assert.equal(api.objectiveSource("multiple_answer"),true);
+ assert.equal(api.choiceReleaseReady({submissionSource:"multiple_answer",lifecycle:"active",dueAt:Date.now()+60000}),false);
+ assert.equal(api.choiceReleaseReady({submissionSource:"multiple_answer",lifecycle:"closed"}),true);
+});
+
+test("multiple-answer preparation reuses the revision-bound classroom retry journal",async()=>{
+ const {readDeploymentRecovery,writeDeploymentRecovery,clearDeploymentRecovery}=await import("../js/assessment/teacher-deployment-recovery.mjs");
+ const mem=new Map(),db={getItem:k=>mem.get(k)??null,setItem:(k,v)=>mem.set(k,v),removeItem:k=>mem.delete(k)};
+ const scope={uid:"t",schoolId:"s",blueprintId:"b"},row={version:1,...scope,settings:{blueprintId:"b",expectedBlueprintRevision:2,submissionSource:"multiple_answer",opensAt:"2026-12-29T00:00:00Z",dueAt:"2026-12-30T00:00:00Z",allowLateSubmissions:false,manualOpenRequired:false},entries:[{offeringId:"c",requestKey:"k",confirmed:false}]};
+ assert.equal(readDeploymentRecovery(db,scope),null);
+ assert.equal(writeDeploymentRecovery(db,scope,row).settings.submissionSource,"multiple_answer");
+ assert.equal(readDeploymentRecovery(db,scope).settings.expectedBlueprintRevision,2);
+ assert.equal(readDeploymentRecovery(db,{...scope,schoolId:"other"}),null);
+ assert.throws(()=>writeDeploymentRecovery(db,scope,{...row,settings:{...row.settings,manualOpenRequired:true}}));
+ assert.throws(()=>writeDeploymentRecovery(db,scope,{...row,settings:{...row.settings,expectedBlueprintRevision:3}}));
+ assert.equal(writeDeploymentRecovery(db,scope,{...row,entries:[{...row.entries[0],confirmed:true}]}).entries[0].confirmed,true);
+ assert.equal(writeDeploymentRecovery(db,scope,row).entries[0].confirmed,true);
+ clearDeploymentRecovery(db,scope,row);
+ assert.equal(readDeploymentRecovery(db,scope),null);
+});
