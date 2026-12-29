@@ -466,14 +466,23 @@ test("material assessment references require published same-offering tasks",()=>
 
 test("planner handoff prepares only a verified empty classroom draft",()=>{
  const source=readFileSync(new URL("../js/assessment/classroom-stream.mjs",import.meta.url),"utf8");
- const start=source.indexOf("function materialHandoffSeed("),end=source.indexOf("function consumeMaterialHandoff(",start);
+ const start=source.indexOf("function materialHandoffSeed("),end=source.indexOf("async function consumeMaterialHandoff(",start);
  const seed=vm.runInNewContext(source.slice(start,end)+"\nmaterialHandoffSeed;",{draftHasContent:row=>Boolean(row.title||row.body||row.topic)});
  const req={schoolId:"a",offeringId:"x",week:"Week 3"},ctx={schoolId:"a",offeringId:"x"};
  assert.equal(seed(req,ctx,{},true).topic,"Week 3");assert.equal(seed(req,ctx,{title:"Keep"},true).preserve,true);
  assert.equal(seed(req,{...ctx,schoolId:"b"},{},true),null);assert.equal(seed(req,{...ctx,offeringId:"y"},{},true),null);
  assert.equal(seed({...req,week:"private content"},ctx,{},true).topic,"");assert.equal(seed(req,ctx,{},false).topic,"");
+ const mapId="a".repeat(64),unit={mapId,version:2,unitId:"unit-1"};
+ assert.equal(seed({...req,...unit},ctx,{},true).curriculumunit,JSON.stringify([mapId,2,"unit-1"]));
+ assert.equal(seed({...req,...unit,version:0},ctx,{},true).curriculumunit,"");
+ assert.equal(seed({...req,...unit,unitId:"private text"},ctx,{},true).curriculumunit,"");
+ assert.equal(seed({...req,...unit},ctx,{title:"Existing draft"},true).preserve,true);
+ assert.equal(seed({...req,...unit}, {...ctx,schoolId:"other"},{},true),null);
+ assert.ok(source.includes("await loadCurriculumOptions({duringHandoff:true})"));
+ assert.ok(source.includes("!curriculumOptionValues.has(data.curriculumunit)"));
+ assert.ok(source.includes('["draftMaterial","materialWeek","materialMap","materialVersion","materialUnit"]'));
  const planner=readFileSync(new URL("../js/lesson-review/planner-school-options.mjs",import.meta.url),"utf8");
- assert.ok(planner.includes('context.platformOverride'));assert.ok(planner.includes('context?.uid===workspaceUid()'));
+ assert.ok(planner.includes('context.platformOverride'));assert.ok(planner.includes('context?.uid!==workspaceUid()'));
 });
 
 test("subject stream action filters reuse authoritative assignment states and exclude uncertainty",()=>{
@@ -568,4 +577,45 @@ test("student subject search matches only existing offering labels and distingui
  const html=readFileSync(new URL("../student-classroom.html",import.meta.url),"utf8");
  assert.ok(html.includes('id="classroomSubjectSearch"'));
  assert.ok(html.indexOf("Upcoming scheduled deadlines")<html.indexOf("Weekly class schedule"));
+});
+
+
+test("combined curriculum planner preserves verified private classroom material handoff",()=>{
+ const source=readFileSync(new URL("../js/lesson-review/planner-school-options.mjs",import.meta.url),"utf8");
+ const start=source.indexOf("function plannerMaterialRoute("),end=source.indexOf("let materialContextLease=",start);
+ const route=vm.runInNewContext(source.slice(start,end)+"\nplannerMaterialRoute;",{URLSearchParams});
+ const teacher={schoolId:"school-a",roles:["teacher"]},offering={offeringId:"class-a"};
+ assert.equal(route(teacher,offering,"Week 2"),"teacher-classroom.html?schoolId=school-a&offeringId=class-a&draftMaterial=1&materialWeek=Week+2#class-stream");
+ assert.equal(route(teacher,offering,"private plan text"),"teacher-classroom.html?schoolId=school-a&offeringId=class-a&draftMaterial=1#class-stream");
+ assert.equal(route({...teacher,roles:["school_admin"]},offering,"Week 2"),"");assert.equal(route({...teacher,platformOverride:true},offering,"Week 2"),"");
+ const alignment={schoolId:teacher.schoolId,offeringId:offering.offeringId,mapId:"a".repeat(64),version:3,selections:[{unitId:"unit-1",code:"private-competency",description:"private lesson"},{unitId:"unit-1",code:"second"}]};
+ const url=new URL(route(teacher,offering,"Week 2",alignment),"https://example.test/");
+ assert.equal(url.searchParams.get("materialMap"),alignment.mapId);assert.equal(url.searchParams.get("materialVersion"),"3");assert.equal(url.searchParams.get("materialUnit"),"unit-1");
+ assert.ok(!url.href.includes("private")&&!url.href.includes("competency"));
+ for(const invalid of [{...alignment,schoolId:"other"},{...alignment,offeringId:"other"},{...alignment,version:0},{...alignment,selections:[...alignment.selections,{unitId:"unit-2"}]}]){
+  assert.equal(new URL(route(teacher,offering,"Week 2",invalid),"https://example.test/").searchParams.has("materialUnit"),false);
+ }
+ assert.ok(source.includes("picker.scope.assertLease(materialContextLease)"));assert.ok(source.includes("materialContextLease=null;updateClassroomMaterial()"));
+ assert.ok(source.includes("mountInstructionWorkspace"));assert.ok(source.includes("coordinatorCurriculumUnsaved()"));
+});
+
+test("instructional handoffs open only the exact verified class and allowed view",()=>{
+ const planner=readFileSync(new URL("../js/lesson-review/planner-school-options.mjs",import.meta.url),"utf8");
+ const start=planner.indexOf("function instructionHandoffView("),end=planner.indexOf("function consumeInstructionRoute(",start);
+ const view=vm.runInNewContext(planner.slice(start,end)+"\ninstructionHandoffView;");
+ const scope={schoolId:"school-a",roles:["teacher"]},req={schoolId:"school-a",offeringId:"class-a",view:"delivery"};
+ assert.equal(view(req,scope,"class-a"),"delivery");
+ assert.equal(view({...req,view:"competency"},scope,"class-a"),"competency");
+ assert.equal(view(req,{...scope,schoolId:"school-b"},"class-a"),"");
+ assert.equal(view(req,scope,"class-b"),"");
+ assert.equal(view(req,{...scope,roles:["school_admin"]},"class-a"),"");
+ assert.equal(view(req,{...scope,platformOverride:true},"class-a"),"");
+ assert.equal(view({...req,view:"unknown"},scope,"class-a"),"");
+ assert.equal(view({...req,schoolId:""},scope,"class-a"),"");
+ assert.ok(planner.includes("offerings.some(item=>item.offeringId===handoff.offeringId)"));
+ assert.ok(planner.includes("deliveryPanel.open=true;showOfficialMap();instructionWorkspace?.open(requestedView)"));
+ const classroom=readFileSync(new URL("../js/assessment/classroom-stream.mjs",import.meta.url),"utf8");
+ assert.ok(classroom.includes('setHandoff("teacherClassroomDeliveryLink",target("lesson-planner.html",{offeringId,instructionView:"delivery"}))'));
+ const html=readFileSync(new URL("../teacher-classroom.html",import.meta.url),"utf8");
+ assert.ok(html.includes('id="teacherClassroomDeliveryLink"'));
 });

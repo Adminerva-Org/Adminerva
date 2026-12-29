@@ -9,7 +9,7 @@
   <link rel="stylesheet" href="css/v4-people-ux.css?v=4.0.0">
   
   <script src="https://cdn.tailwindcss.com"></script>
-<link rel="stylesheet" href="css/adminerva-ui.css?v=56fb45f4965f">
+<link rel="stylesheet" href="css/adminerva-ui.css?v=d966135d3669">
   <style>
     .pa-shell{max-width:1060px;margin:0 auto;padding:1rem}
     .pa-header{display:flex;align-items:center;justify-content:space-between;gap:1rem;flex-wrap:wrap;margin-bottom:1.25rem}
@@ -34,7 +34,7 @@
     @media(max-width:720px){.pa-layout,.pa-academic-grid{grid-template-columns:minmax(0,1fr)}#pa-person-search,.pa-legacy-request-controls{grid-template-columns:minmax(0,1fr)!important}.pa-shell{padding:.75rem}.pa-cards{grid-template-columns:repeat(2,minmax(0,1fr))}.pa-tabs{margin-left:-.75rem;margin-right:-.75rem;padding:0 .75rem;scroll-snap-type:x proximity}.pa-tabs button{scroll-snap-align:start;flex:0 0 auto}}
     @media(max-width:480px){.pa-cards{grid-template-columns:minmax(0,1fr)}.pa-row{align-items:stretch}.pa-row>.pa-action,.pa-row>button.pa-action{width:100%}}
   </style>
-  <link rel="stylesheet" href="css/school-admin-workflow.css?v=56fb45f4965f">
+  <link rel="stylesheet" href="css/school-admin-workflow.css?v=d966135d3669">
 </head>
 <body id="pageBody" class="hidden" style="background:#f1f5f9;color:#0f172a;font-family:system-ui,sans-serif">
 <div id="adminerva-nav" data-module="admin" data-page="people-v4"></div>
@@ -223,6 +223,16 @@
       </div>
     </section>
     <section id="pa-invites" role="tabpanel" aria-labelledby="pa-tab-invites" tabindex="0" hidden>
+      <section class="pa-card" style="max-width:760px;margin-bottom:1rem" aria-labelledby="pa-onboarding-title">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:.5rem;flex-wrap:wrap">
+          <h2 id="pa-onboarding-title" style="font-weight:750;font-size:1.1rem">Invitation status</h2>
+          <button id="pa-onboarding-refresh" type="button" class="pa-action">Refresh</button>
+        </div>
+        <p class="pa-muted">See invited, active, action required or suspended accounts. Membership status is not proof of login or email delivery.</p>
+        <p id="pa-onboarding-status" role="status" aria-live="polite" class="pa-muted"></p>
+        <div id="pa-onboarding-items" style="display:grid;gap:.5rem;max-height:24rem;overflow:auto"></div>
+        <button id="pa-onboarding-more" type="button" class="pa-action" hidden>Load more</button>
+      </section>
       <form id="pa-create-invite" class="pa-card" style="max-width:600px">
         <h2 id="pa-invite-title" style="font-weight:750;font-size:1.2rem;margin-bottom:.75rem">Invite staff</h2>
         <label>Email address<input name="email" type="email" autocomplete="off" maxlength="254" required class="pa-field"></label>
@@ -235,7 +245,27 @@
         <div id="pa-invitation-result" role="status" aria-live="polite"></div>
       </form>
       <section class="pa-card" style="max-width:760px;margin-top:1rem">
-        <h2 style="font-weight:750;font-size:1.1rem">Invite existing staff in bulk</h2>
+        <h2 style="font-weight:750;font-size:1.1rem">Invite multiple staff</h2>
+        <form id="pa-unified-bulk-form">
+          <fieldset id="pa-unified-bulk-fields">
+            <label>Default role<select name="role" class="pa-field"><option value="teacher">Teacher</option><option value="registrar">Registrar</option></select></label>
+            <label>Paste staff rows (up to 100)<textarea name="rows" rows="5" maxlength="50000" required class="pa-field" placeholder="Full name, email, teacher"></textarea></label>
+            <p class="pa-muted">One row per person: name, exact email and optional role. Paste from a spreadsheet or CSV without a header. Existing invited emails are reused; for an uninvited directory profile choose it below. No automatic email delivery.</p>
+            <button type="submit" class="pa-action">Create invitations</button>
+          </fieldset>
+        </form>
+        <p id="pa-unified-bulk-status" role="status" aria-live="polite" class="pa-muted"></p>
+        <div id="pa-unified-bulk-results" style="display:grid;gap:.5rem;overflow-wrap:anywhere"></div>
+      </section>
+      <section id="pa-demo-staff" class="pa-card" style="max-width:760px;margin-top:1rem" hidden>
+        <h2 style="font-weight:750;font-size:1.1rem">Prepare demo staff</h2>
+        <p class="pa-muted">Prepare verified staff invitations for restricted demo access here. No production access is granted.</p>
+        <button id="pa-demo-staff-load" type="button" class="pa-action">Check demo staff</button>
+        <div id="pa-demo-staff-result" role="status" aria-live="polite" style="margin-top:.6rem"></div>
+        <p class="pa-muted">The Platform School Registry manages the controlled demo access window.</p>
+      </section>
+      <section class="pa-card" style="max-width:760px;margin-top:1rem">
+        <h2 style="font-weight:750;font-size:1.1rem">Invite existing directory profiles</h2>
         <p class="pa-muted">Select up to 12 existing unlinked staff profiles. Use exact, distinct email addresses. Pending invitations do not grant access; draft schools remain closed.</p>
         <button id="pa-batch-staff-load" type="button" class="pa-action">Choose staff</button>
         <p id="pa-batch-staff-status" class="pa-muted" role="status">Load existing unlinked staff profiles to begin.</p>
@@ -551,12 +581,12 @@
       </dialog>
   </section>
 </main>
-<script defer src="js/core/release-footer.js?v=56fb45f4965f"></script>
-<script src="js/core/adminerva-loader.js?v=56fb45f4965f"></script>
-<script defer src="js/core/adminerva-nav.js?v=56fb45f4965f"></script>
-<script type="module" src="js/core/auth-guard-v4-pilot.js?v=56fb45f4965f"></script>
+<script defer src="js/core/release-footer.js?v=d966135d3669"></script>
+<script src="js/core/adminerva-loader.js?v=d966135d3669"></script>
+<script defer src="js/core/adminerva-nav.js?v=d966135d3669"></script>
+<script type="module" src="js/core/auth-guard-v4-pilot.js?v=d966135d3669"></script>
 <script type="module" src="js/school-admin/legacy-directory-adoption.mjs?v=20261120-assist-context"></script>
-<script type="module" src="js/school-admin/people-access.mjs?v=20261229-invite2"></script>
-<script type="module" src="js/school-admin/workflow-shell.mjs?v=56fb45f4965f"></script>
+<script type="module" src="js/school-admin/people-access.mjs?v=d966135d3669"></script>
+<script type="module" src="js/school-admin/workflow-shell.mjs?v=d966135d3669"></script>
 </body>
 </html>

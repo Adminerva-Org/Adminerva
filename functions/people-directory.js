@@ -46,6 +46,26 @@ function studentIdentityChange(current,details){
   }
   return changes;
 }
+// Project existing invitation and membership evidence, never infer Firebase login readiness.
+function invitationWorkspaceState({schoolId,invitationId,invitation,person,membership,now=Date.now()}){
+  const attention=(detail)=>({state:"attention",detail});
+  if(!invitation||invitation.schoolId!==schoolId||!["teacher","registrar","student"].includes(invitation.requestedRole))
+    return attention("Invitation identity requires review.");
+  const role=invitation.requestedRole;
+  if(!person||person.schoolId!==schoolId||person.status!=="active"||person.kind!==(role==="student"?"student":"staff"))
+    return attention("School person record requires review.");
+  const matching=membership&&membership.schoolId===schoolId&&membership.personId===invitation.personId&&Array.isArray(membership.roles)&&membership.roles.includes(role);
+  if(invitation.status==="accepted"&&person.authUid&&invitation.acceptedByUid===person.authUid&&matching){
+    if(membership.status==="active")return {state:"active",detail:"Active school membership; login readiness not checked."};
+    if(membership.status==="suspended")return {state:"suspended",detail:"School access suspended."};
+  }
+  if(invitation.status==="demo_staged"&&person.authUid&&invitation.stagedUid===person.authUid&&matching&&membership.status==="suspended"&&membership.demoPreparation?.invitationId===invitationId)
+    return {state:"suspended",detail:"Demo account prepared; restricted access is controlled separately."};
+  if(invitation.status==="revoked")return attention("Invitation revoked.");
+  if(invitation.status!=="pending"||person.authUid||membership)return attention("Invitation and school access records require review.");
+  const expires=invitation.expiresAt?.toMillis?.();
+  return Number.isFinite(expires)&&expires>now?{state:"invited",detail:"Awaiting acceptance; email delivery not verified."}:attention(Number.isFinite(expires)?"Invitation expired.":"Invitation expiry requires review.");
+}
 function invitationIsActivePending(data,now=Date.now()){
   if(!data||data.status!=="pending")return false;
   const expires=data.expiresAt?.toMillis?.();
@@ -1262,6 +1282,32 @@ function createPeopleDirectoryService({db,platformSummaryOnly=false}) {
       });
       return {personId,legacyStudentId:selected[0],legacyStudentIds:selected,revision:newRevision,status:"linked",legacy:legacySnapshots[0]};
     }
+    if(input.action==="list_onboarding_invitations"){
+      const schoolId=ctx.schoolId,limit=Math.min(50,Math.max(1,Number.isInteger(input.limit)?input.limit:25)),now=Date.now();
+      let query=db.collection("schools/"+schoolId+"/invitations").orderBy("__name__").limit(limit+1);
+      if(input.after!==undefined&&input.after!==null)query=query.startAfter(id(input.after));
+      const snap=await query.get(),docs=snap.docs.slice(0,limit);
+      const items=await Promise.all(docs.map(async doc=>{
+        const row=doc.data();
+        if(row.schoolId!==schoolId||!/^[A-Za-z0-9_-]{1,128}$/.test(row.personId||"")||!["teacher","registrar","student"].includes(row.requestedRole))return null;
+        const personSnap=await base.doc(row.personId).get(),person=personSnap.data();
+        const safePerson=personSnap.exists&&person.schoolId===schoolId?person:null;
+        const uid=safePerson?.authUid;
+        const member=typeof uid==="string"&&/^[A-Za-z0-9_-]{1,128}$/.test(uid)?(await db.doc("schools/"+schoolId+"/memberships/"+uid).get()).data():null;
+        const state=invitationWorkspaceState({schoolId,invitationId:doc.id,invitation:row,person:safePerson,membership:member,now});
+        const email=typeof row.email==="string"&&row.email.length<=254&&/^[^\s@/]+@[^\s@/]+\.[^\s@/]+$/.test(row.email)&&row.email===row.email.trim().toLowerCase()?row.email:"";
+        const staff=["teacher","registrar"].includes(row.requestedRole);
+        const canonical=email&&doc.id===createHash("sha256").update(row.requestedRole+"\0"+email).digest("hex").slice(0,48);
+        const eligible=staff&&canonical&&safePerson?.kind==="staff"&&safePerson.status==="active"&&!safePerson.authUid&&["draft","active","pilot"].includes(ctx.schoolState)&&(!ctx.platformOverride||input.platformMode==="assist");
+        const expires=row.expiresAt?.toMillis?.();
+        const recovery=eligible&&row.status==="revoked"&&ctx.demoDraftPreparation===true&&ctx.platformOverride===true&&input.platformMode==="assist"&&recoverableDemoRevocation(row);
+        return {invitationId:doc.id,personId:row.personId,displayName:String(safePerson?.displayName||"Staff/student record requires review").slice(0,140),email,role:row.requestedRole,
+          status:row.status,...state,expiresAt:Number.isFinite(expires)?expires:null,revision:Number(row.revision)||1,personRevision:Number(safePerson?.revision)||1,
+          canShare:Boolean(email&&state.state==="invited"),canRenew:Boolean(eligible&&row.status==="pending"&&Number.isFinite(expires)&&expires<=now&&!row.demoAdmissionReview),
+          canReissue:Boolean(recovery)};
+      }));
+      return {schoolId,schoolState:ctx.schoolState,items:items.filter(Boolean),nextCursor:snap.docs.length>limit?docs.at(-1).id:null};
+    }
     if(input.action==="list_invitable_people") {
       const role=input.role;
       if(!["student","teacher","registrar"].includes(role))invalid("Choose a student, teacher or registrar invitation.");
@@ -1269,7 +1315,9 @@ function createPeopleDirectoryService({db,platformSummaryOnly=false}) {
       const snap=await base.where("kind","==",kind).limit(201).get();
       if(snap.size===201)
         throw new TenantAccessError("resource-exhausted","The invitation picker requires paginated directory search.");
-      return {people:snap.docs.filter(person=>person.data().schoolId===ctx.schoolId&&
+      return {schoolId:ctx.schoolId,schoolState:ctx.schoolState,
+        demoStaffPreparation:ctx.demoDraftPreparation===true&&ctx.platformOverride===true&&input.platformMode==="assist",
+        people:snap.docs.filter(person=>person.data().schoolId===ctx.schoolId&&
           person.data().status==="active"&&!person.data().authUid)
         .map(person=>({personId:person.id,displayName:person.data().displayName,kind,revision:Number(person.data().revision)||1}))};
     }
@@ -1487,6 +1535,11 @@ function createPeopleDirectoryService({db,platformSummaryOnly=false}) {
       if(strictStaff&&ctx.platformOverride&&input.platformMode!=="assist")
         throw new TenantAccessError("permission-denied","Batch staff preparation requires explicit System Admin Assist.");
       const requestedPersonId=createStaff?null:id(input.personId);
+      const reviewedRevision=input.expectedInvitationRevision;
+      if(reviewedRevision!==undefined&&(!unified||createStaff||!Number.isSafeInteger(reviewedRevision)||reviewedRevision<1))
+        invalid("Refresh the existing invitation before continuing.");
+      if(unified&&input.reviewedRevocations!==undefined&&reviewedRevision===undefined)
+        invalid("Refresh the revoked invitation before recovery.");
       const staffName=createStaff?field(input.displayName,140,"Staff name"):null;
       // Reuse the canonical import identity key for an email-based new staff record.
       // No matching by display name alone, no rewriting an existing person's name.
@@ -1494,7 +1547,7 @@ function createPeopleDirectoryService({db,platformSummaryOnly=false}) {
       if(createStaff&&(!newIdentity?.valid||!newIdentity.personId))invalid("Enter a valid staff name and email.");
       let recoveryRevisions=null;
       if(input.reviewedRevocations!==undefined){
-        if(!batch||!ctx.platformOverride||!ctx.demoDraftPreparation||input.platformMode!=="assist")throw new TenantAccessError("permission-denied","Revoked invitation recovery requires explicit demo System Admin Assist.");
+        if((!batch&&!unified)||!ctx.platformOverride||!ctx.demoDraftPreparation||input.platformMode!=="assist"||createStaff)throw new TenantAccessError("permission-denied","Revoked invitation recovery requires explicit demo System Admin Assist.");
         const rows=input.reviewedRevocations;
         if(!Array.isArray(rows)||rows.length!==1)invalid("Review revoked invitations before recovery.");
         recoveryRevisions=new Map();
@@ -1508,6 +1561,9 @@ function createPeopleDirectoryService({db,platformSummaryOnly=false}) {
         await requireCurrentAdmin(tx);
         const existing=await tx.get(ref);
         const prior=existing.exists?existing.data():null;
+        if(reviewedRevision!==undefined&&(!prior||prior.schoolId!==ctx.schoolId||prior.personId!==requestedPersonId||prior.email!==email||prior.requestedRole!==input.role||(Number(prior.revision)||1)!==reviewedRevision||
+            !["pending","revoked"].includes(prior.status)||prior.demoAdmissionReview))
+          throw new TenantAccessError("failed-precondition","The reviewed invitation changed or requires identity reconciliation. Refresh before continuing.");
         if(createStaff&&prior&&(prior.schoolId!==ctx.schoolId||prior.email!==email||prior.requestedRole!==input.role))
           throw new TenantAccessError("failed-precondition","The original invitation identity requires review.");
         const linkedPersonId=createStaff?(prior?id(prior.personId):newIdentity.personId):requestedPersonId;
@@ -1576,7 +1632,7 @@ function createPeopleDirectoryService({db,platformSummaryOnly=false}) {
         tx.create(audit,{schoolId:ctx.schoolId,actorUid:ctx.uid,
           action:"create_invitation",invitationId,personId:linkedPersonId,...(recoveryRevisions?{reviewedRevocationIds:[...recoveryRevisions.keys()]}:{}),...(creatingPerson?{staffProfileCreated:true}:{}),createdAt:now});
       });
-      return {invitationId,status:"pending",...(unified?{personId:resultPersonId,personCreated}:{} )};
+      return {invitationId,status:"pending",...(unified?{schoolId:ctx.schoolId,email,role:input.role,personId:resultPersonId,personCreated}:{} )};
     }
     invalid("Unknown People & Access operation.");
   };
@@ -1672,4 +1728,4 @@ function createInvitationAcceptanceService({db}) {
   };
 }
 
-module.exports={createPeopleDirectoryService,createInvitationAcceptanceService,importIdentity,normalizedImport,invitationIsActivePending,checkedBirthDate,studentIdentityChange,assertDemoAdmissionBlocked,assertBatchStaffInvitationHistory};
+module.exports={invitationWorkspaceState,createPeopleDirectoryService,createInvitationAcceptanceService,importIdentity,normalizedImport,invitationIsActivePending,checkedBirthDate,studentIdentityChange,assertDemoAdmissionBlocked,assertBatchStaffInvitationHistory};

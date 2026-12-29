@@ -128,3 +128,35 @@ export async function prepareStaffBatch(rows,{checkScope,review,confirmReview,in
   }
   return results;
 }
+
+export const UNIFIED_STAFF_INVITE_LIMIT=100;
+export function normalizeUnifiedStaffInvites(matrix,defaultRole="teacher"){
+  if(!Array.isArray(matrix)||matrix.length<1||matrix.length>UNIFIED_STAFF_INVITE_LIMIT)
+    throw Error("Enter 1–100 staff rows.");
+  const used=new Set();
+  return matrix.map((values,index)=>{
+    if(!Array.isArray(values)||values.length<2||values.length>3)throw Error("Row "+(index+1)+": enter name, email and optional role.");
+    const displayName=String(values[0]||"").trim(),email=String(values[1]||"").trim().toLowerCase(),role=String(values[2]||defaultRole).trim().toLowerCase();
+    if(!displayName||displayName.length>140||email.length>254||!/^[^\s@/]+@[^\s@/]+\.[^\s@/]+$/.test(email)||!["teacher","registrar"].includes(role))
+      throw Error("Row "+(index+1)+": enter a name, valid email and teacher or registrar role.");
+    if(used.has(email))throw Error("Row "+(index+1)+": duplicate email; use one invitation per staff member.");
+    used.add(email);return {displayName,email,role};
+  });
+}
+export async function prepareUnifiedStaffInvites(rows,{schoolId,checkScope,invite,onChange=()=>{}}){
+  if(!Array.isArray(rows)||rows.length<1||rows.length>UNIFIED_STAFF_INVITE_LIMIT)throw Error("Enter 1–100 staff rows.");
+  const results=rows.map(row=>({row,state:"not_started"}));
+  const publish=()=>onChange(results.map(item=>({...item})));
+  for(const item of results){
+    try{
+      checkScope();item.state="saving";publish();
+      const receipt=await invite(item.row);checkScope();
+      if(receipt?.schoolId!==schoolId||receipt.email!==item.row.email||receipt.role!==item.row.role||receipt.status!=="pending"||
+        !/^[a-f0-9]{48}$/.test(receipt.invitationId||"")||!/^[A-Za-z0-9_-]{1,128}$/.test(receipt.personId||""))throw Error("Invitation receipt not confirmed.");
+      item.state="invited";item.invitationId=receipt.invitationId;item.personId=receipt.personId;publish();
+    }catch(error){
+      item.state="attention";item.error=staffBatchError(error);publish();return {results,stopped:true};
+    }
+  }
+  return {results,stopped:false};
+}

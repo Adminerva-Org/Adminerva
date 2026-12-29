@@ -1,7 +1,7 @@
 import {resolveAccountAccess} from "./staff-session-v4-pilot.mjs?v=20261225-demo-entry1";
 import {ensureGuestRequest} from "./admission-service.mjs?v=1.3.0";
 import {activateConnectionOwner,writeConnectionPreferences,clearConnectionPreferences} from "./connection-cache.mjs?v=1.3.0";
-import {sessionDestination,rememberedWorkspace} from "./session-destination-v4-pilot.mjs?v=20261225-demo-entry1";
+import {sessionDestination,rememberedWorkspace,invitationEntryDestination} from "./session-destination-v4-pilot.mjs?v=20261229-invite-entry";
 /** Approved-account sign-in and access feedback. */
 import { db, auth } from "../core/firebase-core.js?v=1.3.0";
 import {
@@ -16,9 +16,19 @@ import {
   signInWithPopup,signInWithEmailAndPassword,sendPasswordResetEmail,sendEmailVerification,reload,getIdToken,setPersistence,browserSessionPersistence,browserLocalPersistence,
 } from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
 
+import {createInvitedPasswordAccount} from "./invitation-password-account.mjs?v=20261229";
 const errBox = document.getElementById("loginErrorBox");
 let signingIn = false;
 let continuing=false,authReady=false;
+const invitationEntry=invitationEntryDestination(new URLSearchParams(location.search).get("returnTo"));
+function openInvitationEntry(user){
+  if(!invitationEntry||!user?.emailVerified||!user.email||auth.currentUser?.uid!==user.uid)return false;
+  // The destination is public. Its callable still requires the exact verified
+  // email, pending invitation and eligible school; no cached role is granted.
+  clearConnectionPreferences();
+  for(const key of ["Adminerva_Role","Adminerva_Mock_Role","Adminerva_Impersonate"])localStorage.removeItem(key);
+  location.replace(invitationEntry.destination);return true;
+}
 function setLoginControls(disabled){
  for(const node of document.querySelectorAll('#loginForm input,#loginForm button,#loginContinueBtn,#loginSwitchBtn,#loginVerificationPanel button'))node.disabled=disabled;
 }
@@ -68,7 +78,8 @@ async function verifyLoginEmail(action){
       status.textContent="Verification email requested. Open the link in your inbox or spam folder, then choose Check verification.";
     }else if(user.emailVerified){
       await getIdToken(user,true);assertCurrent();
-      status.textContent="Email verified. Continue to your workspace.";
+      status.textContent=invitationEntry?"Email verified. Opening your invitation…":"Email verified. Continue to your workspace.";
+      if(invitationEntry&&openInvitationEntry(user))return;
       errBox?.classList.add("hidden");
     }else{
       status.textContent="Email verification is still pending. Open the emailed link and check again.";
@@ -92,6 +103,7 @@ async function continueWorkspace(){
     }
     await getIdToken(user,true);
     if(auth.currentUser?.uid!==user.uid||!user.emailVerified)throw Error("Account verification changed. Sign in again.");
+    if(openInvitationEntry(user))return;
     const access=await resolveAccountAccess(user);
     if(access.staffLookupUnavailable&&!hasVerifiedSchoolAccess(access))
       throw Error("Your school access could not be checked. Check your connection, then select Continue to retry.");
@@ -149,7 +161,8 @@ const handleOAuthLogin = async (provider, providerType, passwordLogin=null) => {
       await setPersistence(auth,passwordLogin.remember?browserLocalPersistence:browserSessionPersistence);
       if(auth.currentUser)throw Error("Account changed. Use the existing session or sign out first.");
     }
-    const result = passwordLogin?await signInWithEmailAndPassword(auth,passwordLogin.email,passwordLogin.password):await signInWithPopup(auth, provider);
+    if(passwordLogin?.create&&!invitationEntry?.invitationId)throw Error("Open your original school invitation to create an account.");
+    const result = passwordLogin?(passwordLogin.create?await createInvitedPasswordAccount({auth,entry:invitationEntry,email:passwordLogin.email,password:passwordLogin.password}):await signInWithEmailAndPassword(auth,passwordLogin.email,passwordLogin.password)):await signInWithPopup(auth, provider);
     if(passwordLogin)passwordLogin.password="";
     const email = result.user.email?.toLowerCase().trim();
 
@@ -161,8 +174,17 @@ const handleOAuthLogin = async (provider, providerType, passwordLogin=null) => {
     if(!result.user.emailVerified){
       clearConnectionPreferences();
       for(const key of ["Adminerva_Role","Adminerva_Mock_Role","Adminerva_Impersonate"])localStorage.removeItem(key);
-      showError("Email verification required","You signed in to your existing account. Verify its email below to continue; no school access was granted.");
+      if(passwordLogin?.create){
+        let requested=false;
+        try{if(auth.currentUser?.uid===result.user.uid){await sendEmailVerification(result.user);requested=true;}}catch{}
+        showError("Account created — verify your email",requested?"A verification email was requested. Open the link, then choose Check verification below. No school access has been granted.":"Your account was created. Request verification below; do not create another account.");
+      }else showError("Email verification required","You signed in to your existing account. Verify its email below to continue; no school access was granted.");
       return;
+    }
+    if(invitationEntry){
+      await getIdToken(result.user,true);
+      if(auth.currentUser?.uid!==result.user.uid||!result.user.emailVerified)throw Error("Account verification changed. Sign in again.");
+      if(openInvitationEntry(result.user))return;
     }
     activateConnectionOwner(result.user.uid);
 
@@ -251,7 +273,10 @@ const handleOAuthLogin = async (provider, providerType, passwordLogin=null) => {
     let errorTitle = "Login Failed";
     let errorMessage = String(error.message || "Please try signing in again.").replace("Firebase:", "").trim();
 
-    if(providerType==="password"&&String(error.code||"").startsWith("auth/")){
+    if(passwordLogin?.create&&String(error.code||"").startsWith("auth/")){
+      errorTitle="Could not create account";
+      errorMessage=error.code==="auth/email-already-in-use"?"An account may already exist for this email. Sign in or use password recovery instead.":error.code==="auth/weak-password"?"Choose a stronger password.":error.code==="auth/operation-not-allowed"?"Password account creation is not available. Use your existing sign-in provider or contact your school.":error.code==="auth/too-many-requests"?"Too many attempts. Try again later.":"Account creation could not be confirmed. Check your connection and sign in with the account if it was created.";
+    } else if(providerType==="password"&&String(error.code||"").startsWith("auth/")){
       errorMessage=error.code==="auth/network-request-failed"?"Check your connection and retry.":error.code==="auth/operation-not-allowed"?"Password sign-in is not enabled yet. Use your existing provider.":error.code==="auth/too-many-requests"?"Too many attempts. Try again later.":"Could not sign in. Check your email and password, or use password recovery.";
     } else if (error.message === "teacher-approval-required") {
       errorTitle="Teacher approval required";
@@ -319,6 +344,19 @@ document.addEventListener("DOMContentLoaded", async () => {
     passwordField.value="";resetStatus.textContent="";
     void handleOAuthLogin(null,"password",credentials);
   });
+  const createButton=document.getElementById("invitationCreateAccountBtn");
+  createButton.hidden=!invitationEntry?.invitationId;
+  if(invitationEntry?.invitationId){
+    document.getElementById("loginInvitationHint").hidden=false;
+    createButton.addEventListener("click",()=>{
+      if(!authReady||signingIn||continuing||auth.currentUser)return;
+      if(!passwordForm.reportValidity())return;
+      if(passwordField.value.length<8){resetStatus.textContent="Choose a new password with at least 8 characters.";passwordField.focus();return;}
+      const credentials={email:emailField.value.trim(),password:passwordField.value,remember:document.getElementById("passwordRemember").checked,create:true};
+      passwordField.value="";resetStatus.textContent="";
+      void handleOAuthLogin(null,"password",credentials);
+    });
+  }
   document.getElementById("passwordResetBtn").addEventListener("click",async()=>{
     if(!authReady||signingIn||continuing||auth.currentUser)return;
     if(!emailField.value.trim()||!emailField.checkValidity()){emailField.focus();resetStatus.textContent="Enter your account email first.";return;}
