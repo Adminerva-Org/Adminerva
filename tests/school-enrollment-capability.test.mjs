@@ -229,9 +229,10 @@ test("new-school student activation atomically binds only the official registere
  const school={state:"active",productionAuthorized:true,compatibilityMode:"v4_only",provisioningMode:"standard"};
  const person={schoolId,kind:"student",status:"active",activationEmailHash:rosterEmailHash(email),accountResponsibility:"student",revision:1,displayName:"Learner"};
  const registration={schoolId,personId,status:"active",accountResponsibility:"student",studentEmailRequired:true,revision:1};
- for(const mode of ["eligible","guardian","no_registration","other_uid","duplicate","stale_index","demo","draft","unverified","reserved","staff_membership"]){
+ for(const mode of ["eligible","guardian","mixed_registration","no_registration","other_uid","duplicate","stale_index","demo","draft","unverified","reserved","staff_membership"]){
   const rows=new Map([["platform_schools/"+schoolId,{...school}],[root+"people/"+personId,{...person}],[root+"student_registrations/reg",{...registration}]]);
   if(mode==="guardian")rows.get(root+"student_registrations/reg").accountResponsibility="guardian";
+  if(mode==="mixed_registration")rows.set(root+"student_registrations/other",{...registration,accountResponsibility:"guardian",studentEmailRequired:false});
   if(mode==="no_registration")rows.delete(root+"student_registrations/reg");
   if(mode==="other_uid")rows.get(root+"people/"+personId).authUid="other";
   if(mode==="duplicate")rows.set(root+"people/other",{...person});
@@ -275,4 +276,39 @@ test("missing student activation email preparation protects existing identity an
  assert.doesNotThrow(()=>validateActivationPreparation({...args,person:{...person,activationEmailHash:emailHash}}));
  for(const changes of [{school:{...school,tenantPurpose:"demo"}},{school:{...school,state:"draft"}},{person:{...person,authUid:"u"}},{person:{...person,activationEmailHash:"different"}},{expectedRevision:1},{registrations:[]},{registrations:[reg,{...reg,accountResponsibility:"guardian"}]},{matches:[{id:"other"}]},{emailInvitations:[{data:()=>({schoolId,personId:"other",requestedRole:"teacher",status:"pending"})}]},{personInvitations:[{data:()=>({schoolId,personId,requestedRole:"student",email:"other@example.test",status:"accepted"})}]}])
    assert.throws(()=>validateActivationPreparation({...args,...changes}));
+});
+
+test("student email preparation writes only the missing hash and audit",async()=>{
+ const {createPeopleDirectoryService}=require("../functions/people-directory.js");
+ const {rosterEmailHash}=require("../functions/school-roster-identity.js");
+ const schoolId="new-school",uid="admin",personId="p",email="student@example.test",root="schools/"+schoolId+"/";
+ const school={state:"active",productionAuthorized:true,compatibilityMode:"v4_only",provisioningMode:"standard"};
+ const person={schoolId,kind:"student",status:"active",accountResponsibility:"student",revision:2,displayName:"Student",primaryGuardianEmail:"guardian@example.test"};
+ const registration={schoolId,personId,status:"active",accountResponsibility:"student",studentEmailRequired:true,revision:1};
+ for(const mode of ["valid","guardian_email","other_hash","duplicate","linked","stale","registrar","conflicting_invite","demo"]){
+  const rows=new Map([["platform_schools/"+schoolId,{...school}],[root+"memberships/"+uid,{schoolId,status:"active",roles:[mode==="registrar"?"registrar":"school_admin"],revision:1}],[root+"people/"+personId,{...person}],[root+"student_registrations/reg",{...registration}]]);
+  if(mode==="other_hash")rows.get(root+"people/"+personId).activationEmailHash=rosterEmailHash("other@example.test");
+  if(mode==="duplicate")rows.set(root+"people/other",{...person,activationEmailHash:rosterEmailHash(email)});
+  if(mode==="linked")rows.get(root+"people/"+personId).authUid="learner";
+  if(mode==="conflicting_invite")rows.set(root+"invitations/conflict",{schoolId,email,personId:"other",requestedRole:"teacher",status:"pending"});
+  if(mode==="demo")Object.assign(rows.get("platform_schools/"+schoolId),{state:"draft",productionAuthorized:false,tenantPurpose:"demo"});
+  let serial=0;
+  const snap=path=>({id:path.split("/").at(-1),ref:ref(path),exists:rows.has(path),data:()=>rows.get(path)});
+  const ref=path=>({path,get:async()=>snap(path)});
+  const collection=(path,filters=[],cap=Infinity)=>({
+   doc:id=>ref(path+"/"+(id||"audit-"+(++serial))),where:(field,op,value)=>collection(path,[...filters,[field,value]],cap),limit:n=>collection(path,filters,n),
+   get:async()=>{const docs=[...rows.keys()].filter(key=>key.startsWith(path+"/")&&key.split("/").length===path.split("/").length+1&&filters.every(([field,value])=>rows.get(key)[field]===value)).slice(0,cap).map(snap);return {docs,size:docs.length};}
+  });
+  const writes=[],db={doc:ref,collection,runTransaction:async fn=>{
+   const pending=[],result=await fn({get:r=>r.get(),update:(r,v)=>pending.push([r.path,{...rows.get(r.path),...v}]),create:(r,v)=>pending.push([r.path,v])});
+   for(const [path,value] of pending){rows.set(path,value);writes.push(path);}return result;
+  }};
+  const service=createPeopleDirectoryService({db}),request={auth:{uid,token:{email:"admin@example.test",email_verified:true}},data:{schoolId,action:"prepare_student_activation_email",personId,expectedRevision:mode==="stale"?1:2,email:mode==="guardian_email"?"guardian@example.test":email}};
+  if(mode!=="valid"){await assert.rejects(service(request),undefined,mode);assert.equal(writes.length,0,mode);continue;}
+  const result=await service(request);assert.equal(result.status,"verified_email_activation_pending");assert.equal(result.revision,3);
+  assert.equal(rows.get(root+"people/"+personId).activationEmailHash,rosterEmailHash(email));assert.equal(rows.get(root+"people/"+personId).authUid,undefined);
+  assert.equal(writes.length,2);assert.equal(rows.get(root+"student_registrations/reg").revision,1);
+  assert.equal([...rows.keys()].filter(key=>key.includes("/memberships/")).length,1);
+  const retry=await service({...request,data:{...request.data,expectedRevision:3}});assert.equal(retry.alreadyPrepared,true);assert.equal(writes.length,2);
+ }
 });

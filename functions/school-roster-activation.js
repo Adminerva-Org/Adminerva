@@ -97,7 +97,8 @@ function createSchoolRosterActivationService({db}){
           !Array.isArray(index.data().roles)||index.data().roles.length!==1||index.data().roles[0]!=="student"||
           index.data().revision!==prior.revision))
         throw new TenantAccessError("failed-precondition","Existing school access records require administrator reconciliation.");
-      if(registrations.size===101||!hasEligibleRegistration(registrationDocs.map(doc=>doc.data()),schoolId,personId)||person.data().accountResponsibility==="guardian")
+      if(registrations.size===101||!hasEligibleRegistration(registrationDocs.map(doc=>doc.data()),schoolId,personId)||person.data().accountResponsibility==="guardian"||
+         registrationDocs.some(doc=>{const row=doc.data();return row.schoolId!==schoolId||row.personId!==personId||row.status!=="active"||row.accountResponsibility!=="student"||row.studentEmailRequired!==true;}))
         throw new TenantAccessError("failed-precondition","An eligible active student-managed official registration is required before first account activation. Contact your Registrar.");
       const revision=(prior?.revision||0)+1,now=FieldValue.serverTimestamp(),roles=["student"];
       tx.set(memberRef,{schoolId,personId,status:"active",roles,revision,displayName,

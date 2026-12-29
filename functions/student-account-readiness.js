@@ -19,7 +19,7 @@ function studentAccountReadiness({schoolId,personId,person,membership,registrati
   if(active.every(row=>row.accountResponsibility==="guardian"&&row.studentEmailRequired===false))return "guardian_managed";
   return "registration_review";
  }
- if(person.accountResponsibility==="guardian")return "registration_review";
+ if(person.accountResponsibility==="guardian"||active.some(row=>row.accountResponsibility!=="student"||row.studentEmailRequired!==true))return "registration_review";
  if(!rosterActivationEnabled)return "activation_not_enabled";
  return person.activationEmailHash?"verified_email_activation_pending":"email_review_required";
 }

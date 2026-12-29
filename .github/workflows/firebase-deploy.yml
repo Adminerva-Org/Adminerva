@@ -182,7 +182,7 @@ jobs:
               scope=registrar_profile
             elif [[ "$changes" == "functions/school-enrollment.js" ]]; then
               scope=school_enrollment
-            elif [[ "$changes" == "$(printf '%s\n' functions/school-roster-activation.js functions/student-account-readiness.js)" ]]; then
+            elif [[ "$changes" == "$(printf '%s\n' functions/school-roster-activation.js functions/student-account-readiness.js)" || "$changes" == "$(printf '%s\n' functions/people-directory.js functions/school-roster-activation.js functions/student-account-readiness.js)" ]]; then
               scope=registered_student_activation
             elif [[ "$changes" == "functions/school-roster-activation.js" ]]; then
               scope=school_roster_activation
