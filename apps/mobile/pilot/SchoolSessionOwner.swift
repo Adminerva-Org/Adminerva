@@ -1,5 +1,6 @@
 
 import UniformTypeIdentifiers
+import AVFoundation
 
 // The restricted iOS/iPadOS candidate owns redemption and the private WKWebView.
 // This owner is unreachable in engineering builds, and never clears recovery stores.
@@ -11,7 +12,7 @@ private final class SchoolNoRedirect: NSObject, URLSessionTaskDelegate {
 }
 
 @available(iOS 17.0, *)
-private final class SchoolSessionOwner: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandlerWithReply, UIDocumentPickerDelegate {
+private final class SchoolSessionOwner: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandlerWithReply, UIDocumentPickerDelegate, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
     private static let origin = URL(string: "https://adminerva-org.github.io")!
     private static let prefix = "/Adminerva/"
     private static let bootstrap = URL(string: "https://adminerva-org.github.io/Adminerva/mobile-session.html")!
@@ -28,6 +29,7 @@ private final class SchoolSessionOwner: NSObject, WKNavigationDelegate, WKUIDele
     private var fileReply: ((Any?, String?) -> Void)?
     private var fileExpiry: DispatchWorkItem?
     private var filePicker: UIDocumentPickerViewController?
+    private var admissionCamera: UIImagePickerController?
     private var stagedDirectory: URL?
     private var fileCleanupReady = false
     private let fileQueue = DispatchQueue(label: "io.adminerva.school-document-read", qos: .userInitiated)
@@ -43,6 +45,15 @@ private final class SchoolSessionOwner: NSObject, WKNavigationDelegate, WKUIDele
     private var cover: UIView?
     private var deadline: DispatchWorkItem?
     private var active = false
+    private var protectSession = false
+    private var sessionLocked = false
+    private var backgroundSince: TimeInterval?
+    private var resumeContext: LAContext?
+    private var resumeVerified = false
+    private var lockControls: UIStackView?
+    private var lockMessage: UILabel?
+    private var verifyButton: UIButton?
+    private static let lockAfter: TimeInterval = 60
     private var observers: [NSObjectProtocol] = []
     var isBusy: Bool { pending != nil || privateView != nil }
 
@@ -61,6 +72,14 @@ private final class SchoolSessionOwner: NSObject, WKNavigationDelegate, WKUIDele
         observers.append(center.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
             self?.concealForBackground()
         })
+        observers.append(center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+            guard let self else { return }
+            if self.active && self.protectSession && self.backgroundSince == nil {
+                self.backgroundSince = ProcessInfo.processInfo.systemUptime
+            }
+            self.resumeContext?.invalidate(); self.resumeContext = nil; self.resumeVerified = false
+            if self.filePhase == "admission-camera" { self.finishFile("unavailable") }
+        })
         observers.append(center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             self?.restoreForeground()
         })
@@ -70,8 +89,16 @@ private final class SchoolSessionOwner: NSObject, WKNavigationDelegate, WKUIDele
         task?.cancel()
         session?.invalidateAndCancel()
         deadline?.cancel()
+        resumeContext?.invalidate()
+    }
+    static func biometricAvailable() -> Bool {
+        var error: NSError?
+        return LAContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error)
     }
     private func concealForBackground() {
+        if active && protectSession && backgroundSince == nil && !sessionLocked {
+            backgroundSince = ProcessInfo.processInfo.systemUptime
+        }
         guard let overlay, cover == nil else { return }
         let screen = UIView(frame: overlay.bounds)
         screen.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -84,13 +111,97 @@ private final class SchoolSessionOwner: NSObject, WKNavigationDelegate, WKUIDele
         }
     }
     private func restoreForeground() {
-        guard cover != nil else { return }
+        guard cover != nil, UIApplication.shared.applicationState == .active else { return }
+        if active && protectSession, let since = backgroundSince,
+           ProcessInfo.processInfo.systemUptime - since >= Self.lockAfter { sessionLocked = true }
+        backgroundSince = nil
+        if sessionLocked {
+            guard let web = privateView, resumeLockCurrent(generation, web) else { return }
+            if resumeVerified {
+                resumeVerified = false; sessionLocked = false
+            } else {
+                showResumeLock()
+                return
+            }
+        }
+        lockControls = nil; lockMessage = nil; verifyButton = nil
         cover?.removeFromSuperview(); cover = nil
         privateView?.accessibilityElementsHidden = false
         if active, let web = privateView, let address = web.url, let gate,
            gate.confirmed, !gate.closed, gate.allowsWorkspace(address) {
             web.evaluateJavaScript("window.dispatchEvent(new Event('adminerva-native-workspace-foreground'))", completionHandler: nil)
         }
+    }
+    private func resumeLockCurrent(_ attempt: UInt64, _ web: WKWebView) -> Bool {
+        guard generation == attempt, web === privateView, active, sessionLocked,
+              let gate, gate.confirmed, !gate.closed, let address = web.url,
+              gate.allowsWorkspace(address) else { return false }
+        return true
+    }
+    private func showResumeLock() {
+        guard let screen = cover, let web = privateView, resumeLockCurrent(generation, web) else { return }
+        if lockControls == nil {
+            let label = UILabel()
+            label.text = "Workspace locked. Verify your device to return to this open Adminerva session."
+            label.textColor = .white; label.textAlignment = .center; label.numberOfLines = 0
+            let verify = UIButton(type: .system)
+            verify.setTitle("Verify device", for: .normal); verify.tintColor = .white
+            verify.addTarget(self, action: #selector(verifyResumeLock), for: .touchUpInside)
+            let close = UIButton(type: .system)
+            close.setTitle("Return to sign-in", for: .normal); close.tintColor = .white
+            close.addTarget(self, action: #selector(confirmCloseLockedSession), for: .touchUpInside)
+            let stack = UIStackView(arrangedSubviews: [label, verify, close])
+            stack.axis = .vertical; stack.spacing = 16; stack.alignment = .fill
+            stack.translatesAutoresizingMaskIntoConstraints = false
+            screen.addSubview(stack)
+            NSLayoutConstraint.activate([
+                stack.centerYAnchor.constraint(equalTo: screen.safeAreaLayoutGuide.centerYAnchor),
+                stack.leadingAnchor.constraint(equalTo: screen.safeAreaLayoutGuide.leadingAnchor, constant: 24),
+                stack.trailingAnchor.constraint(equalTo: screen.safeAreaLayoutGuide.trailingAnchor, constant: -24),
+                verify.heightAnchor.constraint(greaterThanOrEqualToConstant: 48),
+                close.heightAnchor.constraint(greaterThanOrEqualToConstant: 48)
+            ])
+            lockControls = stack; lockMessage = label; verifyButton = verify
+        }
+        verifyButton?.isEnabled = resumeContext == nil
+    }
+    @objc private func verifyResumeLock() {
+        guard UIApplication.shared.applicationState == .active, let web = privateView,
+              resumeLockCurrent(generation, web), resumeContext == nil else { return }
+        let context = LAContext()
+        var error: NSError?
+        guard context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error) else {
+            lockMessage?.text = "Device biometrics unavailable. Retry or return to sign-in."; return
+        }
+        let attempt = generation
+        context.localizedFallbackTitle = ""
+        resumeContext = context; resumeVerified = false; verifyButton?.isEnabled = false
+        let finish: (Bool) -> Void = { [weak self, weak web] success in
+            guard let self, let web, self.resumeContext === context else { return }
+            self.resumeContext = nil; context.invalidate()
+            guard self.resumeLockCurrent(attempt, web) else { return }
+            self.verifyButton?.isEnabled = true
+            self.resumeVerified = success
+            if success { self.restoreForeground() }
+            else { self.lockMessage?.text = "Verification was not completed. Retry or return to sign-in." }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 30) { finish(false) }
+        context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics,
+                               localizedReason: "Unlock this open Adminerva workspace. School authorization remains separate.") { success, _ in
+            DispatchQueue.main.async { finish(success) }
+        }
+    }
+    @objc private func confirmCloseLockedSession() {
+        guard let host, host.presentedViewController == nil, let web = privateView,
+              resumeLockCurrent(generation, web), resumeContext == nil else { return }
+        let attempt = generation
+        let alert = UIAlertController(title: "Close open workspace?", message: "Unsaved work may be lost. You will need to sign in again.", preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "Keep locked", style: .cancel))
+        alert.addAction(UIAlertAction(title: "Close workspace", style: .destructive) { [weak self, weak web] _ in
+            guard let self, let web, self.resumeLockCurrent(attempt, web) else { return }
+            self.close(reason: "recovery-required")
+        })
+        host.present(alert, animated: true)
     }
     private func resolve(_ call: CAPPluginCall, _ state: String, admitted: Bool = false) {
         if admitted { call.resolve(["state": state, "admitted": true]) }
@@ -107,6 +218,8 @@ private final class SchoolSessionOwner: NSObject, WKNavigationDelegate, WKUIDele
         }
         let data = ["data": ["action": "redeem", "flowId": flow, "verifier": verifier]]
         guard let body = try? JSONSerialization.data(withJSONObject: data) else { call.reject("Invalid request"); return }
+        protectSession = call.getBool("protectSession") == true
+        if protectSession && !Self.biometricAvailable() { resolve(call, "unavailable"); return }
         generation &+= 1
         let attempt = generation
         pending = call
@@ -163,7 +276,8 @@ private final class SchoolSessionOwner: NSObject, WKNavigationDelegate, WKUIDele
         }
         config.userContentController.addScriptMessageHandler(bridge, contentWorld: .page, name: "AdminervaGrantTransport")
         let script = try MobileBridgeScript.make(["kind": "ios", "channel": "restricted-pilot", "version": SchoolPilotBuild.version,
-            "badge": "true", "iosFiles": "true", "admissionPicker": "true", "zipPicker": "true", "zipSave": "true", "documentSave": "true", "uid": uid, "origin": Self.origin.absoluteString, "prefix": Self.prefix, "bootstrap": Self.bootstrap.absoluteString])
+            "badge": "true", "iosFiles": "true", "admissionPicker": "true",
+            "admissionCamera": UIImagePickerController.isSourceTypeAvailable(.camera) ? "true" : "false", "zipPicker": "true", "zipSave": "true", "documentSave": "true", "uid": uid, "origin": Self.origin.absoluteString, "prefix": Self.prefix, "bootstrap": Self.bootstrap.absoluteString])
         config.userContentController.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         let web = WKWebView(frame: .zero, configuration: config)
         web.isInspectable = false
@@ -278,9 +392,13 @@ private final class SchoolSessionOwner: NSObject, WKNavigationDelegate, WKUIDele
             spinner?.removeFromSuperview(); spinner = nil
             overlay?.viewWithTag(7814)?.removeFromSuperview()
             webView.isHidden = false
+            if protectSession && UIApplication.shared.applicationState != .active {
+                backgroundSince = ProcessInfo.processInfo.systemUptime
+            }
             webView.evaluateJavaScript("window.dispatchEvent(new Event('adminerva-native-workspace-visible'))", completionHandler: nil)
             if let call = pending { pending = nil; resolve(call, "authorized", admitted: true) }
         }
+        if sessionLocked && UIApplication.shared.applicationState == .active { restoreForeground() }
     }
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
         if webView === privateView && !active { close() }
@@ -335,6 +453,10 @@ private final class SchoolSessionOwner: NSObject, WKNavigationDelegate, WKUIDele
             filePicker = nil; picker.delegate = nil
             if picker.presentingViewController != nil { picker.dismiss(animated: false) }
         }
+        if let camera = admissionCamera {
+            admissionCamera = nil; camera.delegate = nil
+            if camera.presentingViewController != nil { camera.dismiss(animated: false) }
+        }
         if let directory = stagedDirectory {
             stagedDirectory = nil
             do { try FileManager.default.removeItem(at: directory) }
@@ -353,6 +475,59 @@ private final class SchoolSessionOwner: NSObject, WKNavigationDelegate, WKUIDele
         filePicker = picker; host.present(picker, animated: true)
         return true
     }
+    private func presentAdmissionCamera(_ attempt: UInt64, _ epoch: UInt64, _ id: String) {
+        guard fileContext(attempt, epoch, id), filePhase == "admission-camera", !sessionLocked,
+              UIApplication.shared.applicationState == .active, let host,
+              host.viewIfLoaded?.window != nil, host.presentedViewController == nil,
+              UIImagePickerController.isSourceTypeAvailable(.camera) else { finishFile("unavailable"); return }
+        let picker = UIImagePickerController()
+        picker.sourceType = .camera; picker.mediaTypes = [UTType.image.identifier]
+        picker.cameraCaptureMode = .photo; picker.allowsEditing = false
+        picker.modalPresentationStyle = .fullScreen; picker.delegate = self
+        admissionCamera = picker; host.present(picker, animated: true)
+    }
+    private func beginAdmissionCamera(_ id: String, reply: @escaping (Any?, String?) -> Void) {
+        beginFile(id, phase: "admission-camera", reply: reply)
+        let attempt = generation, epoch = documentEpoch
+        switch AVCaptureDevice.authorizationStatus(for: .video) {
+        case .authorized: presentAdmissionCamera(attempt, epoch, id)
+        case .notDetermined:
+            AVCaptureDevice.requestAccess(for: .video) { [weak self] allowed in
+                DispatchQueue.main.async {
+                    guard let self, self.fileContext(attempt, epoch, id), self.filePhase == "admission-camera" else { return }
+                    if allowed { self.presentAdmissionCamera(attempt, epoch, id) }
+                    else { self.finishFile("denied") }
+                }
+            }
+        default: finishFile("denied")
+        }
+    }
+    func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
+        guard picker === admissionCamera else { return }
+        finishFile("canceled")
+    }
+    func imagePickerController(_ picker: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
+        guard picker === admissionCamera, let id = fileId, filePhase == "admission-camera",
+              fileContext(generation, documentEpoch, id), !sessionLocked else { return }
+        guard let image = info[.originalImage] as? UIImage,
+              image.size.width.isFinite, image.size.height.isFinite,
+              image.size.width > 0, image.size.height > 0 else { finishFile("invalid"); return }
+        // Re-encode a bounded, orientation-normalized image. No photo library
+        // access, location metadata, persistent path, or automatic upload.
+        let factor = min(1, 1800 / max(image.size.width, image.size.height))
+        let size = CGSize(width: max(1, floor(image.size.width * factor)), height: max(1, floor(image.size.height * factor)))
+        let format = UIGraphicsImageRendererFormat(); format.scale = 1; format.opaque = true
+        let normalized = UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            image.draw(in: CGRect(origin: .zero, size: size))
+        }
+        for quality in [CGFloat(0.85), CGFloat(0.65), CGFloat(0.45)] {
+            if let data = normalized.jpegData(compressionQuality: quality),
+               !data.isEmpty, data.count <= 2 * 1024 * 1024, Self.validFile(data, format: "jpg") {
+                finishFile("selected", data: data.base64EncodedString()); return
+            }
+        }
+        finishFile("invalid")
+    }
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage,
                                replyHandler: @escaping (Any?, String?) -> Void) {
         let frame = message.frameInfo
@@ -368,6 +543,7 @@ private final class SchoolSessionOwner: NSObject, WKNavigationDelegate, WKUIDele
         }
         let action = parts[0], id = parts[1]
         func reply(_ state: String) { replyHandler(["id": id, "state": state], nil) }
+        if sessionLocked && action != "cancel" { reply("unavailable"); return }
         if action == "cancel" {
             if id == fileId, filePhase == "ready" { finishFile("canceled") }
             reply("canceled"); return
@@ -385,6 +561,12 @@ private final class SchoolSessionOwner: NSObject, WKNavigationDelegate, WKUIDele
             let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.pdf, .jpeg, .png], asCopy: false)
             if !presentFilePicker(picker) { finishFile("unavailable") }
             return
+        }
+        if action == "capture-admission" {
+            guard parts.count == 2, route == "school-enrollment.html", fileId == nil,
+                  UIApplication.shared.applicationState == .active,
+                  UIImagePickerController.isSourceTypeAvailable(.camera) else { reply("unavailable"); return }
+            beginAdmissionCamera(id, reply: replyHandler); return
         }
         if action == "save" {
             guard parts.count == 3, fileId == nil, fileCleanupReady,
@@ -481,6 +663,9 @@ private final class SchoolSessionOwner: NSObject, WKNavigationDelegate, WKUIDele
     }
     private func close(reason: String = "session-ended") {
         generation &+= 1; documentEpoch &+= 1; documentReady = false
+        protectSession = false; sessionLocked = false; backgroundSince = nil; resumeVerified = false
+        resumeContext?.invalidate(); resumeContext = nil
+        lockControls = nil; lockMessage = nil; verifyButton = nil
         finishFile("unavailable")
         _ = MobileUnreadBadge.shared.set(0)
         task?.cancel(); task = nil; session?.invalidateAndCancel(); session = nil

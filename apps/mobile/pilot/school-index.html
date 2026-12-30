@@ -16,6 +16,18 @@
     <section class="mobile-school-card" aria-labelledby="school-welcome">
       <h2 id="school-welcome">Welcome back</h2>
       <p id="notice" role="status">Checking this device…</p>
+      <p id="mobile-connectivity" role="status" aria-live="polite" hidden></p>
+      <label id="pilot-resume-lock-option" class="mobile-resume-option" hidden>
+        <input id="pilot-resume-lock" type="checkbox">
+        <span><strong>Protect this session with biometrics</strong><small>Require device verification after at least one minute away. Regular account sign-in is still required.</small></span>
+      </label>
+      <label id="pilot-persistent-option" class="mobile-resume-option" hidden>
+        <input id="pilot-persistent-enroll" type="checkbox">
+        <span><strong>Enable biometric sign-in on this device</strong><small>For up to seven days after verified password sign-in. Online school access checks remain required.</small></span>
+      </label>
+      <button id="pilot-persistent-signin" type="button" hidden>Sign in with fingerprint or face</button>
+      <button id="pilot-persistent-forget" type="button" hidden>Forget biometric sign-in</button>
+      <p id="pilot-persistent-status" role="status" aria-live="polite"></p>
       <div id="school-signin"></div>
     </section>
     <section class="mobile-school-tools" aria-label="Device settings">
@@ -24,6 +36,10 @@
       <p id="pilot-update-status" role="status" aria-live="polite"></p>
       <button id="pilot-badge" type="button" hidden>Notification badge settings</button>
       <p id="pilot-badge-status" role="status" aria-live="polite"></p>
+      <button id="pilot-biometric-test" type="button" hidden>Test fingerprint or face verification</button>
+      <p id="pilot-biometric-status" role="status" aria-live="polite"></p>
+      <button id="pilot-push-test" type="button" hidden>Test notification connection (development only)</button>
+      <p id="pilot-push-test-status" role="status" aria-live="polite"></p>
     </section>
   </main>
   <script type="module" src="school-entry.mjs"></script>

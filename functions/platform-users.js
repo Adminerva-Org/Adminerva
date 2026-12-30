@@ -7,7 +7,7 @@
  */
 const {FieldValue}=require("firebase-admin/firestore");
 const {importExistingActivityConsent}=require("./existing-activity-consent.js");
-const {platformAuthority,TenantAccessError,schoolEnrollmentMode}=require("./tenant-access.js");
+const {platformAuthority,TenantAccessError,schoolEnrollmentMode,isDemoIdentityReservation,assertOrdinarySchoolIdentity,isDraftDemoSchool}=require("./tenant-access.js");
 
 function deny(code,message){throw new TenantAccessError(code,message)}
 function checkedUid(value){
@@ -98,6 +98,7 @@ async function platformGrantRecord({db,uid}){
 
 function testStudentSummary(snapshot){
   const data=snapshot?.exists?snapshot.data():null;
+  if(isDemoIdentityReservation(data))return {active:false,status:data.status==="reserved"?"demo_reserved":data.status==="retired"?"demo_retired":"demo_review_required",revision:Number(data.revision)||0,demoSchoolId:String(data.schoolId||"").slice(0,64),demoStaged:data.staged===true};
   return {
     active:Boolean(snapshot?.exists&&data?.kind==="student"&&data?.status==="active"),
     status:snapshot?.exists&&data?.kind==="student"?String(data.status||"retired"):"none",
@@ -168,6 +169,56 @@ function createPlatformUserService({db,auth}){
       }).sort((a,b)=>a.name.localeCompare(b.name)||a.schoolId.localeCompare(b.schoolId))};
     }
 
+    // Retirement is a terminal preparation-state change, not release to an
+    // ordinary login. Keep kind:"demo" and all identity binding/audit evidence.
+    if(action==="retire_demo_reservation"){
+      const uid=checkedUid(input.uid),auditReason=reason(input.reason),
+        expectedRevision=input.expectedRevision,schoolId=String(input.schoolId||""),
+        ref=db.doc("platform_test_accounts/"+uid);
+      if(!Number.isSafeInteger(expectedRevision)||expectedRevision<1||
+        !/^[a-z][a-z0-9-]{1,63}$/.test(schoolId)||input.confirmKeepRestricted!==true)
+        deny("invalid-argument","Refresh the exact demo reservation and confirm that the login will remain restricted.");
+      let result;
+      await db.runTransaction(async tx=>{
+        const [current,actor,school,member,index]=await Promise.all([
+          tx.get(ref),tx.get(db.doc("platform_admins/"+authority.uid)),tx.get(db.doc("platform_schools/"+schoolId)),
+          tx.get(db.doc("schools/"+schoolId+"/memberships/"+uid)),tx.get(db.doc("platform_users/"+uid+"/memberships/"+schoolId))
+        ]);
+        if(!actor.exists||actor.data()?.role!=="platform_admin"||actor.data()?.status!=="active")
+          deny("permission-denied","An explicit active System Administrator grant is required.");
+        const data=current.data();
+        if(!current.exists||data?.kind!=="demo"||data.status!=="reserved"||data.uid!==uid||data.schoolId!==schoolId||data.revision!==expectedRevision)
+          deny("failed-precondition","The demo reservation changed. Refresh the account.");
+        if(!school.exists||school.data()?.tenantPurpose!=="demo")
+          deny("failed-precondition","The reserved tenant requires reconciliation.");
+        const staged=data.staged===true;
+        if(staged){
+          if(input.confirmPreserveSchoolRecords!==true||!isDraftDemoSchool(school.data()))
+            deny("failed-precondition","Confirm preservation of school records in the designated demo draft before quarantine.");
+          if(!/^[A-Za-z0-9_-]{1,128}$/.test(data.personId||"")||!["teacher","registrar","student"].includes(data.role))
+            deny("failed-precondition","Staged identity binding requires individual reconciliation.");
+          const person=await tx.get(db.doc("schools/"+schoolId+"/people/"+data.personId));
+          const record=person.data(),membership=member.data(),pointer=index.data();
+          const matches=row=>row?.schoolId===schoolId&&row.status==="suspended"&&Array.isArray(row.roles)&&row.roles.length===1&&row.roles[0]===data.role&&
+            row.demoPreparation?.status==="staged"&&row.demoPreparation.personId===data.personId;
+          if(!member.exists||!index.exists||!matches(membership)||!matches(pointer)||membership.personId!==data.personId||
+            !person.exists||record.schoolId!==schoolId||record.authUid!==uid||record.kind!==(data.role==="student"?"student":"staff"))
+            deny("failed-precondition","Existing school membership or person binding requires individual reconciliation before quarantine.");
+          // Retain all school relationships. Retirement excludes the UID from
+          // staged eligibility while maintaining every ordinary authority fence.
+        }else if(member.exists||index.exists)
+          deny("failed-precondition","Existing school membership requires individual reconciliation before retirement.");
+        const revision=expectedRevision+1,now=FieldValue.serverTimestamp();
+        tx.update(ref,{status:"retired",revision,retiredAt:now,retiredByUid:authority.uid,
+          retireReason:auditReason,updatedAt:now,updatedByUid:authority.uid});
+        tx.create(db.collection("platform_audit").doc(),{schoolId,actorUid:authority.uid,targetUid:uid,
+          action:staged?"demo_staged_identity_quarantined":"demo_identity_reservation_retired",reason:auditReason,revision,
+          ...(staged?{personId:data.personId,role:data.role,schoolRecordsPreserved:true}:{}),createdAt:now});
+        result={uid,schoolId,status:"retired",revision,accessEnabled:false,ordinaryAccessRestricted:true,...(staged?{schoolRecordsPreserved:true}:{})};
+      });
+      return result;
+    }
+
     if(["mark_test_student","retire_test_student"].includes(action)){
       const uid=checkedUid(input.uid),auditReason=reason(input.reason),
         user=await getUserOrDeny(auth,uid),ref=db.doc("platform_test_accounts/"+uid),
@@ -185,8 +236,9 @@ function createPlatformUserService({db,auth}){
       }
       let nextRevision=1,nextStatus=retiring?"retired":"active";
       await db.runTransaction(async tx=>{
-        const current=await tx.get(ref),data=current.exists?current.data():null,
-          currentStatus=current.exists&&data?.kind==="student"?String(data.status||"retired"):"none",
+        const current=await tx.get(ref),data=current.exists?current.data():null;
+        if(isDemoIdentityReservation(data))deny("failed-precondition","A demo-only reservation cannot be converted to a mobile test-student designation.");
+        const currentStatus=current.exists&&data?.kind==="student"?String(data.status||"retired"):"none",
           revision=Number(data?.revision)||0,now=FieldValue.serverTimestamp();
         if(retiring){
           if(currentStatus!=="active")deny("failed-precondition","Only an active test-student designation can be retired.");
@@ -327,8 +379,9 @@ function createPlatformUserService({db,auth}){
       }
       let nextStatus,nextRevision;
       await db.runTransaction(async tx=>{
-        const current=await tx.get(ref),data=current.exists?current.data():null,
-          isPlatform=current.exists&&data?.role==="platform_admin",
+        const current=await tx.get(ref),data=current.exists?current.data():null;
+        if(!archiving)await assertOrdinarySchoolIdentity({db,uid,read:ref=>tx.get(ref)});
+        const isPlatform=current.exists&&data?.role==="platform_admin",
           status=isPlatform?String(data.status||"archived"):"none",
           revision=Number(data?.revision)||0,now=FieldValue.serverTimestamp();
         if(action==="grant_platform_admin"){

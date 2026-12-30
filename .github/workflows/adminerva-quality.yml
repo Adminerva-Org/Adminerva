@@ -22,7 +22,7 @@ jobs:
         run: npm ci --prefix functions --no-audit --no-fund
       - name: Verify pilot reference review and school-owned draft configuration
         run: |
-          node --test js/core/assessment-reflection-preview.test.mjs js/core/roster-identity-review.test.mjs js/core/roster-review-preview.test.mjs js/core/schedule-source-review.test.mjs js/core/school-document-layout.test.mjs js/core/school-form-preview.test.mjs tests/school-roster-enrichment-preview.test.mjs tests/school-document-template-drafts.test.mjs tests/school-document-letterhead.test.mjs tests/school-uniform-schedule-drafts.test.mjs
+          node --test js/core/assessment-reflection-narrative.test.mjs js/core/assessment-reflection-preview.test.mjs js/core/roster-identity-review.test.mjs js/core/roster-review-preview.test.mjs js/core/schedule-source-review.test.mjs js/core/school-document-layout.test.mjs js/core/school-form-preview.test.mjs tests/school-roster-enrichment-preview.test.mjs tests/school-document-template-drafts.test.mjs tests/school-document-letterhead.test.mjs tests/school-uniform-schedule-drafts.test.mjs
           python3 scripts/test-shs-supplement-preflight.py
           python3 scripts/test-shs-schedule-preflight.py
           python3 scripts/test-shs-private-review-input.py
@@ -30,7 +30,7 @@ jobs:
       - name: Check Agency task authorization and revision lifecycle
         run: node --test functions/tests/platform-agency.test.js tests/agency-worker.test.mjs tests/agency-chatgpt.test.mjs
       - name: Test school announcement authorization and lifecycle
-        run: node --test tests/school-announcements.test.mjs tests/staff-appointments.test.mjs tests/announcement-notification-feed.test.mjs
+        run: node --test tests/school-announcements.test.mjs tests/staff-appointments.test.mjs tests/announcement-notification-feed.test.mjs tests/practice-platform-leaderboard.test.mjs
       - name: Audit sitewide interactive controls
         continue-on-error: true
         run: node scripts/audit-interactive-controls.mjs
@@ -41,15 +41,15 @@ jobs:
       - name: Validate disabled native sign-in, credential replay and device quotas
         run: node --test tests/native-client-handoff.test.mjs tests/native-handoff-rate-limit.test.mjs tests/native-desktop-ipc.test.mjs tests/native-session-admission.test.mjs tests/native-session-partition.test.mjs tests/native-pilot-packaging.test.mjs tests/native-release-index.test.mjs tests/native-mobile-pairing.test.mjs tests/native-mobile-signin.test.mjs tests/native-mobile-host.test.mjs tests/native-mobile-session-admission.test.mjs tests/native-mobile-bridge-runtime.test.mjs tests/native-release-assets.test.mjs tests/native-windows-pilot-update.test.mjs tests/native-macos-pilot-update.test.mjs tests/native-notification-badge.test.mjs tests/download-page.test.mjs
       - name: Validate inactive Exam Integrity and cross-platform readiness contracts
-        run: node --test tests/exam-monitoring-model.test.mjs tests/exam-activity-monitor.test.mjs tests/exam-client-readiness.test.mjs tests/school-exam-integrity.test.mjs tests/exam-policy-draft.test.mjs tests/exam-policy-draft-editor.test.mjs tests/exam-notice-view.test.mjs
+        run: node --test tests/exam-monitoring-model.test.mjs tests/exam-activity-monitor.test.mjs tests/exam-client-readiness.test.mjs tests/school-exam-integrity.test.mjs tests/exam-policy-draft.test.mjs tests/exam-policy-draft-editor.test.mjs tests/exam-notice-view.test.mjs tests/companion-readiness-preflight.test.cjs
 
       - name: Test grading evidence and feedback regressions
         run: |
           node --test tests/google-docs-export.test.mjs
-          node --test tests/staff-workspaces.test.mjs
+          node --test tests/staff-workspaces.test.mjs tests/school-lesson-storage.test.mjs tests/school-planning-review.test.mjs
           node --test functions/tests/school-class-tv-policy.test.js functions/tests/school-class-tv.test.js functions/tests/school-class-tv-pairing.test.js
           node --test tests/admissions.test.mjs
-          node --test tests/admin-setup.test.mjs tests/student-practice-ux.test.mjs tests/student-workspace-ux.test.mjs tests/practice-review-ux.test.mjs tests/settings-connections.test.mjs tests/settings-architecture.test.mjs tests/connection-cache.test.mjs tests/library-processing.test.mjs tests/pages-release.test.mjs js/core/report-dialog.test.mjs
+          node --test tests/admin-setup.test.mjs tests/academic-bulk-offerings.test.mjs tests/student-practice-ux.test.mjs tests/student-workspace-ux.test.mjs tests/practice-review-ux.test.mjs tests/settings-connections.test.mjs tests/settings-architecture.test.mjs tests/connection-cache.test.mjs tests/library-processing.test.mjs tests/pages-release.test.mjs js/core/report-dialog.test.mjs
           node --test tests/review-resilience.test.mjs js/repo-review/services/github-evidence-client.test.mjs
           node --test tests/evidence-readiness.test.mjs
           node --test tests/student-search.test.mjs tests/help-access.test.mjs
@@ -210,7 +210,7 @@ jobs:
       - name: Install Firebase emulator and test SDK
         run: npm install --no-audit --no-fund --no-save @firebase/rules-unit-testing@4 firebase@11 firebase-tools@14 firebase-admin@13
       - name: Test Firestore permissions in an isolated emulator
-        run: npx firebase emulators:exec --project demo-adminerva-security --only firestore 'node --test --test-concurrency=1 tests/firestore-rules.test.mjs tests/monitoring-maintenance.emulator.mjs tests/staff-workspaces.emulator.mjs tests/studio-submissions.emulator.mjs tests/school-assessment-drafts.emulator.mjs tests/admissions.emulator.mjs tests/practice-rankings.emulator.mjs tests/practice-authority.emulator.mjs tests/platform-agency.emulator.mjs tests/advisory-assignment.emulator.mjs tests/classroom-stream-pagination.emulator.mjs'
+        run: npx firebase emulators:exec --project demo-adminerva-security --only firestore 'node --test --test-concurrency=1 tests/firestore-rules.test.mjs tests/monitoring-maintenance.emulator.mjs tests/staff-workspaces.emulator.mjs tests/studio-submissions.emulator.mjs tests/school-assessment-drafts.emulator.mjs tests/admissions.emulator.mjs tests/practice-rankings.emulator.mjs tests/practice-authority.emulator.mjs tests/platform-agency.emulator.mjs tests/advisory-assignment.emulator.mjs tests/classroom-stream-pagination.emulator.mjs tests/school-planning-review.emulator.mjs'
   pages-release:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     needs: [javascript-regressions, firestore-security]

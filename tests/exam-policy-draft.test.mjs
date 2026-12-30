@@ -70,3 +70,28 @@ test("proposed in-app observation scope is revisioned and remains separate from 
  assert.equal(record.informationalOnly,true);assert.equal(record.observationProfile,undefined);
  assert.equal(record.enabled,false);
 });
+
+test("safeguard planning is revision-bound and cannot authorize observation or become notice approval",async()=>{
+ const {call,rows,path,prefix}=fixture();
+ const empty={noticeAndChoice:false,accommodations:false,retentionAndAccess:false,humanReviewAndAppeal:false};
+ assert.deepEqual((await call("exam_policy_draft_get")).safeguardPlan,empty);
+ const draft={notice:"Planned safeguards",retentionDays:7,observationProfile:"in_app_status",expectedRevision:0};
+ for(const safeguardPlan of [null,[],{noticeAndChoice:"true"},{humanReviewAndAppeal:1},{monitoringAuthorized:true},{unknown:true}]){
+  await assert.rejects(call("exam_policy_draft_save",{...draft,safeguardPlan}),{code:"invalid-argument"});
+ }
+ const safeguardPlan=Object.fromEntries(Object.keys(empty).map(key=>[key,true]));
+ const saved=await call("exam_policy_draft_save",{...draft,safeguardPlan});
+ assert.deepEqual(saved.safeguardPlan,safeguardPlan);
+ assert.equal(saved.observationAuthorized,false);
+ assert.equal(saved.monitoringActive,false);
+ assert.equal(rows.get(path).enabled,false);
+ const decision=await call("exam_policy_notice_approve",{expectedRevision:1,expectedApprovedRevision:0,confirmInformationalOnly:true});
+ assert.deepEqual(decision.safeguardPlan,safeguardPlan);
+ assert.equal(decision.observationAuthorized,false);
+ assert.equal(rows.get(prefix+"exam_integrity_config/approved_notice").safeguardPlan,undefined);
+ await assert.rejects(call("exam_policy_draft_save",{...draft,safeguardPlan}),{code:"failed-precondition"});
+ const legacy=await call("exam_policy_draft_save",{...draft,expectedRevision:1});
+ assert.deepEqual(legacy.safeguardPlan,empty,"older clients cannot carry earlier confirmations forward");
+ assert.equal(legacy.observationAuthorized,false);
+ assert.equal(rows.get(prefix+"exam_integrity_config/approved_notice/revisions/1").informationalOnly,true);
+});

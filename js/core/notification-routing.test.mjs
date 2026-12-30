@@ -53,3 +53,11 @@ test('school notifications preserve exact assessment and classroom destinations'
   assert.equal(notificationTarget('school-gradebook.html'),'school-gradebook.html');
   assert.equal(notificationTarget('teacher-assessment-library.html'),'teacher-assessment-library.html');
 });
+
+
+test("platform reminder route is generic and rejects incident or school identifiers",()=>{
+ assert.equal(notificationTarget("platform-operations.html"),"platform-operations.html");
+ assert.equal(notificationTarget("platform-operations.html?incident=private"),"issues.html");
+ assert.equal(notificationTarget("platform-operations.html?schoolId=school-a"),"issues.html");
+ assert.equal(notificationTarget("platform-operations.html#private"),"issues.html");
+});

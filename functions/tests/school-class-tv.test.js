@@ -129,6 +129,8 @@ test("ended, foreign, attendance-only, or stale adviser appointments do not conf
 test("suspension, archived sections and expired academic years deny every role", async () => {
   for (const overrides of [
     {"platform_schools/fixture": {state: "suspended"}},
+    {"platform_schools/fixture": {state: "active", tenantPurpose: "demo"}},
+    {"platform_schools/fixture": {state: "pilot", tenantPurpose: "demo"}},
     {[prefix + "sections/section-a"]: {schoolId: "fixture", status: "archived"}},
     {[prefix + "academic_years/year-a"]: {schoolId: "fixture", status: "active", startDate: "2025-06-01", endDate: "2026-05-30"}}
   ]) {
@@ -426,6 +428,7 @@ test("pairing revalidates the active adviser, school, section and year, and resp
     [adviserPath, {status: "ended"}],
     [prefix + "memberships/teacher", {status: "suspended"}],
     ["platform_schools/fixture", {state: "suspended"}],
+    ["platform_schools/fixture", {tenantPurpose: "demo"}],
     [prefix + "academic_years/year-a", {endDate: "2026-11-30"}],
     [prefix + "sections/section-a", {status: "archived"}]
   ]) {
@@ -1214,6 +1217,11 @@ test("typed lobby devices reuse the global pairing budget and bounded persistent
  current.rows["platform_schools/fixture"].state="suspended";
  assert.equal(await current.lobbyFeed(freshInput),null);
  current.rows["platform_schools/fixture"].state="active";
+ current.rows["platform_schools/fixture"].tenantPurpose="demo";
+ assert.equal(await current.lobbyFeed(freshInput),null);
+ assert.deepEqual(await current.pairCode(rotated.code),{paired:false});
+ await assert.rejects(current.channel("admin",{action:"display_channel_catalog"}),denied);
+ delete current.rows["platform_schools/fixture"].tenantPurpose;
  await current.channel("admin",{action:"disable_display_channel",channelId:id,expectedRevision:3});
  assert.equal(await current.lobbyFeed(freshInput),null);
  assert.deepEqual(await current.pairCode(rotated.code),{paired:false});
@@ -1687,4 +1695,19 @@ test("private poster delivery rechecks exact publication, live device pool and r
  current.advanceBy(20000);assert.deepEqual(await current.media(input),{available:false});
  current.rows[publicationPath]={...row,visibleUntil:time+60000};
  await current.release(paired);assert.equal(await current.media(input),null);
+});
+
+
+test("demo designation invalidates existing classroom display device authority without deleting records",async()=>{
+ const current=setup();
+ const {pin}=await rotate(current);
+ const device=await current.pair(pin);
+ assert.equal(device.paired,true);
+ assert.ok(await current.authorize(device));
+ const path=prefix+"class_tv_devices/"+device.deviceId;
+ assert.ok(current.rows[path]);
+ current.rows["platform_schools/fixture"].tenantPurpose="demo";
+ assert.equal(await current.authorize(device),null);
+ assert.deepEqual(await current.pair(pin),{paired:false});
+ assert.ok(current.rows[path]);
 });

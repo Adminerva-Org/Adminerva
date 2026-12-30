@@ -1,7 +1,7 @@
 "use strict";
 /** Canonical school staff appointment, distinct from login membership and teaching assignments.
  * Classification is an institutional relationship, not an access-role grant. */
-const {TenantAccessError}=require("./tenant-access.js");
+const {TenantAccessError,isDraftDemoSchool}=require("./tenant-access.js");
 const {FieldValue}=require("firebase-admin/firestore");
 const TYPES=new Set(["faculty","non_teaching","both"]);
 const LEVELS=new Set(["none","middle","executive"]);
@@ -54,7 +54,8 @@ async function changeStaffAppointment({db,ctx,personId,input,stamp=()=>FieldValu
       tx.get(db.doc(root+"people/"+personId)),tx.get(ref)
     ]);
     const member=admin.data(),p=person.data(),row=snapshot.data();
-    if(!["active","pilot"].includes(school.data()?.state)||member?.schoolId!==ctx.schoolId||member.status!=="active"||!Array.isArray(member.roles)||!member.roles.includes("school_admin"))
+    const institution=school.data(),allowed=institution?.tenantPurpose==="demo"?isDraftDemoSchool(institution)&&ctx.demoDraftPreparation===true:["active","pilot"].includes(institution?.state);
+    if(!allowed||member?.schoolId!==ctx.schoolId||member.status!=="active"||!Array.isArray(member.roles)||!member.roles.includes("school_admin"))
       fail("permission-denied","School Administrator access has changed.");
     if(!p||p.schoolId!==ctx.schoolId||p.kind!=="staff"||p.status!=="active")fail("failed-precondition","Select an active staff person in this school.");
     if(row&&!matches(row,ctx.schoolId,personId))fail("failed-precondition","Staff appointment scope could not be verified.");

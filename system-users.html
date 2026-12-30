@@ -7,7 +7,7 @@
   <title>Users · System Admin · Adminerva</title>
   <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
   <link rel="stylesheet" href="css/first-paint.css?v=4.0.0">
-  <link rel="stylesheet" href="css/adminerva-ui.css?v=9f72b85385fb">
+  <link rel="stylesheet" href="css/adminerva-ui.css?v=a216a9a207e8">
   <script defer src="https://cdn.tailwindcss.com"></script>
   <style>
     .pu-shell{max-width:1280px;margin:auto;padding:1rem}
@@ -25,8 +25,15 @@
     .pu-dialog::backdrop{background:#020617aa}
     [hidden]{display:none!important}
     @media(max-width:640px){.pu-shell{padding:.7rem}}
-  </style>
-<link rel="stylesheet" href="css/platform-admin-workflow.css?v=9f72b85385fb"></head>
+  /* Recovery controls use the shared theme and keep sensitive links inside the dialog. */
+.pu-dialog{color:var(--av-ink,#14243c);background:var(--av-surface,#fff);overflow:auto;max-width:calc(100vw - 1rem)}
+.pu-dialog .pu-input{background:var(--av-surface,#fff);color:var(--av-ink,#14243c);border-color:var(--av-border-strong,#bfcde0)}
+.pu-dialog :is(#pu-reset-status,#pu-action-status)[data-av-state]:not(:empty){padding:.55rem .65rem;border:1px solid var(--av-border,#dce4f0);border-inline-start:3px solid var(--av-primary,#2755c8);border-radius:.45rem;background:var(--av-surface-muted,#f8fafd);color:var(--av-ink,#14243c);overflow-wrap:anywhere}
+.pu-dialog :is(#pu-reset-status,#pu-action-status)[data-av-state=error]{border-inline-start-color:#b91c1c}
+.pu-dialog :is(#pu-reset-status,#pu-action-status)[data-av-state=attention]{border-inline-start-color:#b45309}
+@media(max-width:480px){.pu-dialog #pu-reset-output .pu-btn,.pu-dialog #pu-reset-password{width:100%;min-height:44px}.pu-dialog #pu-reset-output .flex{display:grid;grid-template-columns:minmax(0,1fr)}}
+</style>
+<link rel="stylesheet" href="css/platform-admin-workflow.css?v=a216a9a207e8"></head>
 <body id="pageBody" class="hidden bg-slate-50 min-h-screen text-slate-900">
 <div id="adminerva-nav" data-module="admin" data-page="system-users"></div>
 <main class="pu-shell space-y-4">
@@ -67,10 +74,23 @@
     </div>
   </section>
 
+  <section class="pu-panel" id="pu-demo-directory" aria-labelledby="pu-demo-title">
+    <h2 id="pu-demo-title" class="font-extrabold text-lg">Demo accounts</h2>
+    <p class="text-sm text-slate-600 mt-1">Find existing Gmail demo logins, including plus aliases, in the verified platform directory. Matching a mailbox is discovery only; it does not confirm demo-only school access.</p>
+    <div class="flex flex-col sm:flex-row sm:items-end gap-3 mt-3">
+      <label class="text-sm font-bold flex-1 min-w-0">Demo base Gmail address
+        <input id="pu-demo-mailbox" class="pu-input mt-1" type="email" autocomplete="off" spellcheck="false" maxlength="254" placeholder="demo.mailbox@gmail.com">
+      </label>
+      <button id="pu-demo-show" class="pu-btn primary" type="button" disabled>Show demo accounts</button>
+      <button id="pu-demo-clear" class="pu-btn" type="button" hidden>Show all accounts</button>
+    </div>
+    <p id="pu-demo-status" class="text-sm text-slate-600 mt-2" role="status" aria-live="polite">Enter the base Gmail address to find its existing aliases. Passwords cannot be retrieved from Firebase; use Manage for recovery.</p>
+  </section>
+
   <section class="pu-panel overflow-hidden">
     <div class="flex items-center justify-between gap-3 mb-3">
       <div>
-        <h2 class="font-extrabold text-lg">Account directory</h2>
+        <h2 id="pu-directory-title" class="font-extrabold text-lg">Account directory</h2>
         <p class="text-xs text-slate-500">Search loaded accounts; open an account for its ID, memberships and diagnostic history.</p>
       </div>
       <span id="pu-count" class="pu-chip">—</span>
@@ -107,6 +127,22 @@
     </div>
 
     <div id="pu-detail-account" class="grid sm:grid-cols-2 gap-3 mt-4"></div>
+    <section class="mt-5 rounded-xl border border-slate-200 p-4">
+      <h3 class="font-extrabold">Password recovery</h3>
+      <p class="text-sm text-slate-600 mt-1">Generate a secure reset link for this exact login. Open it to choose a new password. No old password or written reason is required; the action is audited.</p>
+      <button id="pu-reset-password" class="pu-btn primary mt-3" type="button" disabled>Generate reset link</button>
+      <div id="pu-reset-output" class="mt-3" hidden>
+        <label class="text-xs font-bold">Password reset link
+          <input id="pu-reset-link" class="pu-input mt-1 text-xs" readonly autocomplete="off" spellcheck="false">
+        </label>
+        <div class="flex flex-wrap gap-2 mt-2">
+          <button id="pu-open-reset" class="pu-btn primary" type="button">Open reset link</button>
+          <button id="pu-copy-reset" class="pu-btn" type="button">Copy reset link</button>
+        </div>
+        <p class="text-xs text-slate-600 mt-2">Treat this one-time link like a password. Do not share screenshots or post it in chat.</p>
+      </div>
+      <p id="pu-reset-status" class="text-sm text-slate-600 mt-3" role="status" aria-live="polite"></p>
+    </section>
 
     <section class="mt-5 rounded-xl border border-slate-200 p-4">
       <h3 class="font-extrabold">Login account lifecycle</h3>
@@ -115,27 +151,40 @@
         <label class="text-sm font-bold">Display name
           <input id="pu-profile-name" class="pu-input mt-1" maxlength="140">
         </label>
-        <div class="sm:row-span-2">
-          <label class="text-sm font-bold">Administrative reason
-            <textarea id="pu-reason" class="pu-input mt-1" maxlength="500" placeholder="Required for account changes and recovery actions"></textarea>
-          </label>
-          <p class="text-[11px] text-slate-500 mt-1">Minimum 12 characters. Stored in the platform audit trail.</p>
-        </div>
         <div class="flex flex-wrap gap-2 self-end">
           <button id="pu-save-profile" class="pu-btn" type="button">Save profile</button>
-          <button id="pu-reset-password" class="pu-btn" type="button">Generate reset link</button>
           <button id="pu-platform-authority" class="pu-btn" type="button">Grant Platform Admin</button>
           <button id="pu-lifecycle" class="pu-btn warn" type="button">Disable account</button>
         </div>
       </div>
-      <div id="pu-reset-output" class="mt-3" hidden>
-        <label class="text-xs font-bold">Password reset link
-          <input id="pu-reset-link" class="pu-input mt-1 text-xs" readonly>
-        </label>
-        <div class="flex justify-end mt-2"><button id="pu-copy-reset" class="pu-btn" type="button">Copy reset link</button></div>
-      </div>
+      <p class="text-xs text-slate-500 mt-2">Platform authority and account status changes request an audit reason when selected. Ordinary display-name edits are automatically audited.</p>
       <p id="pu-action-status" class="text-sm text-slate-600 mt-3" role="status" aria-live="polite"></p>
     </section>
+
+    <details id="pu-vault-legacy" class="mt-5 rounded-xl border border-slate-200 p-4" hidden>
+      <summary class="font-bold text-sm cursor-pointer">Previously saved demo credentials (optional)</summary>
+    <section id="pu-vault" class="mt-3" hidden>
+      <h3 class="font-extrabold">Legacy demo password vault</h3>
+      <p class="text-xs text-slate-600 mt-1">Use this only to review or manage previously saved encrypted demo credentials or an interrupted vault operation. For routine password recovery, generate the reset link above. Firebase cannot retrieve an unsaved password.</p>
+      <p id="pu-vault-status" class="text-sm text-slate-600 mt-2" role="status" aria-live="polite"></p>
+      <button id="pu-vault-check" class="pu-btn mt-3" type="button" disabled>Check vault status</button>
+      <div class="grid sm:grid-cols-[minmax(0,1fr)_auto] gap-2 items-end mt-3">
+        <label class="text-sm font-bold min-w-0">New demo password (12+ characters)
+          <input id="pu-vault-password" class="pu-input mt-1" type="password" autocomplete="off" spellcheck="false" autocapitalize="off" maxlength="1024" disabled>
+        </label>
+        <button id="pu-vault-save" class="pu-btn primary" type="button" disabled>Set &amp; save password</button>
+      </div>
+      <div class="flex flex-wrap gap-2 mt-3">
+        <button id="pu-vault-reveal" class="pu-btn" type="button" disabled>Reveal password</button>
+        <button id="pu-vault-forget" class="pu-btn warn" type="button" disabled>Remove saved copy</button>
+      </div>
+      <div class="flex flex-wrap gap-2 mt-2">
+        <input id="pu-vault-revealed" class="pu-input" type="text" aria-label="Temporarily revealed demo password" autocomplete="off" spellcheck="false" autocapitalize="off" readonly hidden>
+        <button id="pu-vault-hide" class="pu-btn" type="button" hidden>Hide password</button>
+        <button id="pu-vault-copy" class="pu-btn" type="button" hidden>Copy password</button>
+      </div>
+    </section>
+    </details>
 
     <section class="mt-5 rounded-xl border border-indigo-200 bg-indigo-50 p-4">
       <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
@@ -149,7 +198,7 @@
       <label class="text-sm font-bold text-indigo-950 block mt-3" for="pu-test-reason">Reason for test-student designation or school access
         <textarea id="pu-test-reason" class="pu-input mt-1" minlength="12" maxlength="500" rows="2" placeholder="For example: Controlled student login and school placement testing"></textarea>
       </label>
-      <p class="text-xs text-indigo-900 mt-1">Required for designation, retirement, school access and suspension (at least 12 characters). This reason is recorded in the relevant audit trail. You do not need to fill in the reason under Login account lifecycle.</p>
+      <p class="text-xs text-indigo-900 mt-1">Required for designation, retirement, school access and suspension (at least 12 characters). This reason is recorded in the relevant audit trail. No additional account-lifecycle reason is needed.</p>
       <div class="grid sm:grid-cols-[minmax(0,1fr)_auto] gap-3 items-end mt-3">
         <label class="text-sm font-bold text-indigo-950">Target school
           <select id="pu-test-school" class="pu-input mt-1">
@@ -178,7 +227,7 @@
       <div>
         <p class="text-xs font-extrabold uppercase tracking-widest text-blue-700">System Admin · create global login</p>
         <h2 id="pu-create-title" class="text-xl font-extrabold mt-1">Create account</h2>
-        <p class="text-sm text-slate-600 mt-1">Creates a Firebase login only. It does not grant a school membership or create a school person record.</p>
+        <p class="text-sm text-slate-600 mt-1">Creates a Firebase login and requests a password setup email. It does not grant a school membership or create a school person record.</p>
       </div>
       <button id="pu-create-close" class="pu-btn shrink-0" type="button">Close</button>
     </div>
@@ -190,9 +239,7 @@
         <input id="pu-create-email" class="pu-input mt-1" type="email" maxlength="254" autocomplete="off" required>
       </label>
     </div>
-    <label class="text-sm font-bold block mt-3">Administrative reason
-      <textarea id="pu-create-reason" class="pu-input mt-1" maxlength="500" required placeholder="Why this standalone login account is being created"></textarea>
-    </label>
+    
     <div id="pu-create-output" class="mt-3" hidden>
       <label class="text-xs font-bold">Initial password setup/reset link
         <input id="pu-create-link" class="pu-input mt-1 text-xs" readonly>
@@ -206,10 +253,10 @@
   </form>
 </dialog>
 
-<script defer src="js/core/release-footer.js?v=9f72b85385fb"></script>
-<script src="js/core/adminerva-loader.js?v=9f72b85385fb"></script>
-<script defer src="js/core/adminerva-nav.js?v=9f72b85385fb"></script>
-<script type="module" src="js/core/auth-guard-v4-pilot.js?v=9f72b85385fb"></script>
-<script type="module" src="js/core/platform-users.mjs?v=20261213-directory2"></script>
+<script defer src="js/core/release-footer.js?v=a216a9a207e8"></script>
+<script src="js/core/adminerva-loader.js?v=a216a9a207e8"></script>
+<script defer src="js/core/adminerva-nav.js?v=a216a9a207e8"></script>
+<script type="module" src="js/core/auth-guard-v4-pilot.js?v=a216a9a207e8"></script>
+<script type="module" src="js/core/platform-users.mjs?v=20261229-directory1"></script>
 </body>
 </html>

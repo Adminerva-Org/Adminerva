@@ -13,7 +13,7 @@ export function schoolAssignmentState(task={},submission,grade,now=Date.now()){
     return due>now?state("Revision requested","amber","action"):state("Revision window closed","rose","overdue");
   }
   if(grade)return state("Graded","emerald","completed");
-  if(submission.submitted===true)return state(task.submissionSource==="studio"&&submission.canResubmit===true?"Submitted · Revision allowed":submission.status==="reviewed"?"Reviewed":submission.status==="approved"?"Evidence approved":"Submitted","blue","completed");
+  if(submission.submitted===true)return state(submission.canResubmit===true?"Submitted · Revision allowed":submission.status==="reviewed"?"Reviewed":submission.status==="approved"?"Evidence approved":"Submitted","blue","completed");
   if(task.lifecycle==="closed")return state("Closed · No submission","slate","history");
   const manual=task.manualOpenRequired===true;
   if(manual&&task.manualAccessState==="closed")

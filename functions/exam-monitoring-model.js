@@ -28,6 +28,24 @@ function normalizeBrowserBatch(input){
   return {kind:event.kind,clientAt:event.clientAt};
  })};
 }
+// Pure review projection for one proposed in-app batch. These are reported
+// signals, not authenticated evidence, attendance, durations or misconduct.
+// No persistence, score, risk ranking, identity or automatic verdict.
+function summarizeProposedInAppBatch(input,profile){
+ const batch=normalizeProposedInAppBatch(input,profile);
+ const counts={lifecycle:0,visibility:0,focus:0,connectivity:0};
+ const categories={
+  exam_started:"lifecycle",exam_stopped:"lifecycle",
+  page_hidden:"visibility",page_visible:"visibility",
+  window_blurred:"focus",window_focused:"focus",
+  network_offline:"connectivity",network_online:"connectivity"
+ };
+ for(const event of batch.events)counts[categories[event.kind]]++;
+ return {taskId:batch.taskId,sessionEpoch:batch.sessionEpoch,source:"browser",
+  reportedEvents:batch.events.length,counts,scope:"single-batch",
+  chronologyVerified:false,deviceAttested:false,reviewDisposition:"unreviewed",
+  automaticFinding:false,gradeEffect:false};
+}
 function cleanApp(value){
  if(typeof value!=="string")throw TypeError("Invalid application name.");
  const label=value.trim();
@@ -45,4 +63,4 @@ function normalizeCompanionObservation(input){
  }
  return result;
 }
-module.exports={BROWSER_KINDS,COMPANION_KINDS,MAX_EVENTS,normalizeBrowserBatch,normalizeCompanionObservation,OBSERVATION_PROFILES,validateObservationProfile,normalizeProposedInAppBatch};
+module.exports={BROWSER_KINDS,COMPANION_KINDS,MAX_EVENTS,normalizeBrowserBatch,normalizeCompanionObservation,OBSERVATION_PROFILES,validateObservationProfile,normalizeProposedInAppBatch,summarizeProposedInAppBatch};

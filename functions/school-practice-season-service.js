@@ -188,11 +188,15 @@ function createSchoolPracticeSeasonService({
   (Number(y.completedCount||0)-Number(x.completedCount||0))||
   x.alias.localeCompare(y.alias)||String(x.schoolId).localeCompare(String(y.schoolId));
  async function platformPublicRows(season,time){
-  if(platformBoardCache.season===season&&platformBoardCache.expiresAt>time)
-   return platformBoardCache.rows.map(row=>({...row}));
   const schools=await db.collection("platform_schools").get(),
-   rankableSchools=schools.docs.filter(school=>["draft","pilot","active"].includes(String(school.data().state||""))),
-   schoolRows=await Promise.all(rankableSchools.map(async school=>{
+   rankableSchools=schools.docs.filter(school=>school.data().tenantPurpose!=="demo"&&["draft","pilot","active"].includes(String(school.data().state||""))),
+   eligibleSchoolIds=new Set(rankableSchools.map(school=>school.id)),
+   scopeKey=JSON.stringify([...eligibleSchoolIds].sort());
+  // Recheck registry scope even for a cached board so a newly designated demo
+  // tenant cannot remain visible until the score cache expires.
+  if(platformBoardCache.season===season&&platformBoardCache.scopeKey===scopeKey&&platformBoardCache.expiresAt>time)
+   return platformBoardCache.rows.filter(row=>eligibleSchoolIds.has(row.schoolId)).map(row=>({...row}));
+  const schoolRows=await Promise.all(rankableSchools.map(async school=>{
     const [members,scores,legacyScores]=await Promise.all([
      db.collection(prefix(school.id)+"memberships").get(),
      db.collection(prefix(school.id)+"practice_season_scores").get(),
@@ -214,7 +218,7 @@ function createSchoolPracticeSeasonService({
     });
    })),
    rows=schoolRows.flat().sort(rankSort);
-  platformBoardCache={season,expiresAt:time+30000,rows};
+  platformBoardCache={season,scopeKey,expiresAt:time+30000,rows};
   return rows.map(row=>({...row}));
  }
  async function publicLeaderboard(){

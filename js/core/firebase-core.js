@@ -69,6 +69,10 @@ if(nativeOwner&&expectedUid){
     document.addEventListener("visibilitychange",check);
     window.addEventListener("online",check);
     window.addEventListener("focus",check);
+    // Native WebViews may resume without a browser focus/visibility transition.
+    // Reuse the same throttled monitor; never reload or auto-submit on resume.
+    window.addEventListener("adminerva-native-workspace-foreground",check);
+    window.addEventListener("pageshow",event=>{if(event.persisted)check();});
     const timer=setInterval(check,5*60*1000);
     // BFCache restoration retains the original monitor, ordinary navigation destroys it.
     window.addEventListener("pagehide",event=>{if(!event.persisted){clearInterval(timer);monitor.stop();}});

@@ -2,6 +2,7 @@
 
 import WebKit
 import CryptoKit
+import LocalAuthentication
 
 // Adminerva diagnostic bridge. Synthetic profile test only; no live credentials.
 @objc(PilotHostPlugin)
@@ -17,15 +18,48 @@ public class PilotHostPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "redeemSchoolSession", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "cancelSchoolAdmission", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "openPilotTestFlight", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "configureUnreadBadge", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "configureUnreadBadge", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "testDeviceBiometrics", returnType: CAPPluginReturnPromise)
     ]
 
     @objc public func capabilities(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
             let supported: Bool
             if #available(iOS 17.0, *) { supported = true } else { supported = false }
-            call.resolve(["platform": "ios", "protocol": 1, "profileSupported": supported, "privateSessionReady": SchoolPilotBuild.enabled && supported, "testFlightEnabled": SchoolPilotBuild.enabled && SchoolPilotBuild.testflight, "nativeBadgeSupported": SchoolPilotBuild.enabled && supported])
+            call.resolve(["platform": "ios", "protocol": 1, "profileSupported": supported, "privateSessionReady": SchoolPilotBuild.enabled && supported, "testFlightEnabled": SchoolPilotBuild.enabled && SchoolPilotBuild.testflight, "nativeBadgeSupported": SchoolPilotBuild.enabled && supported, "biometricTestReady": self.biometricReady(), "biometricResumeSupported": supported && self.biometricReady(), "version": SchoolPilotBuild.version])
             if SchoolPilotBuild.enabled, #available(iOS 17.0, *), self.schoolOwner == nil { _ = MobileUnreadBadge.shared.set(0) }
+        }
+    }
+
+    private var biometricTest: LAContext?
+    private func biometricReady() -> Bool {
+        guard SchoolPilotBuild.enabled else { return false }
+        var error: NSError?
+        return LAContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error)
+    }
+    @objc public func testDeviceBiometrics(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            guard SchoolPilotBuild.enabled, UIApplication.shared.applicationState == .active,
+                  self.isolationProbe == nil, !self.schoolBusy, self.biometricTest == nil else {
+                call.resolve(["state": "unavailable"]); return
+            }
+            let context = LAContext()
+            var error: NSError?
+            guard context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error) else {
+                call.resolve(["state": "unavailable"]); return
+            }
+            context.localizedFallbackTitle = ""
+            self.biometricTest = context
+            let finish: (String) -> Void = { [weak self] state in
+                guard let self, self.biometricTest === context else { return }
+                self.biometricTest = nil
+                context.invalidate()
+                call.resolve(["state": state])
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 30) { finish("unavailable") }
+            context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: "Test device verification only. This does not sign in to Adminerva.") { success, _ in
+                DispatchQueue.main.async { finish(success ? "verified" : "unavailable") }
+            }
         }
     }
 
@@ -50,7 +84,7 @@ public class PilotHostPlugin: CAPPlugin, CAPBridgedPlugin {
                 call.resolve(["state": "unsupported"])
                 return
             }
-            guard self.isolationProbe == nil, !self.schoolBusy else {
+            guard self.isolationProbe == nil, !self.schoolBusy, self.biometricTest == nil else {
                 call.reject("Isolation test already running")
                 return
             }
@@ -68,7 +102,7 @@ public class PilotHostPlugin: CAPPlugin, CAPBridgedPlugin {
             guard #available(iOS 17.0, *) else {
                 call.resolve(["state": "unsupported"]); return
             }
-            guard self.isolationProbe == nil, !self.schoolBusy else {
+            guard self.isolationProbe == nil, !self.schoolBusy, self.biometricTest == nil else {
                 call.reject("Another diagnostic is running"); return
             }
             let probe = MobileGrantProbe { [weak self] state in
@@ -93,7 +127,7 @@ public class PilotHostPlugin: CAPPlugin, CAPBridgedPlugin {
     }
     @objc public func redeemSchoolSession(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
-            guard SchoolPilotBuild.enabled, #available(iOS 17.0, *), self.isolationProbe == nil,
+            guard SchoolPilotBuild.enabled, #available(iOS 17.0, *), self.isolationProbe == nil, self.biometricTest == nil,
                   let owner = self.schoolSession() else { call.reject("Private session host is not enabled"); return }
             owner.redeem(call)
         }
@@ -109,7 +143,7 @@ public class PilotHostPlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc public func configureUnreadBadge(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
-            guard SchoolPilotBuild.enabled, #available(iOS 17.0, *), !self.schoolBusy, self.isolationProbe == nil else {
+            guard SchoolPilotBuild.enabled, #available(iOS 17.0, *), !self.schoolBusy, self.isolationProbe == nil, self.biometricTest == nil else {
                 call.reject("Finish school activity before changing badge permission"); return
             }
             MobileUnreadBadge.shared.request { granted in
@@ -123,7 +157,7 @@ public class PilotHostPlugin: CAPPlugin, CAPBridgedPlugin {
     @objc public func openPilotTestFlight(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
             guard SchoolPilotBuild.enabled, SchoolPilotBuild.testflight, !self.schoolBusy,
-                  self.isolationProbe == nil,
+                  self.isolationProbe == nil, self.biometricTest == nil,
                   let url = URL(string: "https://apps.apple.com/app/testflight/id899247664") else {
                 call.reject("TestFlight access unavailable during school activity"); return
             }

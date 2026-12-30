@@ -44,3 +44,18 @@ test("no inferred management, no platform override, cross-school or archived per
  f.rows.get(root+"people/"+personId).schoolId="other-school";
  await assert.rejects(f.change(f.fields),/active staff person/);
 });
+
+test("actual school admin can prepare appointments in a designated draft demo without activating accounts",async()=>{
+ const f=fixture();
+ const school={tenantPurpose:"demo",state:"draft",productionAuthorized:false,compatibilityMode:"v4_only",provisioningMode:"standard"};
+ f.rows.set("platform_schools/"+schoolId,school);
+ f.rows.get(root+"memberships/staff").status="suspended";
+ await assert.rejects(f.change(f.fields),/access has changed/);
+ const ctx={...f.ctx,demoDraftPreparation:true};
+ await assert.rejects(f.change(f.fields,{...ctx,platformOverride:true}),/actual School Administrator/);
+ await f.change(f.fields,ctx);
+ assert.equal(f.rows.get(path).status,"active");
+ assert.equal(f.rows.get(root+"memberships/staff").status,"suspended");
+ f.rows.set("platform_schools/"+schoolId,{...school,tenantPurpose:null});
+ await assert.rejects(f.change({...f.fields,expectedRevision:1},ctx),/access has changed/);
+});

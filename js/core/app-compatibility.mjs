@@ -31,3 +31,18 @@ export function assessNativeCapability(client,capability,{minimumProtocol=CLIENT
  // school-scoped server must independently authorize any protected operation.
  return {supported:true,reason:"advertised-only"};
 }
+
+/** Account-bound presentation for existing mobile settings. No OS query,
+ * device fingerprint, permission check, or authorization is performed. */
+export function describeMobileSettings(client,uid){
+ const app=describeAppClient(client);
+ if(!["android","ios"].includes(app.kind)||app.protocol!==CLIENT_PROTOCOL||
+    !["restricted-pilot","release"].includes(app.channel)||
+    typeof uid!=="string"||!uid||client.accountUid!==uid)return null;
+ return Object.freeze({
+  platform:app.kind==="android"?"Android":"iOS",
+  version:app.shellVersion||"Unknown",
+  channel:app.channel==="restricted-pilot"?"School pilot":"Release",
+  badge:typeof client.setNotificationBadge==="function"?"Available in this app; device permission may be required":"Unavailable in this build"
+ });
+}

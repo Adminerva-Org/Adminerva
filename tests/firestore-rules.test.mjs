@@ -89,6 +89,19 @@ test('platform test-student designations are backend-only even for legacy browse
   }
 });
 
+test('encrypted demo vault documents cannot be read or written through browser Firestore',async()=>{
+  const parts=['system_private','demo_credentials','owners','admin','accounts','demo-target'];
+  await env.withSecurityRulesDisabled(async ctx=>setDoc(doc(ctx.firestore(),...parts),{revision:1,envelope:{ciphertext:'synthetic-only'}}));
+  for(const database of [client('admin',ADMIN),client('staff',TEACHER),client('alice',EMAIL_A),env.unauthenticatedContext().firestore()]){
+    const target=doc(database,...parts);
+    await assertFails(getDoc(target));
+    await assertFails(getDocs(collection(database,...parts.slice(0,-1))));
+    await assertFails(setDoc(target,{revision:2}));
+    await assertFails(updateDoc(target,{revision:2}));
+    await assertFails(deleteDoc(target));
+  }
+});
+
 test('platform diagnostic timelines are server-only for students, teachers and legacy browser admins',async()=>{
   await env.withSecurityRulesDisabled(async ctx=>setDoc(
     doc(ctx.firestore(),'platform_account_diagnostics','alice','entries','event-1'),
@@ -744,6 +757,16 @@ test('twenty selected commits can be submitted, audited and approved within rule
   await assertSucceeds(auditedEvidence(alice,{submittedAt:serverTimestamp()}));
   await assertFails(auditedEvidence(alice,{selectedCommits:[...selectedCommits,'b'.repeat(40)],submittedAt:serverTimestamp()}));
   await assertSucceeds(auditedEvidence(staff,approval(),{actor:'staff'}));
+  // A reservation must still block these high-budget paths, even with the
+  // same otherwise valid teacher/student identity and exact email.
+  await env.withSecurityRulesDisabled(async ctx=>{
+    const db=ctx.firestore();
+    await setDoc(doc(db,"platform_test_accounts","alice"),{kind:"demo",status:"reserved"});
+    await setDoc(doc(db,"platform_test_accounts","staff"),{kind:"demo",status:"retired"});
+  });
+  await assertFails(getDoc(doc(alice,"assessment_evidence","alice_v2")));
+  await assertFails(getDoc(doc(staff,"assessment_evidence","alice_v2")));
+  await assertFails(auditedEvidence(staff,approval(),{actor:"staff"}));
 });
 
 test('discovered evidence requires verified staff access to both the student and assessment',async()=>{
@@ -1244,5 +1267,82 @@ test("staff appointments and their revisions are callable-only",async()=>{
    await assertFails(getDoc(doc(db,...parts)));
    await assertFails(updateDoc(doc(db,...parts),{managementLevel:"executive"}));
    await assertFails(getDoc(doc(db,...parts,"revisions","1")));
+ }
+});
+
+
+test("demo preparation records and canonical school namespaces remain callable-only even for privileged clients",async()=>{
+ const demo="demo-one",real="real-school";
+ await env.withSecurityRulesDisabled(async context=>{
+  const db=context.firestore();
+  await setDoc(doc(db,"platform_schools",demo),{state:"draft",tenantPurpose:"demo",productionAuthorized:false});
+  await setDoc(doc(db,"platform_schools",real),{state:"active",productionAuthorized:true});
+  await setDoc(doc(db,"platform_admins","owner"),{role:"platform_admin",status:"active"});
+  await setDoc(doc(db,"schools",demo,"memberships","demo-admin"),{schoolId:demo,status:"active",roles:["school_admin"]});
+  await setDoc(doc(db,"schools",demo,"invitations","pending"),{schoolId:demo,status:"pending",demoAdmissionReview:{status:"prepared_only",uid:"candidate"}});
+  await setDoc(doc(db,"schools",real,"people","student"),{schoolId:real,status:"active",kind:"student"});
+ });
+ for(const db of [client("demo-admin","demo-admin@example.test"),client("candidate","demo+teacher@example.test"),client("owner","owner@example.test"),client("legacy-owner",ADMIN)]){
+  for(const parts of [["platform_schools",demo],["schools",demo,"memberships","demo-admin"],["schools",demo,"invitations","pending"],["schools",real,"people","student"]]){
+   const ref=doc(db,...parts);
+   await assertFails(getDoc(ref));
+   await assertFails(setDoc(ref,{status:"active",tenantPurpose:"demo"},{merge:true}));
+  }
+  await assertFails(getDocs(collection(db,"schools",real,"people")));
+  await assertFails(setDoc(doc(db,"schools",demo,"memberships","candidate"),{schoolId:demo,status:"active",roles:["teacher"]}));
+ }
+});
+
+test("reserved and retired demo identities cannot use legacy browser authority or personal notification routes",async()=>{
+ const teacher=client("staff",TEACHER),student=client("alice",EMAIL_A),admin=client("admin",ADMIN);
+ await assertSucceeds(getDoc(doc(teacher,"assessments","peta")));
+ await assertSucceeds(getDoc(doc(student,"students","alice")));
+ await assertSucceeds(getDoc(doc(admin,"students","bob")));
+ for(const status of ["reserved","retired"]){
+  await env.withSecurityRulesDisabled(async ctx=>{
+   const db=ctx.firestore();
+   for(const uid of ["staff","alice","admin"])await setDoc(doc(db,"platform_test_accounts",uid),{uid,kind:"demo",status,schoolId:"demo-one"});
+  });
+  await assertFails(getDoc(doc(teacher,"assessments","peta")));
+  await assertFails(getDoc(doc(student,"students","alice")));
+  await assertFails(getDoc(doc(admin,"students","bob")));
+  await assertFails(getDoc(doc(student,"notifications","alice","items","note-1")));
+  await assertFails(setDoc(doc(student,"activity_preferences","alice"),activityPreference(false)));
+  await assertFails(updateDoc(doc(admin,"platform_test_accounts","admin"),{kind:"student"}));
+ }
+});
+
+test("native push records are server-owned and cannot be converted to browser delivery",async()=>{
+  const nativeId="a".repeat(40),browserId="b".repeat(40),forgedId="c".repeat(40);
+  const token="synthetic-token-for-notification-tests";
+  const native={ownerUid:"alice",token,enabled:false,transport:"native-android",platform:"android",authEpoch:123,consent:true,state:"pending-verification",updatedAt:Timestamp.fromMillis(1000)};
+  await env.withSecurityRulesDisabled(async ctx=>setDoc(doc(ctx.firestore(),"push_devices",nativeId),native));
+  const owner=client("alice",EMAIL_A),other=client("bob",EMAIL_B),admin=client("admin",ADMIN);
+  const browser={ownerUid:"alice",token,enabled:true,platform:"Android",userAgent:"test",updatedAt:serverTimestamp()};
+  await assertSucceeds(setDoc(doc(owner,"push_devices",browserId),browser));
+  await assertSucceeds(getDoc(doc(owner,"push_devices",browserId)));
+  await assertSucceeds(updateDoc(doc(owner,"push_devices",browserId),{enabled:false,updatedAt:serverTimestamp()}));
+  for(const database of [other,admin]){
+    await assertFails(getDoc(doc(database,"push_devices",browserId)));
+    await assertFails(deleteDoc(doc(database,"push_devices",browserId)));
+  }
+  for(const database of [owner,other,admin]){
+    const record=doc(database,"push_devices",nativeId);
+    await assertFails(getDoc(record));
+    await assertFails(setDoc(record,browser));
+    await assertFails(updateDoc(record,{enabled:true,updatedAt:serverTimestamp()}));
+    await assertFails(deleteDoc(record));
+  }
+  await assertFails(setDoc(doc(owner,"push_devices",forgedId),{...browser,transport:"native-android"}));
+  await assertSucceeds(deleteDoc(doc(owner,"push_devices",browserId)));
+});
+
+test("persistent biometric credential records remain private even to their account owner and legacy admin",async()=>{
+ const id="x".repeat(43),row={uid:"alice",publicKey:"synthetic-public-key",state:"active",expiresAt:Timestamp.fromMillis(10000)};
+ await env.withSecurityRulesDisabled(async ctx=>setDoc(doc(ctx.firestore(),"native_device_credentials",id),row));
+ for(const database of [client("alice",EMAIL_A),client("bob",EMAIL_B),client("admin",ADMIN)]){
+  const ref=doc(database,"native_device_credentials",id);
+  await assertFails(getDoc(ref));await assertFails(setDoc(ref,row));await assertFails(deleteDoc(ref));
+  await assertFails(setDoc(doc(database,"native_device_credentials","y".repeat(43)),row));
  }
 });

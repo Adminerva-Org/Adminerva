@@ -40,3 +40,17 @@ test("preview displays draft limitation and no learner identities",()=>{
  assert.match(json,/0.00%/);assert.ok(!json.includes("person-a"));
  assert.throws(()=>render(doc,{...summarize(input()),gradeMutationAuthorized:true}));
 });
+
+test("objective reflection uses exact source and supports the existing 200-row receipt limit",()=>{
+ for(const objective of ["multiple_choice","identification","matching"]){
+  const rows=Array.from({length:200},(_,i)=>({...row,studentUid:"uid-"+i,personId:"person-"+i}));
+  const grades=rows.map(r=>({...grade,studentUid:r.studentUid,personId:r.personId,evidenceType:objective,awarded:5}));
+  const args={taskId,source:objective,submissionReceipt:{taskId,submissions:rows},gradeReceipt:{taskId,results:grades}};
+  const m=summarize(args);assert.equal(m.matchedPublished,200);assert.equal(m.meanPublishedPercentage,50);
+  assert.equal(summarize({...args,gradeReceipt:{taskId,results:[{...grades[0],evidenceType:"text"}]}}).unverifiedPublished,1);
+  assert.throws(()=>summarize({...args,submissionReceipt:{taskId,submissions:[...rows,{...row,studentUid:"extra",personId:"extra"}]}}),/bounded/);
+ }
+ const rows=Array.from({length:101},(_,i)=>({...row,studentUid:"uid-"+i,personId:"person-"+i}));
+ assert.throws(()=>summarize(input(rows,[])),/bounded/);
+ assert.throws(()=>summarize({...input(),source:"unknown"}),/Unsupported/);
+});

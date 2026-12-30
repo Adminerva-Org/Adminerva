@@ -45,6 +45,7 @@
 [data-home-stable] .avx-operations-workflow>ol{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:.7rem}
 [data-home-stable] .avx-operations-workflow li>a{min-height:44px;display:inline-flex;align-items:center}
 [data-home-stable] .avx-explore-header{margin-bottom:1rem}
+[data-home-stable] .avx-explore-header p{color:#475569;overflow-wrap:anywhere}
 [data-home-stable] #guest-content .av-learning-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,215px),1fr));gap:.75rem}
 [data-home-stable] #guest-content .av-learning-card{min-height:100px}
 [data-home-stable] .av-public-hero{padding:clamp(1rem,3vw,2rem);margin:0 0 1rem;gap:1.25rem;border-radius:12px}
@@ -211,3 +212,18 @@ main[data-home-stable][data-home-experience="admin"]>section{margin-block-start:
  #adminerva-nav .av-phone-dock button.av-phone-dock-center{background:ButtonFace;color:ButtonText;border:2px solid ButtonText}
  #adminerva-nav .av-phone-dock button:focus-visible{outline:3px solid Highlight}
 }
+
+/* Guest account actions remain visible above the public tool directory. */
+[data-home-stable][data-home-experience="guest"] .avx-guest-access{margin:0 0 1rem;padding:clamp(.8rem,2vw,1.15rem);min-width:0;border:1px solid #d6e2ef;border-radius:12px;background:#fff;color:#172b43}
+[data-home-stable][data-home-experience="guest"] .avx-guest-access h2{margin:0 0 .45rem;font-size:1.1rem;color:#142f47}
+[data-home-stable][data-home-experience="guest"] .avx-guest-identity{font-size:.82rem;font-weight:650;margin:.55rem 0 0}
+[data-home-stable][data-home-experience="guest"] .avx-guest-access .av-doc-filters{display:flex;align-items:end;flex-wrap:wrap;gap:.65rem;min-width:0}
+[data-home-stable][data-home-experience="guest"] .avx-guest-access .av-doc-filters label{flex:1 1 200px;min-width:0}
+[data-home-stable][data-home-experience="guest"] .avx-guest-access :is(select,button,.av-action-link){min-height:44px;max-width:100%;white-space:normal}
+[data-home-stable][data-home-experience="guest"] .avx-guest-access select{width:100%}
+[data-home-stable][data-home-experience="guest"] .avx-guest-access :is(select,button):focus-visible{outline:2px solid #08788a;outline-offset:3px}
+[data-home-stable][data-home-experience="guest"] .avx-guest-access button:disabled{opacity:.65;cursor:wait}
+[data-home-stable][data-home-experience="guest"] #guest-content .av-learning-card{display:flex;flex-direction:column;gap:.35rem;padding:.9rem;min-width:0}
+[data-home-stable][data-home-experience="guest"] #guest-content .av-learning-card :is(h3,p,strong){margin:0;overflow-wrap:anywhere}
+[data-home-stable][data-home-experience="guest"] #guest-content .av-learning-card strong{margin-top:auto}
+@media(max-width:560px){[data-home-stable][data-home-experience="guest"] .avx-guest-access .av-doc-filters{flex-direction:column;align-items:stretch}[data-home-stable][data-home-experience="guest"] .avx-guest-access .av-doc-filters label{flex:auto}[data-home-stable][data-home-experience="guest"] #guest-content .av-learning-grid{grid-template-columns:minmax(0,1fr)}}

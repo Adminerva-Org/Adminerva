@@ -117,7 +117,7 @@ export function createNativeSessionMonitor({auth,validate,revoke,isVisible=()=>t
   lastAttempt=time;
   const job=(async()=>{
    let result;
-   try{result=await validate(user);}catch{return "unavailable";}
+   try{result=await validate(user);}catch{result="unavailable";}
    if(stopped||auth.currentUser!==user)return "stale";
    if(result==="revoked"){
     stopped=true;

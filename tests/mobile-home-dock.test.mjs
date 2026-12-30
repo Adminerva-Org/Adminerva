@@ -63,7 +63,12 @@ test("phone workspace sheet and School Administration reuse verified controls",(
  assert.match(css,/inset:auto 0 0!important/);
  assert.match(css,/prefers-reduced-motion:reduce/);
  assert.match(admin,/home-layout\.css\?v=20261214-phone-home6/);
- assert.match(admin,/adminerva-nav\.js\?v=20261214-phone-home6/);
+ // The shared navigation cache key changes with release stamping. Verify that
+ // every role Home consumes the same revision rather than pinning an old key.
+ const navRevision=page=>read(page).match(/src="js\/core\/adminerva-nav\.js\?v=([^"]+)"/)?.[1];
+ const revision=navRevision("school-admin.html");
+ assert.ok(revision,"School Administration needs a versioned shared nav");
+ for(const page of ["student-home.html","teacher-home.html"])assert.equal(navRevision(page),revision);
 });
 
 test("native launch branding and credential form keep existing security controls",()=>{
@@ -125,4 +130,29 @@ test("operational mobile styles and shared loading feedback preserve authoritati
  assert.match(loader,/navigator\.onLine===false/);
  assert.match(loader,/Device reports offline; confirmation may be delayed/);
  assert.match(loader,/window\.addEventListener\(event,updateLoadingStatus\)/);
+});
+
+
+test("admitted mobile workspaces reuse canonical sheets without extending the Home dock",()=>{
+ const nav=read("js/core/adminerva-nav.js");
+ assert.match(nav,/admittedPhoneNavigation=Boolean\(root\.dataset\.verifiedRole&&root\.dataset\.verifiedAccountUid\)/);
+ assert.match(nav,/mountSharedPhoneSheet\("\.av-module-switcher","\.av-workspace-menu","Close workspace selector",admittedPhoneNavigation&&!phoneHome\)/);
+ assert.match(nav,/mountSharedPhoneSheet\("\.av-account-menu","\.av-account-panel","Close account menu",admittedPhoneNavigation\)/);
+ assert.match(nav,/if\(!enabled\)\{existing\?\.remove\(\);return;\}/);
+ assert.match(nav,/if\(existing\)return;/);
+ assert.match(nav,/details\.querySelector\("summary"\)\?\.focus\(\{preventScroll:true\}\);\s*details\.open=false/);
+ assert.match(nav,/\.av-account-menu\[open\] \.av-shared-phone-close\) \.av-phone-dock\{visibility:hidden;pointer-events:none\}/);
+ assert.match(nav,/if\(phoneHome&&root\.dataset\.verifiedRole&&root\.dataset\.verifiedAccountUid\)/);
+});
+
+
+test("local mobile shell reports connectivity and uses optional emblem motion without gating admission",()=>{
+ const shell=read("apps/mobile/pilot/school-index.html"),entry=read("apps/mobile/pilot/school-entry.mjs"),css=read("apps/mobile/pilot/school-shell.css");
+ assert.match(shell,/id="mobile-connectivity" role="status" aria-live="polite" hidden/);
+ assert.ok(entry.includes('window.addEventListener("online",refreshConnectivity)'));
+ assert.ok(entry.includes('window.addEventListener("offline",refreshConnectivity)'));
+ assert.ok(entry.includes('navigator.onLine===false'));
+ assert.match(css,/prefers-reduced-motion: no-preference/);
+ assert.match(css,/animation: mobile-emblem-enter \.42s/);
+ assert.doesNotMatch(css,/@import|https?:\/\//);
 });

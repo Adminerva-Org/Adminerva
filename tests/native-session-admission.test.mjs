@@ -133,3 +133,21 @@ test("successful native grant requires live validation before school lookup and 
  assert.deepEqual(await admitAccountBoundWorkspace({...args,validateSession:async()=>{calls.push("validate");return "valid";}}),{uid:user.uid,destination:"student-home.html"});
  assert.deepEqual(calls,["validate","school","confirm"]);
 });
+
+
+test("failed native validation after stop or account change cannot report current-session status",async()=>{
+ const original={uid:"expected"},auth={currentUser:original};
+ let time=0,fail,closed=0;
+ const monitor=createNativeSessionMonitor({auth,now:()=>time,intervalMs:300000,
+  validate:()=>new Promise((_,reject)=>{fail=reject;}),revoke:async()=>{closed++;}});
+ time=300000;const old=monitor.check();
+ auth.currentUser={uid:"other"};fail(Error("offline"));
+ assert.equal(await old,"stale");assert.equal(closed,0);
+ time=600000;const current=monitor.check();monitor.stop();fail(Error("offline"));
+ assert.equal(await current,"stale");assert.equal(closed,0);
+});
+test("native resume and restored pages invoke the existing throttled session check",()=>{
+ const core=readFileSync(new URL("../js/core/firebase-core.js",import.meta.url),"utf8");
+ assert.ok(core.includes('window.addEventListener("adminerva-native-workspace-foreground",check)'));
+ assert.ok(core.includes('window.addEventListener("pageshow",event=>{if(event.persisted)check();})'));
+});
